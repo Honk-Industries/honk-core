@@ -1,0 +1,139 @@
+# honk-core Architecture
+
+This document defines the accepted architecture for `honk-core`, reconciled with all investigation findings and owner corrections as of 2026-12-19. Every claim distinguishes **verified findings**, **design targets (unmeasured)**, and **untested assumptions**.
+
+See `ADR/` for formal decision records (`ADR-0001` through `ADR-0004`) and `RESEARCH.md` for source citations.
+
+---
+
+## 1. Architectural Decision Summary
+
+1. **Build an original minimal harness (`honk-core`)** instead of reimplementing Hermes, forking Hermes, or adopting any existing harness wholesale (`ADR-0001`).
+2. **Decouple the 5 axes coupled inside Hermes profiles**: Identity, State, Execution, Model, and Physical Host (`ADR-0002`).
+3. **Adopt a 4-layer runtime core** prototyped first in zero-dependency Python 3 stdlib (Phase 0 wire proof and benchmark), then built as a single-binary **Rust** core (Phase 1+, targeting macOS arm64, FreeBSD 15.2 amd64, and Linux; Go is the sole noted fallback if build/onboarding simplicity outweighs Rust's type-level state machines).
+4. **Enforce realistic operational boundaries** (`ADR-0003`):
+   - Resource leases are **coordinator-enforced**, not automatically kernel-enforced; all access paths must honor them or be isolated behind the broker.
+   - Persistent host nodes still consume some **unmeasured idle RAM and control-plane/OS network traffic**; the invariant is **zero idle inference and zero unsolicited provider/catalog API traffic**, not literal zero bytes on the wire.
+   - Durable messaging and idempotency keys prevent duplicate coordinator acceptance (**at-most-once** automatic replay), **not** true exactly-once external side effects.
+   - All projected `honk-core` resource numbers remain **design targets (unmeasured)** until profiled on target hosts.
+
+---
+
+## 2. Four-Layer Core Runtime
+
+```text
+Layer 4: Surfaces, Adapters & Optional Host Node (interchangeable, zero core coupling)
+  - CLI (`honk run`, `honk chat`), JSONL/RPC stdio, ACP adapter
+  - Lightweight client-side static DAG runner (deterministic scripts + bounded LLM runs)
+  - Thin External Harness Adapters (wrap stock Hermes, Codex, Pi, etc. during migration)
+  - Optional thin Tailscale host executor (`honk-node`: POST /runs + replayable SSE)
+------------------------------------------------------------------------------
+Layer 3: Session, Policy, Hooks & Execution Sandbox
+  - Append-only JSONL v1 DAG thread store (`events.jsonl` + `usage.jsonl`)
+  - Declarative fail-closed policy engine (`allow | ask | deny` + path/command globs;
+    non-overridable `deny`; refuses startup on malformed policy)
+  - Deterministic hook runner (`PreToolUse`, `PostToolUse`, `PreCompact`; exit 2 vetoes)
+  - OS Sandbox wrapper per tool subprocess (macOS Seatbelt `sandbox-exec`,
+    FreeBSD `Capsicum`/unprivileged sandbox, Linux `Landlock`/`seccomp`/`bwrap`;
+    network denied by default)
+  - Optional hidden-Git-ref workspace checkpoints (no user branch pollution)
+------------------------------------------------------------------------------
+Layer 2: Pure Deterministic Agent Loop (in-memory state machine)
+  - Explicit inputs: `(system_prompt, messages, tools, route_pin, budgets)`
+  - Zero ambient globals, zero auto-discovered skills/plugins, zero idle timers
+  - Hard per-run caps: `max_calls`, `max_usd` (on provider-billed cost),
+    `max_wall_seconds`, `max_retries=0` default
+  - Explicit opt-in transforms only (compaction off by default; zero hidden aux calls)
+------------------------------------------------------------------------------
+Layer 1: Pure Single-Call Wire & Accounting Engine
+  - Strict invariant: `1 invoke() == 1 HTTP request`
+  - Explicit route pin: `(base_url, model, provider.only, allow_fallbacks: false,
+    data_collection: deny, reasoning_effort)`
+  - Ground-truth billing: captures inline provider `usage.cost`,
+    `usage.cost_details.upstream_inference_cost`, `response.provider`, `response.id`,
+    cache status header; nullable `actual_cost_usd` (never `0.0` placeholder);
+    optional out-of-band generation backfill
+  - Zero startup catalog fetches (`models.dev` / `/api/v1/models` never on hot path)
+```
+
+### Proven Patterns Borrowed (and Anti-Patterns Rejected)
+
+| Source System | Pattern Adopted in `honk-core` | Anti-Pattern Explicitly Rejected |
+|---|---|---|
+| **Pi** (`pi-mono`) | Strict layered core (`wire -> loop -> cli`), 4 minimal default tools (`read/write/edit/exec`), append-only JSONL tree sessions, zero hidden background inference. | Static catalog `calculateCost()` billing, Node/`jiti` runtime dependency tree, lack of OS sandbox. |
+| **Codex** (`openai/codex`) | OS kernel sandboxing (`Seatbelt`/`Landlock`+`seccomp`+`bwrap`), destination-checked egress proxy, typed JSON-RPC server protocol, orthogonal `approval` x `sandbox`. | OpenAI-specific encrypted compaction items (#45401), `is_openai()` feature gates (#42313), hidden composer predictions. |
+| **T3 Code** (`t3code`) | Event-sourced `Orchestrator -> EventSink -> EffectWorker` outbox for control plane, hidden Git refs for checkpoints, strict server-owns-workspace boundary. | Shipping a full Electron/web UI inside the harness (attach T3 Code externally via RPC/ACP if ever wanted). |
+| **OpenCode** (v2) | Single-call pure `ai` layer (`1 call = 1 HTTP request`), declarative `allow | ask | deny` glob rules, explicit opt-out flags for compaction/pruning. | Static `models.dev` billing drift (#47788), mandatory startup catalog fetch (#4959), 144 MB Bun binary, hidden title/summary calls. |
+| **Goose** (`block/goose`) | Decoupled `POST /runs` + replayable SSE (`Last-Event-ID`, PR #7834), ACP interop, fail-closed startup abort on malformed policy YAML (PR #7458). | Opaque automatic lead/worker model wrappers (removed in PR #7989), heavy MCP-first Electron coupling. |
+| **Aider** | Deterministic zero-inference Tree-sitter/graph RepoMap, explicit caller-driven Architect/Editor splits with separate billing. | LiteLLM catalog pricing drift, lack of general tool/sandbox/MCP boundaries. |
+| **Claude Code** | Deterministic `PreToolUse`/`PostToolUse`/`PreCompact` veto hooks (exit code 2), non-overridable `deny` rules. | Proprietary closed-source binary, vendor lock-in, default-on idle/precomputed compaction. |
+| **Hermes** | Specialist domain separation, raw wire request dumping for verification, `@gepa`/`@oracle` benchmark and adversarial audit discipline. | 3.1M LOC monolith, mandatory CLI daemon auto-spawn, 2,269 B mandatory prompt floor, ambient `HERMES_HOME`, silent aux fallbacks, `0.0` billing placeholders, eager idle MCP children. |
+
+---
+
+## 3. Five-Axis Decoupled Distributed Architecture
+
+Instead of running one resident application/profile directory per specialist, `honk-core` separates five orthogonal concerns:
+
+| Axis | Artifact / Mechanism | Ownership & Lifecycle |
+|---|---|---|
+| **1. Identity** | Immutable declarative manifest (`profile.toml` in git): system prompt ref, tool allowlist, permission policy, required host capabilities, required resource leases. | Version-controlled data. Portable across all hosts with zero per-host config drift. |
+| **2. State** | **(a) Thread State:** append-only JSONL DAG (`events.jsonl`, `usage.jsonl`) addressed by `thread_id`. **(b) Stateful Resource State:** external tool/server state (e.g., active binary-analysis session) isolated behind an explicit **Resource Lease**. | Thread state is durable on disk independent of process lifetime. Stateful resource helpers lazy-spawn on lease acquisition and idle-reap cleanly. |
+| **3. Execution** | Ephemeral OS-sandboxed `honk-core run` subprocess spawned per task/turn, exiting on completion. | Zero idle worker RAM, zero fd accumulation, per-run budget and sandbox isolation. |
+| **4. Model** | Explicit **Route Pin** `(provider, model, upstream_only, allow_fallbacks=false, max_usd)` passed by caller or profile default. | Evaluated per call with fail-closed validation. No silent fallback ladders. |
+| **5. Physical Host** | Thin Tailscale executor binary (`honk-node`) deployed on Honk (macOS arm64), Mini (macOS arm64, always-on), and Lando2 (FreeBSD 15.2 amd64). | Advertises static host capabilities (`os`, `arch`, `toolchains`, `local_resources`), authenticates callers via transport/Tailscale identity, manages durable inbox/outbox + coordinator leases, and spawns ephemeral workers or external harness adapters. |
+
+```text
+Caller (CLI / Static DAG Runner / External UI)
+  |  explicit target, capability tag, or explicit planner escalation
+  v
+Deterministic Capability Router (pure library, zero inference)
+  |  resolves: profile.toml + route_pin + target_host + required_leases
+  |  mandatory idempotency_key + authenticated transport identity
+  v  HTTPS over Tailscale (POST /runs + replayable SSE GET /runs/{id}/events)
++---------------------------+---------------------------+---------------------------+
+| honk-node @ Honk (macOS)  | honk-node @ Mini (macOS)  | honk-node @ Lando2 (FBSD) |
+| caps: arm64, darwin, wii, | caps: always_on, wol,     | caps: freebsd15, zfs,     |
+|       rea_tools, local_ml |       infra, relay        |       amd64, network      |
++---------------------------+---------------------------+---------------------------+
+| Inside each honk-node (idle: zero LLM calls; non-zero unmeasured RAM/OS traffic): |
+|  1. Durable Inbox/Outbox (keyed by idempotency_key; states: queued | leased |     |
+|     running | awaiting_approval | completed | failed | interrupted)               |
+|  2. Coordinator Lease Manager (per-resource exclusive FIFO lock + TTL/crash reap; |
+|     enforced only across paths routed through the broker / isolated credentials)  |
+|  3. Ephemeral Executor: spawns OS-sandboxed `honk-core run` or Harness Adapter    |
+|  4. Standardized `usage_event` emitter (provider-settled cost, nullable unknowns) |
++-----------------------------------------------------------------------------------+
+```
+
+### Operational Reality & Boundary Invariants (Post-Correction)
+1. **Coordinator-enforced leases (`ADR-0003`):** `honk-node` leases serialize contending runs (e.g., two callers requesting a stateful RE MCP server) while letting stateless specialists run concurrently. Because leases are coordinator-enforced rather than automatically kernel-enforced, exclusivity holds **only** when direct access paths are restricted (socket/credential ownership isolated to the broker or all entrypoints respecting a shared lock).
+2. **Delivery semantics (`ADR-0003`):** Mandatory `idempotency_key` deduplicates coordinator dispatch and crash recovery marks in-flight runs `interrupted` without automatic retry (at-most-once execution). External side effects (sending mail, remote mutations) cannot be guaranteed exactly-once unless the downstream API itself supports idempotency.
+3. **Idle footprint (`ADR-0003`):** `honk-node` contains no LLM client, cache warmer, or catalog poller (zero idle inference). It still consumes resident memory and Tailscale/OS/heartbeat transport traffic, both of which must be empirically measured rather than assumed zero.
+4. **Fail-closed capability routing:** Explicit targets (`@infra`, capability tags, DAG steps) dispatch deterministically with zero LLM hop; ambiguous natural-language inputs fail closed and escalate to an explicit planner run.
+
+---
+
+## 4. Rejected Alternatives
+
+| Alternative | Status | Primary Evidence for Rejection |
+|---|---|---|
+| **Independently reimplement Hermes** | Rejected (`ADR-0001`) | Inherits 3.1M LOC architectural surface (gateway + Electron + Kanban + curator + plugin PM + ambient globals) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
+| **Maintain a local Hermes fork** | Rejected (`ADR-0001`) | Conflicts with Honk policy to preserve stock upstream Hermes; high daily rebase churn across accounting and cache-lifecycle modules. |
+| **Adopt Pi / Codex / OpenCode / Goose / Aider wholesale** | Rejected (`ADR-0001`) | Every candidate fails at least two hard requirements (static catalog billing, OS sandbox absence, OpenAI/vendor lock-in, Bun/Node FreeBSD gaps, or hidden background inference). |
+| **Adopt Claude Code** | Disqualified (`ADR-0001`) | Proprietary closed-source binary ("All rights reserved", Commercial ToS), modification forbidden, Anthropic-only, default idle compaction. |
+| **Adopt T3 Code as harness** | Category mismatch (`ADR-0001`) | Control plane wrapping external CLIs, not an inference runtime; retained as a potential external UI over ACP/RPC. |
+| **Persistent agent daemons per specialist** | Rejected (`ADR-0002`) | Conflates durable thread history with resident processes; drives RSS/fd bloat and idle timer leakage. |
+| **Distributed actor framework / workflow broker** | Rejected (`ADR-0002`) | Disproportionate operational complexity for a 3-host personal/research tailnet; a durable inbox + static client-side DAG runner covers actual workloads. |
+
+---
+
+## 5. Phased Implementation Roadmap (Not Yet Started)
+
+| Phase | Scope | Stack & Complexity Target | Exit Gate |
+|---|---|---|---|
+| **Phase 0: Control & Wire Proof** | Build loopback recording proxy + Clean-Room Tier 0 stateless runner; run Stage S0 (`$0.00` local stub) + approved Stage S1 against **Hermes Zero** (control), Stock Hermes, Optimized Production, and locally installed Pi/OpenCode/Codex. | Zero-dep Python 3 stdlib (~500 LOC total) | Empirical measurements replace all unmeasured assumptions; wire bytes, billing accuracy, idle traffic, RSS, CPU, and startup latency verified. |
+| **Phase 1: `honk-core` Layers 1-2** | Single-binary Rust core: pure single-call wire engine, provider-settled billing ledger, pure deterministic loop, JSONL DAG storage, hard caps. | Rust (~3,000 LOC target) | Wire conservation tests pass; native build runs on Honk (macOS arm64) and Lando2 (FreeBSD 15.2); beats Hermes Zero on all non-inference metrics. |
+| **Phase 2: Layer 3 (Sandbox, Policy, 4 Tools, Hooks)** | `read/write/edit/exec` tools, declarative fail-closed policy engine, exit-2 veto hooks, OS sandbox adapters (Seatbelt / Capsicum / Landlock+bwrap). | Rust (~3,500 LOC target) | Adversarial fail-closed verification suite passes (credential-path blocks, sandboxed network deny, malformed policy startup abort). |
+| **Phase 3: Selective Layer 4 Capabilities** | Lazy per-run MCP attachment, deterministic Tree-sitter RepoMap helper, optional opt-in cache markers (zero warming), thin `honk-node` (POST+SSE+leases+harness adapters), lightweight static DAG runner. | Rust (~3,000-5,000 LOC target; total `<12K` LOC) | Benchmarks prove lazy MCP + RepoMap reduce total task cost without violating zero-idle-inference or security boundaries; `honk-node` idle RAM/network measured on Honk, Mini, and Lando2. |
+| **Phase 4: Shadow Specialist Migration** | Shadow-run one stateless specialist alongside stock Hermes on paired workloads; verify correctness, billing, and rollback before any owner-approved cutover. | Routing/config only; stock Hermes intact | Zero invariant/correctness regressions, measured improvement with 95% bootstrap CI, verified rollback, explicit owner sign-off. |

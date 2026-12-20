@@ -1,0 +1,71 @@
+# honk-core Phase 0 Benchmark Methodology
+
+Controlled comparison methodology anchoring **Hermes Zero** as the experimental control to replace all unmeasured runtime assumptions with empirical wire, resource, and billing evidence before Phase 1 Rust implementation begins.
+
+---
+
+## 1. Experimental Arms
+
+| Arm ID | Role | Runtime & Configuration |
+|---|---|---|
+| **`H0-Py` / `H0-CLI`** | **Primary Control (Hermes Zero)** | Stock Hermes (`2d275bd138`) in an isolated scratch `HERMES_HOME`: empty memory/skills/tools/MCP, `prompt_caching.cache_ttl: "off"`, response cache off, lazy installs off, single pinned route. Tested via both direct Python `AIAgent(platform=None, skip_context_files=True, session_db=None)` (`H0-Py`) and `hermes chat -Q` (`H0-CLI`). |
+| **`CR-0`** | **Clean-Room Tier 0 Treatment** | Independent ~250 LOC zero-dependency Python 3 stdlib stateless runner (`http.client` + `json`), 0 B default system prompt, explicit route pin (`allow_fallbacks: false`), inline `usage.cost` capture. (Superseded by `honk-core` Rust binary in Phase 1+.) |
+| **`H-Stock`** | Stock Hermes Baseline | Fresh isolated `HERMES_HOME` with untouched default config and pinned route only. |
+| **`H-Prod`** | Production Baseline | Read-only sanitized snapshot of optimized Honk production config (default + read-only specialist sub-arm), pinned route, isolated scratch home (zero writes to live state). |
+| **`Ref-Pi` / `Ref-OC` / `Ref-Codex`** | Secondary External References | Locally installed `pi` v0.84.2 (`--tools ""` and default 4 tools), `opencode` v1.18.21 (`OPENCODE_DISABLE_AUTOCOMPACT=1`), and `codex` v0.174.0 (where compatible with OpenAI-compatible/OpenRouter route). |
+
+---
+
+## 2. Uniform Measurement Architecture
+
+### Loopback Recording Proxy (`127.0.0.1`)
+All arms point their inference base URL to a local loopback proxy (`127.0.0.1:<port>`) forwarding to OpenRouter (in live stages) or a deterministic local mock server (in Stage S0).
+- **Why proxy-mediated (`ADR-0004`):** Measures stock Hermes, Pi, OpenCode, Codex, and Clean-Room identically on the wire **without patching any harness source**, catching hidden auxiliary calls, retries, prompt-cache markers, and provider-settled `usage.cost` even when the harness itself logs `0.0` or static catalog guesses.
+- **Hard budget circuit breaker:** Proxy tracks cumulative provider-billed `usage.cost` across all arms and aborts with HTTP `402` if the stage budget ceiling is reached.
+- **No secrets persisted:** Proxy strips `Authorization` / API key headers before writing JSONL capture logs.
+
+### Out-of-Band Non-Inference Egress Capture
+A separate read-only egress audit (`HTTPS_PROXY` sink + `lsof`/`nettop` sampling across startup and a 15-minute idle window) records every non-inference host contacted (e.g., `/api/v1/models`, `models.dev`, update endpoints, telemetry).
+
+---
+
+## 3. Nine Mandatory Metrics
+
+Every run records all nine metrics per arm:
+
+1. **Inference calls:** Count decomposed into `main`, `hidden_aux`, `retries`, and `cache_warms`.
+2. **Serialized prompt size:** Exact wire JSON bytes (`total`, `system`, `tools`, `messages`).
+3. **Billed tokens:** `input`, `cached_input`, `cache_write`, `output`, `reasoning` from provider response `usage`.
+4. **Cost & accounting accuracy:** Provider-settled `actual_cost_usd` (`usage.cost`), `cost_status`, and **estimator drift** (`harness_reported_usd - actual_cost_usd`).
+5. **Latency:** `wall_ms`, `ttft_ms`, `upstream_rtt_ms`, and pure **runtime overhead** (`wall_ms - upstream_rtt_ms`).
+6. **CPU time:** Total user + system ms across client process and any spawned daemon/helper children.
+7. **Memory (RSS):** Peak RSS during turn and steady-state idle RSS (15-minute post-turn window) across client + daemon + MCP children.
+8. **Disk writes:** Bytes and file count written inside the isolated home directory per run.
+9. **Idle network activity:** Bytes sent/received and unique destination hosts during a 15-minute post-turn idle window (strictly separated into **inference/provider egress** vs **OS/transport keepalives**).
+
+---
+
+## 4. Staged Execution Plan & Hard Budget Caps
+
+Stages execute strictly in order; no paid stage starts without explicit owner authorization.
+
+| Stage | Target | Workload | Budget Cap | Purpose |
+|---|---|---|---|---|
+| **Stage S0** | Local deterministic mock OpenRouter (`127.0.0.1`) | 5 deterministic prompts x 3 replicas + 15-minute idle hold | **$0.00** | Measure exact wire bytes, cold/warm spawn ms, CPU, peak/idle RSS, disk writes, startup/idle egress, and verify `Hermes Zero` config knobs (`idle_warming`, `cache_ttl: off`, detach behavior) with zero spend. |
+| **Stage S1** | Live OpenRouter (pinned `deepseek/deepseek-v4.1-flash-1214`, `provider.only` pinned, `X-OpenRouter-Cache: false`) | 10 stateless single-turn tasks x 3 replicas, interleaved randomized arm order | **$1.50 hard cap** | Verify live `usage.cost` & cache headers, measure runtime overhead and estimator drift across arms, confirm zero fallback escapes. |
+| **Stage S2** | Live OpenRouter (same pinned route) | 3 multi-turn conversations (5 turns each, 6-minute pause between turns 3 and 4) + 15-minute idle hold | **$1.50 hard cap** | Measure prompt-cache behavior, compaction triggers, hidden auxiliary leaks, and post-turn idle network/RSS. |
+| **Stage S3 (Phase 2-3)** | Local sandboxed tools + adversarial probes | 10 deterministic 4-tool tasks + security boundary probes (`.env`/keychain read, sandboxed network exfil, malformed policy file) | **$1.00 hard cap** | Verify Phase 2-3 `honk-core` tool/sandbox parity against Hermes, Pi, OpenCode, and Codex. |
+
+Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (proxy-enforced).
+
+---
+
+## 5. Statistical Rules & Acceptance Criteria
+
+- **Primary comparison:** Paired log-ratio of each treatment arm against **Hermes Zero** (`H0-Py` and `H0-CLI`) with 95% bootstrap confidence intervals (`ratio < 1.0` denotes lower cost/latency/overhead than Hermes Zero).
+- **Correctness gate:** Zero regression on deterministic verification assertions across tasks.
+- **Billing integrity gate:** Abort and fail stage if `cost_status == "unknown"` exceeds `5%` of live calls or if any arm escapes its pinned upstream provider.
+- **Phase 0 -> Phase 1 Go/No-Go Criteria:**
+  1. `CR-0` demonstrates `0` hidden auxiliary calls, `0` unsolicited provider/catalog egress bytes, `0 B` mandatory system-prompt overhead, and `0.00%` billing drift vs proxy ground truth.
+  2. Empirical S0/S1 deltas between `CR-0` and `H0-Py`/`H0-CLI` confirm material runtime/wire/resource overhead justifying the Phase 1 Rust implementation.
+  3. All previously unverified Hermes Zero edge cases (CLI detach path, `--ignore-rules`, startup catalog fetches, `idle_warming` no-op) are empirically resolved and recorded in `RESEARCH.md`.

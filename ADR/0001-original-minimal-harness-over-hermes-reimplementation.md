@@ -1,0 +1,72 @@
+# ADR-0001: Build an Original Minimal Harness (`honk-core`) Instead of Reimplementing Hermes or Adopting an Existing Harness
+
+- Status: accepted
+- Date: 2026-12-19
+- Deciders: Sein
+- Supersedes: none
+- Superseded by: none
+
+## Context and problem
+
+Honk Industries evaluated minimum-overhead inference baselines (Hermes Zero vs a clean-room runtime) and surveyed eight existing agent harnesses and control planes (`Hermes`, `Pi`, `T3 Code`, `Codex`, `Claude Code`, `OpenCode`, `Aider`, and `Goose`).
+
+Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138`) showed ~1.34M Python LOC + ~1.80M JS/TS LOC, a mandatory 2,269 B CLI system-prompt floor (1,933 B Python `AIAgent`), unforwarded OpenRouter `allow_fallbacks: false`, `0.0` actual-cost SQLite placeholders, ~270 MB unmanaged CLI gateway daemons, and no OS kernel tool sandbox. Simultaneously, every surveyed alternative failed at least two hard Honk Industries requirements (provider-settled billing, OS-level sandboxing, zero idle/hidden inference, open permissive licensing, or macOS arm64 + FreeBSD 15.2 portability).
+
+## Constraints and requirements
+
+- Minimal core complexity targeting `<10,000` LOC across strictly separated layers.
+- Deterministic execution, explicit fail-closed routing (`allow_fallbacks: false`), conservation-grade provider-settled accounting (`usage.cost`), and zero idle inference.
+- Native portability across macOS arm64 (Honk, Mini), FreeBSD 15.2 amd64 (Lando2), and Linux without compiling heavy Python/Node dependency stacks on each host.
+- Permissive open-source alignment with zero vendor lock-in.
+- Must leave stock upstream Hermes unmodified and available for legacy/messaging workloads.
+- Non-goals: multi-channel chat gateways, Electron/mobile GUIs, or upstream Hermes parity.
+
+## Alternatives considered
+
+| Alternative | Why it was weighed | Why it lost |
+|---|---|---|
+| Independently reimplement Hermes | Direct compatibility with existing Hermes configs and workflows | Reproduces 3.1M LOC architectural coupling (gateway + UI + Kanban + ambient globals + non-sandboxed execution) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
+| Patch and maintain a local Hermes fork | Fastest incremental path to fix billing and warming | Violates Honk policy to preserve stock upstream Hermes; high daily upstream rebase churn across accounting and cache modules. |
+| Adopt Pi (`pi-mono`, MIT) wholesale | Closest architectural match (8.5K LOC `pi-agent-core`, 4 core tools, JSONL tree, zero idle inference) | Node/TS/`jiti` runtime dependency tree, static catalog `calculateCost()` billing (`models.js`), no built-in OS kernel sandbox, weaker standalone FreeBSD ergonomics. |
+| Adopt Codex (`openai/codex`, Apache-2.0) wholesale | Best-in-class Rust OS sandbox (Seatbelt/Landlock+bwrap + network proxy) and JSON-RPC `app-server` | Tightly OpenAI-coupled (encrypted compaction breaks third-party Responses resume `#45401`, `is_openai()` gate `#42313`, CLA upstream, composer predictions). |
+| Adopt OpenCode (`anomalyco/opencode`, MIT) wholesale | Strong client/server OpenAPI boundary, declarative permission globs, clean v2 `packages/ai` | 144 MB Bun binary (poor FreeBSD fit), static `models.dev` pricing drift (`#47788`), startup `models.dev` fetch friction (`#4959`), v1 hidden title/summary cost gap (`#7175`/`#46371`), no OS sandbox. |
+| Adopt Goose (`block/goose`, Apache-2.0) wholesale | Rust core, POST+SSE replay (`#7834`), ACP, fail-closed permission fix (`#7458`) | Heavy MCP-first + Electron desktop baggage, no OS kernel shell sandbox, past wrapper-routing breakage (`#7989`). |
+| Adopt Aider (`Aider-AI/aider`, Apache-2.0) wholesale | Tree-sitter RepoMap and Architect/Editor cost split | Pair-coding edit focus rather than general agent/tool harness; LiteLLM catalog pricing drift; no OS sandbox or MCP. |
+| Adopt Claude Code | Strong Bash sandbox and deterministic hooks | Disqualified: proprietary closed-source binary ("All rights reserved", Commercial ToS), modification barred, Anthropic-only, default idle compaction. |
+| Adopt T3 Code as harness | Clean event-sourced outbox (`Orchestrator -> EventSink -> EffectWorker`) and hidden Git checkpoints | Category mismatch: control plane wrapping external CLIs, not an inference runtime. Kept as a possible future external UI via ACP/RPC. |
+
+## Decision
+
+Design and build an original, minimal 4-layer Honk Industries harness (`honk-core`) incorporating proven patterns from the surveyed systems:
+
+- **Layer 1 (Wire & Accounting):** Pure single-call HTTP client (`1 invoke = 1 request`, OpenCode v2 pattern), explicit route pinning, inline provider-settled `usage.cost` capture with nullable unknowns, zero startup catalog fetches.
+- **Layer 2 (Deterministic Loop):** Pure in-memory state machine (Pi pattern) with hard call/USD/wall-time caps and opt-in context transforms only.
+- **Layer 3 (Session, Policy, Sandbox):** Append-only JSONL DAG thread store (Pi), declarative fail-closed `allow | ask | deny` glob rules (OpenCode/Goose), exit-2 veto hooks (Claude Code), and OS-level subprocess sandboxing (Codex pattern: Seatbelt / Capsicum / Landlock+bwrap, default network-off).
+- **Layer 4 (Surfaces & Interop):** CLI, JSON-RPC/ACP, external harness adapters, lightweight static DAG runner, and optional thin host node (`ADR-0002`).
+- **Implementation progression:** Prototype wire/benchmark layer in zero-dependency Python 3 stdlib during Phase 0 (`ADR-0004`), then build Phase 1+ as a single native **Rust** binary (Go noted as sole fallback if compile/onboarding simplicity takes precedence).
+
+## Rationale
+
+An original minimal core lets Honk Industries enforce all six operational invariants from day one at ~1/130th the code surface of Hermes while cherry-picking proven designs (Pi's simplicity, Codex's OS sandboxing, T3 Code's outbox/checkpoints, OpenCode v2's pure wire layer, Goose's replayable SSE, Aider's deterministic RepoMap, Claude Code's veto hooks) and avoiding every surveyed harness's vendor/billing/runtime liabilities.
+
+## Tradeoffs and consequences
+
+- **Makes easy:** Exact provider-settled billing, zero idle inference, FreeBSD 15.2 + macOS arm64 native deployment, clean security auditing, and strict blast-radius control.
+- **Makes harder:** Honk Industries owns maintenance of its own core wire, sandbox, and tool adapters rather than inheriting upstream community features automatically.
+- **Foreclosed / escape hatch:** Does not natively replace Hermes's chat-platform integrations; escape hatch is retaining stock Hermes and bridging via thin Layer 4 harness adapters (`ADR-0002`).
+- **Costs:** Engineering effort across Phases 0-3 (mitigated by strict benchmark exit gates before each phase).
+
+## Supporting evidence
+
+- `RESEARCH.md` sections 1-2 (local inspection of `NousResearch/hermes-agent` @ `2d275bd138` and `@earendil-works/pi-coding-agent` v0.84.2; upstream repo/issue citations for Codex `#42313`/`#45401`, OpenCode `#4959`/`#7175`/`#46371`/`#47788`, Goose `#7458`/`#7834`/`#7989`, T3 Code `docs/internals/01_architecture.md`, Claude Code legal/docs).
+- `ARCHITECTURE.md` sections 2 and 4.
+
+## Verification status
+
+`partially verified: comparative source, license, and Hermes Zero prompt/routing/accounting findings verified on local code and upstream repos on 2026-12-19; runtime/resource superiority of honk-core remains unverified pending Phase 0-1 benchmarks.`
+
+## Related decisions
+
+- `ADR-0002`: extends this core runtime decision to decoupled specialists and distributed host nodes.
+- `ADR-0003`: constrains lease, delivery, idle-accounting, and billing claims across `honk-core`.
+- `ADR-0004`: defines the Phase 0 benchmark control (Hermes Zero) gating Phase 1 implementation.
