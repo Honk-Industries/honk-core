@@ -72,7 +72,23 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 
 ---
 
-## 4. Untested Assumptions & Unmeasured Targets
+## 4. Extracted Evidence From Prior Honk Industries Investigations (Verified)
+
+Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`, `~/wiki/projects/concepts/apple-container-isolation.md`, `~/wiki/projects/concepts/hermes-worker-confinement.md`, and `FINDINGS-REGISTER.md`) without repeating completed campaigns:
+
+- **`hermes-native` (Swift 6 / AppKit @ `55f9425`):** Idle `phys_footprint` `50.5-59.5 MiB` (`121.5 MiB` fixture peak, `157.5 MiB` large peak, `308 ms` warm window / `380 ms` ready, `0.04-0.06%` idle CPU) vs `1,092.5 MiB` across 5 processes for Electron Desktop. Key regression findings: visible idle hit `9.24` interrupt wakeups/s vs proposed `8/s` ceiling; zero-tolerance 20 s heartbeat timer, 5 s offline retries, and un-occluded 1 Hz animations drove wakeups; legacy `layoutManager` call silently dropped TextKit 2 during painting; quiet hidden idle (`0.13-0.53` wakes/s) does not prove App Nap residency; task `ri_energy_nj` excludes WindowServer, peer processes, and battery/wall drain. Reusable patterns: 18 deterministic replay tests, 22/22 live self-test contract, 21/21 AX audit, `CredentialStore` abstraction (zero TCC reads at test), `proc_pid_rusage` v6 profiling.
+- **FreeBSD / Lando2 (`i5-8265U`, 8 GiB, FreeBSD 15.2):** Native `buildworld -j4` `13,396 s` / `189,913 J` (`14.17 W`, 100% RAPL/PMU); 300-TU replay `-j1` (`1,434 s`, `11,183 J`) -> `-j8` (`509 s`, `5,113 J`, 2.82x faster and >2x lower package energy). Port pitfalls: `getpeereid` vs `SO_PEERCRED`, 104-byte Unix `sun_path` limit, `/bin/sh` login shell, `_no_supervisor`. Aggressive specialization (`W1`) broke FreeBSD `build32` `compiler-rt` (`_Float16` unsupported).
+- **Compiler & Energy Methodology (DAISY, Ladybird, Chromium, LFS):** Short turbo bursts (109-TU Chromium burst) yielded a false `1.70x` scaling vs sustained 1,088-TU `-j15` knee; naive `powermetrics` extrapolation (`32.42 Wh`) diverged from interval-weighted (`22.69 Wh` at `71.91%` coverage); DAISY M4 portable cert (`3,283` forms / `52,528` runs / `0` diffs) anchored hardware-specific `-mcpu=apple-m5` (`~6-8%` holdout delta).
+- **Local MLX Inference (Honk 48 GiB):** Inkling 2 Mini (`18.77 GiB` weights) hit `39.7 GiB` peak RAM at `~50.7k` context (`~25-32k` safe ceiling) and was rejected for always-on/primary auxiliary use (accepted only as on-demand offline fallback). Native MLX GPT-1 achieved `~81.2 tok/s` with 100% argmax match vs CPU without PyTorch/ONNX.
+- **Apple Container & `isolated_output` Audits (`apple-container-isolation`, `hermes-worker-confinement`):**
+  - Full control-plane containerization ruled **NO-GO** (8-14 custom daemons/brokers); warm VM overhead `+546 ms/call` (Alpine `~528 ms`, `19.6 MB` image); Dec 11 audit measured **0% organic adoption** post-enablement.
+  - **Tailscale reachability finding:** `default`, `nat`, and `--internal` (`hostOnly`) vmnet networks all reached Honk's Tailscale address; only `--network none` isolated network egress.
+  - **Confinement regression lessons:** `mode="auto"` silently rewrote non-Git tasks into `isolated_output` (invisible posture change); unsandboxed `mode="write"` wrote outside its worktree via absolute paths; missing digest-pinned image passed preflight (`F5`); string-level volume parsing allowed `/out` shadowing (`F3`); `isolated_output` lacked a durable pre-start record (`F1/S2`); validator `mkdir`'d refused paths before rejecting; Alpine cleanup left containers >7m past close; SQLite WAL refused on virtiofs; nested `sandbox_init` inside Seatbelt fails with `rc 71`; guest `/out` bounded at promotion only (`during_execution_bounded: false`).
+  - Proven protections worth retaining if/when Apple Container backend is implemented: `--cap-drop ALL`, digest-pinned image, `--network none` default, `(st_dev, st_ino)` host-root blocklist defeating APFS case/firmlink bypasses, post-teardown `lstat`+`O_NOFOLLOW` bounded artifact promotion with SHA-256 verification.
+
+---
+
+## 5. Untested Assumptions & Unmeasured Targets
 
 | Item | Status | How Resolved |
 |---|---|---|
@@ -84,7 +100,7 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 
 ---
 
-## 5. Primary Upstream References
+## 6. Primary Upstream References
 
 - Hermes: `https://github.com/NousResearch/hermes-agent` (local inspection at `2d275bd138`)
 - Pi: `https://github.com/earendil-works/pi-mono` (plus local `@earendil-works/pi-coding-agent` v0.84.2 & `mudrii/pi-mono-docs` reference docs)

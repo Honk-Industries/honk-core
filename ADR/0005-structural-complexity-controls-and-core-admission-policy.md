@@ -99,3 +99,4 @@ Code generation collapses the cost of adding features while leaving debugging, s
 - `ADR-0002`: establishes ephemeral workers, thin `honk-node`, and external harness adapters constrained here.
 - `ADR-0003`: defines the accounting, idle-inference, lease, and interrupted-recovery invariants that Section 9 requires testing mechanically.
 - `ADR-0004`: defines the Phase 0 benchmark methodology that will supply measured baselines for Section 6 regression thresholds.
+- `ADR-0006`: preserves Section 5's compile-time zero-LLM-dep rule via a two-binary workspace (`honk` + `honk-node`), rejects legacy runtime compatibility tax, and separates execution environment from tool permissions.

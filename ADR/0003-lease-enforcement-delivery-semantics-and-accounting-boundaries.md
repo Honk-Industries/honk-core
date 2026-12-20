@@ -64,3 +64,4 @@ Accurate invariants prevent false confidence in security boundaries, failure rec
 - `ADR-0002`: constrains the lease manager, durable inbox, and `honk-node` idle claims.
 - `ADR-0004`: enforces separation of inference egress vs OS/transport keepalives and nullable billing validation in Phase 0 benchmarks.
 - `ADR-0005`: mandates mechanical testing of the accounting, idle-inference, policy, and interrupted-recovery invariants recorded here.
+- `ADR-0006`: adds conservative atomic pre-dispatch spending reservations under strict caps while keeping ordinary provider-settled accounting independent.

@@ -64,3 +64,4 @@ A loopback proxy gives byte-identical ground truth across every harness without 
 - `ADR-0001`: Phase 0 results gate Phase 1 Rust `honk-core` implementation.
 - `ADR-0003`: enforces honest separation of inference vs OS/transport idle traffic and nullable provider-settled billing checks.
 - `ADR-0005`: derives Phase 1+ benchmark regression thresholds strictly from the baselines measured under this Phase 0 methodology.
+- `ADR-0006`: permits isolated optimization experiments independently of production benefit while requiring empirical benchmark justification before adopting them as defaults.

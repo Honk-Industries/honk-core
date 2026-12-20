@@ -17,7 +17,13 @@
   3. Durable messaging + idempotency keys yield at-most-once coordinator replay, not exactly-once external side effects.
   4. All projected `honk-core` resource metrics remain unmeasured design targets until profiled.
 - Codified structural complexity controls and core admission policy (`ADR-0005`): external-first admission, CI `<10K` handwritten core LOC + `1K`/file threshold + dependency allowlist/transitive audit without metric gaming, fail-closed semantics, one canonical path + deletion on supersession, zero direct/transitive LLM deps and zero provider credential access in `honk-node`, safe-boundary explicit context transforms, 5 mechanical zero-tolerance invariant suites, and owner-approved superseding ADR requirement.
-- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0005`).
+- Completed 3-batch product discovery, reviewed prior `hermes-native` / FreeBSD / compiler-energy / local MLX / Apple Container / `isolated_output` investigations, and resolved open decisions (`PRD.md`, `ADR-0006`):
+  - **C1 resolved:** Two sibling binaries (`honk` + `honk-node`) from one workspace, preserving compile-time zero-LLM-dep exclusion and runtime credential isolation.
+  - **C2 resolved:** Conservative atomic pre-dispatch spending reservations with explicit token/rate ceilings, fail-closed strict caps, and post-response reconciliation; ordinary accounting stays independent.
+  - **C4 resolved:** CLI + thin external TUI first; evaluate `hermes-native` reuse vs The-Lounge-style web client afterward.
+  - **Execution boundary:** Strictly separate execution environment from tool permissions; establish `ExecutionBackend` contract in Phase 2 with Apple Container as a planned optional backend deferred until justified; establish FreeBSD 15.2 native build + execution in Phase 1.
+  - **Compatibility & optimization posture:** No legacy runtime compatibility tax (data portable via documented formats + offline migrations); prefer native platform primitives; permit isolated optimization experiments independently of demonstrated production benefit, requiring empirical justification before adoption as defaults.
+- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `PRD.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0006`).
 
 ### Preserved Local Research Artifacts (Outside This Repo)
 Original local investigation reports were left untouched in their original locations on the workstation (not copied here to avoid duplicating superseded drafts or leaking private session IDs):
@@ -28,6 +34,9 @@ Original local investigation reports were left untouched in their original locat
 - `~/Hermes Projects/honk-industries/HONK-INDUSTRIES-INFRASTRUCTURE-ASSET-REGISTER.md`
 - `~/Hermes Projects/honk-industries/hermes-specialist-fleet/`
 - `~/Hermes Projects/honk-industries/fleet-optimization-2026-12-18/`
+- `~/Code/hermes-native/docs/` (`P2-VERIFICATION.md`, `P2.1-VERIFICATION.md`, `review/b26b288/README.md`)
+- `~/wiki/projects/concepts/apple-container-isolation.md` & `~/wiki/projects/concepts/hermes-worker-confinement.md`
+- `~/Hermes Projects/ctwmtob-historical-research-dossier/FINDINGS-REGISTER.md`
 
 ---
 

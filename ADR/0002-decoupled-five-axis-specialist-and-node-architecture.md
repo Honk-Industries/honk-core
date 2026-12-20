@@ -70,3 +70,4 @@ Separating identity, state, execution, model, and host eliminates per-specialist
 - `ADR-0001`: defines the 4-layer `honk-core` runtime executed by ephemeral workers.
 - `ADR-0003`: records mandatory owner corrections constraining leases, delivery guarantees, and idle resource accounting in this architecture.
 - `ADR-0005`: prohibits direct/transitive LLM client dependencies and provider credential access in `honk-node` and enforces external-first feature admission.
+- `ADR-0006`: formalizes the two-binary workspace (`honk` + `honk-node`), Phase 1 FreeBSD 15.2 compatibility, and orthogonal `ExecutionBackend` boundary.

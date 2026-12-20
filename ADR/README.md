@@ -7,6 +7,7 @@ Supersede rather than silently rewriting accepted decisions.
 <!-- adr-index:start -->
 | ID | Status | Date | Decision |
 |---|---|---|---|
+| 0006 | accepted | 2026-12-19 | [Native Platform Primitives, No Legacy Compatibility Tax, Two-Binary Workspace, Budget Reservations, and Orthogonal Execution Backends](0006-native-platform-primitives-no-legacy-compat-tax-and-execution-boundary.md) |
 | 0005 | accepted | 2026-12-19 | [Structural Complexity Controls and Core Admission Policy](0005-structural-complexity-controls-and-core-admission-policy.md) |
 | 0004 | accepted | 2026-12-19 | [Phase 0 Benchmark Control (Hermes Zero) and Loopback Recording Proxy](0004-phase0-hermes-zero-control-and-loopback-proxy-benchmark.md) |
 | 0003 | accepted | 2026-12-19 | [Corrections and Hard Boundaries: Coordinator-Enforced Leases, At-Most-Once Delivery, Idle Accounting, and Provider-Settled Billing](0003-lease-enforcement-delivery-semantics-and-accounting-boundaries.md) |

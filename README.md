@@ -34,10 +34,11 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 | Path | Contents |
 |---|---|
 | `README.md` | Project purpose, scope, non-goals, and document map. |
-| `ARCHITECTURE.md` | Accepted 4-layer runtime + 5-axis decoupled distributed architecture, rejected alternatives, and trade-offs. |
-| `ADR/` | Architecture Decision Records capturing key choices, evidence, and explicit owner corrections. |
-| `RESEARCH.md` | Cross-harness survey (Hermes, Pi, T3 Code, Codex, Claude Code, OpenCode, Aider, Goose), Hermes Zero floor, and verified vs unverified ledger. |
-| `BENCHMARK.md` | Phase 0 controlled benchmark methodology, arms (with Hermes Zero as control), 9 metrics, budget caps, and acceptance gates. |
+| `PRD.md` | Consolidated product requirements (binding invariants, measurable targets, kernel vs product capabilities, optional integrations, failure conditions). |
+| `ARCHITECTURE.md` | Accepted 4-layer runtime, two-binary workspace (`honk` + `honk-node`), 5-axis decoupled distributed architecture, and rejected alternatives. |
+| `ADR/` | Architecture Decision Records (`ADR-0001` through `ADR-0006`) capturing key choices, evidence, and explicit owner corrections. |
+| `RESEARCH.md` | Cross-harness survey (8 systems), Hermes Zero floor, prior Honk campaign evidence (`hermes-native`, FreeBSD/Lando2, Apple Container, `isolated_output`, MLX), and verified vs unverified ledger. |
+| `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 9 metrics, budget caps, and acceptance gates. |
 | `HANDOFF.md` | Current repository state, unresolved questions, preserved local report pointers, and exact next steps for a fresh session. |
 
 ## Relationship to Stock Hermes
