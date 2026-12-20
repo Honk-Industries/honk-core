@@ -37,13 +37,17 @@ Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138eeab
 
 ## Decision
 
-Design and build an original, minimal 4-layer Honk Industries harness (`honk-core`) incorporating proven patterns from the surveyed systems:
+Design and build an original, minimal 4-layer Honk Industries harness (`honk-core`) as an **explicit owner product requirement** (adopted incrementally rather than through permanent dependence on Hermes; the Phase 0 minimal inference utility is an experimental foundation, not the intended final product), incorporating proven patterns from surveyed systems while keeping implementation mechanisms evidence-driven:
 
 - **Layer 1 (Wire & Accounting):** Pure single-call HTTP client (`1 invoke = 1 request`, OpenCode v2 pattern), explicit route pinning, inline provider-settled `usage.cost` capture with nullable unknowns, zero startup catalog fetches.
-- **Layer 2 (Deterministic Loop):** Pure in-memory state machine (Pi pattern) with hard call/USD/wall-time caps and opt-in context transforms only.
-- **Layer 3 (Session, Policy, Sandbox):** Append-only JSONL DAG thread store (Pi), declarative fail-closed `allow | ask | deny` glob rules (OpenCode/Goose), exit-2 veto hooks (Claude Code), and OS-level subprocess sandboxing (Codex pattern: Seatbelt / Capsicum / Landlock+bwrap, default network-off).
-- **Layer 4 (Surfaces & Interop):** CLI, JSON-RPC/ACP, external harness adapters, lightweight static DAG runner, and optional thin host node (`ADR-0002`).
-- **Implementation progression:** Prototype wire/benchmark layer in zero-dependency Python 3 stdlib during Phase 0 (`ADR-0004`), then build Phase 1+ as a single native **Rust** binary (Go noted as sole fallback if compile/onboarding simplicity takes precedence).
+- **Layer 2 (Deterministic Loop):** Pure in-memory state machine (Pi pattern) with bounded multi-tool execution, hard call/USD/wall-time caps, and opt-in dependency-preserving context transforms (`ADR-0005`).
+- **Layer 3 (Session, Policy, Sandbox):** Single authoritative per-thread store (mechanism chosen empirically in Phase 1, `ADR-0007`; no premature JSONL/SQLite/coordinator lock-in), declarative fail-closed `allow | ask | deny` glob rules (OpenCode/Goose), exit-2 veto hooks (Claude Code), and OS-level subprocess sandboxing with published per-backend capability matrices (`ADR-0006`).
+- **Layer 4 (Surfaces & Interop):** First-class CLI and thin external TUI, optional richer clients (`ADR-0006`), JSON-RPC/ACP, external harness adapters, and conditional thin host execution (`ADR-0002`).
+- **Incremental implementation progression (mechanisms conditional on evidence):** Prototype Layer 1 wire/benchmark baseline in zero-dependency Python 3 stdlib during Phase 0 (`ADR-0004`, competing against both optimized Hermes and selective composition baselines), then select final Phase 1 native implementation language (**Rust primary**, Go fallback) and storage mechanism based on measured Honk + Lando2 evidence.
+
+### Independent Critique & Owner Disposition (2026-12-19)
+- Independent adversarial review (`reviews/2026-12-19-independent-reviews-gpt-6.3-astra.md`) recommended reconsidering `ADR-0001` as a full replacement harness until representative tasks proved Hermes inadequate.
+- **Owner disposition:** Upheld the independent native harness as an explicit product requirement (not contingent on Hermes performing poorly), while accepting Astra's recommendation to adopt incrementally, include optimized Hermes and selective composition as competing baselines, and let empirical evidence decide implementation mechanisms, language, storage, and daemon necessity.
 
 ## Rationale
 

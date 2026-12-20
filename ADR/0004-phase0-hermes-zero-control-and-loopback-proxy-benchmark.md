@@ -14,12 +14,12 @@ A central measurement obstacle is that stock Hermes logs `actual_cost_usd = 0.0`
 
 ## Constraints and requirements
 
-- Must retain **Hermes Zero** (minimal isolated stock Hermes config) as the primary experimental control.
+- Must retain **Hermes Zero** (minimal isolated stock Hermes config) as a primary control, alongside **optimized Hermes (`H-Prod`)** and **selective composition** as competing baselines across three separated experiments (Exp A blank client, Exp B bounded agent, Exp C distributed execution).
 - Must measure all 10 metrics (`BENCHMARK.md` section 3, including client-side energy with explicit scope, coverage, and `unavailable` status) identically across every arm without modifying stock Hermes or third-party harness binaries.
-- Must enforce **loopback-only OS networking during Stage S0 (`$0.00`)** rather than trusting mock configuration alone to block external requests.
-- Must defer live-provider forwarding and the spending circuit breaker to Stage S1 (zero live-provider connectivity code in S0).
-- Must hold post-turn idle observation for **at least 35 minutes (2,100 s)** so late-firing timers (specifically Hermes's previously observed ~1,500-second warming behavior) are captured.
-- Must enforce a hard dollar circuit breaker (`$3.00` ceiling across S1 + S2) via conservative pre-dispatch reservations (covering settled + concurrent/unsettled in-flight requests) once live stages are authorized, and strip credentials from all captured wire logs.
+- Must enforce **strict S0 credential, environment, IPC, protected-target, and port-specific containment** (permitting ONLY the designated S0 mock & sink ports, blocking Honk's live local Hermes gateway, local inference servers, and arbitrary loopback services; verified via mandatory negative containment tests before admitting arms).
+- Must defer live-provider forwarding and the durable pre-dispatch spending circuit breaker to Stage S1 (zero live-provider connectivity code in S0), and report S0 mock billing/tokens strictly as `N/A` (parser verification only).
+- Must include a **valid human-paced eligible warming positive control** held past its actual TTL refresh deadline (e.g., >50 min for a 1-hour default TTL per `warmer.py:58-64`, `edge.py:39-53`, `config_defaults.py:679-683`) alongside the 35-minute baseline idle observation, recording lifecycle/timer eligibility/gateway exit (`600 s` default) separately and classifying warming as `inconclusive` if the positive control never warms.
+- Must account for Hermes hostname-dependent cache logic (`agent/agent_runtime_helpers.py:1328-1378`) when redirecting to loopback, enumerate exact per-task assertions before running, and enforce a durable pre-dispatch reservation spending breaker (`$3.00` ceiling across S1 + S2) covering all billable components on verified bounded routes once live stages are authorized.
 
 ## Alternatives considered
 

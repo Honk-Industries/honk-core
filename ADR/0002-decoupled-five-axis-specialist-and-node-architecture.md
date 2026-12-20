@@ -35,15 +35,17 @@ In the existing Hermes specialist fleet, every specialist (`comms`, `rea`, `diag
 
 ## Decision
 
-Decouple specialist execution across five orthogonal axes:
+Decouple specialist execution across five orthogonal axes (**binding conceptual separation**, with persistent daemon/node machinery explicitly **conditional on Exp C evidence** rather than mandatory from Phase 1):
 
-1. **Identity:** Immutable declarative manifests (`profile.toml` in git) specifying prompt, tool allowlist, permission policy, required host capabilities, and required resource leases.
-2. **State:** Separate durable thread history (append-only JSONL DAG + `usage.jsonl`) from stateful external resources (isolated behind explicit turn-scoped **Resource Leases** with lazy spawn and idle reap).
-3. **Execution:** **Ephemeral OS-sandboxed workers** (`honk-core run`) spawned per task/turn and exiting on completion.
-4. **Model:** Explicit per-call or profile-default **Route Pin** `(provider, model, upstream_only, allow_fallbacks=false, max_usd)`, fail-closed.
-5. **Physical Host:** Thin Tailscale executor binary (`honk-node`, single native binary on macOS arm64 + FreeBSD 15.2 + Linux) advertising static host capabilities, authenticating callers via transport/Tailscale identity, running a durable inbox/outbox (`POST /runs` + replayable SSE `Last-Event-ID`), enforcing coordinator-level resource leases, and spawning ephemeral workers or thin **External Harness Adapters** (for stock Hermes, Codex, Pi, etc.).
+1. **Identity (binding):** Immutable declarative manifests (`profile.toml` in git) specifying prompt, tool allowlist, permission policy, required host capabilities, and required resource leases.
+2. **State (binding):** Separate durable thread history (single authoritative store per `ADR-0007`, mechanism selected empirically in Phase 1) from stateful external resources. Prefer **private per-run MCP processes** whenever semantics and resource cost permit; isolate genuinely shared stateful external resources behind explicit turn-scoped **Resource Leases** with stale-owner fencing (`ADR-0003`).
+3. **Execution (binding):** **Ephemeral OS-sandboxed workers** (`honk`) spawned per task/turn and exiting on completion.
+4. **Model (binding):** Explicit per-call or profile-default **Route Pin** `(provider, model, upstream_only, allow_fallbacks=false, max_usd)`, fail-closed.
+5. **Physical Host & Persistent Node (conditional mechanism):** Support local execution first and native FreeBSD 15.2 execution in Phase 1. Keep the persistent Tailscale executor binary (`honk-node`, `POST /runs` + replayable SSE, coordinator lease broker, external harness adapters) and deterministic capability router/static DAG runner as **conditional Phase 3 mechanisms**, built only when Experiment C demonstrates operational needs (disconnect-safe jobs, reattachment, or shared exclusive resource brokerage) that simpler one-shot local/remote execution and private per-run helpers cannot satisfy.
 
-Add deterministic **Capability Routing** (pure library, fail-closed abstain to explicit planner on ambiguity) and a lightweight client-side **static DAG runner** for chaining deterministic scripts with bounded LLM runs.
+### Independent Critique & Owner Disposition (2026-12-19)
+- Independent adversarial review (`reviews/2026-12-19-independent-reviews-gpt-6.3-astra.md`) noted preserved fleet evidence (9 profiles already multiplexed on 1 gateway, `529/529` abstentions on organic prefix routing, intentional UI edits vs accidental drift, Lando2 on-demand workload) weakened the case for a mandatory persistent distributed daemon.
+- **Owner disposition:** Preserved declarative specialists and 5-axis decoupling as binding product architecture, while making the persistent `honk-node` daemon, capability router, and DAG runner explicitly conditional on Exp C evidence and preferring private per-run MCP processes before shared brokers.
 
 ## Rationale
 

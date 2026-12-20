@@ -8,8 +8,8 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 
 `honk-core` exists to give Honk Industries a minimal-complexity, portable inference and specialist-execution core that satisfies six hard operational invariants:
 
-1. **Minimal core complexity:** Layered core targeting `<10,000` LOC (single native binary in Phase 1+), avoiding monolithic coupling of chat gateways, desktop UIs, package managers, and scheduling into the inference runtime.
-2. **Deterministic execution:** Zero ambient profile globals, explicit capability manifests, opt-in context transforms, and fail-closed policy evaluation.
+1. **Minimal core complexity & whole-system discipline:** Layered core targeting `<10,000` LOC (`honk` CLI/worker, plus optional conditional `honk-node` `<2,000` LOC from one workspace if justified by Exp C), tracked alongside whole-system maintenance metrics (`ADR-0005`, `ADR-0006`).
+2. **Deterministic execution:** Zero ambient profile globals, explicit capability manifests, opt-in dependency-preserving context transforms, and fail-closed policy evaluation.
 3. **Explicit routing:** Caller- or profile-pinned `(provider, model, upstream_only, allow_fallbacks=false)` routes with zero silent fallback ladders.
 4. **Conservation-grade accounting:** Immutable per-generation usage records grounded in provider-settled billing (`usage.cost`) with explicit nullable unknowns rather than `0.0` placeholders or static catalog estimates.
 5. **Zero idle inference:** No background prompt-cache warmers, prompt-suggestion generators, background reviewers, auto-title LLM calls, or unsolicited startup catalog fetches.
@@ -17,12 +17,12 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 
 ## Scope and Non-Goals
 
-**In scope:**
-- Pure single-call wire client and provider-settled usage accounting (Layer 1).
-- Pure in-memory deterministic agent loop with hard call/USD/time caps (Layer 2).
-- Append-only JSONL DAG thread storage, declarative fail-closed permission policies, deterministic hooks, and OS-sandboxed tool execution (Layer 3).
-- Thin CLI/JSON-RPC/ACP surfaces, lightweight static DAG runner, external harness adapters, and a minimal Tailscale host executor (`honk-node`) with coordinator-enforced stateful resource leases (Layer 4).
-- Controlled benchmarking anchored on **Hermes Zero** as the experimental control.
+**In scope (explicit owner product requirement, adopted incrementally):**
+- Pure single-call wire client and provider-settled usage accounting (Layer 1; Phase 0 minimal inference utility is an experimental foundation, not the final product).
+- Pure in-memory deterministic agent loop with bounded multi-tool execution and hard call/USD/time caps (Layer 2).
+- Single authoritative per-thread durable store (concrete mechanism chosen empirically in Phase 1 per `ADR-0007`, no premature JSONL/SQLite/coordinator lock-in), declarative fail-closed permission policies, deterministic hooks, and OS-sandboxed tool execution with published per-backend capability matrices (Layer 3).
+- First-class CLI and thin external TUI, optional richer clients, declarative specialists, JSON-RPC/ACP, external harness adapters, and conditional thin host execution (`honk-node`, gated on Exp C) (Layer 4).
+- Controlled separated experiments (Exp A blank client, Exp B bounded agent, Exp C distributed execution) competing against Hermes Zero, optimized Hermes, and selective composition baselines.
 
 **Out of scope (explicit non-goals):**
 - Reimplementing stock Hermes (`NousResearch/hermes-agent`) or maintaining a local Hermes fork.
@@ -40,6 +40,7 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 | `RESEARCH.md` | Cross-harness survey (8 systems), Hermes Zero floor, prior Honk campaign evidence (`hermes-native`, FreeBSD/Lando2, Apple Container, `isolated_output`, MLX), and verified vs unverified ledger. |
 | `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 10 metrics, budget caps, and acceptance gates. |
 | `HANDOFF.md` | Current repository state, unresolved questions, preserved local report pointers, and exact next steps for a fresh session. |
+| `reviews/` | Preserved independent architecture and specification reviews (`gpt-6.3-astra`), sanitized execution traces, and explicit owner dispositions. |
 
 ## Relationship to Stock Hermes
 
