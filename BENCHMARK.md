@@ -1,6 +1,8 @@
 # honk-core Phase 0 Benchmark Methodology
 
-Controlled comparison methodology anchoring **Hermes Zero** as the experimental control to replace all unmeasured runtime assumptions with empirical wire, resource, and billing evidence before Phase 1 Rust implementation begins.
+Controlled comparison methodology anchoring **Hermes Zero** as the experimental control to replace all unmeasured runtime assumptions with empirical wire, resource, and billing evidence before Phase 1 implementation begins.
+
+**Optimization objective (experimental systems research):** Optimize for **correctly completed work per dollar, joule, and second**, not isolated token counts, raw throughput, or memory footprint. Prioritize eliminating unnecessary inference, redundant tool calls, repeated context processing, idle activity, and avoidable I/O. Measure full end-to-end outcomes (including auxiliary inference, cache behavior, retries, delegation overhead, and recovery costs), distinguish measured improvements from theoretical savings, and prefer native OS primitives, deterministic execution, and **race-to-idle** where empirical evidence supports them.
 
 ---
 
