@@ -272,6 +272,7 @@ fn capped_config(
                 "output_usd_per_1m": "2.00",
                 "per_request_usd": "0.00",
                 "safety_buffer_bps": 1500,
+                "prompt_transform_overhead_bps": 0,
                 "max_prompt_tokens": 131072
             }
         },
@@ -345,6 +346,538 @@ fn copy_dir_tree(src: &Path, dst: &Path) {
             fs::copy(&from, &to).unwrap();
         }
     }
+}
+
+#[test]
+fn exit_paid_zero_needs_explicit_valid_counts() {
+    for u in [
+        json!({"cost":0}),
+        json!({"cost":0,"prompt_tokens":false,"completion_tokens":0}),
+        json!({"cost":0,"prompt_tokens":0,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":1}}),
+        json!({"cost":0,"prompt_tokens":0,"completion_tokens":0,"completion_tokens_details":{"reasoning_tokens":null}}),
+    ] {
+        assert!(
+            matches!(
+                parse_usage_and_billing(Some(&u), false, None).4,
+                BillingOutcome::Unknown { .. }
+            ),
+            "{u}"
+        );
+    }
+}
+
+#[test]
+fn exit_unknown_replay_preserves_ledger_bytes() {
+    let dir = TestDir::new("unknown-replay");
+    let cap = PicoUsd::from_picos(100).unwrap();
+    ledger::reserve_atomic(&dir.path, "x", "thread", cap, cap).unwrap();
+    let unknown = BillingOutcome::Unknown {
+        reason: "missing".into(),
+        reported_cost_picos: None,
+    };
+    ledger::settle_idempotent(&dir.path, "x", &unknown).unwrap();
+    let before = fs::read(dir.join("ledger.hlog")).unwrap();
+    ledger::settle_idempotent(&dir.path, "x", &unknown).unwrap();
+    assert!(before == fs::read(dir.join("ledger.hlog")).unwrap());
+    assert_eq!(
+        ledger::inspect_readonly(&dir.path)
+            .unwrap()
+            .unsettled_liability_picos,
+        cap
+    );
+}
+
+#[test]
+fn exit_corrupt_length_cannot_erase_committed_frames() {
+    let dir = TestDir::new("bad-length");
+    let cap = PicoUsd::from_picos(100).unwrap();
+    let mut w = store::ThreadWriter::open(&dir.path).unwrap();
+    for op in ["one", "two"] {
+        w.append(op, ThreadEventKind::UserMessage, None, &[b'a'; 120])
+            .unwrap();
+        ledger::reserve_atomic(
+            &dir.path,
+            op,
+            "thread",
+            PicoUsd::from_picos(1).unwrap(),
+            cap,
+        )
+        .unwrap();
+    }
+    drop(w);
+    for (name, field) in [("ledger.hlog", 2), ("thread.hlog", 7)] {
+        let path = dir.join(name);
+        let mut bytes = fs::read(&path).unwrap();
+        let pos = bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| **b == b' ')
+            .nth(field - 1)
+            .unwrap()
+            .0
+            + 1;
+        bytes[pos] = b'9';
+        fs::write(&path, &bytes).unwrap();
+        let refused = if field == 2 {
+            ledger::recover_ledger(&dir.path).is_err()
+        } else {
+            matches!(
+                store::recover_writer(&dir.path).unwrap(),
+                store::ThreadRecoveryOutcome::RefusedInteriorCorruption { .. }
+            )
+        };
+        assert!(
+            refused && bytes == fs::read(&path).unwrap(),
+            "{name} must not truncate"
+        );
+    }
+}
+
+#[test]
+fn exit_foreign_receipt_cannot_settle_matching_op_id() {
+    use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
+    let dir = TestDir::new("foreign-receipt");
+    let mock =
+        MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
+    let ld = dir.join("ledger");
+    let cfg = HonkConfig::parse_strict_json(
+        &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
+    )
+    .unwrap();
+    let mut foreign = cfg.clone();
+    foreign.budget.as_mut().unwrap().ledger_dir = dir.join("other").display().to_string();
+    let thread = dir.join("foreign");
+    execute_run(&foreign, "same", "hello", Some(&thread), CrashStep::None).unwrap();
+    let reserved = PicoUsd::from_picos(900_000_000).unwrap();
+    ledger::reserve_atomic(&ld, "same", "stateless_no_store", reserved, reserved).unwrap();
+    let before = fs::read(ld.join("ledger.hlog")).unwrap();
+    assert!(reconcile_thread_to_ledger(&cfg, &thread).is_err());
+    assert_eq!(
+        ledger::inspect_readonly(&ld)
+            .unwrap()
+            .in_flight_reserved_picos,
+        reserved
+    );
+    assert!(before == fs::read(ld.join("ledger.hlog")).unwrap());
+}
+
+#[test]
+fn exit_ambiguous_wire_cost_must_not_settle() {
+    let mock = MockServer::start(|_, _| {
+        MockResponse {
+        status: 200,
+        content_type: "application/json".into(),
+        body: br#"{"choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#.to_vec(),
+    }
+    });
+    let dir = TestDir::new("wire-cost");
+    let ld = dir.join("ledger");
+    let cfg = HonkConfig::parse_strict_json(
+        &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
+    )
+    .unwrap();
+    let out =
+        honk::engine::execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None).unwrap();
+    assert!(
+        matches!(out.billing, BillingOutcome::Unknown { .. }),
+        "{:?}",
+        out.billing
+    );
+    assert_eq!(
+        ledger::inspect_readonly(&ld)
+            .unwrap()
+            .unsettled_liability_picos,
+        out.candidate_max_picos
+    );
+}
+
+#[test]
+fn exit_incomplete_response_retains_full_reservation() {
+    let chunk = r#"data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"cost":0.0001}}"#;
+    for raw in [
+        chunk.to_string(),
+        format!("{chunk}\n\ndata: invalid\n\ndata: [DONE]\n"),
+        format!("{chunk}\n\n{chunk}\n\ndata: [DONE]\n"),
+        "data: {\"usage\":{\"cost\":1,\"cost\":0}}\n\ndata: [DONE]\n".to_string(),
+        "data: [DONE]\n".to_string(),
+        String::new(),
+    ] {
+        let dir = TestDir::new("partial-response");
+        let ld = dir.join("ledger");
+        let mock = MockServer::start(move |_, _| {
+            if raw.is_empty() {
+                MockResponse::json(200, json!({"usage":{"cost":0.0001}}))
+            } else {
+                MockResponse::sse(raw.clone())
+            }
+        });
+        let mut cfg = HonkConfig::parse_strict_json(
+            &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
+        )
+        .unwrap();
+        cfg.route.stream = true;
+        let result =
+            honk::engine::execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None);
+        assert!(result.is_err(), "{result:?}");
+        let sum = ledger::inspect_readonly(&ld).unwrap();
+        assert_eq!(
+            sum.unsettled_liability_picos,
+            sum.ops["x"].candidate_max_picos
+        );
+        assert_eq!(mock.request_count(), 1);
+    }
+}
+
+#[test]
+fn exit_partial_turn_cannot_silently_resume() {
+    use honk::engine::{execute_run, CrashStep};
+    let dir = TestDir::new("partial-turn");
+    let mock =
+        MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
+    let cfg = HonkConfig::parse_strict_json(
+        &capped_config(&mock.base_url(), &dir.join("ledger"), "1.00", true, true).to_string(),
+    )
+    .unwrap();
+    let thread = dir.join("thread");
+    execute_run(&cfg, "one", "hello", Some(&thread), CrashStep::None).unwrap();
+    let path = thread.join("thread.hlog");
+    let bytes = fs::read(&path).unwrap();
+    for (i, cut) in ["HLOG1 3 ", "HLOG1 4 "].iter().enumerate() {
+        let prefix = &bytes[..find_subslice(&bytes, cut.as_bytes()).unwrap()];
+        fs::write(&path, prefix).unwrap();
+        let err = execute_run(
+            &cfg,
+            &format!("next{i}"),
+            "continue",
+            Some(&thread),
+            CrashStep::None,
+        )
+        .unwrap_err();
+        assert!(err.contains("incomplete_turn"), "{err}");
+        assert!(fs::read(&path).unwrap() == prefix);
+        assert_eq!(mock.request_count(), 1);
+    }
+}
+
+#[test]
+fn exit_reservation_summary_matches_replay() {
+    let dir = TestDir::new("summary");
+    let cap = PicoUsd::from_picos(100).unwrap();
+    let result = ledger::reserve_atomic(&dir.path, "op", "thread", cap, cap).unwrap();
+    let replay = ledger::inspect_readonly(&dir.path).unwrap();
+    assert_eq!(result.ops, replay.ops);
+}
+
+#[test]
+fn exit_unverified_receipt_is_not_reported_as_settled() {
+    use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
+    for escaped in [false, true] {
+        let dir = TestDir::new("unknown-receipt");
+        let mock = MockServer::start(move |_, _| {
+            let mut body = chat_json("Other", "ok", "0.0001");
+            if !escaped {
+                body["usage"]["cost"] = Value::Null;
+            }
+            MockResponse::json(200, body)
+        });
+        let ld = dir.join("ledger");
+        let mut cfg = HonkConfig::parse_strict_json(
+            &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
+        )
+        .unwrap();
+        if escaped {
+            cfg.route.expected_response_provider = Some("Pinned".into());
+        }
+        let thread = dir.join("thread");
+        let res = execute_run(&cfg, "x", "hello", Some(&thread), CrashStep::None);
+        assert_eq!(res.is_err(), escaped);
+        let report = reconcile_thread_to_ledger(&cfg, &thread).unwrap();
+        assert_eq!(report.unsettled_from_receipts, ["x"]);
+        assert!(
+            report.settled_from_receipts.is_empty() && report.already_settled_idempotent.is_empty()
+        );
+        let sum = ledger::inspect_readonly(&ld).unwrap();
+        assert_eq!(
+            sum.unsettled_liability_picos,
+            sum.ops["x"].candidate_max_picos
+        );
+    }
+}
+
+#[test]
+fn exit_paid_strict_zero_reservation_denied() {
+    let dir = TestDir::new("zero-bound");
+    let mut cfg = capped_config(
+        "http://127.0.0.1:1/v1",
+        &dir.join("ledger"),
+        "0.000000000001",
+        true,
+        true,
+    );
+    cfg["route"]["pricing_bound"]["input_usd_per_1m"] = json!("0");
+    cfg["route"]["pricing_bound"]["output_usd_per_1m"] = json!("0");
+    assert!(HonkConfig::parse_strict_json(&cfg.to_string()).is_err());
+}
+
+#[test]
+fn exit_reconcile_refuses_active_writer() {
+    let dir = TestDir::new("active-writer");
+    let cfg = HonkConfig::parse_strict_json(
+        &capped_config(
+            "http://127.0.0.1:1/v1",
+            &dir.join("ledger"),
+            "1.00",
+            true,
+            true,
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let thread = dir.join("thread");
+    let _writer = store::ThreadWriter::open(&thread).unwrap();
+    let err = honk::engine::reconcile_thread_to_ledger(&cfg, &thread).unwrap_err();
+    assert!(err.contains("writer_locked"), "{err}");
+    assert!(!dir.join("ledger").exists());
+}
+
+#[test]
+fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = TestDir::new("restored-uncertain");
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+    });
+    let ledger = dir.join("ledger");
+    let cfg = write_config(
+        &dir.join("config.json"),
+        &capped_config(&mock.base_url(), &ledger, "1.00", true, true),
+    );
+    let cfg_s = cfg.to_str().unwrap();
+    let original = dir.join("thread");
+    let backup = dir.join("backup");
+    let run0 = run_honk(&[
+        "run",
+        "--config",
+        cfg_s,
+        "--prompt",
+        "hello",
+        "--op-id",
+        "op0",
+        "--thread",
+        original.to_str().unwrap(),
+    ]);
+    assert!(run0.status.success(), "{}", run0.stderr);
+    assert_eq!(mock.request_count(), 1);
+    copy_dir_tree(&original, &backup);
+
+    let killed = run_honk(&[
+        "run",
+        "--config",
+        cfg_s,
+        "--prompt",
+        "hi",
+        "--op-id",
+        "op1",
+        "--thread",
+        original.to_str().unwrap(),
+        "--crash-step",
+        "after_dispatch_before_receipt",
+    ]);
+    assert_eq!(killed.status.code(), None);
+    assert_eq!(killed.status.signal(), Some(9));
+    assert_eq!(mock.request_count(), 2, "original dispatched once before SIGKILL");
+
+    let sum = ledger::inspect_readonly(&ledger).unwrap();
+    assert_eq!(sum.ops.len(), 2);
+    assert_eq!(
+        sum.ops.get("op1").unwrap().state,
+        OpLedgerState::InFlightReserved
+    );
+
+    let restored = dir.join("restored");
+    copy_dir_tree(&backup, &restored);
+    let stale = run_honk(&[
+        "run",
+        "--config",
+        cfg_s,
+        "--prompt",
+        "hi",
+        "--op-id",
+        "op2",
+        "--thread",
+        restored.to_str().unwrap(),
+    ]);
+    assert!(!stale.status.success(), "stale restored copy must not dispatch");
+    assert!(
+        stale.stderr.contains("stale_or_detached_thread"),
+        "expected stale_or_detached_thread, got: {}",
+        stale.stderr
+    );
+    assert_eq!(mock.request_count(), 2, "restored copy must not create a third POST");
+    let sum_after = ledger::inspect_readonly(&ledger).unwrap();
+    assert_eq!(sum_after.ops.len(), 2);
+    assert_eq!(
+        sum_after.ops.get("op1").unwrap().state,
+        OpLedgerState::InFlightReserved
+    );
+}
+
+#[test]
+fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("MockProv", "ok", "0.000100"))
+    });
+    let dir = TestDir::new("overrun");
+    let ld = dir.join("ledger");
+    let cfg_json = json!({
+        "route": {
+            "base_url": mock.base_url(),
+            "model": "mock-model",
+            "allow_fallbacks": false,
+            "timeout_seconds": 10,
+            "max_tokens": 10,
+            "pricing_bound": {
+                "input_usd_per_1m": "0.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 0,
+                "prompt_transform_overhead_bps": 0,
+                "max_prompt_tokens": 131072
+            }
+        },
+        "budget": {
+            "cap_usd": "0.000020",
+            "ledger_dir": ld.display().to_string()
+        },
+        "authority": {"allow_dispatch": true, "allow_reconcile": true}
+    });
+    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let out = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+        .unwrap_err();
+    assert!(out.contains("accounting_breach"), "{out}");
+    let sum = ledger::inspect_readonly(&ld).unwrap();
+    let rec = sum.ops.get("x").unwrap();
+    assert_eq!(rec.state, OpLedgerState::AccountingBreach);
+    assert_eq!(rec.settled_picos.unwrap().as_picos(), 100_000_000);
+    assert_eq!(rec.reported_picos.unwrap().as_picos(), 100_000_000);
+    assert_eq!(sum.accounting_breach_picos.as_picos(), 100_000_000);
+    assert_eq!(sum.total_committed_picos.as_picos(), 100_000_000);
+    let next = honk::engine::execute_run(&cfg, "y", "hi", None, honk::engine::CrashStep::None)
+        .unwrap_err();
+    assert!(next.contains("accounting_breach_pending_reconciliation"), "{next}");
+    assert_eq!(mock.request_count(), 1);
+}
+
+#[test]
+fn exit_excessive_reported_cost_preserves_actual_exposure() {
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("MockProv", "ok", "0.010000"))
+    });
+    let dir = TestDir::new("excessive-exposure");
+    let ld = dir.join("ledger");
+    let cfg_json = json!({
+        "route": {
+            "base_url": mock.base_url(),
+            "model": "mock-model",
+            "allow_fallbacks": false,
+            "timeout_seconds": 10,
+            "max_tokens": 10,
+            "pricing_bound": {
+                "input_usd_per_1m": "0.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 0,
+                "prompt_transform_overhead_bps": 0,
+                "max_prompt_tokens": 131072
+            }
+        },
+        "budget": {
+            "cap_usd": "0.000020",
+            "ledger_dir": ld.display().to_string()
+        },
+        "authority": {"allow_dispatch": true, "allow_reconcile": true}
+    });
+    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let err = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+        .unwrap_err();
+    assert!(err.contains("accounting_breach"), "{err}");
+    let sum = ledger::inspect_readonly(&ld).unwrap();
+    let rec = sum.ops.get("x").unwrap();
+    assert_eq!(rec.state, OpLedgerState::AccountingBreach);
+    assert_eq!(rec.reported_picos.unwrap().as_picos(), 10_000_000_000);
+    assert_eq!(sum.accounting_breach_picos.as_picos(), 10_000_000_000);
+    assert_eq!(mock.request_count(), 1);
+}
+
+#[test]
+fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
+    let mut live = json!({
+        "route": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "model": "m",
+            "max_tokens": 10,
+            "pricing_bound": {
+                "input_usd_per_1m": "1.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 0,
+                "prompt_transform_overhead_bps": 0,
+                "max_prompt_tokens": 131072
+            }
+        },
+        "budget": {"cap_usd": "1.00", "ledger_dir": "/tmp/honk-live-unused"}
+    });
+    for url in [
+        "https://openrouter.ai/api/v1",
+        "https://127.0.0.1:443@openrouter.ai/api/v1",
+        "http://127.0.0.1:8080@evil.example/v1",
+        "https://localhost:9@evil.example/v1",
+        "http://127.0.0.1:notaport/v1",
+    ] {
+        live["route"]["base_url"] = json!(url);
+        let err = HonkConfig::parse_strict_json(&live.to_string()).unwrap_err();
+        assert!(
+            err.contains("strict_budget_unavailable_for_live_route"),
+            "{url}: {err}"
+        );
+    }
+
+    let mock = MockServer::start(|_, _| {
+        let mut body = chat_json("MockProv", "ok", "0.000001");
+        body["usage"]["prompt_tokens"] = json!(120);
+        MockResponse::json(200, body)
+    });
+    let dir = TestDir::new("transform-bound");
+    let ld = dir.join("ledger");
+    let cfg_json = json!({
+        "route": {
+            "base_url": mock.base_url(),
+            "model": "mock-model",
+            "allow_fallbacks": false,
+            "timeout_seconds": 10,
+            "max_tokens": 10,
+            "pricing_bound": {
+                "input_usd_per_1m": "0.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 0,
+                "prompt_transform_overhead_bps": 0,
+                "max_prompt_tokens": 131072
+            }
+        },
+        "budget": {"cap_usd": "0.000020", "ledger_dir": ld.display().to_string()},
+        "authority": {"allow_dispatch": true, "allow_reconcile": true}
+    });
+    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let err = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+        .unwrap_err();
+    assert!(err.contains("accounting_breach"), "{err}");
+    let sum = ledger::inspect_readonly(&ld).unwrap();
+    assert_eq!(
+        sum.ops.get("x").unwrap().state,
+        OpLedgerState::AccountingBreach
+    );
+    assert!(mock.request_count() == 1);
 }
 
 fn entries_in(dir: &Path) -> usize {
@@ -469,7 +1002,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     // Unknown: missing usage on paid route.
     let (_, _, _, _, billing) = parse_usage_and_billing(None, false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(reason.contains("missing_usage_object"), "reason={reason}");
         }
         other => panic!("expected Unknown, got {other:?}"),
@@ -479,7 +1012,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let usage_missing_cost = json!({"prompt_tokens": 10, "completion_tokens": 5});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_missing_cost), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(reason.contains("missing_usage_cost"), "reason={reason}");
         }
         other => panic!("expected Unknown, got {other:?}"),
@@ -489,7 +1022,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let usage_null_cost = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": null});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_null_cost), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(reason.contains("missing_usage_cost"), "reason={reason}");
         }
         other => panic!("expected Unknown, got {other:?}"),
@@ -500,7 +1033,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
         json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "not-a-number"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_bad_cost), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(
                 reason.contains("malformed_or_negative_usage_cost"),
                 "reason={reason}"
@@ -513,7 +1046,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let usage_neg_cost = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "-0.01"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_neg_cost), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(
                 reason.contains("malformed_or_negative_usage_cost"),
                 "reason={reason}"
@@ -527,7 +1060,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let usage_over = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.001000000001"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_over), false, Some(ceiling));
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(reason.contains("excessive_usage_cost"), "reason={reason}");
         }
         other => panic!("expected Unknown(excessive), got {other:?}"),
@@ -571,7 +1104,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     });
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_uncached), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(
                 reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
                 "reason={reason}"
@@ -589,7 +1122,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     });
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_completion), false, None);
     match billing {
-        BillingOutcome::Unknown { reason } => {
+        BillingOutcome::Unknown { reason, .. } => {
             assert!(
                 reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
                 "reason={reason}"
@@ -1101,8 +1634,29 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         // Restore the older backup (knows only op0) into thread B.
         copy_dir_tree(&backup, &thread_b);
 
-        // Restored data cannot reuse an already-reserved op_id.
-        let dup = run_honk(&[
+        // Restored copy is detached from current ledger lineage: refuse even with ample budget.
+        let stale = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-backup-stale",
+            "--thread",
+            thread_b.to_str().unwrap(),
+        ]);
+        assert!(!stale.status.success(), "stale restored thread must be refused");
+        assert!(
+            stale.stderr.contains("stale_or_detached_thread"),
+            "expected stale_or_detached_thread, got: {}",
+            stale.stderr
+        );
+        assert_eq!(mock.request_count(), 2, "stale copy must not dispatch");
+
+        // Fresh independent thread cannot reuse an already-reserved ledger op_id.
+        let thread_c = root.join("thread_c");
+        let dup_a = run_honk(&[
             "run",
             "--config",
             cfg_s,
@@ -1111,18 +1665,17 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
             "--op-id",
             "op-backup-1",
             "--thread",
-            thread_b.to_str().unwrap(),
+            thread_c.to_str().unwrap(),
         ]);
-        assert!(!dup.status.success(), "duplicate op_id must be refused");
+        assert!(!dup_a.status.success(), "duplicate op_id must be refused");
         assert!(
-            dup.stderr.contains("duplicate reservation rejected"),
+            dup_a.stderr.contains("duplicate reservation rejected"),
             "expected duplicate reservation error, got: {}",
-            dup.stderr
+            dup_a.stderr
         );
-        assert_eq!(mock.request_count(), 2, "duplicate op must not dispatch");
 
-        // Restored data cannot exceed the unchanged cap (remaining $0.00015 < candidate).
-        let over = run_honk(&[
+        // Current thread still cannot exceed the unchanged cap (remaining $0.00015 < candidate).
+        let over_a = run_honk(&[
             "run",
             "--config",
             cfg_s,
@@ -1131,18 +1684,15 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
             "--op-id",
             "op-backup-2",
             "--thread",
-            thread_b.to_str().unwrap(),
+            thread_a.to_str().unwrap(),
         ]);
+        assert!(!over_a.status.success(), "cap must be enforced");
         assert!(
-            !over.status.success(),
-            "restored thread must not exceed cap"
-        );
-        assert!(
-            over.stderr.contains("budget_cap_exceeded"),
+            over_a.stderr.contains("budget_cap_exceeded"),
             "expected budget_cap_exceeded, got: {}",
-            over.stderr
+            over_a.stderr
         );
-        assert_eq!(mock.request_count(), 2, "cap-rejected op must not dispatch");
+        assert_eq!(mock.request_count(), 2, "rejected ops must not dispatch");
 
         let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
         assert_eq!(sum_after.ops.len(), 2);
@@ -1767,7 +2317,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
 
         // Unbounded strict-cap route (pricing_bound present but max_tokens missing).
-        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00"}}"#;
+        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00","prompt_transform_overhead_bps":0}}"#;
         let unbounded = format!(
             r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
         );

@@ -241,6 +241,8 @@ fn cmd_ledger(args: &[String]) -> Result<(), String> {
                     "in_flight_reserved_usd": sum.in_flight_reserved_picos.to_decimal_string(),
                     "unsettled_liability_usd": sum.unsettled_liability_picos.to_decimal_string(),
                     "written_off_liability_usd": sum.written_off_liability_picos.to_decimal_string(),
+                    "accounting_breach_usd": sum.accounting_breach_picos.to_decimal_string(),
+                    "accounting_breach_count": sum.ops.values().filter(|r| r.state == ledger::OpLedgerState::AccountingBreach).count(),
                     "total_committed_usd": sum.total_committed_picos.to_decimal_string(),
                     "remaining_under_cap_usd": rem,
                     "entry_count": sum.entry_count,

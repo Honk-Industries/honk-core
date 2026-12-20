@@ -82,6 +82,10 @@ pub struct PricingBoundConfig {
     /// Safety buffer in basis points (default 1500 = +15%, rounded UP).
     #[serde(default = "default_buffer_bps")]
     pub safety_buffer_bps: u32,
+    /// Explicit upper bound on provider-side prompt-token expansion/transformation in basis points
+    /// (e.g. `0` for a loopback route with no prompt rewriting). Required fail-closed: omitted
+    /// values are not treated as zero.
+    pub prompt_transform_overhead_bps: u32,
     /// Maximum prompt tokens permitted when estimating upper bound (fail closed if exceeded).
     #[serde(default = "default_max_prompt_tokens")]
     pub max_prompt_tokens: u64,
@@ -140,7 +144,53 @@ pub struct ValidatedPricingBound {
     pub output_picos_per_1m: PicoUsd,
     pub per_request_picos: PicoUsd,
     pub safety_buffer_bps: u32,
+    pub prompt_transform_overhead_bps: u32,
     pub max_prompt_tokens: u64,
+}
+
+/// Only loopback/local routes can use strict caps; live provider routes have no verified
+/// complete billing envelope and must dispatch without a strict cap.
+pub fn is_loopback_base_url(base_url: &str) -> bool {
+    let Some(rest) = base_url
+        .strip_prefix("http://")
+        .or_else(|| base_url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let valid_port = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if let Some(after_bracket) = authority.strip_prefix('[') {
+        let Some((host, tail)) = after_bracket.split_once(']') else {
+            return false;
+        };
+        if host != "::1" {
+            return false;
+        }
+        if tail.is_empty() {
+            return true;
+        }
+        return tail
+            .strip_prefix(':')
+            .map(valid_port)
+            .unwrap_or(false);
+    }
+    let mut parts = authority.split(':');
+    let Some(host) = parts.next() else {
+        return false;
+    };
+    let port = parts.next();
+    if parts.next().is_some() {
+        return false;
+    }
+    if let Some(p) = port {
+        if !valid_port(p) {
+            return false;
+        }
+    }
+    host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
 }
 
 impl HonkConfig {
@@ -187,6 +237,12 @@ impl HonkConfig {
             ));
         }
         if let Some(ref b) = self.budget {
+            if !is_loopback_base_url(&self.route.base_url) {
+                return Err(
+                    "strict_budget_unavailable_for_live_route: no verified complete provider billing envelope; live routes must dispatch without a strict cap"
+                        .to_string(),
+                );
+            }
             let cap = PicoUsd::parse_decimal_str(&b.cap_usd, false)?;
             if cap.is_zero() {
                 return Err("budget.cap_usd must be strictly positive".to_string());
@@ -200,7 +256,13 @@ impl HonkConfig {
                     "strict budget cap requires route.pricing_bound (fail closed on unpriced route)"
                         .to_string()
                 })?;
-                let _ = parse_pricing_bound(pb)?;
+                let bound = parse_pricing_bound(pb)?;
+                if bound.input_picos_per_1m.is_zero()
+                    && bound.output_picos_per_1m.is_zero()
+                    && bound.per_request_picos.is_zero()
+                {
+                    return Err("paid strict route cannot reserve zero".into());
+                }
                 let mt = self.route.max_tokens.ok_or_else(|| {
                     "strict budget cap requires route.max_tokens (fail closed on unbounded completion)"
                         .to_string()
@@ -242,6 +304,7 @@ fn parse_pricing_bound(pb: &PricingBoundConfig) -> Result<ValidatedPricingBound,
         output_picos_per_1m,
         per_request_picos,
         safety_buffer_bps: pb.safety_buffer_bps,
+        prompt_transform_overhead_bps: pb.prompt_transform_overhead_bps,
         max_prompt_tokens: pb.max_prompt_tokens,
     })
 }

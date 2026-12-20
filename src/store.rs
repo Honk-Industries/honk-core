@@ -51,6 +51,10 @@ impl ThreadEventKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DispatchIntentPayload {
+    #[serde(default)]
+    pub issued_at_unix_ns: String,
+    #[serde(default)]
+    pub attempt_nonce: String,
     pub op_id: String,
     pub model: String,
     pub base_url: String,
@@ -637,6 +641,17 @@ fn parse_hlog_bytes(raw: &[u8]) -> ParseResult {
         };
 
         if frame_end > total {
+            // An intact trailer contradicts a torn payload. Never discard this
+            // frame (or later commits) based only on a damaged length field.
+            if payload_end >= total
+                && raw[payload_start..]
+                    .windows(trailer_expected.len())
+                    .any(|w| w == trailer_expected.as_bytes())
+            {
+                return ParseResult::InteriorCorruption {
+                    detail: format!("payload length contradicts complete trailer at seq {seq}"),
+                };
+            }
             if payload_end < total {
                 if raw[payload_end] != b'\n' {
                     return ParseResult::InteriorCorruption {
@@ -778,6 +793,23 @@ pub fn inspect_readonly(thread_dir: &Path) -> ThreadInspectOutcome {
             ThreadInspectOutcome::RefusedCorruption { detail }
         }
     }
+}
+
+/// Reconciliation may release liability: exclude live appenders and finish
+/// the barrier if a process died after writing a receipt but before sync.
+pub(crate) fn lock_for_reconcile(thread_dir: &Path) -> Result<ExclusiveLock, String> {
+    if !lock_path(thread_dir).is_file() {
+        return Err("missing writer lock: cannot reconcile a detached snapshot".into());
+    }
+    let lock = ExclusiveLock::try_acquire(&lock_path(thread_dir))
+        .map_err(|e| format!("flock error: {e}"))?
+        .ok_or("writer_locked: cannot reconcile active thread")?;
+    let file = OpenOptions::new()
+        .write(true)
+        .open(log_path(thread_dir))
+        .map_err(|e| format!("open receipt log: {e}"))?;
+    durable_sync_file(&file).map_err(|e| format!("sync receipt log: {e}"))?;
+    Ok(lock)
 }
 
 /// Separate explicit writer recovery (truncates ONLY a cleanly diagnosed incomplete tail).

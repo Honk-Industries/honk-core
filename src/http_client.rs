@@ -2,8 +2,7 @@
 //!
 //! Guarantees:
 //! - `1 invoke = 1 HTTP request` (zero implicit retries, zero redirects, zero ambient proxies).
-//! - Explicit pinned `(model, provider.only, allow_fallbacks=false)` with post-response
-//!   provider-escape verification.
+//! - Optional provider routing and post-response checks, not proof of provider billing bounds.
 //! - Supports both non-streaming JSON and SSE streaming (`stream: true`, `include_usage: true`).
 //! - Exact `BillingOutcome` extraction (`B5`): distinguishes verified `$0.00`, positive settled
 //!   `usage.cost`, and nullable `Unknown` (never substitutes `0.0` for missing/malformed cost).
@@ -97,6 +96,7 @@ pub fn parse_usage_and_billing(
         } else {
             BillingOutcome::Unknown {
                 reason: "missing_usage_object".to_string(),
+                reported_cost_picos: None,
             }
         };
         return (None, None, None, None, billing);
@@ -122,12 +122,14 @@ pub fn parse_usage_and_billing(
             } else {
                 BillingOutcome::Unknown {
                     reason: "missing_usage_cost".to_string(),
+                    reported_cost_picos: None,
                 }
             }
         }
         Some(cost_val) => match PicoUsd::from_json_value(cost_val, false) {
             Err(reason) => BillingOutcome::Unknown {
                 reason: format!("malformed_or_negative_usage_cost:{reason}"),
+                reported_cost_picos: None,
             },
             Ok(picos) => {
                 if let Some(ceiling) = max_sane_picos {
@@ -142,6 +144,7 @@ pub fn parse_usage_and_billing(
                                     "excessive_usage_cost:{} > sanity_ceiling {}",
                                     picos, ceiling
                                 ),
+                                reported_cost_picos: Some(picos),
                             },
                         );
                     }
@@ -152,21 +155,40 @@ pub fn parse_usage_and_billing(
                             reason: "verified_free_or_local_zero_cost".to_string(),
                         }
                     } else {
-                        let p_tok = prompt_tokens.unwrap_or(0);
-                        let c_tok = completion_tokens.unwrap_or(0);
-                        let r_tok = reasoning_tokens.unwrap_or(0);
-                        let cached = cached_tokens.unwrap_or(0);
-                        if p_tok == 0 && c_tok == 0 && r_tok == 0 {
+                        // Absent optional breakdowns are allowed; malformed ones are not.
+                        let valid_detail = |key: &str, field: &str| match u.get(key) {
+                            None => true,
+                            Some(Value::Object(d)) => !d.contains_key(field) || d[field].is_u64(),
+                            _ => false,
+                        };
+                        if prompt_tokens.is_none()
+                            || completion_tokens.is_none()
+                            || !valid_detail("prompt_tokens_details", "cached_tokens")
+                            || !valid_detail("completion_tokens_details", "reasoning_tokens")
+                            || cached_tokens > prompt_tokens
+                        {
+                            BillingOutcome::Unknown {
+                                reason: "unverified_zero_token_counts".into(),
+                                reported_cost_picos: Some(picos),
+                            }
+                        } else if prompt_tokens == Some(0)
+                            && completion_tokens == Some(0)
+                            && reasoning_tokens.unwrap_or(0) == 0
+                        {
                             BillingOutcome::VerifiedZero {
                                 reason: "zero_tokens_zero_cost".to_string(),
                             }
-                        } else if p_tok > 0 && cached == p_tok && c_tok == 0 && r_tok == 0 {
+                        } else if cached_tokens == prompt_tokens
+                            && completion_tokens == Some(0)
+                            && reasoning_tokens.unwrap_or(0) == 0
+                        {
                             BillingOutcome::VerifiedZero {
                                 reason: "verified_100pct_free_cache_hit".to_string(),
                             }
                         } else {
                             BillingOutcome::Unknown {
                                 reason: "zero_cost_on_paid_route_with_nonzero_tokens".to_string(),
+                                reported_cost_picos: Some(picos),
                             }
                         }
                     }
@@ -251,6 +273,7 @@ pub fn dispatch_once(
                 reasoning_tokens: None,
                 billing: BillingOutcome::Unknown {
                     reason: format!("http_error_{status}"),
+                    reported_cost_picos: None,
                 },
                 raw_error: Some(body.chars().take(400).collect()),
             })
@@ -259,14 +282,43 @@ pub fn dispatch_once(
     }
 }
 
+// Preserve the decimal token on the wire: a Value round-trip through f64
+// can turn a sub-pico remainder into an apparently exact settled amount.
+fn response_object(raw: &str) -> Result<Value, String> {
+    #[derive(Deserialize)]
+    struct Envelope<'a> {
+        #[serde(borrow)]
+        usage: Option<Usage<'a>>,
+    }
+    #[derive(Deserialize)]
+    struct Usage<'a> {
+        #[serde(borrow)]
+        cost: Option<&'a serde_json::value::RawValue>,
+    }
+    crate::config::validate_no_duplicate_json_keys(raw)
+        .map_err(|e| format!("invalid provider JSON: {e}"))?;
+    let mut val: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if !val.is_object() || val.get("error").is_some_and(|e| !e.is_null()) {
+        return Err("invalid provider response or in-band error".into());
+    }
+    if val["usage"]["cost"].is_number() {
+        let envelope: Envelope = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        let cost = envelope
+            .usage
+            .and_then(|u| u.cost)
+            .ok_or("missing numeric cost")?;
+        val["usage"]["cost"] = Value::String(cost.get().to_owned());
+    }
+    Ok(val)
+}
+
 fn parse_json_response(
     status: u16,
     raw: &str,
     verified_free_or_local: bool,
     max_sane_picos: Option<PicoUsd>,
 ) -> Result<InferenceResponse, String> {
-    let val: Value =
-        serde_json::from_str(raw).map_err(|e| format!("parse response JSON failed: {e}"))?;
+    let val = response_object(raw)?;
     let response_provider = val
         .get("provider")
         .and_then(|v| v.as_str())
@@ -281,7 +333,7 @@ fn parse_json_response(
         .and_then(|c0| c0.get("message"))
         .and_then(|m| m.get("content"))
         .and_then(|s| s.as_str())
-        .unwrap_or("")
+        .ok_or("missing assistant content")?
         .to_string();
 
     let (pt, ct_cache, ct, rt, billing) =
@@ -312,6 +364,8 @@ fn parse_sse_response<R: std::io::Read>(
     let mut response_provider: Option<String> = None;
     let mut response_model: Option<String> = None;
     let mut last_usage: Option<Value> = None;
+    let mut done = false;
+    let mut saw_content = false;
 
     for line_res in br.lines() {
         let line = line_res.map_err(|e| format!("read SSE stream failed: {e}"))?;
@@ -320,12 +374,11 @@ fn parse_sse_response<R: std::io::Read>(
             continue;
         };
         let payload = data.trim();
-        if payload.is_empty() || payload == "[DONE]" {
-            continue;
+        if payload == "[DONE]" {
+            done = true;
+            break;
         }
-        let Ok(obj) = serde_json::from_str::<Value>(payload) else {
-            continue;
-        };
+        let obj = response_object(payload)?;
         if let Some(p) = obj.get("provider").and_then(|v| v.as_str()) {
             response_provider = Some(p.to_string());
         }
@@ -339,15 +392,22 @@ fn parse_sse_response<R: std::io::Read>(
             .and_then(|d| d.get("content"))
             .and_then(|s| s.as_str())
         {
+            saw_content = true;
             text.push_str(delta);
         }
         if let Some(u) = obj.get("usage") {
-            if u.is_object() {
+            if !u.is_null() {
+                if !u.is_object() || last_usage.is_some() {
+                    return Err("ambiguous SSE usage".into());
+                }
                 last_usage = Some(u.clone());
             }
         }
     }
 
+    if !done || !saw_content {
+        return Err("incomplete SSE response".into());
+    }
     let (pt, ct_cache, ct, rt, billing) =
         parse_usage_and_billing(last_usage.as_ref(), verified_free_or_local, max_sane_picos);
 

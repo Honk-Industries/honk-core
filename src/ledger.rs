@@ -44,6 +44,12 @@ pub enum LedgerEntry {
         op_id: String,
         reason: String,
     },
+    SettleOverrun {
+        op_id: String,
+        billing: BillingOutcome,
+        reported_picos: Option<PicoUsd>,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,15 +59,19 @@ pub enum OpLedgerState {
     Settled,
     UnsettledLiability,
     WrittenOffLiability,
+    AccountingBreach,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpLedgerRecord {
     pub op_id: String,
+    /// New threaded reservations bind to the unique serialized intent; legacy paths are inspectable only.
     pub thread_ref: String,
     pub candidate_max_picos: PicoUsd,
     pub state: OpLedgerState,
     pub settled_picos: Option<PicoUsd>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_picos: Option<PicoUsd>,
     pub billing: Option<BillingOutcome>,
     pub detail: Option<String>,
 }
@@ -72,6 +82,7 @@ pub struct LedgerSummary {
     pub in_flight_reserved_picos: PicoUsd,
     pub unsettled_liability_picos: PicoUsd,
     pub written_off_liability_picos: PicoUsd,
+    pub accounting_breach_picos: PicoUsd,
     pub total_committed_picos: PicoUsd,
     pub entry_count: usize,
     pub ops: BTreeMap<String, OpLedgerRecord>,
@@ -93,6 +104,7 @@ pub enum SettleResult {
     SettledNow,
     MarkedUnsettledUnknown,
     AlreadySettledIdempotent,
+    AccountingBreach,
 }
 
 fn ledger_log_path(ledger_dir: &Path) -> PathBuf {
@@ -300,6 +312,17 @@ fn parse_ledger_bytes(raw: &[u8]) -> LedgerParse {
         };
 
         if frame_end > total {
+            // An intact trailer contradicts a torn payload. Never discard this
+            // frame (or later commits) based only on a damaged length field.
+            if payload_end >= total
+                && raw[payload_start..]
+                    .windows(trailer_expected.len())
+                    .any(|w| w == trailer_expected.as_bytes())
+            {
+                return LedgerParse::Corrupt {
+                    detail: format!("payload length contradicts complete trailer at seq {seq}"),
+                };
+            }
             if payload_end < total {
                 if raw[payload_end] != b'\n' {
                     return LedgerParse::Corrupt {
@@ -386,6 +409,7 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                         candidate_max_picos: *candidate_max_picos,
                         state: OpLedgerState::InFlightReserved,
                         settled_picos: None,
+                        reported_picos: None,
                         billing: None,
                         detail: None,
                     },
@@ -408,9 +432,10 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                         rec.billing = Some(billing.clone());
                         rec.detail = None;
                     }
-                    BillingOutcome::Unknown { reason } => {
+                    BillingOutcome::Unknown { reason, .. } => {
                         rec.state = OpLedgerState::UnsettledLiability;
                         rec.settled_picos = None;
+                        rec.reported_picos = billing.reported_cost_picos();
                         rec.billing = Some(billing.clone());
                         rec.detail = Some(reason.clone());
                     }
@@ -430,6 +455,29 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                 rec.state = OpLedgerState::WrittenOffLiability;
                 rec.detail = Some(reason.clone());
             }
+            LedgerEntry::SettleOverrun {
+                op_id,
+                billing,
+                reported_picos,
+                reason,
+            } => {
+                let rec = ops.get_mut(op_id).ok_or_else(|| {
+                    format!("corrupt ledger: SettleOverrun for unknown op_id {op_id}")
+                })?;
+                if rec.state == OpLedgerState::WrittenOffLiability {
+                    return Err(format!(
+                        "corrupt ledger: SettleOverrun for written-off op_id {op_id}"
+                    ));
+                }
+                rec.state = OpLedgerState::AccountingBreach;
+                rec.settled_picos = match billing {
+                    BillingOutcome::Settled { cost_picos } => Some(*cost_picos),
+                    _ => None,
+                };
+                rec.reported_picos = *reported_picos;
+                rec.billing = Some(billing.clone());
+                rec.detail = Some(reason.clone());
+            }
         }
     }
 
@@ -437,6 +485,7 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
     let mut in_flight_reserved_picos = PicoUsd::ZERO;
     let mut unsettled_liability_picos = PicoUsd::ZERO;
     let mut written_off_liability_picos = PicoUsd::ZERO;
+    let mut accounting_breach_picos = PicoUsd::ZERO;
 
     for rec in ops.values() {
         match rec.state {
@@ -457,19 +506,30 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                 written_off_liability_picos =
                     written_off_liability_picos.checked_add(rec.candidate_max_picos)?;
             }
+            OpLedgerState::AccountingBreach => {
+                let reported = rec.reported_picos.unwrap_or(PicoUsd::ZERO);
+                let amt = if reported > rec.candidate_max_picos {
+                    reported
+                } else {
+                    rec.candidate_max_picos
+                };
+                accounting_breach_picos = accounting_breach_picos.checked_add(amt)?;
+            }
         }
     }
 
     let total_committed_picos = settled_picos
         .checked_add(in_flight_reserved_picos)?
         .checked_add(unsettled_liability_picos)?
-        .checked_add(written_off_liability_picos)?;
+        .checked_add(written_off_liability_picos)?
+        .checked_add(accounting_breach_picos)?;
 
     Ok(LedgerSummary {
         settled_picos,
         in_flight_reserved_picos,
         unsettled_liability_picos,
         written_off_liability_picos,
+        accounting_breach_picos,
         total_committed_picos,
         entry_count: entries.len(),
         ops,
@@ -485,6 +545,7 @@ pub fn inspect_readonly(ledger_dir: &Path) -> Result<LedgerSummary, String> {
             in_flight_reserved_picos: PicoUsd::ZERO,
             unsettled_liability_picos: PicoUsd::ZERO,
             written_off_liability_picos: PicoUsd::ZERO,
+            accounting_breach_picos: PicoUsd::ZERO,
             total_committed_picos: PicoUsd::ZERO,
             entry_count: 0,
             ops: BTreeMap::new(),
@@ -552,6 +613,7 @@ where
                 in_flight_reserved_picos: PicoUsd::ZERO,
                 unsettled_liability_picos: PicoUsd::ZERO,
                 written_off_liability_picos: PicoUsd::ZERO,
+                accounting_breach_picos: PicoUsd::ZERO,
                 total_committed_picos: PicoUsd::ZERO,
                 entry_count: 0,
                 ops: BTreeMap::new(),
@@ -579,6 +641,43 @@ where
     result
 }
 
+/// Validate that ledger operations belonging to this thread lineage are present in the current
+/// restored copy and not unresolved/breached. Call under ledger `flock` for authority checks.
+pub fn validate_lineage_authority(
+    summary: &LedgerSummary,
+    lineage: &str,
+    present_intents: &std::collections::HashSet<String>,
+) -> Result<(), String> {
+    let prefix = format!("{lineage}|");
+    for rec in summary.ops.values() {
+        let Some(intent_digest) = rec.thread_ref.strip_prefix(&prefix) else {
+            continue;
+        };
+        if !present_intents.contains(intent_digest) {
+            return Err(format!(
+                "stale_or_detached_thread: ledger op {} belongs to this thread lineage but its intent is absent from the restored copy; reconcile or use a fresh budget domain",
+                rec.op_id
+            ));
+        }
+        match rec.state {
+            OpLedgerState::InFlightReserved | OpLedgerState::UnsettledLiability => {
+                return Err(format!(
+                    "uncertain_external_effect: ledger op {} for this thread lineage is unresolved; reconcile before dispatch",
+                    rec.op_id
+                ));
+            }
+            OpLedgerState::AccountingBreach => {
+                return Err(format!(
+                    "accounting_breach_pending_reconciliation: ledger op {} requires reconciliation before dispatch",
+                    rec.op_id
+                ));
+            }
+            OpLedgerState::Settled | OpLedgerState::WrittenOffLiability => {}
+        }
+    }
+    Ok(())
+}
+
 /// Step 3 of B3: Atomically validate cap headroom and persist pre-dispatch reservation.
 pub fn reserve_atomic(
     ledger_dir: &Path,
@@ -587,10 +686,42 @@ pub fn reserve_atomic(
     candidate_max_picos: PicoUsd,
     cap_picos: PicoUsd,
 ) -> Result<LedgerSummary, String> {
+    reserve_atomic_with_lineage(
+        ledger_dir,
+        op_id,
+        thread_ref,
+        candidate_max_picos,
+        cap_picos,
+        None,
+    )
+}
+
+/// Reserve while re-validating thread-lineage authority under the same exclusive ledger lock.
+pub fn reserve_atomic_with_lineage(
+    ledger_dir: &Path,
+    op_id: &str,
+    thread_ref: &str,
+    candidate_max_picos: PicoUsd,
+    cap_picos: PicoUsd,
+    lineage_authority: Option<(&str, &std::collections::HashSet<String>)>,
+) -> Result<LedgerSummary, String> {
     if cap_picos.is_zero() {
         return Err("strict cap must be strictly positive".to_string());
     }
     with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
+        if let Some((lineage, present_intents)) = lineage_authority {
+            validate_lineage_authority(summary, lineage, present_intents)?;
+        }
+        if let Some(breach) = summary
+            .ops
+            .values()
+            .find(|r| r.state == OpLedgerState::AccountingBreach)
+        {
+            return Err(format!(
+                "accounting_breach_pending_reconciliation: op {} recorded exposure exceeds its reservation; further spend blocked",
+                breach.op_id
+            ));
+        }
         if summary.ops.contains_key(op_id) {
             return Err(format!(
                 "duplicate reservation rejected for op_id {op_id} (zero duplicate dispatch)"
@@ -622,6 +753,7 @@ pub fn reserve_atomic(
             .checked_add(candidate_max_picos)?;
         updated.total_committed_picos = projected;
         updated.entry_count += 1;
+        updated.ops.extend(fold_entries(&[entry])?.ops);
         Ok(updated)
     })
 }
@@ -632,12 +764,32 @@ pub fn settle_idempotent(
     op_id: &str,
     billing: &BillingOutcome,
 ) -> Result<SettleResult, String> {
+    settle_idempotent_with_breach(ledger_dir, op_id, billing, None)
+}
+
+/// Settle unless the provider reported more than the reservation (or an explicit upper-bound
+/// violation was detected). Overruns durably become `AccountingBreach` with actual exposure.
+pub fn settle_idempotent_with_breach(
+    ledger_dir: &Path,
+    op_id: &str,
+    billing: &BillingOutcome,
+    breach_reason: Option<&str>,
+) -> Result<SettleResult, String> {
     with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
         let rec = summary
             .ops
             .get(op_id)
             .ok_or_else(|| format!("cannot settle unknown op_id {op_id}"))?;
 
+        if rec.state == OpLedgerState::AccountingBreach {
+            if rec.billing.as_ref() == Some(billing) {
+                return Ok(SettleResult::AccountingBreach);
+            }
+            return Err(format!(
+                "conflicting re-settlement for breached op_id {op_id}: existing={:?} new={billing:?}",
+                rec.billing
+            ));
+        }
         match rec.state {
             OpLedgerState::Settled => {
                 if rec.billing.as_ref() == Some(billing) {
@@ -654,8 +806,37 @@ pub fn settle_idempotent(
                 ));
             }
             OpLedgerState::InFlightReserved | OpLedgerState::UnsettledLiability => {}
+            OpLedgerState::AccountingBreach => unreachable!(),
         }
 
+        let reported = billing.reported_cost_picos();
+        let overrun = reported
+            .map(|p| p > rec.candidate_max_picos)
+            .unwrap_or(false);
+        if breach_reason.is_some() || overrun {
+            let reason = breach_reason.map(|s| s.to_string()).unwrap_or_else(|| {
+                format!(
+                    "accounting_breach:reported_cost:{} > reserved:{}",
+                    reported.map(|p| p.as_picos()).unwrap_or(0),
+                    rec.candidate_max_picos.as_picos()
+                )
+            });
+            let entry = LedgerEntry::SettleOverrun {
+                op_id: op_id.to_string(),
+                billing: billing.clone(),
+                reported_picos: reported,
+                reason,
+            };
+            let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
+            file.write_all(&frame)
+                .map_err(|e| format!("write ledger breach failed: {e}"))?;
+            durable_sync_file(file).map_err(|e| format!("sync ledger breach failed: {e}"))?;
+            return Ok(SettleResult::AccountingBreach);
+        }
+
+        if rec.state == OpLedgerState::UnsettledLiability && rec.billing.as_ref() == Some(billing) {
+            return Ok(SettleResult::MarkedUnsettledUnknown);
+        }
         let entry = LedgerEntry::Settle {
             op_id: op_id.to_string(),
             billing: billing.clone(),
@@ -681,7 +862,12 @@ pub fn mark_unsettled(ledger_dir: &Path, op_id: &str, reason: &str) -> Result<()
             .ops
             .get(op_id)
             .ok_or_else(|| format!("cannot mark unknown op_id {op_id} unsettled"))?;
-        if rec.state == OpLedgerState::Settled || rec.state == OpLedgerState::WrittenOffLiability {
+        if matches!(
+            rec.state,
+            OpLedgerState::Settled
+                | OpLedgerState::WrittenOffLiability
+                | OpLedgerState::AccountingBreach
+        ) {
             return Err(format!(
                 "cannot mark op_id {op_id} unsettled from state {:?}",
                 rec.state
@@ -723,8 +909,11 @@ pub fn audit_writeoff(
             .ok_or_else(|| format!("cannot write off unknown op_id {op_id}"))?;
         match rec.state {
             OpLedgerState::WrittenOffLiability => return Ok(()),
-            OpLedgerState::Settled => {
-                return Err(format!("cannot write off already settled op_id {op_id}"));
+            OpLedgerState::Settled | OpLedgerState::AccountingBreach => {
+                return Err(format!(
+                    "cannot write off op_id {op_id} from state {:?}",
+                    rec.state
+                ));
             }
             OpLedgerState::InFlightReserved | OpLedgerState::UnsettledLiability => {}
         }

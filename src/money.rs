@@ -240,7 +240,27 @@ pub enum BillingOutcome {
     /// Provider-reported settled non-zero `usage.cost`.
     Settled { cost_picos: PicoUsd },
     /// Missing, malformed, negative, or ambiguous billing — NEVER substituted with 0.0!
-    Unknown { reason: String },
+    /// If the provider reported a numeric cost that was rejected as excessive, preserve it here
+    /// so accounting can record the actual reported exposure rather than clip it.
+    Unknown {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reported_cost_picos: Option<PicoUsd>,
+    },
+}
+
+impl BillingOutcome {
+    /// Numeric cost reported by the provider, if any (including rejected excessive costs).
+    pub fn reported_cost_picos(&self) -> Option<PicoUsd> {
+        match self {
+            BillingOutcome::VerifiedZero { .. } => Some(PicoUsd::ZERO),
+            BillingOutcome::Settled { cost_picos } => Some(*cost_picos),
+            BillingOutcome::Unknown {
+                reported_cost_picos,
+                ..
+            } => *reported_cost_picos,
+        }
+    }
 }
 
 /// Conservative upper-bound reservation calculator for per-1M-token pricing bounds.
