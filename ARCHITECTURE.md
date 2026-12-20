@@ -2,7 +2,7 @@
 
 This document defines the accepted architecture for `honk-core`, reconciled with all investigation findings and owner corrections as of 2026-12-19. Every claim distinguishes **verified findings**, **design targets (unmeasured)**, and **untested assumptions**.
 
-See `ADR/` for formal decision records (`ADR-0001` through `ADR-0004`) and `RESEARCH.md` for source citations.
+See `ADR/` for formal decision records (`ADR-0001` through `ADR-0005`) and `RESEARCH.md` for source citations.
 
 ---
 
@@ -16,6 +16,12 @@ See `ADR/` for formal decision records (`ADR-0001` through `ADR-0004`) and `RESE
    - Persistent host nodes still consume some **unmeasured idle RAM and control-plane/OS network traffic**; the invariant is **zero idle inference and zero unsolicited provider/catalog API traffic**, not literal zero bytes on the wire.
    - Durable messaging and idempotency keys prevent duplicate coordinator acceptance (**at-most-once** automatic replay), **not** true exactly-once external side effects.
    - All projected `honk-core` resource numbers remain **design targets (unmeasured)** until profiled on target hosts.
+5. **Bind structural complexity and admission controls** (`ADR-0005`):
+   - Optimize **mandatory execution-path complexity**, not aggregate repo LOC; treat code generation as cheap and permanent ownership as expensive.
+   - External-first feature admission; CI-enforced `<10K` handwritten core LOC (Layers 1-3), `1K` LOC/file review threshold, dependency allowlist + transitive auditing, no metric gaming.
+   - Fail closed (no silent fallbacks, inferred routing, external credential borrowing, unknown config keys, or hidden inference); one canonical path per concern with deletion on supersession (offline migration utilities permitted).
+   - Prohibit direct/transitive LLM client dependencies and provider credential access in `honk-node`.
+   - Explicit context transformations only at safe execution boundaries, preserving authoritative append-only DAG/billing state; mechanically test all five zero-tolerance invariant suites; require owner-approved superseding ADRs to relax constraints.
 
 ---
 
@@ -109,8 +115,9 @@ Deterministic Capability Router (pure library, zero inference)
 ### Operational Reality & Boundary Invariants (Post-Correction)
 1. **Coordinator-enforced leases (`ADR-0003`):** `honk-node` leases serialize contending runs (e.g., two callers requesting a stateful RE MCP server) while letting stateless specialists run concurrently. Because leases are coordinator-enforced rather than automatically kernel-enforced, exclusivity holds **only** when direct access paths are restricted (socket/credential ownership isolated to the broker or all entrypoints respecting a shared lock).
 2. **Delivery semantics (`ADR-0003`):** Mandatory `idempotency_key` deduplicates coordinator dispatch and crash recovery marks in-flight runs `interrupted` without automatic retry (at-most-once execution). External side effects (sending mail, remote mutations) cannot be guaranteed exactly-once unless the downstream API itself supports idempotency.
-3. **Idle footprint (`ADR-0003`):** `honk-node` contains no LLM client, cache warmer, or catalog poller (zero idle inference). It still consumes resident memory and Tailscale/OS/heartbeat transport traffic, both of which must be empirically measured rather than assumed zero.
-4. **Fail-closed capability routing:** Explicit targets (`@infra`, capability tags, DAG steps) dispatch deterministically with zero LLM hop; ambiguous natural-language inputs fail closed and escalate to an explicit planner run.
+3. **Idle footprint & `honk-node` isolation (`ADR-0003`, `ADR-0005`):** `honk-node` is prohibited from importing any direct or transitive LLM client crate and prohibited from holding ambient provider credentials. It still consumes unmeasured resident memory and Tailscale/OS/heartbeat transport traffic, both of which must be empirically measured rather than assumed zero.
+4. **Fail-closed capability routing (`ADR-0002`, `ADR-0005`):** Explicit targets (`@infra`, capability tags, DAG steps) dispatch deterministically with zero LLM hop; ambiguous natural-language inputs fail closed and escalate to an explicit planner run. Unknown config keys and malformed policies fail closed at startup.
+5. **Safe-boundary context transforms (`ADR-0005`):** Compaction/pruning occurs only when explicitly enabled/invoked and only at safe turn boundaries, preserving authoritative execution and billing records untouched in the append-only JSONL DAG.
 
 ---
 
@@ -132,8 +139,8 @@ Deterministic Capability Router (pure library, zero inference)
 
 | Phase | Scope | Stack & Complexity Target | Exit Gate |
 |---|---|---|---|
-| **Phase 0: Control & Wire Proof** | Build loopback recording proxy + Clean-Room Tier 0 stateless runner; run Stage S0 (`$0.00` local stub) + approved Stage S1 against **Hermes Zero** (control), Stock Hermes, Optimized Production, and locally installed Pi/OpenCode/Codex. | Zero-dep Python 3 stdlib (~500 LOC total) | Empirical measurements replace all unmeasured assumptions; wire bytes, billing accuracy, idle traffic, RSS, CPU, and startup latency verified. |
-| **Phase 1: `honk-core` Layers 1-2** | Single-binary Rust core: pure single-call wire engine, provider-settled billing ledger, pure deterministic loop, JSONL DAG storage, hard caps. | Rust (~3,000 LOC target) | Wire conservation tests pass; native build runs on Honk (macOS arm64) and Lando2 (FreeBSD 15.2); beats Hermes Zero on all non-inference metrics. |
-| **Phase 2: Layer 3 (Sandbox, Policy, 4 Tools, Hooks)** | `read/write/edit/exec` tools, declarative fail-closed policy engine, exit-2 veto hooks, OS sandbox adapters (Seatbelt / Capsicum / Landlock+bwrap). | Rust (~3,500 LOC target) | Adversarial fail-closed verification suite passes (credential-path blocks, sandboxed network deny, malformed policy startup abort). |
-| **Phase 3: Selective Layer 4 Capabilities** | Lazy per-run MCP attachment, deterministic Tree-sitter RepoMap helper, optional opt-in cache markers (zero warming), thin `honk-node` (POST+SSE+leases+harness adapters), lightweight static DAG runner. | Rust (~3,000-5,000 LOC target; total `<12K` LOC) | Benchmarks prove lazy MCP + RepoMap reduce total task cost without violating zero-idle-inference or security boundaries; `honk-node` idle RAM/network measured on Honk, Mini, and Lando2. |
+| **Phase 0: Control & Wire Proof** | Build offline loopback `mock_server.py` (enforced loopback-only OS network) + Clean-Room Tier 0 stateless runner; run Stage S0 (`$0.00`, >=35m idle) first, then add S1 live forwarder + hard USD breaker for approved Stage S1 against **Hermes Zero** (control), Stock Hermes, Optimized Production, and locally installed Pi/OpenCode/Codex. | Zero-dep Python 3 stdlib (~500 LOC total) | Empirical measurements replace all unmeasured assumptions and seed `ADR-0005` baseline regression thresholds. |
+| **Phase 1: `honk-core` Layers 1-2** | Single-binary Rust core: pure single-call wire engine, provider-settled billing ledger, pure deterministic loop, JSONL DAG storage, hard caps, plus `ADR-0005` CI LOC/dep/invariant checks. | Rust (~3,000 LOC target) | Wire conservation, disabled-component init, and idle-inference tests pass; native build runs on Honk (macOS arm64) and Lando2 (FreeBSD 15.2); beats Hermes Zero on measured non-inference metrics. |
+| **Phase 2: Layer 3 (Sandbox, Policy, 4 Tools, Hooks)** | `read/write/edit/exec` tools, declarative fail-closed policy engine, exit-2 veto hooks, OS sandbox adapters (Seatbelt / Capsicum / Landlock+bwrap). | Rust (~3,500 LOC target) | Adversarial policy/sandbox fail-closed suite (`ADR-0005` section 9) passes (credential-path blocks, sandboxed network deny, malformed policy/unknown-key startup abort). |
+| **Phase 3: Selective Layer 4 Capabilities** | Lazy per-run MCP attachment, deterministic Tree-sitter RepoMap helper, optional opt-in cache markers (zero warming), thin `honk-node` (POST+SSE+leases+harness adapters, zero LLM deps/provider creds), lightweight static DAG runner. | Rust (~3,000-5,000 LOC target; Layers 1-3 `<10K` LOC, `honk-node` `<2K` LOC) | Benchmarks prove lazy MCP + RepoMap reduce total task cost; interrupted-mutation recovery + `honk-node` zero-LLM-dep checks pass; `honk-node` idle RAM/network measured on Honk, Mini, and Lando2. |
 | **Phase 4: Shadow Specialist Migration** | Shadow-run one stateless specialist alongside stock Hermes on paired workloads; verify correctness, billing, and rollback before any owner-approved cutover. | Routing/config only; stock Hermes intact | Zero invariant/correctness regressions, measured improvement with 95% bootstrap CI, verified rollback, explicit owner sign-off. |

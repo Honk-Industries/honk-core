@@ -13,9 +13,11 @@ Original local investigation reports are preserved separately (see `HANDOFF.md`)
 Source inspected directly on local workstation: `NousResearch/hermes-agent` at commit `2d275bd138eeab50b638125b3610450493702e48` (MIT license, clean tree).
 
 ### Verified Source Metrics
-- **Codebase scale (VERIFIED, local tree excl. tests/venvs/node_modules/build outputs):**
-  - Python: **4,072 files, 1,342,028 LOC** (`hermes_cli` 394,488; `agent` 196,368; `gateway` 165,249; `tools` 92,608; `plugins` 83,461; `persistence` 60,670; `tui_gateway` 57,744; remainder across gateway/platform/helpers).
-  - JS/TS: **~1,800,000+ LOC** across `apps/`, `ui-tui/`, `web/` (excluding `.build/` artifacts).
+- **Codebase scale & growth trajectory (VERIFIED, local git history and tree excl. tests/venvs/node_modules/build outputs):**
+  - Git velocity: **92,478 commits** by **7,032 unique authors** (2025-07 to 2026-12), rising from 7-32 commits/month in late 2025 to **20,829 commits in 2026-09** (~694 commits/day) and 11,680-18,367 commits/month through 2026-12.
+  - Python: **4,072 files, 1,342,028 LOC** (`hermes_cli` 323,945 + `web_routers` 25,597; `agent` 156,234; `gateway` 132,495 + `gateway/platforms` 22,986; `plugins/platforms` 64,093; `tools` 52,618 + `tools/mcp` 14,832; `persistence/sqlite` 49,710; `tui_gateway` 46,049; `cron` 24,602; `pm` 20,790; `terminal_backends` 19,529; plus remaining modules).
+  - JS/TS: **`apps/desktop` 1,481,768 source LOC** (`src/` 1,271,853 across 5,511 files + `electron/` 209,915 across 904 files), `ui-tui` 131,114 LOC, `web/src` 70,938 LOC (excluding `.build/` artifacts).
+  - Largest single Python modules: `agent/auxiliary_client.py` (**8,135 LOC**), `plugins/platforms/slack/adapter.py` (**7,061 LOC**), `telegram/adapter.py` (**6,666 LOC**), `discord/adapter.py` (**6,598 LOC**), `hermes_cli/gateway.py` (**5,475 LOC**), `agent/context_compressor.py` (**4,968 LOC**) + `agent/conversation_compression.py` (**4,127 LOC**) = **9,095 LOC** across dual compression engines, `hermes_cli/kanban_db.py` (**4,152 LOC**), `agent/chat_completion_helpers.py` (**3,890 LOC**). Schema accretion reached `_config_version: 60` and `SCHEMA_VERSION: 35`.
 - **Mandatory system prompt floor (VERIFIED, measured via Python against `agent/prompt_builder.py` and `agent/system_prompt.py`):**
   - `DEFAULT_AGENT_IDENTITY`: `663` chars / `667` UTF-8 bytes (`load_soul_md()`, `agent/prompt_builder.py:1585`).
   - `HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS`: `398` chars / `402` B (`HERMES_AGENT_HELP_GUIDANCE`: `532` chars / `538` B).
@@ -78,6 +80,7 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 | `honk-core` Rust binary targets (`<10K` LOC core, `2-5 ms` cold start, `8-20 MiB` worker RSS, `~10 MiB` `honk-node` idle RSS) | **DESIGN TARGET (UNMEASURED)** | Phase 1-3 profiling on Honk, Mini, and Lando2. |
 | Exact live OpenRouter response billing fields (`usage.cost`, `usage.cost_details.upstream_inference_cost`, `X-OpenRouter-Cache-Status`, `response.provider`) across streaming vs non-streaming Flex/Spot routes | **UNTESTED ASSUMPTION** | Phase 0 / Stage S1 live proxy capture. |
 | Exact JSON-schema token overhead of large MCP servers (mail / RE) when attached lazily vs eagerly | **UNMEASURED** | Phase 3 MCP benchmark arm. |
+| `ADR-0005` enforcement tooling (CI LOC/1K-file/dep allowlist checks, `honk-node` zero-LLM-dep + credential isolation, 5 invariant test suites, baseline-derived regression thresholds) | **PROPOSED / UNIMPLEMENTED** | Built incrementally across Phases 1-3 after Phase 0 establishes baselines. |
 
 ---
 

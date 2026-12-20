@@ -5,10 +5,11 @@ Significant architectural decisions for `honk-core`, including rejected alternat
 Supersede rather than silently rewriting accepted decisions.
 
 <!-- adr-index:start -->
-| ID | Title | Status | Date |
+| ID | Status | Date | Decision |
 |---|---|---|---|
-| [ADR-0004](0004-phase0-hermes-zero-control-and-loopback-proxy-benchmark.md) | Phase 0 Benchmark Control (Hermes Zero) and Loopback Recording Proxy | accepted | 2026-12-19 |
-| [ADR-0003](0003-lease-enforcement-delivery-semantics-and-accounting-boundaries.md) | Corrections and Hard Boundaries: Coordinator-Enforced Leases, At-Most-Once Delivery, Idle Accounting, and Provider-Settled Billing | accepted | 2026-12-19 |
-| [ADR-0002](0002-decoupled-five-axis-specialist-and-node-architecture.md) | Five-Axis Decoupled Specialists, Ephemeral Workers, Thin Host Nodes, and External Harness Adapters | accepted | 2026-12-19 |
-| [ADR-0001](0001-original-minimal-harness-over-hermes-reimplementation.md) | Build an Original Minimal Harness (`honk-core`) Instead of Reimplementing Hermes or Adopting an Existing Harness | accepted | 2026-12-19 |
+| 0005 | accepted | 2026-12-19 | [Structural Complexity Controls and Core Admission Policy](0005-structural-complexity-controls-and-core-admission-policy.md) |
+| 0004 | accepted | 2026-12-19 | [Phase 0 Benchmark Control (Hermes Zero) and Loopback Recording Proxy](0004-phase0-hermes-zero-control-and-loopback-proxy-benchmark.md) |
+| 0003 | accepted | 2026-12-19 | [Corrections and Hard Boundaries: Coordinator-Enforced Leases, At-Most-Once Delivery, Idle Accounting, and Provider-Settled Billing](0003-lease-enforcement-delivery-semantics-and-accounting-boundaries.md) |
+| 0002 | accepted | 2026-12-19 | [Five-Axis Decoupled Specialists, Ephemeral Workers, Thin Host Nodes, and External Harness Adapters](0002-decoupled-five-axis-specialist-and-node-architecture.md) |
+| 0001 | accepted | 2026-12-19 | [Build an Original Minimal Harness (`honk-core`) Instead of Reimplementing Hermes or Adopting an Existing Harness](0001-original-minimal-harness-over-hermes-reimplementation.md) |
 <!-- adr-index:end -->

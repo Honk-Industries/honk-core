@@ -70,3 +70,4 @@ An original minimal core lets Honk Industries enforce all six operational invari
 - `ADR-0002`: extends this core runtime decision to decoupled specialists and distributed host nodes.
 - `ADR-0003`: constrains lease, delivery, idle-accounting, and billing claims across `honk-core`.
 - `ADR-0004`: defines the Phase 0 benchmark control (Hermes Zero) gating Phase 1 implementation.
+- `ADR-0005`: codifies structural complexity controls, CI/dependency ceilings, and core admission gates protecting this architecture.

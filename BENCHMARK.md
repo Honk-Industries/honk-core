@@ -72,3 +72,10 @@ Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (proxy-enforced).
   1. `CR-0` demonstrates `0` hidden auxiliary calls, `0` unsolicited provider/catalog egress bytes, `0 B` mandatory system-prompt overhead, and `0.00%` billing drift vs proxy ground truth.
   2. Empirical S0/S1 deltas between `CR-0` and `H0-Py`/`H0-CLI` confirm material runtime/wire/resource overhead justifying the Phase 1 Rust implementation.
   3. All previously unverified Hermes Zero edge cases (CLI detach path, `--ignore-rules`, startup catalog fetches, `idle_warming` no-op) are empirically resolved and recorded in `RESEARCH.md`.
+  4. Measured S0/S1 metrics are frozen as the initial empirical baseline from which `ADR-0005` Phase 1+ regression thresholds (startup ms, binary size, peak/idle RSS, wire overhead) are derived.
+- **Phase 1-3 Mechanical Zero-Tolerance Invariant Suites (`ADR-0005` section 9):**
+  1. **Accounting:** exact call/token conservation, provider-settled `usage.cost`, nullable unknown handling, zero `0.0` placeholders.
+  2. **Idle inference:** `0` idle LLM calls and `0` unsolicited provider/catalog egress across the `>=35-minute` idle hold.
+  3. **Disabled-component initialization:** disabled tools, MCP servers, context transforms, or optional modules perform zero init, zero child spawns, and zero network/disk allocation.
+  4. **Policy enforcement:** malformed policy/unknown config keys abort fail-closed at startup; non-overridable `deny` rules block credential paths; sandboxed subprocesses deny non-allowlisted egress.
+  5. **Interrupted mutation recovery:** crash prior to receipt commit transitions runs to explicit `interrupted` with zero automatic retry.

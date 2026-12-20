@@ -16,7 +16,8 @@
   2. Persistent host nodes still consume unmeasured idle RAM and control-plane/OS network traffic; the invariant is zero idle inference and zero unsolicited provider/catalog egress.
   3. Durable messaging + idempotency keys yield at-most-once coordinator replay, not exactly-once external side effects.
   4. All projected `honk-core` resource metrics remain unmeasured design targets until profiled.
-- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0004`).
+- Codified structural complexity controls and core admission policy (`ADR-0005`): external-first admission, CI `<10K` handwritten core LOC + `1K`/file threshold + dependency allowlist/transitive audit without metric gaming, fail-closed semantics, one canonical path + deletion on supersession, zero direct/transitive LLM deps and zero provider credential access in `honk-node`, safe-boundary explicit context transforms, 5 mechanical zero-tolerance invariant suites, and owner-approved superseding ADR requirement.
+- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0005`).
 
 ### Preserved Local Research Artifacts (Outside This Repo)
 Original local investigation reports were left untouched in their original locations on the workstation (not copied here to avoid duplicating superseded drafts or leaking private session IDs):
@@ -39,7 +40,11 @@ Original local investigation reports were left untouched in their original locat
    - Exact non-inference startup/idle egress destinations under isolated `HERMES_HOME`.
 3. **Unverified OpenRouter wire fields (verify in S1):** Exact presence and schema of `usage.cost`, `usage.cost_details.upstream_inference_cost`, `X-OpenRouter-Cache-Status`, and `response.provider` under streaming vs non-streaming pinned Flex/Spot routes.
 4. **Rust vs Go final confirmation (gate at end of Phase 0):** Rust is the accepted primary target for Phase 1+ (`ARCHITECTURE.md`, `ADR-0001`); confirm cross-compilation ergonomics for FreeBSD 15.2 (`amd64`) and macOS (`arm64`) before writing Phase 1 code.
-5. **Brokered resource isolation design (Phase 3):** Define the exact local credential/socket isolation mechanism (e.g., dedicated socket permissions or broker-owned MCP child) so direct CLI/shell paths cannot bypass `honk-node` leases for stateful MCP servers.
+5. **Brokered resource & credential isolation design (Phase 3):** Define the exact local credential/socket isolation mechanism so direct CLI/shell paths cannot bypass `honk-node` leases for stateful MCP servers AND `honk-node` holds zero ambient provider API credentials (`ADR-0003`, `ADR-0005`).
+6. **`ADR-0005` enforcement gaps (not yet implemented):**
+   - CI scripts for `<10K` handwritten core LOC, `1K`/file review check, and dependency allowlist/transitive graph checks (cannot fully detect semantic metric gaming without human review).
+   - Baseline-derived performance regression thresholds (blocked until Phase 0 S0-S1 and Phase 1 measurements exist).
+   - Mechanical test suites for all five zero-tolerance invariants (accounting, idle inference, disabled-component init, policy enforcement, interrupted mutation recovery).
 
 ---
 
