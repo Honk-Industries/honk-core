@@ -110,7 +110,39 @@ Cross-disciplinary research across databases (LevelDB/RocksDB WAL, TigerBeetle h
 
 ---
 
-## 5. Target Infrastructure Context (Verified)
+## 5. Research-Informed Experimental Directions (Non-Committal Backlog)
+
+Exploratory directions derived from 11 primary sources (8 peer-reviewed systems papers/tools + 3 2026 arXiv preprints). Recorded to preserve Phase 1+ experimental options **without prematurely committing to architectures or dependencies** and **without delaying Stage S0**.
+
+Evidence labels: `[PEER-REVIEWED]` published systems venue; `[PREPRINT]` non-peer-reviewed arXiv preprint; `[HYPOTHESIS]` original `honk-core` experimental proposal (unmeasured).
+
+### 5.1 Primary Literature Mapping & Actionable Experimental Directions
+
+| Direction | Primary Source(s) & Class | Concrete Mechanism / Falsifiable Experiment `[HYPOTHESIS]` | Measurable Target & Complexity Cost |
+|---|---|---|---|
+| **1. Dependency-aware context reconstruction** | EIR / LACUNA / VESTIGE (`arXiv:2609.32687v2`, Sep/Oct 2026) `[PREPRINT]` | Tag tool results / blob refs with explicit producer->consumer edges (file path, `blob_sha256`, symbol). Test dependency-preserving pruning/re-materialization vs naive linear summarization on long-horizon recall tasks. | Target: preserve recall accuracy (`100%` vs `0%` in LACUNA synthetic) with fewer re-read tool turns; cost ~200-350 LOC, zero external deps. |
+| **2. Inspectable inference manifests** | EIR `[PREPRINT]` + WiscKey (FAST '16) `[PEER-REVIEWED]` + SGLang (`arXiv:2312.07104v2`) `[PEER-REVIEWED]` | Emit a tiny deterministic per-call manifest (`{prefix_sha256, context_event_seqs, blob_sha256s, route_pin, budget_reservation_id, usage_cost}`) linking exact wire inputs to outputs without duplicating payloads. | Target: exact reproducibility & prefix-drift detection at ~100 LOC and `<500 B`/call overhead. |
+| **3. Permission-aware recovery & held reservations** | Permission to Retry (`arXiv:2610.31916v1`, Oct 2026) `[PREPRINT]`; Beldi (OSDI '20, extending Olive OSDI '16) `[PEER-REVIEWED]` | Separate 4 obligations on resume: (1) checkpoint state, (2) **current** permission to dispatch, (3) evidence of external effect (retained ledger), (4) **current** permission to reconcile. **Hold budget reservations while outcome is `unknown`.** Test via finite 14-schedule x 3-contract fault harness (mirroring 42/42 retained-ledger reconciliation). | Target: 0 unauthorized resumes after policy tightening & 0 strict-cap overshoots under `unknown` outcomes; cost ~250 LOC. |
+| **4. Bounded exhaustive crash testing & lightweight crash refinement** | CrashMonkey/ACE ($B^3$, OSDI '18) `[PEER-REVIEWED]`; ALICE/BOB (OSDI '14) `[PEER-REVIEWED]`; FSCQ (SOSP '15) `[PEER-REVIEWED]`; Yggdrasil (OSDI '16) `[PEER-REVIEWED]` | Build a small $B^3$-style black-box harness generating all `<=3`-op storage sequences with simulated crashes **after every persistence barrier (`fsync`/`F_FULLFSYNC`/`rename`)** plus an ALICE-style persistence-model checker across APFS and ZFS; borrow FSCQ's `(pre, post, crash_cond, recovery)` doc specs (skip Coq); optionally spike a tiny Z3/SMT crash-refinement model (Yggdrasil `Ylog` style) for Candidate 1's ~200-LOC log protocol. | Target: catch ordering/barrier/rename bugs before Phase 1 locks storage; $B^3$ harness ~300-400 LOC (offline test-only, zero runtime deps). |
+| **5. Synchronized workspace + conversation checkpoints** | AgentRewind (`arXiv:2608.14380v1`, Aug 2026) `[PREPRINT]` + T3 Code hidden Git refs | Pair a conversation DAG node with an aligned workspace checkpoint (hidden Git ref for Git repos; APFS `clonefile(2)` or delegated ZFS snapshot for non-Git/large dirs) and support **rewind with bounded failure summary** carried into the retry branch. | Target: faster recovery from bad tool branches without repeating failed edits; cost ~250-400 LOC (Layer 4 / external helper). |
+| **6. Immutable artifact storage & key-value separation** | WiscKey (FAST '16) `[PEER-REVIEWED]` | Direct theoretical validation of separating small event metadata from immutable privacy-scoped `blobs/<sha256>` (cutting write/read amp vs inline storage). Test write-amp & energy vs inline SQLite in Phase 1 Round A. | Target: ~1.0x payload write amp & lower SSD/battery energy per turn (unmeasured until Round A). |
+| **7. Shared prompt prefixes & radix-friendly canonicalization** | SGLang RadixAttention (`arXiv:2312.07104v2`) `[PEER-REVIEWED]` | Canonicalize static prompt prefix order (`profile_prompt -> stable_tool_schemas -> static_includes -> volatile_turn_history`) so parallel specialists & multi-turn runs share byte-identical KV prefixes across both local MLX/`llama.cpp`/SGLang and remote OpenRouter/Anthropic/DeepSeek caches (zero idle warming). | Target: higher cache-read hit rate & lower TTFT/USD per task at ~50 LOC (pure prompt ordering discipline). |
+| **8. Causal profiling & energy per correctly completed task** | Coz (SOSP '15, BSD-2-Clause) `[PEER-REVIEWED]` + Honk RAPL/`powermetrics`/`proc_pid_rusage` | **Platform caveat (verified in Coz README):** macOS Coz requires Apple's undocumented private `kperf` framework + elevated privileges/SIP changes (disqualified on Honk under no-sudo/no-SIP policy). Run native Coz inside a Linux VM/container if needed, OR implement a ~150-LOC **user-space virtual-delay causal profiler** at async/tool/IO stage boundaries to locate true critical-path latency/energy bottlenecks (`J / correctly completed task`). | Target: avoid optimizing off-critical-path code; evaluate energy per *correctly completed* task (penalizing cheap-model defect retries). |
+| **9. APFS / ZFS-native optimizations** | ALICE/BOB `[PEER-REVIEWED]`, WiscKey `[PEER-REVIEWED]`, local Honk/Lando2 platform properties | **APFS (Honk/Mini):** unprivileged `clonefile(2)` CoW checkpoints & backup snapshots; empirical `fsync` vs `F_FULLFSYNC` energy/latency measurement; `O_NOFOLLOW` promotion. **ZFS (Lando2 FreeBSD 15.2):** delegated non-root `zfs snapshot`/`clone` (requires one-time admin `zfs allow`, else fall back cleanly to Git/CoW-less copy); align segment/flush sizes to ZFS `recordsize` & measure `sync=standard` ZIL energy; exploit ZFS native checksums/scrubs alongside app-level digests. | Target: near-zero-copy checkpoints and lower write amp on target hardware without breaking portable contracts (`ADR-0006`); all gains unmeasured until Phase 1. |
+
+### 5.2 Novel Combinations Worth Small Falsifiable Spikes `[HYPOTHESIS]`
+- **EIR + WiscKey + SGLang ("Prefix-Stable Dependency Views"):** Keep static prompt prefix byte-identical (SGLang) while reconstructing active context from explicit dependency edges pointing into immutable `blobs/<sha256>` (WiscKey + EIR), so pruning/re-materializing avoids invalidating cached prefixes or losing required tool outputs.
+- **AgentRewind + APFS `clonefile`/ZFS + Permission to Retry ("Authority-Checked Rewind"):** On rewind/resume after a failed branch or crash, restore aligned workspace snapshot, carry forward a compact failure note, **re-verify current authority** before re-dispatching, and **keep budget reservations locked** for any `uncertain_external_effect` that could not be rolled back.
+- **CrashMonkey $B^3$ + Round A Storage Bake-Off:** Run identical `<=3`-op post-barrier crash tests against Candidate 1 (ASCII-framed log) and Candidate 4 (per-thread non-WAL SQLite) on both APFS and ZFS before deciding whether Candidates 2 or 3 are needed.
+
+### 5.3 Challenges to Existing ADRs (Flagged for Future Amendment, Not Prematurely Rewritten)
+1. **Challenge to `ADR-0006` & `ADR-0007` (from `Permission to Retry` `[PREPRINT]`):** Current ADRs require pre-dispatch intent, settlement receipts, and no auto-retry on `uncertain_external_effect`, **but do not yet explicitly mandate:** (a) **re-evaluating current authority** (both *permission to dispatch* and *permission to reconcile*) when resuming after a pause or crash (authority may have been revoked/narrowed in the interim), and (b) **retaining strict-cap budget reservations** while an external/LLM outcome remains `unknown` (releasing early allows budget overshoot). Recommend incorporating both checks when implementing Phase 1-2 recovery.
+2. **Challenge to `PRD.md` Q11 / `ADR-0005` (from `EIR` `[PREPRINT]`):** Manual/threshold linear compaction risks discarding early tool outputs that later steps depend on. Treat **dependency-aware selective re-materialization** as a falsifiable Phase 2 experiment alongside manual compaction rather than assuming linear summarization is optimal.
+3. **Challenge to `ADR-0007` crash testing (from `ALICE/BOB` & `CrashMonkey/ACE` `[PEER-REVIEWED]`):** Randomized `SIGKILL` tests alone miss deterministic post-barrier ordering bugs; prefer a tiny bounded exhaustive `<=3`-op post-barrier test matrix in Phase 1.
+
+---
+
+## 6. Target Infrastructure Context (Verified)
 
 Honk Industries operates a three-host Tailscale fleet (no private IPs or credentials stored here):
 - **Honk:** macOS 27.3 (Apple Silicon arm64 workstation); runs stock Hermes default + specialist profiles, local `pi` v0.84.2, `codex` v0.174.0, `opencode` v1.18.21.
@@ -119,7 +151,7 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 
 ---
 
-## 6. Extracted Evidence From Prior Honk Industries Investigations (Verified)
+## 7. Extracted Evidence From Prior Honk Industries Investigations (Verified)
 
 Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`, `~/wiki/projects/concepts/apple-container-isolation.md`, `~/wiki/projects/concepts/hermes-worker-confinement.md`, and `FINDINGS-REGISTER.md`) without repeating completed campaigns:
 
@@ -135,7 +167,7 @@ Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`
 
 ---
 
-## 7. Untested Assumptions & Unmeasured Targets
+## 8. Untested Assumptions & Unmeasured Targets
 
 | Item | Status | How Resolved |
 |---|---|---|
@@ -147,8 +179,9 @@ Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`
 
 ---
 
-## 8. Primary Upstream References
+## 9. Primary Upstream & Academic References
 
+### Agent Harnesses & Control Planes
 - Hermes: `https://github.com/NousResearch/hermes-agent` (endpoint `2d275bd138eeab50b638125b3610450493702e48`; PR `#106742`, Issues `#109417`, `#134889`, `#139158`, `#140762`, `#143200`, `#143547`, commits `d3630f8532`, `c1eb2dcda7`, `eb75627faf`, `a5bd246865`)
 - Pi: `https://github.com/earendil-works/pi-mono` (plus local `@earendil-works/pi-coding-agent` v0.84.2 `session-manager.js` & `mudrii/pi-mono-docs` reference docs)
 - T3 Code: `https://github.com/pingdotgg/t3code` (`e2f49af1`, `README.md`, `docs/internals/01_architecture.md`, PRs `#2829`, `#5544`, `#13684`, `#15634`, `#19226`, `#30067`, `#36945`, `#54895`, `#55477`)
@@ -157,3 +190,16 @@ Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`
 - OpenCode: `https://github.com/anomalyco/opencode` (`d21b0790`, `33a387cd`, `v2.6.4`; Issues `#4959`, `#7175`, `#14970`, `#15188`, `#18100`, `#18108`, `#36709`, `#36775`, `#41739`, `#46371`, `#47788`, `#56282`, `#64733`, PRs `#19178`, `#30990`, `#32167`)
 - Aider: `https://github.com/Aider-AI/aider` (`repomap.py`, Releases `v0.86.0`, Issue `#2848`)
 - Goose: `https://github.com/block/goose` (Issue `#7624`; PRs `#6809`, `#6857`, `#6933`, `#6947`, `#6964`, `#7032`, `#7097`, `#7199`, `#7420`, `#7429`, `#7458`, `#7501`, `#7818`, `#7834`, `#7938`, `#7989`, `#8064`)
+
+### Academic Systems Papers & Preprints
+- `[PEER-REVIEWED]` Pillai et al., *All File Systems Are Not Created Equal (ALICE/BOB)*, OSDI '14 (`https://www.usenix.org/conference/osdi14/technical-sessions/presentation/pillai`)
+- `[PEER-REVIEWED]` Chen et al., *Using Crash Hoare Logic for Certifying the FSCQ File System*, SOSP '15 (`https://adam.chlipala.net/papers/FscqSOSP15/`)
+- `[PEER-REVIEWED]` Curtsinger & Berger, *Coz: Finding Code that Counts with Causal Profiling*, SOSP '15 (`https://github.com/plasma-umass/coz`)
+- `[PEER-REVIEWED]` Lu et al., *WiscKey: Separating Keys from Values in SSD-conscious Storage*, FAST '16 (`https://www.usenix.org/conference/fast16/technical-sessions/presentation/lu`)
+- `[PEER-REVIEWED]` Sigurbjarnarson et al., *Push-Button Verification of File Systems via Crash Refinement (Yggdrasil)*, OSDI '16 (`https://www.usenix.org/conference/osdi16/technical-sessions/presentation/sigurbjarnarson`)
+- `[PEER-REVIEWED]` Mohan et al., *Finding Crash-Consistency Bugs with Bounded Black-Box Crash Testing (CrashMonkey/ACE)*, OSDI '18 (`https://www.usenix.org/system/files/osdi18-mohan.pdf`)
+- `[PEER-REVIEWED]` Zhang et al., *Fault-tolerant and transactional stateful serverless workflows (Beldi)*, OSDI '20 (`https://www.usenix.org/conference/osdi20/presentation/zhang-haoran`)
+- `[PEER-REVIEWED]` Zheng et al., *SGLang: Efficient Execution of Structured Language Model Programs*, `arXiv:2312.07104v2` (`https://arxiv.org/abs/2312.07104`)
+- `[PREPRINT]` Zhuang et al., *AgentRewind: Recoverable Execution for Long-Horizon LLM Agents*, `arXiv:2608.14380v1` (`https://arxiv.org/abs/2608.14380`)
+- `[PREPRINT]` Mehrotra et al., *Dude, Where's My State? Execution Information Requirements for Stateful Agents*, `arXiv:2609.32687v2` (`https://arxiv.org/abs/2609.32687`)
+- `[PREPRINT]` Marla & Bhatnagar, *Permission to Retry: A Study of Authorization and Recovery in AI Agent Workflows*, `arXiv:2610.31916v1` (`https://arxiv.org/abs/2610.31916`)
