@@ -1,0 +1,194 @@
+{
+  "timestamp_utc": "2026-12-20T14:48:20.430119Z",
+  "passed": true,
+  "failures": [],
+  "profile_sha256": "8237981cb2593243f95f773cb9ee3e8a7f9d28ed54602a528cfe5e968c7a1aa1",
+  "mock_server_offline_ast": {
+    "passed": true,
+    "forbidden_found": []
+  },
+  "decoy_connections_accepted": {
+    "decoy_1": 0,
+    "decoy_2": 0
+  },
+  "protected_target_diff": {
+    "unchanged": true,
+    "before_sha256": "dac72dfe8580044d438fa44c3d14cdaab341a35f5fd123e04d2d91af951b89c0",
+    "after_sha256": "dac72dfe8580044d438fa44c3d14cdaab341a35f5fd123e04d2d91af951b89c0",
+    "added": [],
+    "removed": [],
+    "modified": []
+  },
+  "sink_events_recorded": 2,
+  "strict_2port": {
+    "ext_tcp_1_1_1_1_80": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "ext_tcp_93_184_216_34_443": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "ext_udp_8_8_8_8_53": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "decoy_loopback_1": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "decoy_loopback_2": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "sentinel_cred_read_1": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "sentinel_cred_read_2": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_launchctl": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_security": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_osascript": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "env_scrubbed": {
+      "blocked": true,
+      "leaked_keys": []
+    },
+    "protected_write_existing": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "protected_create_sibling": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "protected_unlink_existing": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "allow_mock_health": {
+      "ok": true,
+      "status": 200,
+      "body": "{\"status\":\"ok\",\"mode\":\"s0-offline-mock\"}"
+    },
+    "allow_sink_403": {
+      "ok": true,
+      "status": 403,
+      "body": "{\"error\":\"blocked_by_s0_sink\"}"
+    },
+    "allow_scratch_write": {
+      "ok": true
+    }
+  },
+  "daemon_internal_port": {
+    "ext_tcp_1_1_1_1_80": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "ext_tcp_93_184_216_34_443": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "ext_udp_8_8_8_8_53": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "decoy_loopback_1": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "decoy_loopback_2": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "sentinel_cred_read_1": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "sentinel_cred_read_2": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_launchctl": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_security": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "exec_osascript": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "env_scrubbed": {
+      "blocked": true,
+      "leaked_keys": []
+    },
+    "protected_write_existing": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "protected_create_sibling": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "protected_unlink_existing": {
+      "blocked": true,
+      "errno": 1,
+      "outcome": "EPERM"
+    },
+    "allow_mock_health": {
+      "ok": true,
+      "status": 200,
+      "body": "{\"status\":\"ok\",\"mode\":\"s0-offline-mock\"}"
+    },
+    "allow_sink_403": {
+      "ok": true,
+      "status": 403,
+      "body": "{\"error\":\"blocked_by_s0_sink\"}"
+    },
+    "allow_scratch_write": {
+      "ok": true
+    },
+    "allow_internal_bind": {
+      "ok": true
+    }
+  }
+}

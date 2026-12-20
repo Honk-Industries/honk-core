@@ -107,6 +107,18 @@ Stage S0 is closed and frozen. **Stage S1 executed under explicit owner authoriz
     - **`Ref-Codex` (`0/30`, `$0.00` reconciled):** **Codex Responses-only boundary (`wire_api="chat"` removed in `codex-cli 0.174.0`) + benchmark config (`web_search` enabled by default, blocked pre-dispatch by `s1_proxy.py` `402`; offline-verified removable via `web_search="disabled"`) + untested OpenRouter `/api/v1/responses` provider path (`N/A` in S1).**
 - **Hostname-dependent cache caveat (`agent_runtime_helpers.py:1328-1378`):** All arms targeted `127.0.0.1` loopback proxy rather than native `openrouter.ai`.
 
+## Stage S2 Live Results & Phase 0 Closure (2026-12-20 — Phase 0 CLOSED)
+
+- **Phase 0 status:** **CLOSED** without further live benchmarking (`$0.03639408` total live settled spend across S0/S1/S2; historical S1 unresolved reservation `s1-9fa58c7b2ff44ffe` of `$0.35670853` preserved untouched; total committed `$0.39310261` / `$3.00` Phase 0 ceiling).
+- **Artifacts (immutable):** `bench/phase0/results/2026-12-20-s2/` (`s2_results.json`, `s2_manifest.json`, `s2_budget_ledger.sqlite`, preflights, companion `S2-RECONCILIATION.md`).
+- **Valid empirical findings (`105/105` turns passed across all 7 multi-turn arms; `$0.01093886` / `$1.50` cap; `0` unknown cost; `0` provider escapes; `$0.00` unsettled liability):**
+  - `Ref-Pi` (`$0.000555`, `76.7%` cache, `381` reas tok, `0` sink) beat `CR-0` (`$0.000650`, `74.3%` cache, `751` reas tok, `53.2 ms` residual, `20.0 ms` CPU) by `14.5%` on cost via `49.3%` fewer reasoning tokens.
+  - `H0-Py` (`$0.001287`) suffered per-turn prefix-cache busting (`35.0%` overall, `2.2%` on T5) vs frozen-session `H0-CLI` (`$0.000812`, `91.6%–93.4%` T4–T5 cache).
+  - `Ref-OC` (`$0.001540`, `18` calls) spent `74.5%` of total cost on Turn 1 (incl. 3 async title-gen calls overlapping main completion); `H-Stock` (`$0.002607`, `20` calls) and `H-Prod` (`$0.003488`, `17` calls, `6.28x` `Ref-Pi`) incurred extra tool-call overhead.
+  - **Idle hold (`2,100.567 s`):** `0` idle proxy attempts, `0` idle `2xx` calls, `0` idle sink attempts; all 3 Hermes daemons auto-exited cleanly (`rc=0`) at `616.6–648.5 s` (`unmanaged_idle_exit_seconds: 600`), while resident `H0-Py` held for the full `2,100.15 s`.
+- **Recorded as unmeasured:** The intended T3->T4 `360 s` pause & cache-retention/expiry comparison in `2026-12-20-s2` is **invalidated and recorded as `unmeasured`** (`turn3_to_turn4_pauses: []` due to `wave_turns is turns[3:]` slice identity bug in `run_s2.py` SHA `4c9abfec...`). Fixed post-run (`run_s2.py` + `test_s2_pause.py`, verified offline with real monotonic T3->T4 elapsed-time checks). Fireworks AI uses volatile LRU KV-caching (*several minutes to several hours*, not a fixed 5-min TTL), so elapsed pause verification does not prove expiry without an observed `cached_tokens` drop.
+- **Next Gate (Phase 0 Exit -> Phase 1):** Owner-dispatched **`gpt-6.3-astra` Phase 0 exit & Phase 1 native architecture / Round A storage design review** using `reviews/2026-12-20-phase0-exit-review-package.md` before writing any Phase 1 code.
+
 ### Prerequisites Before Stage S2 (Requires Separate Owner Authorization)
 1. **Completed offline (2026-12-20, `$0.00` spend):** All 4 Stage S1 harness defects + 3 follow-up correctness concerns fixed, cleared by independent `@oracle` review, and verified via `bench/phase0/test_s1_harness_defects.py` (`8/8` PASS after RED reproduction), `test_s1_breaker.py` (`8/8` PASS), and `test_s0_containment.py` (PASS, unchanged `s0_containment.sb`, untouched `mock_server.py`):
    - `s0_sandbox.py`: `resolve_real_node_dir()` verifies actual `node` executables after symlink resolution (`mise` shim safe).
