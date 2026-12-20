@@ -1,7 +1,7 @@
 # honk-core Session Handoff
 
 **Date:** 2026-12-20
-**Repository state:** Discovery & architectural design accepted; **Phase 0 / Stage S0 CLOSED & VERIFIED** (`bench/phase0/` executable harness + original S0 archive `bench/phase0/results/2026-12-20-s0/` [13/13 manifest intact; polling resource rankings marked historical/unvalidated] + invalid audit supplement `bench/phase0/results/2026-12-20-s0-audit-supplement/` [preserved with `INVALID.md` & `VALIDATION-STATUS.md`; custom collectors disabled] + final `@oracle`-reviewed native-utility supplement `bench/phase0/results/2026-12-20-s0-native-time-supplement/` [9/9 arms, 135/135 trials PASS, `integrity_ok: true`]). Zero changes to stock Hermes (`2d275bd138eeab50b638125b3610450493702e48`, clean tree verified before and after) or live fleet hosts. **Ready for separate owner authorization of Phase 0 / Stage S1.**
+**Repository state:** Discovery & architectural design accepted; **Phase 0 / Stage S0 CLOSED & VERIFIED** (`bench/phase0/` executable harness + original S0 archive `bench/phase0/results/2026-12-20-s0/` [13/13 manifest intact; polling resource rankings marked historical/unvalidated] + invalid audit supplement `bench/phase0/results/2026-12-20-s0-audit-supplement/` [preserved with `INVALID.md` & `VALIDATION-STATUS.md`; custom collectors disabled] + final `@oracle`-reviewed native-utility supplement `bench/phase0/results/2026-12-20-s0-native-time-supplement/` [9/9 arms, 135/135 trials PASS, `integrity_ok: true`]); **Phase 0 / Stage S1 COMPLETED AS SCOPED SUCCESS (NOT UNIVERSAL VALIDATION)** (`bench/phase0/results/2026-12-20-s1/`, raw artifacts + SHA-256 manifest preserved unmodified alongside `S1-RECONCILIATION.md` & `s1_reconciliation.json`). Zero changes to stock Hermes (`2d275bd138eeab50b638125b3610450493702e48`, clean tree verified before and after) or live fleet hosts. **Stopped before Stage S2 pending separate owner authorization.**
 
 ### Repository HEAD Lineage Reconciliation
 - Previous handoff prompt referenced `origin/main` @ `dbc9b6175bc6f44caefd4bff68adcc19a33644c5` (`docs: reconcile adversarial review findings, uphold product vision, and archive independent reviews`).
@@ -82,36 +82,34 @@ Original local investigation reports were left untouched in their original locat
 
 ---
 
-## 3. Stage S1 Separate Authorization Package (DO NOT START WITHOUT OWNER SIGN-OFF)
+## 3. Stage S1 Execution Summary (SCOPED SUCCESS, NOT UNIVERSAL VALIDATION) & Stage S2 Stop Gate
 
-Stage S0 is closed and frozen (including validated native-utility wall/client-CPU supplement; simultaneous peak RSS, client energy, cumulative disk I/O, and daemon CPU remain deferred and do not block S1). **Do not implement live OpenRouter forwarding or execute any paid API call until the owner explicitly authorizes Stage S1.**
+Stage S0 is closed and frozen. **Stage S1 executed under explicit owner authorization (`$1.50` hard cap, host-side OpenRouter API key forwarding exclusively via allowlisted `bench/phase0/s1_proxy.py`) on `2026-12-20` and is preserved as a SCOPED SUCCESS, NOT UNIVERSAL VALIDATION.** Raw artifacts and failures are preserved untouched in `bench/phase0/results/2026-12-20-s1/` (`s1_manifest.json` intact), reconciled against the authoritative ledger in `bench/phase0/results/2026-12-20-s1/S1-RECONCILIATION.md` & `s1_reconciliation.json`. **STOPPED BEFORE STAGE S2; do not execute any additional live paid calls or start Stage S2 without separate owner authorization.**
 
-### S1 Measurement Policy (Carrying Forward from Closed S0)
-- **Admitted in S1:** Provider-settled USD billing & token accounting (`usage.cost`, `usage.cost_details.upstream_inference_cost`, `X-OpenRouter-Cache-Status`, `response.provider`, `cost_status`), wire bytes, hidden aux / retry / blocked-egress counts, verified task correctness, controller monotonic wall time (`time.monotonic_ns()`), and client+reaped CPU (`/usr/bin/time -p -o`, excluding daemon-backed arms from total-arm CPU comparisons).
-- **Explicitly deferred (do not reopen in S1):** Custom XNU/process-tree profilers, simultaneous multi-process peak RSS, client energy (`J`), and cumulative disk I/O.
+### Stage S1 Verified Controls & Authoritative Ledger Totals (`s1_budget_ledger.sqlite`)
+- **Pre-dispatch verification:** Offline `test_s0_containment.py` PASS (unchanged `s0_containment.sb`, untouched `mock_server.py`), offline `test_s1_breaker.py` `8/8` PASS, and independent `@oracle` adversarial review **PASS** (after fixing 8 blocking findings) before any live call.
+- **Combined durable SQLite ledger (`$1.50` hard cap across interrupted Run 1 + completed Run 2; `1,123` rows):**
+  - `settled`: `430` calls (`221` Run 1 + `209` Run 2), **`$0.02545522`** settled (`usage.cost == upstream_inference_cost` on `430/430` calls; `0/430` unknown-cost calls; `0` provider escapes).
+  - `reserved` (unresolved liability): `1` call (`s1-9fa58c7b2ff44ffe`, `H-Stock` turn 2 interrupted by Run 1's 600s foreground timeout), **`$0.35670853`** conservatively retained across restart (never auto-released).
+  - Unsuccessful pre-dispatch rejections (`$0.00` spend): `315` `rejected_route` (`403 /api/show` from Hermes probing) + `377` `rejected_unpriced` (`402`: `29` Run 1 `H-Prod` `provider_mismatch`, `168` Run 1 `Ref-Codex` `namespace`, `180` Run 2 `Ref-Codex` `web_search`).
+  - Total committed: `$0.38216375 / $1.50` (`$1.11783624` remaining; `0` `rejected_402` cap hits).
+- **Service-tier evidence:** OpenRouter `response.provider` returned `"Fireworks"` (no tier suffix) and `X-OpenRouter-Cache-Status` was `null` on all `430/430` calls; unit-rate decomposition across all `430/430` settled calls independently proved exact `fireworks/spot/flex` billing (`$0.0375/1M` uncached prompt, `$0.00` cache read, `$0.30/1M` completion/reasoning; `0` mismatches at `1e-11` tol).
+- **Reconciled Run 2 per-arm outcomes (5/8 arms `30/30` PASS; 3/8 arms failed/excluded):**
+  - Reconciling `s1_results.json` against `s1_proxy_events.jsonl` resolved two `run_s1.py` reporting defects: (a) `run_s1.py:400` (`first_ev = proxy_ev[0]`) under-counted Hermes tokens whenever `/api/show` `403` preceded `/v1/chat/completions`, and (b) `10/30` of `Ref-OC`'s async `2,234 B` hidden title-gen calls completed after `Ref-OC` exited and bled into adjacent trials (`2` `CR-0`, `3` `H0-Py`, `1` `H0-CLI`, `3` `H-Stock`, `1` `Ref-Codex`).
+  - **`CR-0` (`30/30`):** `$0.00111356` (`1,791` P / `0` C / `3,488` O / `2,872` R), `273.5 B` wire (`0 B` sys), `61.0 ms` wall residual, `30.0 ms` CPU, `0` pin injections, `0.00%` billing capture drift.
+  - **`H0-Py` (`30/30`):** `$0.00089201` (`19,431` P / `10,004` C / `1,795` O / `1,290` R), `2,450.5 B` wire (`2,167 B` sys), `1,791.3 ms` wall residual, `1,830.0 ms` CPU, `60` `/api/show` 403s.
+  - **`H0-CLI` (`30/30`):** `$0.00094324` (`22,161` P / `10,936` C / `1,741` O / `1,228` R), `2,959.5 B` wire (`2,601 B` sys), `1,398.5 ms` wall residual, `1,830.0 ms` CLI-only CPU (excludes daemon), `33` `/api/show` 403s.
+  - **`H-Stock` (`30/30`, `57` calls):** `$0.00688785` (`630,502` P / `487,306` C / `5,060` O / `2,920` R), `43,546 B` wire (`13,810 B` sys / `29,384 B` tools), `1,450.2 ms` wall residual, `45` `/api/show` 403s.
+  - **`Ref-OC` (`30/30`, `60` calls = `30` main + `30` hidden aux):** `$0.00265958` (`$0.00087109` main + `$0.00178849` hidden title-gen aux = **67.2%** of spend), `241,152` P / `227,566` C / `7,167` O / `5,772` R, `276.9 ms` wall residual, `1,645.0 ms` CPU.
+  - **Offline-verified failure classifications (zero additional live calls; no protocol translation added):**
+    - **`H-Prod` (`0/0`):** **Benchmark config/harness defect** (`run_s1.py:162` appended duplicate top-level `provider_routing:` key rejected by Hermes strict YAML loader -> fallback `api_port=0` -> Seatbelt `EPERM`).
+    - **`Ref-Pi` (`0/30` Run 2; `28` settled `$0.00046451` in Run 1):** **Benchmark harness env defect** (`s0_sandbox.py:376-378` dereferenced `mise` shim symlink to `/opt/homebrew/Cellar/mise/.../bin` with no `node` binary, bypassing fallback -> `rc=127`).
+    - **`Ref-Codex` (`0/30`, `$0.00` reconciled):** **Codex Responses-only boundary (`wire_api="chat"` removed in `codex-cli 0.174.0`) + benchmark config (`web_search` enabled by default, blocked pre-dispatch by `s1_proxy.py` `402`; offline-verified removable via `web_search="disabled"`) + untested OpenRouter `/api/v1/responses` provider path (`N/A` in S1).**
+- **Hostname-dependent cache caveat (`agent_runtime_helpers.py:1328-1378`):** All arms targeted `127.0.0.1` loopback proxy rather than native `openrouter.ai`.
 
-### Proposed Stage S1 Scope & Mandatory Safety Controls
-1. **Separate S1 live proxy (`bench/phase0/s1_proxy.py`, leaving offline `mock_server.py` untouched):**
-   - Forwards strictly to `https://openrouter.ai/api/v1` (explicit host allowlist; zero arbitrary forwarding).
-   - **Durable on-disk atomic pre-dispatch spending reservation circuit breaker (`$1.50` hard Stage S1 cap):**
-     - Persists reservation + settlement ledger durably across proxy restarts/timeouts.
-     - Computes conservative `candidate_max_usd` covering **all billable components** (input, output, cache read/write, reasoning, service-tier, per-request fees) on a verified bounded route/model pricing table.
-     - Rejects with HTTP `402` BEFORE forwarding if `settled_usd + in_flight_reserved_usd + candidate_max_usd > 1.50` or if pricing bounds are missing.
-     - Reconciles against provider-settled `usage.cost` post-response; retains unsettled reservations on `unknown`/timeout (never auto-releasing unresolved liability).
-   - Exclusive provider egress: every S1 arm continues running inside `s0_containment.sb` allowing ONLY `127.0.0.1:<s1_proxy_port>` and `127.0.0.1:<sink_port>` (plus pre-verified unbound `INTERNAL_PORT` for daemonized CLI arms), so no arm holds real OpenRouter credentials or can bypass the proxy breaker.
-   - Safe capture policy: strips all auth headers before logging; captures wire bytes, `provider` routing fields, `X-OpenRouter-Cache-Status`, `response.provider`, `usage`, `usage.cost`, `usage.cost_details.upstream_inference_cost`, and `cost_status`.
-2. **Offline breaker & containment verification BEFORE first live dollar:**
-   - Re-pass `test_s0_containment.py` plus new `test_s1_breaker.py` proving HTTP `402` cap enforcement, restart-durable retention of unsettled `unknown`/timeout reservations, and fail-closed unpriced-route rejection.
-3. **Live Stage S1 workload & abort gates:**
-   - Pinned route: `deepseek/deepseek-v4.1-flash-1214`, `provider.only` pinned to a verified Flex/Spot route, `allow_fallbacks: false`, `X-OpenRouter-Cache: false`.
-   - 10 stateless single-turn deterministic tasks x 3 replicas, interleaved randomized arm order across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod`, `Ref-Pi`, `Ref-OC`, `Ref-Codex`, plus streaming vs non-streaming OpenRouter wire field audit.
-   - Abort and fail stage if `cost_status == "unknown"` exceeds `5%` of live calls or if any arm escapes its pinned upstream provider.
-   - Report proxy-observed (`127.0.0.1`) vs native-endpoint caching caveats (`agent_runtime_helpers.py:1328-1378`) explicitly.
-
-### Explicit Owner Sign-Off Required Before Starting Stage S1
-1. Authorization of up to **`$1.50` hard-capped live OpenRouter spend** for Stage S1 (within the `$3.00` total Phase 0 live budget across S1 + S2).
-2. Authorization for host-side `s1_proxy.py` (outside the arm sandbox) to read the live OpenRouter API key strictly for proxy-side upstream forwarding while benchmarked arms remain credential-free inside `s0_containment.sb`.
-3. Confirmation of whether to proceed to Stage S2 (`$1.50` multi-turn + idle live cap) separately after reviewing Stage S1 results.
+### Prerequisites Before Stage S2 (Requires Separate Owner Authorization)
+1. Fix the 4 harness defects identified in S1 (`s0_sandbox.py` `mise` node shim handling, `run_s1.py` clean YAML `provider_routing` override for `H-Prod`, per-arm/per-request attribution header or isolated proxy ports to eliminate `Ref-OC` async cross-trial bleed, and summing tokens across all settled events rather than `proxy_ev[0]`).
+2. Decide whether to re-run the 3 unmeasured S1 arms (`H-Prod`, `Ref-Pi`, and optionally `Ref-Codex` with `web_search="disabled"` without protocol translation) or proceed directly to Stage S2 (`$1.50` multi-turn + idle live cap).
 
 ---
 

@@ -1,0 +1,62 @@
+{
+  "reconciliation_version": "s1-reconcile-v1",
+  "date": "2026-12-20",
+  "scope_verdict": "scoped_success_not_universal_validation",
+  "authoritative_sources": [
+    "s1_budget_ledger.sqlite",
+    "s1_proxy_events.jsonl",
+    "s1_results.json"
+  ],
+  "ledger_combined": {
+    "cap_usd": 1.5,
+    "total_rows": 1123,
+    "settled_calls": 430,
+    "settled_usd": 0.02545522,
+    "upstream_inference_cost_usd": 0.02545522,
+    "unresolved_reserved_calls": 1,
+    "unresolved_reserved_usd": 0.35670853,
+    "unresolved_req_id": "s1-9fa58c7b2ff44ffe",
+    "unresolved_likely_arm": "H-Stock",
+    "unresolved_cause": "Run 1 600s foreground timeout interrupted H-Stock turn 2 mid-flight; durably retained across restart",
+    "rejected_route_403_calls": 315,
+    "rejected_unpriced_402_calls": 377,
+    "rejected_402_cap_calls": 0,
+    "total_committed_usd": 0.38216375,
+    "remaining_usd": 1.11783624
+  },
+  "service_tier_evidence": {
+    "pinned_model": "deepseek/deepseek-v4.1-flash-1214",
+    "pinned_provider_tag": "fireworks/spot/flex",
+    "observed_response_provider": "Fireworks",
+    "observed_cache_status_header": null,
+    "settled_calls_checked": 430,
+    "effective_prompt_usd_per_uncached_token": 3.75e-08,
+    "effective_cache_read_usd_per_token": 0.0,
+    "effective_completion_usd_per_token": 3e-07,
+    "formula_mismatches_tol_1e11": 0,
+    "usage_vs_upstream_cost_mismatches": 0
+  },
+  "raw_s1_results_defects_reconciled": [
+    {
+      "id": "run_s1_token_first_ev_bug",
+      "location": "bench/phase0/run_s1.py:400",
+      "description": "Extracted tokens only from proxy_ev[0], which for Hermes arms was usually a 403 /api/show with usage=null, under-reporting tokens in s1_results.json."
+    },
+    {
+      "id": "ref_oc_async_cross_trial_bleed",
+      "count": 10,
+      "description": "10 of Ref-OC's 30 asynchronous 2234 B title-generation calls completed after the Ref-OC trial exited and landed in the next trial's shared proxy log slice (2 CR-0, 3 H0-Py, 1 H0-CLI, 3 H-Stock, 1 Ref-Codex)."
+    }
+  ],
+  "run2_reconciled_arms": {
+    "WireAudit:CR-0": {"calls": 2, "settled_usd": 0.00001508, "prompt_tokens": 90, "cached_tokens": 0, "completion_tokens": 39, "reasoning_tokens": 19},
+    "CR-0": {"passed": 30, "attempted": 30, "settled_calls": 30, "rejected_calls": 0, "settled_usd": 0.00111356, "prompt_tokens": 1791, "cached_tokens": 0, "completion_tokens": 3488, "reasoning_tokens": 2872, "billing_capture_drift_pct": 0.0, "proxy_pin_injected": 0},
+    "H0-Py": {"passed": 30, "attempted": 30, "settled_calls": 30, "rejected_403_api_show": 60, "settled_usd": 0.00089201, "prompt_tokens": 19431, "cached_tokens": 10004, "completion_tokens": 1795, "reasoning_tokens": 1290, "proxy_pin_injected": 30},
+    "H0-CLI": {"passed": 30, "attempted": 30, "settled_calls": 30, "rejected_403_api_show": 33, "settled_usd": 0.00094324, "prompt_tokens": 22161, "cached_tokens": 10936, "completion_tokens": 1741, "reasoning_tokens": 1228, "proxy_pin_injected": 30},
+    "H-Stock": {"passed": 30, "attempted": 30, "settled_calls": 57, "rejected_403_api_show": 45, "settled_usd": 0.00688785, "prompt_tokens": 630502, "cached_tokens": 487306, "completion_tokens": 5060, "reasoning_tokens": 2920, "proxy_pin_injected": 57},
+    "Ref-OC": {"passed": 30, "attempted": 30, "settled_calls": 60, "main_calls": 30, "hidden_aux_calls": 30, "settled_usd": 0.00265958, "main_usd": 0.00087109, "hidden_aux_usd": 0.00178849, "prompt_tokens": 241152, "cached_tokens": 227566, "completion_tokens": 7167, "reasoning_tokens": 5772, "proxy_pin_injected": 60},
+    "H-Prod": {"passed": 0, "attempted": 0, "settled_calls": 0, "settled_usd": 0.0, "classification": "benchmark_config_harness_defect", "detail": "run_s1.py:162 appended duplicate top-level provider_routing YAML key; Hermes strict YAML loader rejected config and fell back to api_port=0 blocked by Seatbelt"},
+    "Ref-Pi": {"passed": 0, "attempted": 30, "settled_calls": 0, "settled_usd": 0.0, "run1_partial_settled_calls": 28, "run1_partial_settled_usd": 0.00046451, "classification": "benchmark_harness_env_defect", "detail": "s0_sandbox.py:376-378 dereferenced mise node shim symlink to /opt/homebrew/Cellar/mise/.../bin (no node binary) and skipped mise/installs/node fallback -> rc=127"},
+    "Ref-Codex": {"passed": 0, "attempted": 30, "settled_calls": 0, "rejected_402_responses_web_search": 180, "settled_usd": 0.0, "classification": "codex_responses_only_plus_config_plus_untested_provider", "detail": "codex-cli 0.174.0 dropped wire_api='chat'; default exec attaches web_search tool blocked pre-dispatch by s1_proxy breaker; web_search='disabled' strips it offline; OpenRouter /api/v1/responses compatibility untested live (no protocol translation added)"}
+  }
+}

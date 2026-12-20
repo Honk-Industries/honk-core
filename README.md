@@ -2,7 +2,7 @@
 
 Minimal, deterministic, auditable agent harness and distributed specialist execution architecture for Honk Industries.
 
-**Current status:** Discovery & architecture accepted; **Phase 0 / Stage S0 offline benchmark harness implemented and PASSED (2026-12-20, `$0.00` spend; see `bench/phase0/results/2026-12-20-s0/`).** Stage S1 live proxy & `$1.50` cap run is prepared for separate owner authorization; production Hermes installations remain untouched.
+**Current status:** Discovery & architecture accepted; Phase 0 Stage S0 closed and verified offline (`bench/phase0/results/2026-12-20-s0-native-time-supplement/`), Stage S1 completed as a scoped success (`bench/phase0/results/2026-12-20-s1/S1-RECONCILIATION.md`). Stopped before Stage S2 pending separate owner authorization; see `HANDOFF.md` for live status and `AGENTS.md` for repository operating rules. Production Hermes installations remain untouched.
 
 ## Purpose
 
@@ -33,14 +33,15 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 
 | Path | Contents |
 |---|---|
+| `AGENTS.md` | Model-agnostic engineering rules, document precedence, invariants vs preferences, complexity controls, and institutional knowledge duties. |
 | `README.md` | Project purpose, scope, non-goals, and document map. |
 | `PRD.md` | Consolidated product requirements (binding invariants, measurable targets, kernel vs product capabilities, optional integrations, failure conditions). |
 | `ARCHITECTURE.md` | Accepted 4-layer runtime, two-binary workspace (`honk` + `honk-node`), 5-axis decoupled distributed architecture, and rejected alternatives. |
-| `ADR/` | Architecture Decision Records (`ADR-0001` through `ADR-0007`, all accepted) capturing key choices, evidence, and explicit owner corrections. |
-| `RESEARCH.md` | Cross-harness survey (8 systems), Hermes Zero floor, prior Honk campaign evidence (`hermes-native`, FreeBSD/Lando2, Apple Container, `isolated_output`, MLX), and verified vs unverified ledger. |
+| `ADR/` | Architecture Decision Records (see `ADR/README.md` for all accepted decisions) capturing key choices, evidence, and explicit owner corrections. |
+| `RESEARCH.md` | Cross-harness survey (8 systems), cumulative cross-harness lessons register (§3.1), Hermes Zero floor, prior Honk campaign evidence, and verified vs unverified ledger. |
 | `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 10 metrics, budget caps, and acceptance gates. |
-| `HANDOFF.md` | Current repository state, HEAD lineage reconciliation, Stage S0 conclusions, and Stage S1 separate authorization package. |
-| `bench/phase0/` | Executable Stage S0 strictly offline benchmark harness (`mock_server.py`, `s0_containment.sb`, `s0_sandbox.py`, `test_s0_containment.py`, `clean_room_t0.py`, `hermes_zero_config.yaml`, `fixtures.json`, `run_s0.py`) and sanitized empirical results (`results/2026-12-20-s0/`). |
+| `HANDOFF.md` | Current repository state, HEAD lineage reconciliation, verified stage summaries, and explicit stop gates. |
+| `bench/phase0/` | Executable Phase 0 harness (offline S0 + live S1 proxy/breaker) and sanitized empirical results (`results/`). |
 | `reviews/` | Preserved independent architecture and specification reviews (`gpt-6.3-astra`), sanitized execution traces, and explicit owner dispositions. |
 
 ## Relationship to Stock Hermes

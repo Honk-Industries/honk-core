@@ -1,0 +1,13 @@
+{
+  "all_passed": true,
+  "checks": {
+    "conservative_candidate_max_usd_and_bypass_defenses": true,
+    "json_and_sse_accounting": true,
+    "http_402_before_forwarding": true,
+    "fail_closed_unpriced_and_unbounded": true,
+    "endpoint_allowlist_enforced": true,
+    "secret_free_logging": true,
+    "restart_durable_unsettled_retention": true,
+    "crash_mid_flight_retention": true
+  }
+}

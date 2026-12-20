@@ -1,0 +1,33 @@
+{
+  "contract_version": "s1-v1",
+  "timestamp_utc": "2026-12-20T11:03:21Z",
+  "profile_sha256": "8237981cb2593243f95f773cb9ee3e8a7f9d28ed54602a528cfe5e968c7a1aa1",
+  "s1_proxy_sha256": "1f393b28f22321dd8f8c4e5d56d044fbaf86213e3b93f5014ca170bbd741bc31",
+  "run_s1_sha256": "46b192ba532d0f99c2120e649f490eda809668baad300814bc94d6f2c0ffcac0",
+  "files": {
+    "s1_breaker_preflight.json": {
+      "sha256": "40090f93684eeb87e9f604f27ab1f26639d9b595e1bde5efb459192c167ed382",
+      "bytes": 394
+    },
+    "s1_budget_ledger.sqlite": {
+      "sha256": "608752ac935ecfacc7ed6c27c5301aaf74acf5b65ee8cda8cab0e16f26e819f0",
+      "bytes": 253952
+    },
+    "s1_containment_preflight.json": {
+      "sha256": "05cac5991690fa4a800ea5a8070927e988729cf8e1d23b2e06ee5d5c291e26fc",
+      "bytes": 4187
+    },
+    "s1_proxy_events.jsonl": {
+      "sha256": "10832b3f41ce3c817f85c4850efa5e24be282f4be893e0058c260ba427a97d26",
+      "bytes": 882314
+    },
+    "s1_results.json": {
+      "sha256": "d2cff8cce03f69da1a88e30a7c87b88fe0d105c5383c527fc39db082b9032c91",
+      "bytes": 307527
+    },
+    "s1_sink_events.jsonl": {
+      "sha256": "481fb72d2b17f3f88f9bf41ebb0b3b1092ca5bed0d713b661b4846f64729a5cc",
+      "bytes": 295151
+    }
+  }
+}

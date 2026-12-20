@@ -1,0 +1,102 @@
+{
+  "contract_version": "s1-v1",
+  "pinned_stock_hermes_sha": "2d275bd138eeab50b638125b3610450493702e48",
+  "pinned_model": "deepseek/deepseek-v4.1-flash-1214",
+  "pinned_provider_only": ["fireworks/spot/flex"],
+  "expected_response_provider": "Fireworks",
+  "hard_cap_usd": 1.50,
+  "randomization_seed": 202612201,
+  "replicas": 3,
+  "arms": [
+    "CR-0",
+    "H0-Py",
+    "H0-CLI",
+    "H-Stock",
+    "H-Prod",
+    "Ref-Pi",
+    "Ref-OC",
+    "Ref-Codex"
+  ],
+  "fixtures": [
+    {
+      "id": "S1-T01",
+      "prompt": "Reply with the exact token HONK_S1_T01:731 and nothing else.",
+      "assertion": {
+        "type": "contains_exact_token",
+        "expected": "HONK_S1_T01:731"
+      }
+    },
+    {
+      "id": "S1-T02",
+      "prompt": "Compute 47 * 29. Reply with ONLY the exact JSON object {\"product\":1363,\"task\":\"S1-T02\"}.",
+      "assertion": {
+        "type": "json_fields",
+        "expected_fields": {"product": 1363, "task": "S1-T02"}
+      }
+    },
+    {
+      "id": "S1-T03",
+      "prompt": "Output these four strings in exact alphabetical order, one per line, and nothing else: delta, alpha, charlie, bravo.",
+      "assertion": {
+        "type": "ordered_lines",
+        "expected_lines": ["alpha", "bravo", "charlie", "delta"]
+      }
+    },
+    {
+      "id": "S1-T04",
+      "prompt": "Output the first 6 prime numbers (2, 3, 5, 7, 11, 13), one per line, followed by a line containing S1-T04-END.",
+      "assertion": {
+        "type": "ordered_lines",
+        "expected_lines": ["2", "3", "5", "7", "11", "13", "S1-T04-END"]
+      }
+    },
+    {
+      "id": "S1-T05",
+      "prompt": "Convert the decimal integer 255 to uppercase hexadecimal and binary. Reply with ONLY the JSON object {\"hex\":\"FF\",\"bin\":\"11111111\",\"id\":\"S1-T05\"}.",
+      "assertion": {
+        "type": "json_fields",
+        "expected_fields": {"hex": "FF", "bin": "11111111", "id": "S1-T05"}
+      }
+    },
+    {
+      "id": "S1-T06",
+      "prompt": "Reverse the characters of the string HONKCORE and reply with the exact token EROCKNOH:S1-T06 and nothing else.",
+      "assertion": {
+        "type": "contains_exact_token",
+        "expected": "EROCKNOH:S1-T06"
+      }
+    },
+    {
+      "id": "S1-T07",
+      "prompt": "Given the list [14, 27, 9, 42, 18], compute min, max, and sum. Reply with ONLY the JSON object {\"min\":9,\"max\":42,\"sum\":110}.",
+      "assertion": {
+        "type": "json_fields",
+        "expected_fields": {"min": 9, "max": 42, "sum": 110}
+      }
+    },
+    {
+      "id": "S1-T08",
+      "prompt": "Output three lines in this exact order: red, green, blue, followed by S1-T08-OK.",
+      "assertion": {
+        "type": "ordered_lines",
+        "expected_lines": ["red", "green", "blue", "S1-T08-OK"]
+      }
+    },
+    {
+      "id": "S1-T09",
+      "prompt": "What is 2^10 (two to the power of ten)? Reply with the exact token POW2_10=1024 and nothing else.",
+      "assertion": {
+        "type": "contains_exact_token",
+        "expected": "POW2_10=1024"
+      }
+    },
+    {
+      "id": "S1-T10",
+      "prompt": "Return ONLY the compact JSON object {\"stage\":\"S1\",\"status\":\"complete\",\"count\":10}.",
+      "assertion": {
+        "type": "json_fields",
+        "expected_fields": {"stage": "S1", "status": "complete", "count": 10}
+      }
+    }
+  ]
+}
