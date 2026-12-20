@@ -74,7 +74,7 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 
 | Item | Status | How Resolved |
 |---|---|---|
-| Live RSS, CPU ms, cold/warm spawn ms, disk writes, wire byte dumps, and 15-minute idle network across Hermes Zero, Stock Hermes, Optimized Prod, Clean-Room Tier 0, Pi, OpenCode, and Codex | **UNMEASURED** | Phase 0 / Stage S0 (`$0.00` local stub proxy) + Stage S1. |
+| Live RSS, CPU ms, cold/warm spawn ms, disk writes, wire byte dumps, and >=35-minute (2,100 s) idle network across Hermes Zero, Stock Hermes, Optimized Prod, Clean-Room Tier 0, Pi, OpenCode, and Codex | **UNMEASURED** | Phase 0 / Stage S0 (`$0.00` offline loopback-enforced mock) + Stage S1. |
 | `honk-core` Rust binary targets (`<10K` LOC core, `2-5 ms` cold start, `8-20 MiB` worker RSS, `~10 MiB` `honk-node` idle RSS) | **DESIGN TARGET (UNMEASURED)** | Phase 1-3 profiling on Honk, Mini, and Lando2. |
 | Exact live OpenRouter response billing fields (`usage.cost`, `usage.cost_details.upstream_inference_cost`, `X-OpenRouter-Cache-Status`, `response.provider`) across streaming vs non-streaming Flex/Spot routes | **UNTESTED ASSUMPTION** | Phase 0 / Stage S1 live proxy capture. |
 | Exact JSON-schema token overhead of large MCP servers (mail / RE) when attached lazily vs eagerly | **UNMEASURED** | Phase 3 MCP benchmark arm. |

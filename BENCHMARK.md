@@ -19,13 +19,16 @@ Controlled comparison methodology anchoring **Hermes Zero** as the experimental 
 ## 2. Uniform Measurement Architecture
 
 ### Loopback Recording Proxy (`127.0.0.1`)
-All arms point their inference base URL to a local loopback proxy (`127.0.0.1:<port>`) forwarding to OpenRouter (in live stages) or a deterministic local mock server (in Stage S0).
+All arms point their inference base URL to a local loopback proxy (`127.0.0.1:<port>`):
+- **Stage S0 (strictly offline mock only):** `mock_server.py` serves deterministic local mock responses only and contains **no live-provider forwarder or outbound client code**. Live OpenRouter forwarding and the hard USD spending circuit breaker are deferred until Stage S1 (`proxy.py`) so live network egress is structurally absent during S0.
+- **Stage S1-S2 (live forwarder + hard circuit breaker):** Adds OpenRouter forwarding with a cumulative provider-billed `usage.cost` circuit breaker aborting with HTTP `402` at the stage ceiling.
 - **Why proxy-mediated (`ADR-0004`):** Measures stock Hermes, Pi, OpenCode, Codex, and Clean-Room identically on the wire **without patching any harness source**, catching hidden auxiliary calls, retries, prompt-cache markers, and provider-settled `usage.cost` even when the harness itself logs `0.0` or static catalog guesses.
-- **Hard budget circuit breaker:** Proxy tracks cumulative provider-billed `usage.cost` across all arms and aborts with HTTP `402` if the stage budget ceiling is reached.
 - **No secrets persisted:** Proxy strips `Authorization` / API key headers before writing JSONL capture logs.
 
-### Out-of-Band Non-Inference Egress Capture
-A separate read-only egress audit (`HTTPS_PROXY` sink + `lsof`/`nettop` sampling across startup and a 15-minute idle window) records every non-inference host contacted (e.g., `/api/v1/models`, `models.dev`, update endpoints, telemetry).
+### Loopback-Only Enforcement (S0) & Out-of-Band Egress Capture
+Mock configuration alone does not guarantee zero external requests (harnesses can still initiate direct HTTPS calls to `/api/v1/models`, `models.dev`, update servers, or telemetry endpoints).
+- **Stage S0 hard network containment:** Execute every S0 arm inside a **loopback-only OS network boundary** (e.g., macOS `sandbox-exec` profile permitting `127.0.0.1`/`::1` sockets only and denying all non-loopback network egress, paired with an explicit `HTTPS_PROXY`/`HTTP_PROXY` loopback sink to log attempted destinations before denial/refusal). Any attempted external connection is recorded as a concrete S0 egress finding and blocked from reaching the internet.
+- **Idle egress sampling:** Pair proxy/sink logs with `lsof`/`nettop` (and macOS sandbox violation logs) across startup and a **>=35-minute (2,100 s) post-turn idle hold** to capture late-firing timers including Hermes's previously observed ~1,500-second warming behavior.
 
 ---
 
@@ -39,9 +42,9 @@ Every run records all nine metrics per arm:
 4. **Cost & accounting accuracy:** Provider-settled `actual_cost_usd` (`usage.cost`), `cost_status`, and **estimator drift** (`harness_reported_usd - actual_cost_usd`).
 5. **Latency:** `wall_ms`, `ttft_ms`, `upstream_rtt_ms`, and pure **runtime overhead** (`wall_ms - upstream_rtt_ms`).
 6. **CPU time:** Total user + system ms across client process and any spawned daemon/helper children.
-7. **Memory (RSS):** Peak RSS during turn and steady-state idle RSS (15-minute post-turn window) across client + daemon + MCP children.
+7. **Memory (RSS):** Peak RSS during turn and steady-state idle RSS (**>=35-minute / 2,100 s** post-turn window) across client + daemon + MCP children.
 8. **Disk writes:** Bytes and file count written inside the isolated home directory per run.
-9. **Idle network activity:** Bytes sent/received and unique destination hosts during a 15-minute post-turn idle window (strictly separated into **inference/provider egress** vs **OS/transport keepalives**).
+9. **Idle network activity:** Attempted and completed bytes/connections and unique destination hosts during a **>=35-minute (2,100 s)** post-turn idle window (strictly separated into **inference/provider egress**, **blocked external egress attempts**, and **OS/transport keepalives**).
 
 ---
 
@@ -51,9 +54,9 @@ Stages execute strictly in order; no paid stage starts without explicit owner au
 
 | Stage | Target | Workload | Budget Cap | Purpose |
 |---|---|---|---|---|
-| **Stage S0** | Local deterministic mock OpenRouter (`127.0.0.1`) | 5 deterministic prompts x 3 replicas + 15-minute idle hold | **$0.00** | Measure exact wire bytes, cold/warm spawn ms, CPU, peak/idle RSS, disk writes, startup/idle egress, and verify `Hermes Zero` config knobs (`idle_warming`, `cache_ttl: off`, detach behavior) with zero spend. |
-| **Stage S1** | Live OpenRouter (pinned `deepseek/deepseek-v4.1-flash-1214`, `provider.only` pinned, `X-OpenRouter-Cache: false`) | 10 stateless single-turn tasks x 3 replicas, interleaved randomized arm order | **$1.50 hard cap** | Verify live `usage.cost` & cache headers, measure runtime overhead and estimator drift across arms, confirm zero fallback escapes. |
-| **Stage S2** | Live OpenRouter (same pinned route) | 3 multi-turn conversations (5 turns each, 6-minute pause between turns 3 and 4) + 15-minute idle hold | **$1.50 hard cap** | Measure prompt-cache behavior, compaction triggers, hidden auxiliary leaks, and post-turn idle network/RSS. |
+| **Stage S0** | Strictly offline local mock server (`127.0.0.1`, no live forwarder) under enforced loopback-only OS network confinement | 5 deterministic prompts x 3 replicas + **>=35-minute (2,100 s)** idle hold | **$0.00** | Measure exact wire bytes, cold/warm spawn ms, CPU, peak/idle RSS, disk writes, startup/idle egress attempts (including the ~1,500 s warming window), and verify `Hermes Zero` config knobs (`idle_warming`, `cache_ttl: off`, detach behavior) with live network structurally blocked. |
+| **Stage S1** | Live OpenRouter via S1 forwarder + hard USD circuit breaker (pinned `deepseek/deepseek-v4.1-flash-1214`, `provider.only` pinned, `X-OpenRouter-Cache: false`) | 10 stateless single-turn tasks x 3 replicas, interleaved randomized arm order | **$1.50 hard cap** | Introduce live-provider forwarding + spending breaker; verify live `usage.cost` & cache headers, measure runtime overhead and estimator drift across arms, confirm zero fallback escapes. |
+| **Stage S2** | Live OpenRouter (same pinned route) | 3 multi-turn conversations (5 turns each, 6-minute pause between turns 3 and 4) + **>=35-minute (2,100 s)** idle hold | **$1.50 hard cap** | Measure prompt-cache behavior, compaction triggers, hidden auxiliary leaks, and post-turn idle network/RSS across the >1,500 s warming horizon. |
 | **Stage S3 (Phase 2-3)** | Local sandboxed tools + adversarial probes | 10 deterministic 4-tool tasks + security boundary probes (`.env`/keychain read, sandboxed network exfil, malformed policy file) | **$1.00 hard cap** | Verify Phase 2-3 `honk-core` tool/sandbox parity against Hermes, Pi, OpenCode, and Codex. |
 
 Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (proxy-enforced).

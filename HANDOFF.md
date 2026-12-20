@@ -32,7 +32,7 @@ Original local investigation reports were left untouched in their original locat
 
 ## 2. Unresolved Questions & Verification Gaps
 
-1. **Empirically unmeasured S0 metrics:** Live cold/warm spawn latency, peak/idle RSS, CPU time, disk writes, wire JSON byte dumps, and 15-minute idle egress for `H0-Py`, `H0-CLI`, `CR-0`, `H-Stock`, `H-Prod`, `Ref-Pi`, `Ref-OC`, and `Ref-Codex`.
+1. **Empirically unmeasured S0 metrics:** Live cold/warm spawn latency, peak/idle RSS, CPU time, disk writes, wire JSON byte dumps, and **>=35-minute (2,100 s)** idle egress (covering the ~1,500 s warming window) for `H0-Py`, `H0-CLI`, `CR-0`, `H-Stock`, `H-Prod`, `Ref-Pi`, `Ref-OC`, and `Ref-Codex`.
 2. **Unconfirmed Hermes edge paths (verify in S0):**
    - Exact detach behavior of `hermes chat -Q` in `hermes_cli/gateway_chat.py` and exact parser flag spelling (`--ignore-rules`).
    - Exact wire effect of `prompt_caching.idle_warming` vs `cache_ttl: "off"`.
@@ -47,13 +47,14 @@ Original local investigation reports were left untouched in their original locat
 
 Do **not** skip directly to Phase 1 Rust code or paid API runs. Execute in strict order upon owner authorization:
 
-1. **Create a clean Phase 0 harness directory** inside this repo (e.g., `bench/phase0/`) or an isolated scratch dir (per owner preference):
-   - `proxy.py`: zero-dependency Python 3 stdlib loopback recording proxy (`127.0.0.1`) with mock OpenRouter mode (S0), live OpenRouter forwarder (S1-S2), header-secret stripping, JSONL wire capture, and hard USD circuit breaker.
+1. **Create a clean Phase 0 / Stage S0 harness directory** inside this repo (e.g., `bench/phase0/`) or an isolated scratch dir (per owner preference):
+   - `mock_server.py`: zero-dependency Python 3 stdlib strictly offline loopback mock + recording server (`127.0.0.1`) with header-secret stripping and JSONL wire capture (**no live-provider forwarder or spending circuit breaker in S0**; defer those to S1).
+   - `loopback_sandbox.sb` (or equivalent OS network confinement wrapper): enforces loopback-only networking (`127.0.0.1`/`::1` only, blocking all non-loopback egress) plus loopback proxy sink logging so mock configuration alone is never trusted to prevent external requests.
    - `clean_room_t0.py`: ~250 LOC zero-dependency Python 3 stdlib stateless inference runner (`CR-0`).
    - `hermes_zero_config.yaml`: isolated `HERMES_HOME` config for `H0-Py` and `H0-CLI`.
-   - `run_s0.py`: reproducible Stage S0 runner measuring all 9 metrics in `BENCHMARK.md` across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`.
-2. **Execute Stage S0 (`$0.00` spend):** Record real measurements, resolve the 3 unconfirmed Hermes edge cases above, and update `RESEARCH.md` and `ADR-0004` verification status with exact command outputs and artifacts.
-3. **Request owner sign-off before Stage S1** (pinned OpenRouter DeepSeek run, `$1.50` proxy-enforced hard cap).
+   - `run_s0.py`: reproducible Stage S0 runner measuring all 9 metrics in `BENCHMARK.md` across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`, including a **>=35-minute (2,100 s)** idle observation window to capture the previously observed ~1,500 s warming behavior.
+2. **Execute Stage S0 (`$0.00` spend, offline loopback-enforced):** Record real measurements, resolve the 3 unconfirmed Hermes edge cases above, and update `RESEARCH.md` and `ADR-0004` verification status with exact command outputs and artifacts.
+3. **Request owner sign-off before Stage S1:** Only after S0 completes, implement the live OpenRouter forwarder + hard USD spending circuit breaker (`$1.50` cap) for Stage S1.
 4. **Review Phase 0 Go/No-Go gate** (`BENCHMARK.md` section 5) before starting Phase 1 Rust `honk-core` implementation.
 
 ---
