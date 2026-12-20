@@ -57,7 +57,7 @@ Accurate invariants prevent false confidence in security boundaries, failure rec
 
 ## Verification status
 
-`partially verified: billing failure modes verified against local Hermes DBs on 2026-12-19; honk-node idle RAM/network, lease isolation, and crash-recovery state transitions remain unverified pending Phase 0-3 implementation.`
+`partially verified: billing failure modes verified against local Hermes DBs on 2026-12-19; Stage S0 offline benchmark (2026-12-20, bench/phase0/results/2026-12-20-s0/) empirically measured Hermes Zero idle RAM/network over 2,100.04 s (H0-Py 238.84 MiB / 0.0088 J; H0-CLI gateway 325.25 MiB / 2.7709 J self-exiting at 663.22 s; 0 idle inference/egress) and proved on a human-paced positive control (verdict: warmed at 1,500.15 s) that prompt_caching.cache_ttl: "off" disables keep-alives while prompt_caching.idle_warming: false is a no-op on stock Hermes 2d275bd138eeab50b638125b3610450493702e48; live Stage S1 billing capture, honk-node idle RAM/network, lease isolation, and crash-recovery state transitions remain unverified pending Phase 0 S1 and Phase 1-3 implementation.`
 
 ## Related decisions
 

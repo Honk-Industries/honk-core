@@ -1,0 +1,90 @@
+# Isolated Hermes Zero (H0-Py / H0-CLI) benchmark control configuration.
+# Pinned stock Hermes SHA: 2d275bd138eeab50b638125b3610450493702e48
+# Template placeholders (__MOCK_BASE_URL__, __GATEWAY_API_PORT__) are substituted
+# into an ephemeral scratch HERMES_HOME at runtime; live ~/.hermes is never touched.
+
+_config_version: 60
+
+model:
+  default: "deepseek/deepseek-v4.1-flash-1214"
+  provider: "openrouter"
+  base_url: "__MOCK_BASE_URL__"
+  api_mode: "chat_completions"
+
+provider_routing:
+  only:
+    - "fireworks/spot/flex"
+  data_collection: "deny"
+
+prompt_caching:
+  cache_ttl: "off"
+  route_ttl_ceilings: {}
+
+openrouter:
+  response_cache: false
+  response_cache_ttl: 0
+
+memory:
+  memory_enabled: false
+  user_profile_enabled: false
+
+compression:
+  enabled: false
+  idle_compact_after_seconds: 0
+  prepare_ahead: false
+
+checkpoints:
+  enabled: false
+
+curator:
+  enabled: false
+
+stt:
+  enabled: false
+
+telemetry:
+  shared_metrics:
+    enabled: false
+    send: false
+
+display:
+  streaming: false
+  prompt_suggestions: false
+  in_app_tours: false
+  in_app_tips: false
+
+streaming:
+  enabled: false
+
+skills:
+  creation_nudge_interval: 0
+  disabled: []
+
+plugins:
+  enabled: []
+  disabled: []
+  auto_apply: false
+
+platform_toolsets:
+  cli: []
+  api_server: []
+
+auxiliary:
+  free_only: true
+  title_generation:
+    enabled: false
+    model_upgrade_enabled: false
+  background_review:
+    enabled: false
+
+mcp_servers: {}
+
+webapp:
+  enabled: false
+
+gateway:
+  api_port: __GATEWAY_API_PORT__
+  unmanaged_idle_exit_seconds: 600
+  multiplex_profiles: false
+  api_server:
+    max_concurrent_runs: 1

@@ -67,7 +67,7 @@ An original minimal core lets Honk Industries enforce all six operational invari
 
 ## Verification status
 
-`partially verified: comparative source, license, and Hermes Zero prompt/routing/accounting findings verified on local code and upstream repos on 2026-12-19; runtime/resource superiority of honk-core remains unverified pending Phase 0-1 benchmarks.`
+`partially verified: comparative source, license, and Hermes Zero prompt/routing/accounting findings verified on local code and upstream repos on 2026-12-19; Stage S0 offline benchmark (2026-12-20, bench/phase0/results/2026-12-20-s0/) verified CR-0 beats Hermes Zero (H0-Py and H0-CLI) across wall time (0.0638x / 0.0812x), client energy (0.0145x / 0.0176x), peak RSS (0.0593x / 0.0288x), wire bytes (246 B vs 2,341 B / 2,850 B), and zero unsolicited egress; live Stage S1 billing and Phase 1 native honk performance remain unverified pending S1 authorization and Phase 1 implementation.`
 
 ## Related decisions
 

@@ -57,7 +57,7 @@ A loopback proxy gives byte-identical ground truth across every harness without 
 
 ## Verification status
 
-`unverified: benchmark methodology accepted on 2026-12-19; Stage S0 proxy and CR-0 runner not yet implemented or executed.`
+`partially verified (Stage S0 PASSED on 2026-12-20): unprivileged macOS Seatbelt containment preflight (strict 2-port + daemon internal-port + mock_server.py offline AST audit) passed; Stage S0 executed offline ($0.00 spend, real billing/tokens reported as N/A) across CR-0, H0-Py, H0-CLI, H-Stock, H-Prod, Ref-OC, Ref-Codex, and supplementary Ref-Pi / Ref-Pi-Tools, completing the 2,100.04 s baseline idle hold, the 1,560 s human-paced warming positive control (verdict: warmed at 1,500.15 s; idle_warming: false proven no-op on stock Hermes 2d275bd138eeab50b638125b3610450493702e48 vs cache_ttl: "off"), and all Hermes Zero edge-case checks (artifacts and SHA-256 manifest in bench/phase0/results/2026-12-20-s0/). Stage S1-S2 live OpenRouter forwarding, durable pre-dispatch spending circuit breaker, and live usage.cost capture remain unverified pending separate Stage S1 owner authorization.`
 
 ## Related decisions
 

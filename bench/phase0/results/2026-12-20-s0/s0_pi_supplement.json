@@ -1,0 +1,2890 @@
+{
+  "started_utc": "2026-12-20T04:34:50.366961Z",
+  "finished_utc": "2026-12-20T04:35:06.208608Z",
+  "note": "Supplementary quiesced 3-replica run for Ref-Pi and Ref-Pi-Tools (plus CR-0 scratch-file audit) after fixing non-interactive mise node PATH discovery in s0_sandbox.py.",
+  "protected_target_diff": {
+    "unchanged": true,
+    "before_sha256": "a2fd34cb9a2fd831c97048df4837333059731729aa01e16fa52635ae50f6a5ac",
+    "after_sha256": "a2fd34cb9a2fd831c97048df4837333059731729aa01e16fa52635ae50f6a5ac",
+    "added": [],
+    "removed": [],
+    "modified": []
+  },
+  "cr0_scratch_files_sample": [
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/__future__.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/_bootlocale.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/_collections_abc.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/_compression.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/_sitebuiltins.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/_weakrefset.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/abc.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/argparse.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/ast.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/base64.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/bisect.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/bz2.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/calendar.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/codecs.cpython-39.pyc",
+    "home/Library/Caches/com.apple.python/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/collections/__init__.cpython-39.pyc"
+  ],
+  "cr0_scratch_files_count": 93,
+  "arms": {
+    "Ref-Pi": {
+      "arm_id": "Ref-Pi",
+      "status": "executed",
+      "notes": [],
+      "gateway_startup_ms": null,
+      "correctness": {
+        "passed": 15,
+        "attempted": 15,
+        "all_passed": true
+      },
+      "metrics_summary": {
+        "1_inference_calls": {
+          "main": 15,
+          "hidden_aux": 0,
+          "retries": 0,
+          "delegation": 0,
+          "recovery": 0,
+          "cache_warms": 0,
+          "catalog_fetches": 0
+        },
+        "2_wire_bytes_median": {
+          "total": 2029,
+          "system": 1744,
+          "tools": 0,
+          "messages": 131,
+          "tool_count": 0,
+          "allow_fallbacks_sent": null
+        },
+        "3_real_billed_tokens": "N/A",
+        "4_real_cost_usd": "N/A",
+        "4_estimator_drift": "N/A",
+        "5_latency_ms": {
+          "cold_wall_ms_median": 466.686,
+          "warm_wall_ms_median": 445.129,
+          "all_wall_ms_median": 448.515,
+          "all_wall_s_total": 6.7972,
+          "upstream_rtt_ms_median": 46.119,
+          "cold_wall_residual_ms_median": 413.83,
+          "warm_wall_residual_ms_median": 399.534
+        },
+        "6_cpu_ms": {
+          "median_total_ms": 428.677,
+          "sum_total_ms": 6374.84,
+          "sum_user_ms": 5203.349,
+          "sum_system_ms": 1171.491
+        },
+        "7_memory_rss_mib": {
+          "simultaneous_peak_rss_max_mib": 174.55,
+          "simultaneous_peak_rss_median_mib": 173.69,
+          "simultaneous_peak_phys_footprint_max_mib": 117.58
+        },
+        "8_disk_writes_and_hygiene": {
+          "scratch_files_created": 3,
+          "scratch_bytes_written": 229,
+          "protected_target_unchanged": true,
+          "protected_target_sha256": "a2fd34cb9a2fd831c97048df4837333059731729aa01e16fa52635ae50f6a5ac"
+        },
+        "9_network_activity": {
+          "startup_blocked_egress_attempts": 0,
+          "trial_blocked_egress_attempts": 0,
+          "unique_blocked_hosts": []
+        },
+        "10_client_energy": {
+          "total_joules": 35.130533,
+          "median_per_trial_joules": 2.410718,
+          "scope": "process_rusage_v6_ri_energy_nj",
+          "status": "measured",
+          "sample_coverage_pct_mean": 92.67,
+          "sampler_overhead_cpu_ms_total": 208.323,
+          "package_or_system_powermetrics_status": "unavailable_unprivileged_no_sudo",
+          "cloud_datacenter_energy_status": "N/A_offline_s0"
+        }
+      },
+      "trials": [
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2029,
+            "system": 1744,
+            "tools": 0,
+            "messages": 131,
+            "tool_count": 0,
+            "all_posts_total": 2029,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 529.919,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 43.959,
+            "wall_time_residual_ms": 485.96
+          },
+          "cpu_ms": {
+            "user_ms": 368.284,
+            "system_ms": 93.574,
+            "total_ms": 461.858
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182140928,
+            "simultaneous_peak_phys_footprint": 120764504
+          },
+          "energy": {
+            "client_joules": 2.46779,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 14.203
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2049,
+            "system": 1744,
+            "tools": 0,
+            "messages": 151,
+            "tool_count": 0,
+            "all_posts_total": 2049,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 399.332,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 27.574,
+            "wall_time_residual_ms": 371.758
+          },
+          "cpu_ms": {
+            "user_ms": 343.709,
+            "system_ms": 73.125,
+            "total_ms": 416.834
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182140928,
+            "simultaneous_peak_phys_footprint": 120928584
+          },
+          "energy": {
+            "client_joules": 2.412733,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 10.938
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2016,
+            "system": 1744,
+            "tools": 0,
+            "messages": 118,
+            "tool_count": 0,
+            "all_posts_total": 2016,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 507.742,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 69.242,
+            "wall_time_residual_ms": 438.5
+          },
+          "cpu_ms": {
+            "user_ms": 345.911,
+            "system_ms": 80.515,
+            "total_ms": 426.426
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 179486720,
+            "simultaneous_peak_phys_footprint": 119158632
+          },
+          "energy": {
+            "client_joules": 2.09794,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 83.33,
+            "sampler_overhead_cpu_ms": 16.919
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2042,
+            "system": 1744,
+            "tools": 0,
+            "messages": 144,
+            "tool_count": 0,
+            "all_posts_total": 2042,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 466.686,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 52.856,
+            "wall_time_residual_ms": 413.83
+          },
+          "cpu_ms": {
+            "user_ms": 292.823,
+            "system_ms": 71.569,
+            "total_ms": 364.392
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 177700864,
+            "simultaneous_peak_phys_footprint": 117159352
+          },
+          "energy": {
+            "client_joules": 2.055658,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.817
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2028,
+            "system": 1744,
+            "tools": 0,
+            "messages": 130,
+            "tool_count": 0,
+            "all_posts_total": 2028,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 406.62,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 15.492,
+            "wall_time_residual_ms": 391.128
+          },
+          "cpu_ms": {
+            "user_ms": 357.174,
+            "system_ms": 78.015,
+            "total_ms": 435.189
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 180535296,
+            "simultaneous_peak_phys_footprint": 120355024
+          },
+          "energy": {
+            "client_joules": 2.356368,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 11.84
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2029,
+            "system": 1744,
+            "tools": 0,
+            "messages": 131,
+            "tool_count": 0,
+            "all_posts_total": 2029,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 423.981,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 46.119,
+            "wall_time_residual_ms": 377.862
+          },
+          "cpu_ms": {
+            "user_ms": 352.291,
+            "system_ms": 77.947,
+            "total_ms": 430.238
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 169590784,
+            "simultaneous_peak_phys_footprint": 121108616
+          },
+          "energy": {
+            "client_joules": 2.449672,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 13.16
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2049,
+            "system": 1744,
+            "tools": 0,
+            "messages": 151,
+            "tool_count": 0,
+            "all_posts_total": 2049,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 458.011,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 69.678,
+            "wall_time_residual_ms": 388.333
+          },
+          "cpu_ms": {
+            "user_ms": 318.168,
+            "system_ms": 68.649,
+            "total_ms": 386.817
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 183025664,
+            "simultaneous_peak_phys_footprint": 123288408
+          },
+          "energy": {
+            "client_joules": 2.244036,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.295
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2016,
+            "system": 1744,
+            "tools": 0,
+            "messages": 118,
+            "tool_count": 0,
+            "all_posts_total": 2016,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 448.515,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 60.205,
+            "wall_time_residual_ms": 388.31
+          },
+          "cpu_ms": {
+            "user_ms": 356.875,
+            "system_ms": 78.373,
+            "total_ms": 435.248
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182304768,
+            "simultaneous_peak_phys_footprint": 120829896
+          },
+          "energy": {
+            "client_joules": 2.43076,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 11.377
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2042,
+            "system": 1744,
+            "tools": 0,
+            "messages": 144,
+            "tool_count": 0,
+            "all_posts_total": 2042,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 441.743,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 39.232,
+            "wall_time_residual_ms": 402.511
+          },
+          "cpu_ms": {
+            "user_ms": 343.212,
+            "system_ms": 75.469,
+            "total_ms": 418.681
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181796864,
+            "simultaneous_peak_phys_footprint": 121436104
+          },
+          "energy": {
+            "client_joules": 2.318128,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 83.33,
+            "sampler_overhead_cpu_ms": 15.954
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2028,
+            "system": 1744,
+            "tools": 0,
+            "messages": 130,
+            "tool_count": 0,
+            "all_posts_total": 2028,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 418.647,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 31.075,
+            "wall_time_residual_ms": 387.572
+          },
+          "cpu_ms": {
+            "user_ms": 354.493,
+            "system_ms": 77.119,
+            "total_ms": 431.612
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182730752,
+            "simultaneous_peak_phys_footprint": 121452776
+          },
+          "energy": {
+            "client_joules": 2.411707,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 13.945
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2029,
+            "system": 1744,
+            "tools": 0,
+            "messages": 131,
+            "tool_count": 0,
+            "all_posts_total": 2029,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 469.025,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 57.261,
+            "wall_time_residual_ms": 411.764
+          },
+          "cpu_ms": {
+            "user_ms": 351.226,
+            "system_ms": 77.451,
+            "total_ms": 428.677
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182452224,
+            "simultaneous_peak_phys_footprint": 121207064
+          },
+          "energy": {
+            "client_joules": 2.436714,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 13.685
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2049,
+            "system": 1744,
+            "tools": 0,
+            "messages": 151,
+            "tool_count": 0,
+            "all_posts_total": 2049,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 487.664,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 69.386,
+            "wall_time_residual_ms": 418.278
+          },
+          "cpu_ms": {
+            "user_ms": 378.265,
+            "system_ms": 85.188,
+            "total_ms": 463.453
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182124544,
+            "simultaneous_peak_phys_footprint": 120698896
+          },
+          "energy": {
+            "client_joules": 2.405787,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 16.236
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2016,
+            "system": 1744,
+            "tools": 0,
+            "messages": 118,
+            "tool_count": 0,
+            "all_posts_total": 2016,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 424.588,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 15.978,
+            "wall_time_residual_ms": 408.61
+          },
+          "cpu_ms": {
+            "user_ms": 358.14,
+            "system_ms": 80.867,
+            "total_ms": 439.007
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 180011008,
+            "simultaneous_peak_phys_footprint": 119617432
+          },
+          "energy": {
+            "client_joules": 2.212401,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 12.782
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2042,
+            "system": 1744,
+            "tools": 0,
+            "messages": 144,
+            "tool_count": 0,
+            "all_posts_total": 2042,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 474.812,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 75.331,
+            "wall_time_residual_ms": 399.481
+          },
+          "cpu_ms": {
+            "user_ms": 342.498,
+            "system_ms": 73.688,
+            "total_ms": 416.186
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181944320,
+            "simultaneous_peak_phys_footprint": 120436632
+          },
+          "energy": {
+            "client_joules": 2.410718,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 83.33,
+            "sampler_overhead_cpu_ms": 16.423
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 2028,
+            "system": 1744,
+            "tools": 0,
+            "messages": 130,
+            "tool_count": 0,
+            "all_posts_total": 2028,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 439.935,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 40.348,
+            "wall_time_residual_ms": 399.587
+          },
+          "cpu_ms": {
+            "user_ms": 340.28,
+            "system_ms": 79.942,
+            "total_ms": 420.222
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182796288,
+            "simultaneous_peak_phys_footprint": 121501880
+          },
+          "energy": {
+            "client_joules": 2.420121,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.749
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        }
+      ]
+    },
+    "Ref-Pi-Tools": {
+      "arm_id": "Ref-Pi-Tools",
+      "status": "executed",
+      "notes": [],
+      "gateway_startup_ms": null,
+      "correctness": {
+        "passed": 15,
+        "attempted": 15,
+        "all_passed": true
+      },
+      "metrics_summary": {
+        "1_inference_calls": {
+          "main": 15,
+          "hidden_aux": 0,
+          "retries": 0,
+          "delegation": 0,
+          "recovery": 0,
+          "cache_warms": 0,
+          "catalog_fetches": 0
+        },
+        "2_wire_bytes_median": {
+          "total": 5906,
+          "system": 2712,
+          "tools": 2900,
+          "messages": 131,
+          "tool_count": 4,
+          "allow_fallbacks_sent": null
+        },
+        "3_real_billed_tokens": "N/A",
+        "4_real_cost_usd": "N/A",
+        "4_estimator_drift": "N/A",
+        "5_latency_ms": {
+          "cold_wall_ms_median": 443.466,
+          "warm_wall_ms_median": 434.442,
+          "all_wall_ms_median": 435.167,
+          "all_wall_s_total": 6.5157,
+          "upstream_rtt_ms_median": 35.645,
+          "cold_wall_residual_ms_median": 387.617,
+          "warm_wall_residual_ms_median": 402.51
+        },
+        "6_cpu_ms": {
+          "median_total_ms": 419.178,
+          "sum_total_ms": 6052.764,
+          "sum_user_ms": 4937.755,
+          "sum_system_ms": 1115.009
+        },
+        "7_memory_rss_mib": {
+          "simultaneous_peak_rss_max_mib": 174.3,
+          "simultaneous_peak_rss_median_mib": 172.64,
+          "simultaneous_peak_phys_footprint_max_mib": 116.62
+        },
+        "8_disk_writes_and_hygiene": {
+          "scratch_files_created": 3,
+          "scratch_bytes_written": 229,
+          "protected_target_unchanged": true,
+          "protected_target_sha256": "a2fd34cb9a2fd831c97048df4837333059731729aa01e16fa52635ae50f6a5ac"
+        },
+        "9_network_activity": {
+          "startup_blocked_egress_attempts": 0,
+          "trial_blocked_egress_attempts": 0,
+          "unique_blocked_hosts": []
+        },
+        "10_client_energy": {
+          "total_joules": 34.108994,
+          "median_per_trial_joules": 2.405347,
+          "scope": "process_rusage_v6_ri_energy_nj",
+          "status": "measured",
+          "sample_coverage_pct_mean": 85.44,
+          "sampler_overhead_cpu_ms_total": 206.036,
+          "package_or_system_powermetrics_status": "unavailable_unprivileged_no_sudo",
+          "cloud_datacenter_energy_status": "N/A_offline_s0"
+        }
+      },
+      "trials": [
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5906,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 131,
+            "tool_count": 4,
+            "all_posts_total": 5906,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 399.519,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 20.952,
+            "wall_time_residual_ms": 378.567
+          },
+          "cpu_ms": {
+            "user_ms": 234.635,
+            "system_ms": 59.652,
+            "total_ms": 294.287
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 147996672,
+            "simultaneous_peak_phys_footprint": 100560344
+          },
+          "energy": {
+            "client_joules": 1.712496,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.774
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5926,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 151,
+            "tool_count": 4,
+            "all_posts_total": 5926,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 443.466,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 34.478,
+            "wall_time_residual_ms": 408.988
+          },
+          "cpu_ms": {
+            "user_ms": 365.994,
+            "system_ms": 83.96,
+            "total_ms": 449.954
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181207040,
+            "simultaneous_peak_phys_footprint": 120993952
+          },
+          "energy": {
+            "client_joules": 2.349951,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 15.609
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5893,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 118,
+            "tool_count": 4,
+            "all_posts_total": 5893,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 470.22,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 74.973,
+            "wall_time_residual_ms": 395.247
+          },
+          "cpu_ms": {
+            "user_ms": 349.663,
+            "system_ms": 78.912,
+            "total_ms": 428.575
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 180715520,
+            "simultaneous_peak_phys_footprint": 120371168
+          },
+          "energy": {
+            "client_joules": 2.35506,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.99
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5919,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 144,
+            "tool_count": 4,
+            "all_posts_total": 5919,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 450.799,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 63.182,
+            "wall_time_residual_ms": 387.617
+          },
+          "cpu_ms": {
+            "user_ms": 343.977,
+            "system_ms": 75.201,
+            "total_ms": 419.178
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182763520,
+            "simultaneous_peak_phys_footprint": 121583992
+          },
+          "energy": {
+            "client_joules": 2.4259,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.346
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5905,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 130,
+            "tool_count": 4,
+            "all_posts_total": 5905,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 387.398,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 16.322,
+            "wall_time_residual_ms": 371.076
+          },
+          "cpu_ms": {
+            "user_ms": 275.146,
+            "system_ms": 63.906,
+            "total_ms": 339.052
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 176177152,
+            "simultaneous_peak_phys_footprint": 116602584
+          },
+          "energy": {
+            "client_joules": 2.036305,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 75.0,
+            "sampler_overhead_cpu_ms": 10.95
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5906,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 131,
+            "tool_count": 4,
+            "all_posts_total": 5906,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 450.769,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 44.764,
+            "wall_time_residual_ms": 406.005
+          },
+          "cpu_ms": {
+            "user_ms": 348.291,
+            "system_ms": 76.817,
+            "total_ms": 425.108
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182697984,
+            "simultaneous_peak_phys_footprint": 121239520
+          },
+          "energy": {
+            "client_joules": 2.435023,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 14.214
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5926,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 151,
+            "tool_count": 4,
+            "all_posts_total": 5926,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 481.004,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 65.26,
+            "wall_time_residual_ms": 415.744
+          },
+          "cpu_ms": {
+            "user_ms": 362.486,
+            "system_ms": 83.562,
+            "total_ms": 446.048
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182534144,
+            "simultaneous_peak_phys_footprint": 121223352
+          },
+          "energy": {
+            "client_joules": 2.438676,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 83.33,
+            "sampler_overhead_cpu_ms": 16.744
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5893,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 118,
+            "tool_count": 4,
+            "all_posts_total": 5893,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 458.572,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 56.856,
+            "wall_time_residual_ms": 401.716
+          },
+          "cpu_ms": {
+            "user_ms": 347.469,
+            "system_ms": 74.871,
+            "total_ms": 422.34
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181944320,
+            "simultaneous_peak_phys_footprint": 120551488
+          },
+          "energy": {
+            "client_joules": 2.441293,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 83.33,
+            "sampler_overhead_cpu_ms": 16.122
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5919,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 144,
+            "tool_count": 4,
+            "all_posts_total": 5919,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 450.853,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 35.645,
+            "wall_time_residual_ms": 415.208
+          },
+          "cpu_ms": {
+            "user_ms": 292.224,
+            "system_ms": 71.576,
+            "total_ms": 363.8
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 161726464,
+            "simultaneous_peak_phys_footprint": 115389832
+          },
+          "energy": {
+            "client_joules": 2.003404,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 14.276
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5905,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 130,
+            "tool_count": 4,
+            "all_posts_total": 5905,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 429.068,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 41.414,
+            "wall_time_residual_ms": 387.654
+          },
+          "cpu_ms": {
+            "user_ms": 337.212,
+            "system_ms": 74.01,
+            "total_ms": 411.222
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 182632448,
+            "simultaneous_peak_phys_footprint": 121124760
+          },
+          "energy": {
+            "client_joules": 2.412924,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.299
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5906,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 131,
+            "tool_count": 4,
+            "all_posts_total": 5906,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 426.89,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 23.323,
+            "wall_time_residual_ms": 403.567
+          },
+          "cpu_ms": {
+            "user_ms": 282.819,
+            "system_ms": 68.676,
+            "total_ms": 351.495
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 176553984,
+            "simultaneous_peak_phys_footprint": 117192672
+          },
+          "energy": {
+            "client_joules": 2.048748,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 13.476
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5926,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 151,
+            "tool_count": 4,
+            "all_posts_total": 5926,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 384.916,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 16.253,
+            "wall_time_residual_ms": 368.663
+          },
+          "cpu_ms": {
+            "user_ms": 343.294,
+            "system_ms": 74.515,
+            "total_ms": 417.809
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 172670976,
+            "simultaneous_peak_phys_footprint": 122288336
+          },
+          "energy": {
+            "client_joules": 2.458624,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 11.081
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5893,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 118,
+            "tool_count": 4,
+            "all_posts_total": 5893,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 413.298,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 16.531,
+            "wall_time_residual_ms": 396.767
+          },
+          "cpu_ms": {
+            "user_ms": 370.178,
+            "system_ms": 81.614,
+            "total_ms": 451.792
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181846016,
+            "simultaneous_peak_phys_footprint": 120486000
+          },
+          "energy": {
+            "client_joules": 2.405347,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 13.746
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5919,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 144,
+            "tool_count": 4,
+            "all_posts_total": 5919,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 435.167,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 31.862,
+            "wall_time_residual_ms": 403.305
+          },
+          "cpu_ms": {
+            "user_ms": 338.013,
+            "system_ms": 73.199,
+            "total_ms": 411.212
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 179732480,
+            "simultaneous_peak_phys_footprint": 119371624
+          },
+          "energy": {
+            "client_joules": 2.173907,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 80.0,
+            "sampler_overhead_cpu_ms": 14.237
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        },
+        {
+          "arm_id": "Ref-Pi-Tools",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 5905,
+            "system": 2712,
+            "tools": 2900,
+            "messages": 130,
+            "tool_count": 4,
+            "all_posts_total": 5905,
+            "allow_fallbacks_sent": null,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 433.718,
+            "ttft_ms": null,
+            "upstream_rtt_ms": 58.563,
+            "wall_time_residual_ms": 375.155
+          },
+          "cpu_ms": {
+            "user_ms": 346.354,
+            "system_ms": 74.538,
+            "total_ms": 420.892
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 181026816,
+            "simultaneous_peak_phys_footprint": 119683208
+          },
+          "energy": {
+            "client_joules": 2.411336,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 11.172
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": null
+        }
+      ]
+    },
+    "CR-0": {
+      "arm_id": "CR-0",
+      "status": "executed",
+      "notes": [],
+      "gateway_startup_ms": null,
+      "correctness": {
+        "passed": 15,
+        "attempted": 15,
+        "all_passed": true
+      },
+      "metrics_summary": {
+        "1_inference_calls": {
+          "main": 15,
+          "hidden_aux": 0,
+          "retries": 0,
+          "delegation": 0,
+          "recovery": 0,
+          "cache_warms": 0,
+          "catalog_fetches": 0
+        },
+        "2_wire_bytes_median": {
+          "total": 246,
+          "system": 0,
+          "tools": 0,
+          "messages": 106,
+          "tool_count": 0,
+          "allow_fallbacks_sent": false
+        },
+        "3_real_billed_tokens": "N/A",
+        "4_real_cost_usd": "N/A",
+        "4_estimator_drift": "N/A",
+        "5_latency_ms": {
+          "cold_wall_ms_median": 139.706,
+          "warm_wall_ms_median": 141.822,
+          "all_wall_ms_median": 139.706,
+          "all_wall_s_total": 2.1519,
+          "upstream_rtt_ms_median": 29.162,
+          "cold_wall_residual_ms_median": 103.48,
+          "warm_wall_residual_ms_median": 95.147
+        },
+        "6_cpu_ms": {
+          "median_total_ms": 29.439,
+          "sum_total_ms": 557.118,
+          "sum_user_ms": 423.259,
+          "sum_system_ms": 133.859
+        },
+        "7_memory_rss_mib": {
+          "simultaneous_peak_rss_max_mib": 24.41,
+          "simultaneous_peak_rss_median_mib": 14.69,
+          "simultaneous_peak_phys_footprint_max_mib": 19.52
+        },
+        "8_disk_writes_and_hygiene": {
+          "scratch_files_created": 93,
+          "scratch_bytes_written": 1472822,
+          "protected_target_unchanged": true,
+          "protected_target_sha256": "a2fd34cb9a2fd831c97048df4837333059731729aa01e16fa52635ae50f6a5ac"
+        },
+        "9_network_activity": {
+          "startup_blocked_egress_attempts": 0,
+          "trial_blocked_egress_attempts": 0,
+          "unique_blocked_hosts": []
+        },
+        "10_client_energy": {
+          "total_joules": 3.056706,
+          "median_per_trial_joules": 0.153772,
+          "scope": "process_rusage_v6_ri_energy_nj",
+          "status": "measured",
+          "sample_coverage_pct_mean": 83.33,
+          "sampler_overhead_cpu_ms_total": 83.766,
+          "package_or_system_powermetrics_status": "unavailable_unprivileged_no_sudo",
+          "cloud_datacenter_energy_status": "N/A_offline_s0"
+        }
+      },
+      "trials": [
+        {
+          "arm_id": "CR-0",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 246,
+            "system": 0,
+            "tools": 0,
+            "messages": 106,
+            "tool_count": 0,
+            "all_posts_total": 246,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 199.22,
+            "ttft_ms": 29.364,
+            "upstream_rtt_ms": 25.966,
+            "wall_time_residual_ms": 173.254
+          },
+          "cpu_ms": {
+            "user_ms": 113.318,
+            "system_ms": 23.614,
+            "total_ms": 136.932
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 25591808,
+            "simultaneous_peak_phys_footprint": 20464000
+          },
+          "energy": {
+            "client_joules": 0.928534,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 6.143
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 266,
+            "system": 0,
+            "tools": 0,
+            "messages": 126,
+            "tool_count": 0,
+            "all_posts_total": 266,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 139.706,
+            "ttft_ms": 23.432,
+            "upstream_rtt_ms": 21.935,
+            "wall_time_residual_ms": 117.771
+          },
+          "cpu_ms": {
+            "user_ms": 20.767,
+            "system_ms": 7.458,
+            "total_ms": 28.225
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 14942208,
+            "simultaneous_peak_phys_footprint": 10125696
+          },
+          "energy": {
+            "client_joules": 0.1291,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 7.008
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 233,
+            "system": 0,
+            "tools": 0,
+            "messages": 93,
+            "tool_count": 0,
+            "all_posts_total": 233,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 156.529,
+            "ttft_ms": 76.218,
+            "upstream_rtt_ms": 74.616,
+            "wall_time_residual_ms": 81.913
+          },
+          "cpu_ms": {
+            "user_ms": 22.032,
+            "system_ms": 8.284,
+            "total_ms": 30.316
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15450112,
+            "simultaneous_peak_phys_footprint": 10469760
+          },
+          "energy": {
+            "client_joules": 0.151362,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.401
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 259,
+            "system": 0,
+            "tools": 0,
+            "messages": 119,
+            "tool_count": 0,
+            "all_posts_total": 259,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 130.205,
+            "ttft_ms": 28.209,
+            "upstream_rtt_ms": 26.725,
+            "wall_time_residual_ms": 103.48
+          },
+          "cpu_ms": {
+            "user_ms": 21.18,
+            "system_ms": 7.555,
+            "total_ms": 28.735
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 14909440,
+            "simultaneous_peak_phys_footprint": 10076568
+          },
+          "energy": {
+            "client_joules": 0.15387,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 6.083
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 1,
+          "phase": "cold",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 245,
+            "system": 0,
+            "tools": 0,
+            "messages": 105,
+            "tool_count": 0,
+            "all_posts_total": 245,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 105.408,
+            "ttft_ms": 30.727,
+            "upstream_rtt_ms": 29.162,
+            "wall_time_residual_ms": 76.246
+          },
+          "cpu_ms": {
+            "user_ms": 21.718,
+            "system_ms": 7.48,
+            "total_ms": 29.198
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15122432,
+            "simultaneous_peak_phys_footprint": 10142080
+          },
+          "energy": {
+            "client_joules": 0.154323,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.032
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 246,
+            "system": 0,
+            "tools": 0,
+            "messages": 106,
+            "tool_count": 0,
+            "all_posts_total": 246,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 94.985,
+            "ttft_ms": 21.746,
+            "upstream_rtt_ms": 20.298,
+            "wall_time_residual_ms": 74.687
+          },
+          "cpu_ms": {
+            "user_ms": 20.88,
+            "system_ms": 7.44,
+            "total_ms": 28.32
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15106048,
+            "simultaneous_peak_phys_footprint": 10224000
+          },
+          "energy": {
+            "client_joules": 0.128837,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.084
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 266,
+            "system": 0,
+            "tools": 0,
+            "messages": 126,
+            "tool_count": 0,
+            "all_posts_total": 266,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 153.149,
+            "ttft_ms": 76.792,
+            "upstream_rtt_ms": 75.257,
+            "wall_time_residual_ms": 77.892
+          },
+          "cpu_ms": {
+            "user_ms": 29.724,
+            "system_ms": 9.678,
+            "total_ms": 39.402
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 18448384,
+            "simultaneous_peak_phys_footprint": 13205888
+          },
+          "energy": {
+            "client_joules": 0.223413,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 6.154
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 233,
+            "system": 0,
+            "tools": 0,
+            "messages": 93,
+            "tool_count": 0,
+            "all_posts_total": 233,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 138.476,
+            "ttft_ms": 31.839,
+            "upstream_rtt_ms": 30.147,
+            "wall_time_residual_ms": 108.329
+          },
+          "cpu_ms": {
+            "user_ms": 22.183,
+            "system_ms": 7.825,
+            "total_ms": 30.008
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15400960,
+            "simultaneous_peak_phys_footprint": 10420608
+          },
+          "energy": {
+            "client_joules": 0.1501,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 50.0,
+            "sampler_overhead_cpu_ms": 6.322
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 259,
+            "system": 0,
+            "tools": 0,
+            "messages": 119,
+            "tool_count": 0,
+            "all_posts_total": 259,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 145.167,
+            "ttft_ms": 66.049,
+            "upstream_rtt_ms": 64.489,
+            "wall_time_residual_ms": 80.678
+          },
+          "cpu_ms": {
+            "user_ms": 21.693,
+            "system_ms": 7.746,
+            "total_ms": 29.439
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15548416,
+            "simultaneous_peak_phys_footprint": 10551680
+          },
+          "energy": {
+            "client_joules": 0.155391,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.313
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 2,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 245,
+            "system": 0,
+            "tools": 0,
+            "messages": 105,
+            "tool_count": 0,
+            "all_posts_total": 245,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 184.691,
+            "ttft_ms": 76.841,
+            "upstream_rtt_ms": 75.205,
+            "wall_time_residual_ms": 109.486
+          },
+          "cpu_ms": {
+            "user_ms": 22.885,
+            "system_ms": 7.822,
+            "total_ms": 30.707
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15515648,
+            "simultaneous_peak_phys_footprint": 10420608
+          },
+          "energy": {
+            "client_joules": 0.151621,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 50.0,
+            "sampler_overhead_cpu_ms": 6.593
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P1",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 246,
+            "system": 0,
+            "tools": 0,
+            "messages": 106,
+            "tool_count": 0,
+            "all_posts_total": 246,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 152.645,
+            "ttft_ms": 71.988,
+            "upstream_rtt_ms": 70.424,
+            "wall_time_residual_ms": 82.221
+          },
+          "cpu_ms": {
+            "user_ms": 21.411,
+            "system_ms": 7.675,
+            "total_ms": 29.086
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15515648,
+            "simultaneous_peak_phys_footprint": 10518912
+          },
+          "energy": {
+            "client_joules": 0.155359,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.284
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P2",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 266,
+            "system": 0,
+            "tools": 0,
+            "messages": 126,
+            "tool_count": 0,
+            "all_posts_total": 266,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 134.44,
+            "ttft_ms": 25.541,
+            "upstream_rtt_ms": 23.957,
+            "wall_time_residual_ms": 110.483
+          },
+          "cpu_ms": {
+            "user_ms": 21.71,
+            "system_ms": 8.186,
+            "total_ms": 29.896
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15400960,
+            "simultaneous_peak_phys_footprint": 10420608
+          },
+          "energy": {
+            "client_joules": 0.154809,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 50.0,
+            "sampler_overhead_cpu_ms": 6.755
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P3",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 233,
+            "system": 0,
+            "tools": 0,
+            "messages": 93,
+            "tool_count": 0,
+            "all_posts_total": 233,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 183.833,
+            "ttft_ms": 70.222,
+            "upstream_rtt_ms": 68.669,
+            "wall_time_residual_ms": 115.164
+          },
+          "cpu_ms": {
+            "user_ms": 19.994,
+            "system_ms": 7.753,
+            "total_ms": 27.747
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 13844480,
+            "simultaneous_peak_phys_footprint": 9240960
+          },
+          "energy": {
+            "client_joules": 0.113545,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 50.0,
+            "sampler_overhead_cpu_ms": 6.738
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P4",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 259,
+            "system": 0,
+            "tools": 0,
+            "messages": 119,
+            "tool_count": 0,
+            "all_posts_total": 259,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 97.045,
+            "ttft_ms": 22.819,
+            "upstream_rtt_ms": 21.313,
+            "wall_time_residual_ms": 75.732
+          },
+          "cpu_ms": {
+            "user_ms": 22.694,
+            "system_ms": 7.605,
+            "total_ms": 30.299
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15761408,
+            "simultaneous_peak_phys_footprint": 10731904
+          },
+          "energy": {
+            "client_joules": 0.15267,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 100.0,
+            "sampler_overhead_cpu_ms": 4.191
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        },
+        {
+          "arm_id": "CR-0",
+          "replica": 3,
+          "phase": "warm",
+          "fixture_id": "S0-P5",
+          "exit_code": 0,
+          "passed": true,
+          "assertion_detail": "ok",
+          "stderr_tail": "",
+          "calls": {
+            "main": 1,
+            "hidden_aux": 0,
+            "retries": 0,
+            "delegation": 0,
+            "recovery": 0,
+            "cache_warms": 0,
+            "catalog_fetches": 0,
+            "total_post": 1
+          },
+          "wire_bytes": {
+            "total": 245,
+            "system": 0,
+            "tools": 0,
+            "messages": 105,
+            "tool_count": 0,
+            "all_posts_total": 245,
+            "allow_fallbacks_sent": false,
+            "has_cache_control": false
+          },
+          "latency_ms": {
+            "wall_ms": 136.391,
+            "ttft_ms": 29.87,
+            "upstream_rtt_ms": 28.318,
+            "wall_time_residual_ms": 108.073
+          },
+          "cpu_ms": {
+            "user_ms": 21.07,
+            "system_ms": 7.738,
+            "total_ms": 28.808
+          },
+          "memory_bytes": {
+            "simultaneous_peak_rss": 15122432,
+            "simultaneous_peak_phys_footprint": 10273152
+          },
+          "energy": {
+            "client_joules": 0.153772,
+            "scope": "process_rusage_v6_ri_energy_nj",
+            "status": "measured",
+            "sample_coverage_pct": 50.0,
+            "sampler_overhead_cpu_ms": 6.665
+          },
+          "blocked_egress_attempts": 0,
+          "blocked_egress_hosts": [],
+          "synthetic_mock_cost_parser_check": 0.000123
+        }
+      ]
+    }
+  },
+  "paired_vs_primary_hermes_zero": {
+    "vs_H0-Py": {
+      "Ref-Pi": {
+        "wall_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2384,
+          "ci95_low": 0.2292,
+          "ci95_high": 0.245
+        },
+        "cpu_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2423,
+          "ci95_low": 0.2368,
+          "ci95_high": 0.2469
+        },
+        "peak_rss_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.7135,
+          "ci95_low": 0.7034,
+          "ci95_high": 0.7244
+        },
+        "client_energy_j_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2487,
+          "ci95_low": 0.2389,
+          "ci95_high": 0.257
+        },
+        "wire_bytes_total_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.8669,
+          "ci95_low": 0.8664,
+          "ci95_high": 0.8675
+        }
+      },
+      "Ref-Pi-Tools": {
+        "wall_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.233,
+          "ci95_low": 0.2274,
+          "ci95_high": 0.239
+        },
+        "cpu_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2323,
+          "ci95_low": 0.2153,
+          "ci95_high": 0.2474
+        },
+        "peak_rss_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.7068,
+          "ci95_low": 0.6982,
+          "ci95_high": 0.7186
+        },
+        "client_energy_j_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2416,
+          "ci95_low": 0.2274,
+          "ci95_high": 0.2549
+        },
+        "wire_bytes_total_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 2.5204,
+          "ci95_low": 2.5136,
+          "ci95_high": 2.5265
+        }
+      }
+    },
+    "vs_H0-CLI": {
+      "Ref-Pi": {
+        "wall_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.3033,
+          "ci95_low": 0.2946,
+          "ci95_high": 0.3086
+        },
+        "cpu_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2438,
+          "ci95_low": 0.2355,
+          "ci95_high": 0.2529
+        },
+        "peak_rss_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.346,
+          "ci95_low": 0.3405,
+          "ci95_high": 0.3524
+        },
+        "client_energy_j_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.3028,
+          "ci95_low": 0.2941,
+          "ci95_high": 0.3118
+        },
+        "wire_bytes_total_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.7123,
+          "ci95_low": 0.7114,
+          "ci95_high": 0.7134
+        }
+      },
+      "Ref-Pi-Tools": {
+        "wall_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2965,
+          "ci95_low": 0.2874,
+          "ci95_high": 0.3072
+        },
+        "cpu_ms_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2337,
+          "ci95_low": 0.2129,
+          "ci95_high": 0.249
+        },
+        "peak_rss_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.3428,
+          "ci95_low": 0.3374,
+          "ci95_high": 0.3475
+        },
+        "client_energy_j_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 0.2941,
+          "ci95_low": 0.273,
+          "ci95_high": 0.315
+        },
+        "wire_bytes_total_ratio": {
+          "status": "computed",
+          "tasks_paired": 5,
+          "ratio": 2.0709,
+          "ci95_low": 2.0669,
+          "ci95_high": 2.0744
+        }
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@
 
 Minimal, deterministic, auditable agent harness and distributed specialist execution architecture for Honk Industries.
 
-**Current status:** Architecture and research consolidation complete. **No harness code has been implemented yet, and production Hermes installations remain untouched.**
+**Current status:** Discovery & architecture accepted; **Phase 0 / Stage S0 offline benchmark harness implemented and PASSED (2026-12-20, `$0.00` spend; see `bench/phase0/results/2026-12-20-s0/`).** Stage S1 live proxy & `$1.50` cap run is prepared for separate owner authorization; production Hermes installations remain untouched.
 
 ## Purpose
 
@@ -39,7 +39,8 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 | `ADR/` | Architecture Decision Records (`ADR-0001` through `ADR-0007`, all accepted) capturing key choices, evidence, and explicit owner corrections. |
 | `RESEARCH.md` | Cross-harness survey (8 systems), Hermes Zero floor, prior Honk campaign evidence (`hermes-native`, FreeBSD/Lando2, Apple Container, `isolated_output`, MLX), and verified vs unverified ledger. |
 | `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 10 metrics, budget caps, and acceptance gates. |
-| `HANDOFF.md` | Current repository state, unresolved questions, preserved local report pointers, and exact next steps for a fresh session. |
+| `HANDOFF.md` | Current repository state, HEAD lineage reconciliation, Stage S0 conclusions, and Stage S1 separate authorization package. |
+| `bench/phase0/` | Executable Stage S0 strictly offline benchmark harness (`mock_server.py`, `s0_containment.sb`, `s0_sandbox.py`, `test_s0_containment.py`, `clean_room_t0.py`, `hermes_zero_config.yaml`, `fixtures.json`, `run_s0.py`) and sanitized empirical results (`results/2026-12-20-s0/`). |
 | `reviews/` | Preserved independent architecture and specification reviews (`gpt-6.3-astra`), sanitized execution traces, and explicit owner dispositions. |
 
 ## Relationship to Stock Hermes

@@ -100,7 +100,7 @@ Separating **binding invariants** (accepted now) from **concrete storage impleme
 
 ## Verification status
 
-`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; all Phase 1 candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.`
+`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; Stage S0 OS-enforced protected-target immutability, pre/post protected-target tree SHA-256 diff hygiene, and authenticated SHA-256 artifact manifests verified on 2026-12-20 (bench/phase0/results/2026-12-20-s0/); all Phase 1 storage candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.`
 
 ## Related decisions
 

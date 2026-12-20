@@ -92,7 +92,7 @@ Code generation collapses the cost of adding features while leaving debugging, s
 
 ## Verification status
 
-`partially verified: historical Hermes growth, refactor regrowth, supply-chain pinning, and PR #106742 forensic findings verified from independently audited git blobs and GitHub API records (2d275bd138eeab50b638125b3610450493702e48) on 2026-12-19; all proposed CI gates, dependency checks, invariant test suites, and measured benchmark thresholds remain unimplemented pending Phase 0-3.`
+`partially verified: historical Hermes growth, refactor regrowth, supply-chain pinning, and PR #106742 forensic findings verified from independently audited git blobs and GitHub API records (2d275bd138eeab50b638125b3610450493702e48) on 2026-12-19; Stage S0 Exp A offline empirical baselines (CR-0, H0-Py, H0-CLI, H-Stock, H-Prod, Ref-Pi, Ref-OC, Ref-Codex) frozen on 2026-12-20 in bench/phase0/results/2026-12-20-s0/; Stage S1 live baselines and all proposed Phase 1-3 CI gates, dependency checks, invariant test suites, and regression thresholds remain unimplemented pending S1 authorization and Phase 1-3.`
 
 ## Related decisions
 

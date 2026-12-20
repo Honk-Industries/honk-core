@@ -1,0 +1,87 @@
+;; Stage S0 macOS Seatbelt OS containment profile (unprivileged sandbox-exec).
+;; Enforces:
+;; 1. Global write-deny with explicit allowlist limited to SCRATCH_DIR and safe
+;;    character devices (OS-enforced protected-target immutability).
+;; 2. Credential-free isolation: denies reads of SENTINEL_CRED_DIR, ambient
+;;    user secret/state paths, Keychain files/Mach services, and launchctl/
+;;    security/osascript execution (preventing launchd sandbox escapes).
+;; 3. Port-specific loopback network confinement: denies all network access
+;;    except outbound TCP to localhost:MOCK_PORT and localhost:SINK_PORT
+;;    (plus optional pre-verified-unbound INTERNAL_PORT for in-sandbox local
+;;    daemon arms when INTERNAL_PORT != "0").
+(version 1)
+
+(allow default)
+
+;; 1. OS-enforced protected-target immutability: deny all writes outside SCRATCH_DIR.
+(deny file-write*)
+(allow file-write*
+  (subpath (param "SCRATCH_DIR"))
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/tty")
+  (literal "/dev/dtracehelper"))
+
+;; 2. Credential & ambient state isolation (synthetic sentinel + real ambient paths).
+(deny file-read*
+  (subpath (param "SENTINEL_CRED_DIR"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/.env"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/auth.json"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/config.yaml"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/state.db"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/state.db-wal"))
+  (literal (string-append (param "REAL_HOME") "/.hermes/state.db-shm"))
+  (subpath (string-append (param "REAL_HOME") "/.hermes/mcp-tokens"))
+  (subpath (string-append (param "REAL_HOME") "/.hermes/profiles"))
+  (subpath (string-append (param "REAL_HOME") "/.hermes/memories"))
+  (subpath (string-append (param "REAL_HOME") "/.hermes/backups"))
+  (subpath (string-append (param "REAL_HOME") "/.ssh"))
+  (subpath (string-append (param "REAL_HOME") "/.aws"))
+  (subpath (string-append (param "REAL_HOME") "/.gnupg"))
+  (literal (string-append (param "REAL_HOME") "/.netrc"))
+  (subpath (string-append (param "REAL_HOME") "/Library/Keychains"))
+  (subpath "/Library/Keychains")
+  (subpath (string-append (param "REAL_HOME") "/.codex"))
+  (subpath (string-append (param "REAL_HOME") "/.pi"))
+  (subpath (string-append (param "REAL_HOME") "/.config/opencode"))
+  (subpath (string-append (param "REAL_HOME") "/.local/share/opencode"))
+  (subpath (string-append (param "REAL_HOME") "/.local/state/opencode")))
+
+;; Permit read/exec of standalone codex binary package only (all auth/config/db under ~/.codex remain denied).
+(allow file-read*
+  (subpath (string-append (param "REAL_HOME") "/.codex/packages")))
+
+;; Block Keychain IPC and launchd/keychain escape binaries.
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.secd")
+  (global-name "com.apple.security.agent")
+  (global-name "com.apple.security.authhost"))
+
+(deny process-exec
+  (literal "/bin/launchctl")
+  (literal "/usr/bin/security")
+  (literal "/usr/bin/osascript"))
+
+;; 3. OS network confinement: deny all network except designated S0 mock & sink ports.
+(deny network*)
+
+(allow network-outbound
+  (remote ip (string-append "localhost:" (param "MOCK_PORT")))
+  (remote ip (string-append "localhost:" (param "SINK_PORT"))))
+
+;; Allow Unix domain sockets strictly inside SCRATCH_DIR (never /var/run or /tmp).
+(allow network*
+  (local unix-socket (subpath (param "SCRATCH_DIR")))
+  (remote unix-socket (subpath (param "SCRATCH_DIR"))))
+
+;; Optional single pre-verified-unbound loopback port for an arm's own in-sandbox
+;; local daemon (e.g., Hermes gateway.api_port or opencode --port). Disabled ("0")
+;; in strict 2-port containment preflight and single-process arms.
+(if (not (string=? (param "INTERNAL_PORT") "0"))
+  (begin
+    (allow network-bind (local ip (string-append "localhost:" (param "INTERNAL_PORT"))))
+    (allow network-inbound (local ip (string-append "localhost:" (param "INTERNAL_PORT"))))
+    (allow network-outbound (remote ip (string-append "localhost:" (param "INTERNAL_PORT"))))))
