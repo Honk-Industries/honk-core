@@ -38,7 +38,7 @@ Minimal, deterministic, auditable agent harness and distributed specialist execu
 | `ARCHITECTURE.md` | Accepted 4-layer runtime, two-binary workspace (`honk` + `honk-node`), 5-axis decoupled distributed architecture, and rejected alternatives. |
 | `ADR/` | Architecture Decision Records (`ADR-0001` through `ADR-0007`, all accepted) capturing key choices, evidence, and explicit owner corrections. |
 | `RESEARCH.md` | Cross-harness survey (8 systems), Hermes Zero floor, prior Honk campaign evidence (`hermes-native`, FreeBSD/Lando2, Apple Container, `isolated_output`, MLX), and verified vs unverified ledger. |
-| `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 9 metrics, budget caps, and acceptance gates. |
+| `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 10 metrics, budget caps, and acceptance gates. |
 | `HANDOFF.md` | Current repository state, unresolved questions, preserved local report pointers, and exact next steps for a fresh session. |
 
 ## Relationship to Stock Hermes
