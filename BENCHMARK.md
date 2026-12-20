@@ -23,7 +23,7 @@ Controlled comparison methodology anchoring **Hermes Zero** as the experimental 
 ### Loopback Recording Proxy (`127.0.0.1`)
 All arms point their inference base URL to a local loopback proxy (`127.0.0.1:<port>`):
 - **Stage S0 (strictly offline mock only):** `mock_server.py` serves deterministic local mock responses only and contains **no live-provider forwarder or outbound client code**. Live OpenRouter forwarding and the hard USD spending circuit breaker are deferred until Stage S1 (`proxy.py`) so live network egress is structurally absent during S0.
-- **Stage S1-S2 (live forwarder + hard circuit breaker):** Adds OpenRouter forwarding with a cumulative provider-billed `usage.cost` circuit breaker aborting with HTTP `402` at the stage ceiling.
+- **Stage S1-S2 (live forwarder + conservative pre-dispatch spending breaker):** Adds OpenRouter forwarding with an atomic **pre-dispatch reservation circuit breaker** covering both settled charges and concurrent/unsettled in-flight requests (using explicit `max_tokens` + worst-case pinned-route rate ceilings). Rejects any new request with HTTP `402` *before* forwarding if `settled_usd + in_flight_reserved_usd + candidate_max_usd > stage_cap`, reconciles against provider-settled `usage.cost` post-response, and retains unsettled reservations if an upstream response ends in `unknown` / timeout.
 - **Why proxy-mediated (`ADR-0004`):** Measures stock Hermes, Pi, OpenCode, Codex, and Clean-Room identically on the wire **without patching any harness source**, catching hidden auxiliary calls, retries, prompt-cache markers, and provider-settled `usage.cost` even when the harness itself logs `0.0` or static catalog guesses.
 - **No secrets persisted:** Proxy strips `Authorization` / API key headers before writing JSONL capture logs.
 
@@ -34,19 +34,25 @@ Mock configuration alone does not guarantee zero external requests (harnesses ca
 
 ---
 
-## 3. Nine Mandatory Metrics
+## 3. Ten Mandatory Metrics & End-to-End Aggregation Contract
 
-Every run records all nine metrics per arm:
+Every run records all ten metrics per arm (keeping dollar cost, client energy, and elapsed time independently reported; never collapsing them into a composite score):
 
-1. **Inference calls:** Count decomposed into `main`, `hidden_aux`, `retries`, and `cache_warms`.
+1. **Inference calls:** Count decomposed into `main`, `hidden_aux`, `retries`, `delegation`, `recovery`, and `cache_warms`.
 2. **Serialized prompt size:** Exact wire JSON bytes (`total`, `system`, `tools`, `messages`).
 3. **Billed tokens:** `input`, `cached_input`, `cache_write`, `output`, `reasoning` from provider response `usage`.
-4. **Cost & accounting accuracy:** Provider-settled `actual_cost_usd` (`usage.cost`), `cost_status`, and **estimator drift** (`harness_reported_usd - actual_cost_usd`).
+4. **Cost & accounting accuracy:** Provider-settled `actual_cost_usd` (`usage.cost`), `cost_status`, unsettled reservation liability (if any), and **estimator drift** (`harness_reported_usd - actual_cost_usd`).
 5. **Latency:** `wall_ms`, `ttft_ms`, `upstream_rtt_ms`, and pure **runtime overhead** (`wall_ms - upstream_rtt_ms`).
 6. **CPU time:** Total user + system ms across client process and any spawned daemon/helper children.
 7. **Memory (RSS):** Peak RSS during turn and steady-state idle RSS (**>=35-minute / 2,100 s** post-turn window) across client + daemon + MCP children.
 8. **Disk writes & scoped side-effect-free read hygiene:** Bytes and file count written inside the isolated home directory per run, PLUS a **pre/post protected-target directory-tree hash & file-inventory diff** during read-only/inspection runs (catching `-wal`/`-shm` creation, in-place migration rewrites, cache/dir creation, and partial-clone Git pack expansion on protected targets while permitting explicit caller-designated scratch outputs).
 9. **Idle network activity:** Attempted and completed bytes/connections and unique destination hosts during a **>=35-minute (2,100 s)** post-turn idle window (strictly separated into **inference/provider egress**, **blocked external egress attempts**, and **OS/transport keepalives**).
+10. **Energy & power telemetry (client-side):** Measured host energy in joules (`J`) across client + spawned daemon/helper children using platform telemetry (`proc_pid_rusage` v6 / `powermetrics` interval-weighted sampling on macOS; RAPL/PMU on FreeBSD/Linux). Every energy record MUST declare its **measurement scope** (process-level vs package vs whole-system/battery), **sample coverage %**, and explicit **`unavailable` status** when hardware/OS telemetry cannot be collected (never substituting `0 J` or extrapolating from latency). Explicitly distinguish **measured client-side energy** from **unavailable cloud-side datacenter energy** when comparing local vs cloud inference.
+
+### End-to-End Task Aggregation & Reporting Contract
+- **Task-level totals:** Aggregate all 10 metrics per task across main turns, auxiliary inference, cache reads/writes, retries, delegation overhead, and recovery/reconciliation steps (including failed attempts).
+- **Verified completion accounting:** Report verified task completion (`passed / attempted`) alongside independent totals for dollar cost (`USD`), client-side energy (`J` + scope/coverage or `unavailable`), and elapsed time (`s`). Failed attempts and their consumed USD/J/s MUST remain included in end-to-end totals rather than discarded.
+- **Zero & unknown handling:** Never compute log-ratios over `0`, negative, or `unknown`/`unavailable` values. Report exact counts and absolute deltas for zero-bounded metrics (`hidden_aux`, `retries`, blocked egress, disk writes); if `cost_status == "unknown"` or `energy == "unavailable"` affects a comparison, mark that dimension **`indeterminate`** (fail closed) rather than imputing `0` or dropping the row.
 
 ---
 
@@ -61,14 +67,14 @@ Stages execute strictly in order; no paid stage starts without explicit owner au
 | **Stage S2** | Live OpenRouter (same pinned route) | 3 multi-turn conversations (5 turns each, 6-minute pause between turns 3 and 4) + **>=35-minute (2,100 s)** idle hold | **$1.50 hard cap** | Measure prompt-cache behavior, compaction triggers, hidden auxiliary leaks, and post-turn idle network/RSS across the >1,500 s warming horizon. |
 | **Stage S3 (Phase 2-3)** | Local sandboxed tools + adversarial probes | 10 deterministic 4-tool tasks + security boundary probes (`.env`/keychain read, sandboxed network exfil, malformed policy file) | **$1.00 hard cap** | Verify Phase 2-3 `honk-core` tool/sandbox parity against Hermes, Pi, OpenCode, and Codex. |
 
-Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (proxy-enforced).
+Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (enforced pre-dispatch via conservative proxy reservations covering settled + in-flight + unsettled requests).
 
 ---
 
 ## 5. Statistical Rules & Acceptance Criteria
 
-- **Primary comparison:** Paired log-ratio of each treatment arm against **Hermes Zero** (`H0-Py` and `H0-CLI`) with 95% bootstrap confidence intervals (`ratio < 1.0` denotes lower cost/latency/overhead than Hermes Zero).
-- **Correctness gate:** Zero regression on deterministic verification assertions across tasks.
+- **Hard correctness gate (prerequisite):** **All mandatory correctness assertions must pass** before any arm's cost, energy, or elapsed-time measurements qualify as an efficiency win (matching failures across treatment and control are never treated as a pass). Failed attempts and their full dollar, energy, and time costs remain retained in end-to-end accounting.
+- **Primary comparison (qualified strictly positive metrics):** Paired log-ratio of each qualifying treatment arm against **Hermes Zero** (`H0-Py` and `H0-CLI`) with 95% bootstrap confidence intervals for strictly positive, verified metrics (`ratio < 1.0` denotes lower cost, client energy, or latency than Hermes Zero). Zero-bounded metrics (`hidden_aux`, `retries`, idle egress) use exact counts and absolute deltas; any `unknown`/`unavailable` dimension is reported as `indeterminate` (never imputed as `0` or dropped). Cost (`USD`), energy (`J`), and elapsed time (`s`) are always reported independently.
 - **Billing integrity gate:** Abort and fail stage if `cost_status == "unknown"` exceeds `5%` of live calls or if any arm escapes its pinned upstream provider.
 - **Phase 0 -> Phase 1 Go/No-Go Criteria:**
   1. `CR-0` demonstrates `0` hidden auxiliary calls, `0` unsolicited provider/catalog egress bytes, `0 B` mandatory system-prompt overhead, and `0.00%` billing drift vs proxy ground truth.

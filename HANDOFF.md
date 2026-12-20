@@ -73,12 +73,12 @@ Do **not** skip directly to Phase 1 Rust code or paid API runs. Execute in stric
    - `loopback_sandbox.sb` (or equivalent OS network confinement wrapper): enforces loopback-only networking (`127.0.0.1`/`::1` only, blocking all non-loopback egress) plus loopback proxy sink logging so mock configuration alone is never trusted to prevent external requests.
    - `clean_room_t0.py`: ~250 LOC zero-dependency Python 3 stdlib stateless inference runner (`CR-0`).
    - `hermes_zero_config.yaml`: isolated `HERMES_HOME` config for `H0-Py` and `H0-CLI` pinned to stock Hermes full SHA `2d275bd138eeab50b638125b3610450493702e48`.
-   - `run_s0.py`: reproducible Stage S0 runner measuring all 9 metrics in `BENCHMARK.md` across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`, including:
+   - `run_s0.py`: reproducible Stage S0 runner measuring all **10** metrics in `BENCHMARK.md` (including client-side energy with explicit scope, coverage %, and `unavailable` status; verified task completion `passed/attempted`; end-to-end task aggregation retaining failed attempts; zero/unknown handling without naive log-ratios) across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`, including:
      - a **>=35-minute (2,100 s)** idle observation window to capture the previously observed ~1,500 s warming behavior,
-     - a **pre/post directory-tree hash & file-inventory diff** during read-only/inspection flows (catching `-wal` creation, in-place migration rewrites, cache writes, and Git pack expansion), and
+     - a **pre/post protected-target directory-tree hash & file-inventory diff** during read-only/inspection flows (catching `-wal` creation, in-place migration rewrites, cache writes, and Git pack expansion while allowing explicit scratch outputs), and
      - explicit **UTC timestamps** and **SHA-256 digests** on all emitted benchmark artifacts.
 2. **Execute Stage S0 (`$0.00` spend, strictly offline loopback-enforced):** Record real measurements, verify zero protected-target mutations (allowing explicit scratch outputs), resolve the 3 unconfirmed Hermes edge cases above, and update `RESEARCH.md` and `ADR-0004` verification status with exact command outputs and authenticated artifact digests.
-3. **Request owner sign-off before Stage S1:** Only after S0 completes, implement the live OpenRouter forwarder + hard USD spending circuit breaker (`$1.50` cap) for Stage S1.
+3. **Request owner sign-off before Stage S1:** Only after S0 completes, implement the live OpenRouter forwarder + conservative **pre-dispatch reservation** spending circuit breaker (`$1.50` cap covering settled + in-flight + unsettled requests) for Stage S1.
 4. **Review Phase 0 Go/No-Go gate** (`BENCHMARK.md` section 5) before starting Phase 1 `honk-core` implementation (including the sequenced Round A -> Round B storage spike on Honk APFS + Lando2 ZFS and native FreeBSD 15.2 build/execution verification).
 
 ---

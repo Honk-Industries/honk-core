@@ -15,11 +15,11 @@ A central measurement obstacle is that stock Hermes logs `actual_cost_usd = 0.0`
 ## Constraints and requirements
 
 - Must retain **Hermes Zero** (minimal isolated stock Hermes config) as the primary experimental control.
-- Must measure all 9 metrics identically across every arm without modifying stock Hermes or third-party harness binaries.
+- Must measure all 10 metrics (`BENCHMARK.md` section 3, including client-side energy with explicit scope, coverage, and `unavailable` status) identically across every arm without modifying stock Hermes or third-party harness binaries.
 - Must enforce **loopback-only OS networking during Stage S0 (`$0.00`)** rather than trusting mock configuration alone to block external requests.
 - Must defer live-provider forwarding and the spending circuit breaker to Stage S1 (zero live-provider connectivity code in S0).
 - Must hold post-turn idle observation for **at least 35 minutes (2,100 s)** so late-firing timers (specifically Hermes's previously observed ~1,500-second warming behavior) are captured.
-- Must enforce a hard dollar circuit breaker (`$3.00` ceiling across S1 + S2) once live stages are authorized, and strip credentials from all captured wire logs.
+- Must enforce a hard dollar circuit breaker (`$3.00` ceiling across S1 + S2) via conservative pre-dispatch reservations (covering settled + concurrent/unsettled in-flight requests) once live stages are authorized, and strip credentials from all captured wire logs.
 
 ## Alternatives considered
 
