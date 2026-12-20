@@ -88,14 +88,29 @@ Inspected from local installed source (`pi` v0.84.2) and pinned upstream commits
 
 ### Key Cross-Harness Lessons Challenging `honk-core` ADRs 0001-0006
 1. **No dual-store splits:** Codex (`#31433`/`#40426`/`#41614`/`#41814`) proves dual-store (JSONL + SQLite metadata) creates unrecoverable backup desync and startup backfill crash loops.
-2. **Neither naive JSONL nor naive multi-process SQLite WAL is safe out of the box:** Claude Code (`#52387`/`#81843`) falsifies naive JSONL appends; OpenCode (`#36775`/`#56282`) + Goose (`#7429`/`#7624`) + T3 Code (`#54895`/`#30067`) falsify naive multi-process SQLite WAL. Specify the **invariants** first (single authoritative store, single-writer ownership, monotonic sequencing, torn-write recovery, independent state recovery) and choose the smallest demonstrably correct mechanism in Phase 1 (`ADR-0007`, proposed).
-3. **Read-only access != side-effect-free execution:** Verified across Hermes (partial-clone pack expansion), T3 Code (`#54895` empty `-wal` creation), Pi (`_rewriteFile()` on open), Claude Code (`#25750` git FSEvents without `--no-optional-locks`), and OpenCode (`33a387cd` writable-dir assumption).
-4. **No in-binary self-updater:** Goose (`#8064`) proves embedded Sigstore verifiers add crypto CVE exposure and hardcoded rotating trust roots; keep provenance verification out-of-band.
+2. **Neither naive JSONL nor naive multi-process SQLite WAL is safe out of the box:** Claude Code (`#52387`/`#81843`) falsifies naive JSONL appends; OpenCode (`#36775`/`#56282`) + Goose (`#7429`/`#7624`) + T3 Code (`#54895`/`#30067`) falsify naive multi-process SQLite WAL. Specify the **invariants** first (single authoritative store with reconstructible indexes permitted, single-writer ownership, monotonic sequencing, `SIGKILL` vs power-loss tiers, pre-dispatch intent + settlement receipts, consistent verified backups, independent state recovery) and choose the smallest demonstrably correct mechanism empirically in Phase 1 (`ADR-0007`).
+3. **Read-only access != side-effect-free execution:** Verified across Hermes (partial-clone pack expansion), T3 Code (`#54895` empty `-wal` creation), Pi (`_rewriteFile()` on open), Claude Code (`#25750` git FSEvents without `--no-optional-locks`), and OpenCode (`33a387cd` writable-dir assumption). Scope side-effect-free guarantees to protected targets and external egress while allowing explicit scratch outputs.
+4. **No in-binary self-updater:** Goose (`#8064`) proves embedded Sigstore verifiers add crypto CVE exposure and hardcoded rotating trust roots; keep release provenance verification out-of-band and require authenticated artifact digests.
 5. **Real-storage crash tests over mock soup:** T3 Code (`#55477`) proves persistence/rollback tests must hit real storage and real Git/processes.
 
 ---
 
-## 4. Target Infrastructure Context (Verified)
+## 4. Exploratory Storage, Concurrency & Recovery Candidates (Preserved for Phase 1)
+
+Cross-disciplinary research across databases (LevelDB/RocksDB WAL, TigerBeetle hash-chained logs, SQLite rollback vs WAL, LMDB), VCS (Git content-addressed objects, Jujutsu `jj` lock-free op-log), filesystems (Maildir atomic rename, ZFS/APFS CoW), and durable execution runtimes (Temporal/Restate step journals) identified four candidates for Phase 1 evaluation. **All complexity, energy, write amplification, startup latency, and durability claims below are unmeasured design hypotheses** until profiled on Honk (macOS 27.3 APFS) and Lando2 (FreeBSD 15.2 ZFS).
+
+| Candidate | Design Summary | Key Expected Strengths (Unmeasured) | Key Risks / Caveats |
+|---|---|---|---|
+| **Candidate 1 (Round A):** ASCII-Framed Hash-Chained Log + External Blobs + `flock` | UTF-8 framed lines (`H1 <len> <seq> <crc32c> <prev> <json>\n`) + privacy-scoped content-addressed `blobs/<sha256>` (published before event commit) + kernel-reaped `flock` (readers never touch lock). | Minimal handwritten LOC (~350-450 est.), ~1.0x write amp, grep-able text, 0-write protected-target reads, zero DB deps. | `flock` is local-FS only; `O(N)` metadata scan on huge threads unless paired with a disposable offset index; `fsync` vs `F_FULLFSYNC` macOS durability trade-off unmeasured. |
+| **Candidate 4 (Round A Control):** Per-Thread Single-Writer SQLite (`DELETE` mode, Non-WAL) | One SQLite DB per thread in classic rollback-journal mode (`BEGIN IMMEDIATE`, `SQLITE_OPEN_READONLY` readers), zero dual-store split. | Proven ACID recovery; avoids shared-DB lock storms and WAL-on-read side effects (`#54895`) on clean DBs; built-in indexing. | ~250K LOC `libsqlite3` C dep; higher page/journal write amp on small events (unmeasured); binary opaque format; unsafe over NFS/virtiofs; hot journal on crash causes read-only open refusal. |
+| **Candidate 2 (Round B):** Segmented Sealed-Chunk Hybrid + External Blobs | Read-only SHA-256-named sealed segments (`*.hseg`) + single active `tail.hlog` + disposable rebuildable manifest + external blobs. | `O(1)` tail resume, immutable write-once chunks suited to APFS/ZFS snapshots & remote sync, independent segment reconstruction. | Higher moving-part complexity (~500-650 LOC est.) than Cand 1; justified only if Round A shows single-log scan/sync bottlenecks. |
+| **Candidate 3 (Round B):** Maildir/`jj`-Inspired Lock-Free Turn-Batch DAG + External Blobs | One immutable `commits/<sha256>.json` per settled step/turn via `tmp -> flush -> rename` + atomic head pointers + external blobs. | Zero write locks; resilient to torn files; accidental concurrency becomes explicit lossless divergence; works across NFS/virtiofs. | **Caveat:** Atomic `rename(2)` and lossless divergence do **not** guarantee safe concurrent execution (logical/tool/budget/external-effect races remain) or universal FS barrier semantics; inode/dir-`fsync` overhead unmeasured; viable only at turn-batch granularity. |
+
+**Sequenced Phase 1 evaluation rule (`ADR-0007`):** Benchmark **Candidates 1 and 4 first (Round A)** on Honk (APFS) and Lando2 (ZFS) under real `SIGKILL`, concurrency, backup-recovery, write-amplification, `fsync`/`F_FULLFSYNC` energy, and read-hygiene tests; then evaluate **Candidates 2 and 3 (Round B)** strictly against those measured baselines.
+
+---
+
+## 5. Target Infrastructure Context (Verified)
 
 Honk Industries operates a three-host Tailscale fleet (no private IPs or credentials stored here):
 - **Honk:** macOS 27.3 (Apple Silicon arm64 workstation); runs stock Hermes default + specialist profiles, local `pi` v0.84.2, `codex` v0.174.0, `opencode` v1.18.21.
@@ -104,7 +119,7 @@ Honk Industries operates a three-host Tailscale fleet (no private IPs or credent
 
 ---
 
-## 5. Extracted Evidence From Prior Honk Industries Investigations (Verified)
+## 6. Extracted Evidence From Prior Honk Industries Investigations (Verified)
 
 Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`, `~/wiki/projects/concepts/apple-container-isolation.md`, `~/wiki/projects/concepts/hermes-worker-confinement.md`, and `FINDINGS-REGISTER.md`) without repeating completed campaigns:
 
@@ -120,7 +135,7 @@ Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`
 
 ---
 
-## 6. Untested Assumptions & Unmeasured Targets
+## 7. Untested Assumptions & Unmeasured Targets
 
 | Item | Status | How Resolved |
 |---|---|---|
@@ -132,7 +147,7 @@ Consolidated directly from preserved local records (`~/Code/hermes-native/docs/`
 
 ---
 
-## 7. Primary Upstream References
+## 8. Primary Upstream References
 
 - Hermes: `https://github.com/NousResearch/hermes-agent` (endpoint `2d275bd138eeab50b638125b3610450493702e48`; PR `#106742`, Issues `#109417`, `#134889`, `#139158`, `#140762`, `#143200`, `#143547`, commits `d3630f8532`, `c1eb2dcda7`, `eb75627faf`, `a5bd246865`)
 - Pi: `https://github.com/earendil-works/pi-mono` (plus local `@earendil-works/pi-coding-agent` v0.84.2 `session-manager.js` & `mudrii/pi-mono-docs` reference docs)

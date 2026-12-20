@@ -72,4 +72,4 @@ An original minimal core lets Honk Industries enforce all six operational invari
 - `ADR-0004`: defines the Phase 0 benchmark control (Hermes Zero) gating Phase 1 implementation.
 - `ADR-0005`: codifies structural complexity controls, CI/dependency ceilings, and core admission gates protecting this architecture.
 - `ADR-0006`: resolves two-binary workspace split, pre-dispatch reservations, native platform primitives, client sequencing, and orthogonal `ExecutionBackend` boundary.
-- `ADR-0007` (proposed): replaces premature JSONL commitment with mechanism-agnostic single-authoritative-store, crash-recovery, side-effect-free read, and out-of-band provenance invariants.
+- `ADR-0007`: replaces premature JSONL commitment with mechanism-agnostic single-authoritative-store, crash-recovery, scoped side-effect-free read, and out-of-band provenance invariants.

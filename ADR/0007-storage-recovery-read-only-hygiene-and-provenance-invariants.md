@@ -1,6 +1,6 @@
-# ADR-0007: Storage and Recovery Invariants, Side-Effect-Free Read Hygiene, Artifact Verification, and Out-of-Band Release Provenance
+# ADR-0007: Storage, Recovery, Side-Effect Hygiene, Artifact Integrity, and Language-Neutral Dependency Governance Invariants
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
@@ -8,83 +8,102 @@
 
 ## Context and problem
 
-Extended cross-harness forensics across seven peer systems at pinned revisions (`Pi` v0.84.2, `T3 Code` `e2f49af1`, `Codex` `d58d0e58`/`3e3cd91a`/`d2f76324`, `Claude Code` `v2.1.90`/`v2.1.274`/`v2.1.292`, `OpenCode` `d21b0790`/`33a387cd`/`v2.6.4`, `Goose` PRs `#6809`-`#8064`, and `Aider` `v0.86.0`) directly challenged three assumptions embedded in `ADR-0001` through `ADR-0006`:
+Extended cross-harness forensics at pinned revisions (`Pi` v0.84.2, `T3 Code` `e2f49af1`, `Codex` `d58d0e58`/`3e3cd91a`/`d2f76324`, `Claude Code` `v2.1.90`/`v2.1.274`/`v2.1.292`, `OpenCode` `d21b0790`/`33a387cd`/`v2.6.4`, `Goose` PRs `#6809`-`#8064`, `Aider` `v0.86.0`) and cross-disciplinary systems research (databases, VCS, filesystems, durable execution runtimes) exposed four systemic failure classes in agent storage and release tooling:
 
-1. **Naive append-only JSONL and multi-process SQLite both fail under real concurrency and crashes, and dual-store splits fail worst of all:**
-   - *Naive JSONL:* Claude Code (`#52387`, `#81843`) suffered mid-line torn writes on `SIGKILL` and unsynchronized record splices (`21x` truncated splices, `3x` `}{` junctions) that permanently broke `--resume` and `jq`. Pi `v0.84.2` (`session-manager.js`) uses `appendFileSync` with no session lock and no `fsync` (while locking only auth/settings/trust via `proper-lockfile`).
-   - *Multi-process SQLite WAL:* OpenCode (`#14970`, `#15188`, `#36775`, `#56282`), Goose (`#6809`, `#7429`, `#7624`), and Codex (`#30105`) hit `SQLITE_BUSY` crashes, `DEFERRED` transaction deadlocks, non-transactional migration corruption, startup handshake stalls, and page-level `SQLITE_CORRUPT` on shared/parallel filesystems. T3 Code (`#30067`, `#13684`) also hit unbounded WAL growth under long-lived readers.
-   - *Dual-store split (JSONL + SQLite metadata index):* Codex (`#31433`, `#40426`, `#41614`, `#41814`) demonstrated that separating transcript files from an index DB leaves valid backed-up transcripts permanently unrestorable (`MissingSqliteMetadata`), triggers 30s startup backfill crash loops on large stores, and discards user metadata on rebuild.
-2. **Read-only access is NOT automatically side-effect-free:**
-   - Opening a SQLite WAL database read-only created an empty `-wal` file on Linux and Windows (T3 Code `#54895`).
-   - Opening a v1/v2 Pi session file rewrote it in place (`session-manager.js:633`).
-   - Read-only `git` commands triggered macOS FSEvents watcher loops without `--no-optional-locks` (Claude Code `#25750`), and read-only blob queries on a partial-clone repository expanded `.git/objects/pack/` (`34 -> 1,845` packs in our own Hermes forensics audit).
-   - OpenCode startup failed on read-only config/home directories until guarded (`33a387cd`, `v2.6.4`).
-3. **In-binary self-updaters and complex event-sourced projection engines carry disproportionate security and maintenance hazards:**
-   - Goose (`#8064`) showed that embedding `sigstore-verification` pulled in vulnerable `rsa` crates (Marvin Attack) and hardcoding `TrustedRoot::production()` breaks upgrades after routine Fulcio/Rekor root rotation.
-   - T3 Code's `Orchestrator -> EventSink -> EffectWorker` required migrations `050-061` and 24 suites to stabilize, and its mock-based persistence tests hid real storage bugs until replaced with real SQLite + Story fixtures (`#55477`).
+1. **Storage & concurrency traps:**
+   - *Naive JSONL:* mid-line torn writes on `SIGKILL` and unsynchronized record splices permanently break resume and tooling (Claude Code `#52387`, `#81843`; Pi `session-manager.js` lacks session locking and `fsync`).
+   - *Multi-process SQLite WAL:* `SQLITE_BUSY` crashes, `DEFERRED` upgrade deadlocks, non-transactional migration corruption, startup stalls, unbounded WAL growth, and page-level `SQLITE_CORRUPT` on shared/parallel filesystems (OpenCode `#14970`/`#15188`/`#36775`/`#56282`; Goose `#6809`/`#7429`/`#7624`; Codex `#30105`; T3 Code `#30067`/`#13684`).
+   - *Authoritative dual-store splits (JSONL + SQLite metadata):* crash desync orphans valid transcripts, backed-up logs fail migration with `MissingSqliteMetadata`, and startup backfills crash-loop while discarding user metadata (Codex `#31433`, `#40426`, `#41614`, `#41814`).
+2. **Read-only access != side-effect-free execution:** Read-only SQLite WAL opens created empty `-wal` files (T3 Code `#54895`), Pi rewrote v1/v2 sessions in place on open (`session-manager.js:633`), read-only `git` commands triggered macOS FSEvents loops without `--no-optional-locks` (Claude Code `#25750`), and read-only blob queries on a partial-clone repository triggered lazy pack fetches (`34 -> 1,845` packs in Hermes forensics).
+3. **Uncertain external side effects & unverified artifacts:** Crashing after initiating an external side effect but before committing a receipt cannot be safely auto-retried; unauthenticated checksums detect accidental corruption but not tampering; in-binary self-updaters introduce crypto CVE churn and brittle hardcoded rotating trust roots (Goose `#8064`).
+4. **Premature mechanism lock-in & over-engineering:** Locking on-disk format or concurrency primitives (CAS, SQLite, or a resident coordinator) before empirical macOS APFS + FreeBSD ZFS testing risks choosing the wrong complexity/durability trade-off, while adopting a full T3-style event-sourced projection engine inside Phase 1-2 core violates `ADR-0005`.
 
 ## Constraints and requirements
 
-- Preserve single-writer ownership, monotonic event sequencing, torn-write crash safety, and independent state recovery **without prematurely selecting** CAS-on-JSONL, SQLite, or a resident coordinator before Phase 1 prototyping.
-- Prohibit dual-store authoritative state splits where a missing index renders valid conversation/usage records unusable.
-- Strictly distinguish **read-only access** (refusing intended mutations) from **side-effect-free execution** (zero filesystem, WAL, lock, pack, or network side effects).
-- Require end-to-end artifact digest verification (SHA-256) and out-of-band release provenance verification (no in-binary self-updater).
-- Require real-storage, real-process crash and concurrency tests (no mock-only persistence suites).
+- Preserve single-writer ownership, monotonic sequencing, durable recovery, and independent backup recovery **without prematurely selecting** CAS, SQLite, or resident coordination.
+- Prohibit authoritative dual-store splits while **permitting disposable, reconstructible indexes**.
+- Explicitly distinguish **`SIGKILL` process-crash recovery** from **hardware power-loss durability** (e.g., macOS `fsync` vs `F_FULLFSYNC`, ZFS sync/ZIL, directory barrier ordering).
+- Scope side-effect-free guarantees to **protected targets and external egress**, while allowing explicit caller-designated scratch/output writes.
+- Require **consistent, verified backups**, **authenticated artifact digests**, **evidence-backed claims** (qualifying all unmeasured projections), and **language-neutral dependency governance**.
+- Preserve all four Phase 1 experimental storage candidates and sequence benchmarking empirically (**Candidates 1 and 4 first**, then **Candidates 2 and 3** against measured baselines).
 
 ## Alternatives considered
 
 | Alternative | Why it was weighed | Why it lost |
 |---|---|---|
-| Commit prematurely to append-only JSONL + sequence CAS | Simple human-readable files (`ADR-0001`/`ADR-0002` draft assumption) | Naive JSONL fails on torn appends and concurrent splices (Claude Code `#52387`, `#81843`); choosing CAS before Phase 1 benchmarking/prototyping locks in mechanism before proving the smallest correct design. |
-| Commit prematurely to shared multi-process SQLite WAL | Built-in ACID transactions and indexing | Documented `SQLITE_BUSY` storms, `DEFERRED` deadlocks, NFS corruption, unbounded WAL growth, and empty `-wal` creation on read-only open (OpenCode `#56282`, Goose `#7429`/`#7624`, T3 Code `#54895`). |
-| Dual-store (JSONL transcripts + SQLite index DB) | Combines readable logs with fast SQL queries | Worst failure mode in the survey: Codex `#31433`/`#40426`/`#41614`/`#41814` proved metadata desync bricks valid backups and causes startup backfill crash loops. Rejected outright. |
-| Full T3-style event-sourced `Orchestrator -> EventSink -> EffectWorker` + projection DB inside `honk-core` | Proven multi-client orchestration pattern | Disproportionate complexity for Phase 1-2 (`honk-core` `<10K` LOC budget); defer any coordinator projection layer unless Phase 3 multi-client evidence proves simpler file/process supervision insufficient. |
-| In-binary Sigstore self-updater (Goose `#7818`) | Convenient single-command binary updates | Introduces crypto dependency churn and brittle hardcoded trust roots that break on key rotation (`#8064`). |
+| Commit prematurely to JSONL + CAS, SQLite, or a resident coordinator | Fixes implementation shape early | Locks mechanism before measuring real `SIGKILL` recovery, write amplification, energy, and APFS/ZFS/virtiofs behavior on Honk and Lando2. |
+| Authoritative dual-store (transcript files + required SQLite metadata DB) | Combines readable files with fast queries | Rejected outright: Codex `#31433`/`#40426`/`#41614`/`#41814` proved desync bricks valid backups and crash-loops startup. Reconstructible disposable indexes achieve query speed without risking authority loss. |
+| Full T3-style `Orchestrator -> EventSink -> EffectWorker` projection DB in Phase 1-2 core | Proven multi-client control plane | Disproportionate core complexity (`ADR-0005`); defer unless Phase 3 multi-client evidence proves simpler supervision insufficient. |
+| In-binary Sigstore self-updater (Goose `#7818`) | Single-command binary updates | Pulls vulnerable crypto deps and embeds rotating trust anchors that break old binaries (`#8064`). |
+| Rely on atomic `rename(2)` or lossless DAG divergence alone for concurrent safety | Eliminates file locks | Atomic rename and lossless divergence prevent byte-level file tearing, **not** unsafe concurrent tool/budget/external-effect execution or non-POSIX/network filesystem quirks. |
+| Mock-only persistence & recovery tests | Fast unit suite | Hides real crash/lock/FS defects (T3 Code `#55477`, TestBench `F-059`). |
 
 ## Decision
 
-Refine `ADR-0001`, `ADR-0002`, `ADR-0005`, and `ADR-0006` (proposed pending owner approval) with six binding invariants while deferring the concrete storage mechanism choice to Phase 1:
+Adopt eight binding architectural invariants (accepted as invariants; concrete Phase 1 storage implementation intentionally deferred to empirical testing):
 
-1. **Single authoritative store; defer concurrency mechanism to Phase 1:**
-   - Prohibit dual-store authoritative splits (any optional cache/search index must be disposable and never required to open, resume, migrate, or verify state).
-   - Mandate four **mechanism-agnostic invariants** per thread: (a) single-writer ownership, (b) monotonic sequence numbers, (c) framed/checksummed durable appends that survive mid-write `SIGKILL` without corrupting prior records, and (d) transactional or copy-on-write state migrations that never mutate files in place on open.
-   - Defer choosing between a framed append-only log + OS lock, single-writer SQLite, or coordinator-owned log until Phase 1 prototyping compares complexity, macOS/FreeBSD behavior, and crash-test results.
-2. **Independent state recovery & structural integrity:**
-   - Any backed-up or copied thread store must be readable, verifiable, resumable, and exportable using only the thread's authoritative artifact(s), with zero hard dependency on external indexes or daemon metadata.
-   - Recovery must deterministically handle a truncated trailing record or an orphaned `tool_use` (avoiding Claude Code `#37452`/`#52387` permanent bricking) and record the repair explicitly rather than silently dropping data.
-3. **Distinguish read-only access from side-effect-free execution:**
-   - Define and test **side-effect-free mode** separately from read-only tool permissions: inspection/audit/list/replay commands must produce zero disk writes (no `-wal` creation, no in-place migration rewrites, no cache/dir creation, no partial-clone lazy pack fetches, and `--no-optional-locks` on Git invocations) and zero network egress.
-4. **Artifact verification & out-of-band release provenance:**
-   - All persisted checkpoints, promoted `isolated_output` artifacts, remote retrieved artifacts, and release binaries must carry end-to-end SHA-256 digest verification.
-   - Prohibit an in-binary self-updater in `honk` / `honk-node`. Verify release builds out-of-band (`shasum -a 256` and/or `gh attestation verify` against immutable GitHub Releases) so binaries never embed rotating trust roots or unnecessary crypto crates.
-5. **Explicit dependency governance (`cargo-deny` pattern):**
-   - Adopt Codex's `deny.toml` discipline: explicit SPDX license allowlist, banned-crate list, transitive dependency audit, and mandatory documented dependency path + removal condition for any temporary security-advisory exception.
-6. **Real-storage crash & concurrency testing (no mock soup):**
-   - Following T3 Code `#55477`, prohibit mock-only persistence tests for storage, recovery, rollback, and policy gates; require real-filesystem, real-subprocess `SIGKILL`/concurrency replay fixtures on macOS and FreeBSD.
+1. **Single authoritative store + reconstructible indexes (implementation deferred to Phase 1):**
+   - Each thread has **one authoritative store** (no dual-store authoritative split). Disposable, **reconstructible indexes** (offset maps, search caches, manifests) are explicitly permitted provided deleting them causes zero data loss and full deterministic rebuild from the authoritative store.
+   - Bind four **mechanism-agnostic invariants**: (a) single-writer ownership per active thread, (b) monotonic event sequencing, (c) crash-safe framed durability surviving mid-write `SIGKILL` without corrupting prior records, and (d) transactional or copy-on-write state migrations that never mutate files in place on read/open.
+   - **Explicit caveat:** Atomic `rename(2)` and lossless DAG divergence do **not** guarantee safe concurrent execution (logical/tool/budget/side-effect races remain) and do **not** guarantee universal filesystem semantics across APFS, ZFS, ext4, NFS, and virtiofs.
+2. **Durable pre-dispatch intent, settlement receipts & uncertain-effect recovery:**
+   - Before executing any consequential external/mutating operation, durably record **pre-dispatch intent** (`intent_id`, `idempotency_key`, target/action, timestamp).
+   - On verified completion, durably record a **settlement receipt** (`receipt_id`, status, authenticated artifact digest/handle).
+   - On crash, abort, or disconnect between intent and settlement receipt, preserve the intent record, classify the operation explicitly as **`uncertain_external_effect` / `interrupted`**, **prohibit automatic retry** of potentially non-idempotent operations, and require explicit owner or downstream-idempotency-verified reconciliation (`ADR-0003`).
+3. **Consistent, verified backups & independent state recovery:**
+   - Backups must capture a consistent point (quiesced, snapshot, or sealed boundary) and verify end-to-end (digest + structural replay check).
+   - Any backed-up or copied thread must be inspectable, verifiable, resumable, and exportable **independently** using only its authoritative artifacts, with zero dependency on external index DBs or daemon metadata. Recovery must deterministically handle truncated trailing records and orphaned `tool_use` entries while recording the repair explicitly.
+4. **Explicit durability tiers (`SIGKILL` vs power loss):**
+   - Separate and test **process-crash (`SIGKILL`) recovery** independently from **hardware power-loss durability** (e.g., macOS `fsync` vs `F_FULLFSYNC`, FreeBSD ZFS sync/ZIL, parent-directory `fsync` ordering, drive cache barriers). Flush at consequential execution boundaries rather than per ephemeral token delta; never claim power-loss durability unless verified for the target OS/FS path.
+5. **Blob publication ordering & privacy-scoped deduplication:**
+   - When storing external content-addressed payloads (`blobs/<sha256>`), enforce strict publication order: write temp file -> durability flush -> verify digest -> atomically publish blob -> **only then** commit the event referencing the digest (preventing dangling references; unreferenced temp/orphan blobs are safely sweepable).
+   - Scope content-addressed deduplication strictly within a **single privacy/trust boundary** (e.g., per-profile/isolation domain; never globally deduplicate across isolated domains such as personal communications and general workspaces).
+6. **Scoped side-effect-free read guarantees:**
+   - Distinguish **read-only tool permissions** from **side-effect-free execution**. Side-effect-free inspection/audit/replay guarantees **zero mutations on protected targets** (inspected repos, thread stores, user workspaces, configs; no `-wal` creation, no in-place migration rewrites, no partial-clone pack fetches, `--no-optional-locks` on Git) and **zero external network egress**, while permitting explicit writes to caller-designated scratch/output paths.
+7. **Authenticated artifact digests & out-of-band release provenance:**
+   - Bind artifact integrity digests (SHA-256) to an authenticated manifest, signature, or out-of-band attestation for persisted checkpoints, promoted outputs, retrieved remote artifacts, and release binaries.
+   - Prohibit in-binary self-updaters and hardcoded rotating trust roots (`Goose #8064`). Perform release provenance verification out-of-band (`shasum -a 256` / `gh attestation verify` against immutable releases).
+8. **Language-neutral dependency governance & real-storage testing:**
+   - Enforce an explicit dependency allowlist, SPDX license allowlist, transitive dependency audit, and mandatory documented dependency path + removal condition for any temporary security-advisory exception in **language-neutral policy terms** (implemented via Rust `cargo-deny`/`cargo-tree`, Go module/vuln checks, or equivalent depending on final Phase 1 toolchain lock).
+   - Prohibit mock-only persistence/recovery suites; require real-filesystem, real-process `SIGKILL`, concurrency, and backup-recovery tests on macOS and FreeBSD.
+
+### Preserved Phase 1 Storage Candidates & Sequenced Benchmark Plan
+
+All four candidates are preserved without premature commitment (all complexity, energy, write amplification, startup, and durability figures remain **unmeasured estimates** until Phase 1 benchmarks run on Honk APFS and Lando2 ZFS):
+
+- **Phase 1 Round A (benchmark first to establish baselines):**
+  - **Candidate 1:** ASCII-framed hash-chained log + external content-addressed blobs + `flock` (minimal custom baseline).
+  - **Candidate 4 (Control):** Per-thread single-writer SQLite (`journal_mode=DELETE`, non-WAL, `BEGIN IMMEDIATE`, `SQLITE_OPEN_READONLY` readers).
+- **Phase 1 Round B (evaluate against Round A measured baselines):**
+  - **Candidate 2:** Segmented sealed-chunk hybrid (`*.hseg` + active `tail.hlog`) + external blobs.
+  - **Candidate 3:** Maildir/`jj`-inspired lock-free per-step immutable commit DAG + external blobs.
+
+Adopt the smallest demonstrably correct candidate justified by measured Honk + Lando2 evidence; record the selection in a subsequent Phase 1 ADR.
 
 ## Rationale
 
-Cross-harness failure evidence shows that storage corruption, lock contention, hidden read-path mutations, and migration/updater bugs account for more real operational failures than LLM loop logic. Locking down the **invariants** now while deferring the concrete storage implementation avoids premature commitment to either naive JSONL or multi-process SQLite, eliminates the proven dual-store anti-pattern, and prevents premature T3-style orchestration bloat inside `honk-core`.
+Separating **binding invariants** (accepted now) from **concrete storage implementation** (empirically decided in Phase 1) prevents premature lock-in to flawed patterns while immediately guarding `honk-core` against every verified persistence, concurrency, read-mutation, uncertain-effect, and updater failure mode seen across Hermes and all seven surveyed harnesses.
 
 ## Tradeoffs and consequences
 
-- **Makes easy:** Choosing the smallest demonstrably correct storage/locking mechanism in Phase 1 based on real macOS + FreeBSD crash tests; guaranteed recoverability of backups; honest read-only/side-effect-free guarantees; lean dependency tree.
-- **Makes harder:** Leaves Phase 1 with an explicit storage-mechanism spike before locking on-disk format; bans convenient in-binary auto-update; adds real-filesystem crash-test harness work in Phase 1.
-- **Unresolved questions for Phase 1:** Exact storage backend choice (framed append-only log + `flock`/atomic rename vs single-writer SQLite in rollback/non-WAL mode vs per-thread lock + append framing) and exact multi-client local attach protocol before `honk-node` exists.
+- **Makes easy:** Honest durability claims, safe recovery of uncertain external side effects, independent verified backups, scoped side-effect-free audits, privacy-isolated blob deduplication, and evidence-driven Phase 1 storage selection.
+- **Makes harder:** Requires a short sequenced Phase 1 storage benchmark (Round A: Cand 1 vs Cand 4; Round B: Cand 2 & Cand 3) before locking on-disk format; prohibits convenient in-binary auto-update; adds real-filesystem crash-test scaffolding.
+- **Unresolved questions (deferred intentionally to Phase 1/3):** Winning storage backend from Candidates 1-4; exact macOS `fsync` vs `F_FULLFSYNC` durability tier choice after energy measurement; exact authenticated-manifest key/signing ergonomics for local vs remote artifacts; Phase 3 brokered provider-credential injection for `honk-node`.
 
 ## Supporting evidence
 
-- `RESEARCH.md` section 3 (pinned cross-harness forensics across Pi `v0.84.2`, T3 Code `e2f49af1`, Codex `d58d0e58`/`3e3cd91a`/`d2f76324`, Claude Code `v2.1.90`/`v2.1.274`/`v2.1.292`, OpenCode `d21b0790`/`33a387cd`/`v2.6.4`, Goose PRs `#6809`-`#8064`, and Aider `v0.86.0`).
+- `RESEARCH.md` section 3 (pinned cross-harness forensics across Pi `v0.84.2`, T3 Code `e2f49af1`, Codex `d58d0e58`/`3e3cd91a`/`d2f76324`, Claude Code `v2.1.90`/`v2.1.274`/`v2.1.292`, OpenCode `d21b0790`/`33a387cd`/`v2.6.4`, Goose PRs `#6809`-`#8064`, and Aider `v0.86.0`) and section 4 (cross-disciplinary storage candidate analysis).
 - Local Hermes forensics (`hermes-git-history-forensics-2026-12-19/README.md` partial-clone pack expansion; `hermes-gateway-106742-134889-2026-12-19/REPORT.md` `v0.22.1 -> v0.22.2` session deletion incompatibility).
 
 ## Verification status
 
-`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; honk-core Phase 1 storage spike, side-effect-free diff checks, and crash-recovery tests remain unimplemented.`
+`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; all Phase 1 candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.`
 
 ## Related decisions
 
 - `ADR-0001`: refines Layer 3 storage from an assumed JSONL format to mechanism-agnostic single-authoritative-store invariants.
-- `ADR-0002`: keeps single-writer ownership and replay invariants while deferring resident outbox/projection complexity until justified.
-- `ADR-0004`: adds side-effect-free directory-diff verification to Stage S0.
-- `ADR-0005`: reinforces dependency allowlist/auditing with Codex-style `deny.toml` advisory removal rules and adds real-storage crash tests to the invariant suite.
-- `ADR-0006`: complements data portability and offline migration rules with independent state recovery and end-to-end artifact verification.
+- `ADR-0002`: preserves single-writer and independent recovery invariants without prematurely selecting CAS, SQLite, or resident coordination.
+- `ADR-0003`: extends at-most-once crash handling with durable pre-dispatch intent, settlement receipts, and explicit `uncertain_external_effect` recovery.
+- `ADR-0004`: adds scoped side-effect-free protected-target diff verification to Stage S0 without delaying S0.
+- `ADR-0005`: generalizes dependency allowlist/auditing into language-neutral governance with documented advisory removal conditions, prohibits in-binary self-updaters, and adds real-storage crash tests.
+- `ADR-0006`: complements data portability and offline migration rules with consistent verified backups, independent state recovery, and authenticated artifact digests.
