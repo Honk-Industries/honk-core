@@ -108,8 +108,14 @@ Stage S0 is closed and frozen. **Stage S1 executed under explicit owner authoriz
 - **Hostname-dependent cache caveat (`agent_runtime_helpers.py:1328-1378`):** All arms targeted `127.0.0.1` loopback proxy rather than native `openrouter.ai`.
 
 ### Prerequisites Before Stage S2 (Requires Separate Owner Authorization)
-1. Fix the 4 harness defects identified in S1 (`s0_sandbox.py` `mise` node shim handling, `run_s1.py` clean YAML `provider_routing` override for `H-Prod`, per-arm/per-request attribution header or isolated proxy ports to eliminate `Ref-OC` async cross-trial bleed, and summing tokens across all settled events rather than `proxy_ev[0]`).
-2. Decide whether to re-run the 3 unmeasured S1 arms (`H-Prod`, `Ref-Pi`, and optionally `Ref-Codex` with `web_search="disabled"` without protocol translation) or proceed directly to Stage S2 (`$1.50` multi-turn + idle live cap).
+1. **Completed offline (2026-12-20, `$0.00` spend):** All 4 Stage S1 harness defects + 3 follow-up correctness concerns fixed, cleared by independent `@oracle` review, and verified via `bench/phase0/test_s1_harness_defects.py` (`8/8` PASS after RED reproduction), `test_s1_breaker.py` (`8/8` PASS), and `test_s0_containment.py` (PASS, unchanged `s0_containment.sb`, untouched `mock_server.py`):
+   - `s0_sandbox.py`: `resolve_real_node_dir()` verifies actual `node` executables after symlink resolution (`mise` shim safe).
+   - `run_s1.py`: structured `build_s1_hprod_config()` + strict `validate_yaml_no_duplicate_keys()`, complete `aggregate_trial_proxy_events()` separating `upstream_cumulative_rtt_ms` from merged `upstream_union_wall_ms` (`upstream_overlap_detected`, computing `wall_residual_ms` from union elapsed wall time), explicit registered per-trial/per-arm attribution with quiescence-enforced daemon transitions + post-shutdown reconciliation, and tracked vs `local_external_files` (`*.jsonl`, `-wal`, `-shm`) manifest partitioning.
+   - `s1_proxy.py`: strict registered execution-identity validation (`/t/<trial_id>`, `/a/<arm_id>`) rejecting missing/unknown/unbound/mismatched identities (`403`) before dispatch, in-flight daemon quiescence guard (`wait_for_arm_quiescence` + fail-closed rebind refusal), clean `s1-ledger-v2` schema inspecting legacy DBs strictly read-only (`?mode=ro&immutable=1`) BEFORE any mutating PRAGMAs (preserving historical WAL and non-WAL v1 ledgers byte-for-byte untouched), monotonic upstream start/end timestamps, and durable ledger/log flush before returning non-streaming/error HTTP responses.
+   - Fresh-checkout manifest portability verified via `git archive HEAD` and documented in `bench/phase0/results/2026-12-20-s1/ARTIFACT-PORTABILITY.md` without modifying historical manifests.
+2. **Remaining blockers before live Stage S2 (or targeted S1 rerun):**
+   - Separate owner authorization for any live paid calls (and confirmation whether to re-run the 3 unmeasured S1 arms or proceed directly to Stage S2's `$1.50` multi-turn + idle budget on a fresh v2 ledger).
+   - `Ref-Codex` `/v1/responses` live parity on `fireworks/spot/flex` remains empirically untested (`web_search = "disabled"` strips the breaker-blocked tool offline without protocol translation).
 
 ---
 

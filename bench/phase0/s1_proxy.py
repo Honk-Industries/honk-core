@@ -32,6 +32,7 @@ import http.server
 import json
 import math
 import os
+import re
 import socket
 import socketserver
 import sqlite3
@@ -48,6 +49,28 @@ OPENROUTER_ALLOWED_HOST = "openrouter.ai"
 OPENROUTER_ALLOWED_PORT = 443
 OPENROUTER_PATH_PREFIX = "/api/v1"
 ALLOWED_CLIENT_ENDPOINTS = frozenset({"/v1/chat/completions", "/v1/responses"})
+ATTRIBUTION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def parse_attribution_path(raw_path: str) -> tuple[str | None, str | None, str, bool]:
+    """Parse optional `/t/<trial_id>` or `/a/<arm_id>` attribution prefix fail-closed.
+
+    Returns (trial_id, arm_id, normalized_endpoint, valid).
+    Rejects percent-encoded traversal, `..`, or invalid IDs with valid=False.
+    """
+    if "%" in raw_path or ".." in raw_path:
+        return None, None, raw_path, False
+    if raw_path.startswith("/t/") or raw_path.startswith("/a/"):
+        parts = raw_path.split("/", 3)
+        if len(parts) < 4:
+            return None, None, raw_path, False
+        kind, ident, rest = parts[1], parts[2], "/" + parts[3]
+        if not ATTRIBUTION_ID_RE.match(ident) or ident in (".", ".."):
+            return None, None, raw_path, False
+        if kind == "t":
+            return ident, None, rest, True
+        return None, ident, rest, True
+    return None, None, raw_path, True
 
 SENSITIVE_HEADER_NAMES = frozenset({
     "authorization",
@@ -284,6 +307,35 @@ class DurableBudgetLedger:
 
     def _init_db(self) -> None:
         with self._lock:
+            # Inspect existing DB strictly read-only (immutable=1 avoids WAL -shm/-wal creation)
+            # BEFORE opening read-write or running PRAGMA journal_mode=WAL.
+            if self.db_path.exists() and self.db_path.stat().st_size > 0:
+                ro_uri = f"file:{urllib.parse.quote(str(self.db_path.resolve()))}?mode=ro&immutable=1"
+                ro_conn = sqlite3.connect(ro_uri, uri=True, timeout=5.0)
+                try:
+                    tables = {
+                        r[0]
+                        for r in ro_conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table';"
+                        ).fetchall()
+                    }
+                    if "reservations" in tables:
+                        existing_cols = {
+                            r[1] for r in ro_conn.execute("PRAGMA table_info(reservations);").fetchall()
+                        }
+                        if not {"trial_id", "arm_id"}.issubset(existing_cols):
+                            raise RuntimeError(
+                                f"Refusing to mutate legacy ledger schema at {self.db_path}; use a fresh ledger DB for v2 runs"
+                            )
+                    if "ledger_meta" in tables:
+                        sver_row = ro_conn.execute(
+                            "SELECT value FROM ledger_meta WHERE key = 'schema_version';"
+                        ).fetchone()
+                        if sver_row is not None and sver_row[0] != "s1-ledger-v2":
+                            raise RuntimeError(f"Unsupported ledger schema_version: {sver_row[0]!r}")
+                finally:
+                    ro_conn.close()
+
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE;")
@@ -312,10 +364,21 @@ class DurableBudgetLedger:
                         http_status INTEGER,
                         response_provider TEXT,
                         cache_status TEXT,
-                        detail TEXT
+                        detail TEXT,
+                        trial_id TEXT,
+                        arm_id TEXT
                     );
                     """
                 )
+                sver_row = conn.execute(
+                    "SELECT value FROM ledger_meta WHERE key = 'schema_version';"
+                ).fetchone()
+                if sver_row is None:
+                    conn.execute(
+                        "INSERT INTO ledger_meta (key, value) VALUES ('schema_version', 's1-ledger-v2');"
+                    )
+                elif sver_row[0] != "s1-ledger-v2":
+                    raise RuntimeError(f"Unsupported ledger schema_version: {sver_row[0]!r}")
                 row = conn.execute(
                     "SELECT value FROM ledger_meta WHERE key = 'cap_usd';"
                 ).fetchone()
@@ -376,6 +439,8 @@ class DurableBudgetLedger:
         provider_tag: str,
         endpoint: str,
         candidate_max_usd: float,
+        trial_id: str | None = None,
+        arm_id: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         """Atomically check cap and persist pre-dispatch reservation on disk."""
         now = time.time()
@@ -404,13 +469,15 @@ class DurableBudgetLedger:
                         """
                         INSERT INTO reservations (
                             req_id, created_at, updated_at, model, provider_tag, endpoint,
-                            candidate_max_usd, state, cost_status, http_status, detail
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'rejected_402', 'rejected', 402, ?);
+                            candidate_max_usd, state, cost_status, http_status, detail,
+                            trial_id, arm_id
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'rejected_402', 'rejected', 402, ?, ?, ?);
                         """,
                         (
                             req_id, now, now, model, provider_tag, endpoint,
                             candidate_max_usd,
                             f"projected={projected:.8f} > cap={self.cap_usd:.8f}",
+                            trial_id, arm_id,
                         ),
                     )
                     conn.execute("COMMIT;")
@@ -427,10 +494,10 @@ class DurableBudgetLedger:
                     """
                     INSERT INTO reservations (
                         req_id, created_at, updated_at, model, provider_tag, endpoint,
-                        candidate_max_usd, state, cost_status, detail
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', 'in_flight', 'pre_dispatch_reserved');
+                        candidate_max_usd, state, cost_status, detail, trial_id, arm_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', 'in_flight', 'pre_dispatch_reserved', ?, ?);
                     """,
-                    (req_id, now, now, model, provider_tag, endpoint, candidate_max_usd),
+                    (req_id, now, now, model, provider_tag, endpoint, candidate_max_usd, trial_id, arm_id),
                 )
                 conn.execute("COMMIT;")
                 return True, {
@@ -457,6 +524,8 @@ class DurableBudgetLedger:
         state: str,
         http_status: int,
         detail: str,
+        trial_id: str | None = None,
+        arm_id: str | None = None,
     ) -> None:
         now = time.time()
         with self._lock:
@@ -467,10 +536,11 @@ class DurableBudgetLedger:
                     """
                     INSERT INTO reservations (
                         req_id, created_at, updated_at, model, provider_tag, endpoint,
-                        candidate_max_usd, state, cost_status, http_status, detail
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0.0, ?, 'rejected', ?, ?);
+                        candidate_max_usd, state, cost_status, http_status, detail,
+                        trial_id, arm_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0.0, ?, 'rejected', ?, ?, ?, ?);
                     """,
-                    (req_id, now, now, model, provider_tag, endpoint, state, http_status, detail),
+                    (req_id, now, now, model, provider_tag, endpoint, state, http_status, detail, trial_id, arm_id),
                 )
                 conn.execute("COMMIT;")
             except Exception:
@@ -630,6 +700,7 @@ class S1ProxyServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         pinned_model: str,
         pinned_provider_tag: str,
         enforce_pinned_route: bool = True,
+        require_registered_attribution: bool = False,
         pricing_table: dict[tuple[str, str], RoutePricingBound] | None = None,
         upstream_timeout_s: float = 90.0,
         _test_upstream_base_url: str | None = None,
@@ -642,10 +713,118 @@ class S1ProxyServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.pinned_model = pinned_model
         self.pinned_provider_tag = pinned_provider_tag
         self.enforce_pinned_route = enforce_pinned_route
+        self.require_registered_attribution = bool(require_registered_attribution)
         self.pricing_table = pricing_table if pricing_table is not None else VERIFIED_ROUTE_PRICING
         self.upstream_timeout_s = float(upstream_timeout_s)
         self._test_upstream_base_url = _test_upstream_base_url
         self._log_lock = threading.Lock()
+        self._attr_lock = threading.Lock()
+        self._attr_cond = threading.Condition(self._attr_lock)
+        self._registered_trials: dict[str, str] = {}  # trial_id -> arm_id
+        self._registered_daemon_arms: set[str] = set()
+        self._active_arm_trials: dict[str, str] = {}  # arm_id -> active trial_id
+        self._arm_in_flight: dict[str, int] = {}  # arm_id -> count of active in-flight daemon requests
+
+    def register_trial(self, trial_id: str, arm_id: str) -> None:
+        """Register an authorized execution identity `(trial_id, arm_id)` before dispatch."""
+        if not ATTRIBUTION_ID_RE.match(trial_id) or not ATTRIBUTION_ID_RE.match(arm_id):
+            raise ValueError(f"Invalid attribution identity: trial_id={trial_id!r}, arm_id={arm_id!r}")
+        with self._attr_lock:
+            existing = self._registered_trials.get(trial_id)
+            if existing is not None and existing != arm_id:
+                raise ValueError(f"Conflicting registration for trial_id={trial_id!r}: {existing!r} vs {arm_id!r}")
+            self._registered_trials[trial_id] = arm_id
+
+    def register_daemon_arm(self, arm_id: str) -> None:
+        if not ATTRIBUTION_ID_RE.match(arm_id):
+            raise ValueError(f"Invalid daemon arm_id: {arm_id!r}")
+        with self._attr_lock:
+            self._registered_daemon_arms.add(arm_id)
+
+    def wait_for_arm_quiescence(self, arm_id: str, timeout_s: float = 5.0) -> bool:
+        """Wait until all in-flight proxy requests attributed to daemon `arm_id` have finished."""
+        deadline = time.monotonic() + max(0.0, float(timeout_s))
+        with self._attr_cond:
+            while self._arm_in_flight.get(arm_id, 0) > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return False
+                self._attr_cond.wait(timeout=remaining)
+            return True
+
+    def set_active_arm_trial(self, arm_id: str, trial_id: str | None) -> None:
+        """Bind or clear the active trial_id for a registered persistent daemon arm.
+
+        Enforces quiescence before rebinding: refuses to bind a new trial while any prior
+        in-flight request on the same daemon arm has not yet completed.
+        """
+        with self._attr_cond:
+            if trial_id is None:
+                self._active_arm_trials.pop(arm_id, None)
+                return
+            in_flight = self._arm_in_flight.get(arm_id, 0)
+            if in_flight > 0:
+                raise RuntimeError(
+                    f"Cannot rebind daemon arm {arm_id!r} to {trial_id!r}: {in_flight} prior request(s) still in flight"
+                )
+            reg_arm = self._registered_trials.get(trial_id)
+            if reg_arm != arm_id:
+                raise ValueError(f"Cannot bind trial_id={trial_id!r} (arm={reg_arm!r}) to arm_id={arm_id!r}")
+            self._active_arm_trials[arm_id] = trial_id
+
+    def begin_arm_request(self, arm_id: str | None) -> None:
+        if not arm_id:
+            return
+        with self._attr_cond:
+            self._arm_in_flight[arm_id] = self._arm_in_flight.get(arm_id, 0) + 1
+
+    def end_arm_request(self, arm_id: str | None) -> None:
+        if not arm_id:
+            return
+        with self._attr_cond:
+            cur = self._arm_in_flight.get(arm_id, 0)
+            if cur <= 1:
+                self._arm_in_flight.pop(arm_id, None)
+                self._attr_cond.notify_all()
+            else:
+                self._arm_in_flight[arm_id] = cur - 1
+
+    def validate_and_acquire_attribution(
+        self, trial_id: str | None, arm_id: str | None
+    ) -> tuple[str | None, str | None, str | None, bool]:
+        """Atomically validate execution identity and acquire daemon in-flight slot if valid.
+
+        Returns (resolved_trial_id, resolved_arm_id, error_reason_or_None, acquired_daemon_slot).
+        """
+        with self._attr_cond:
+            if arm_id is not None and trial_id is None:
+                if self.require_registered_attribution and arm_id not in self._registered_daemon_arms:
+                    return None, arm_id, f"unknown_daemon_arm:{arm_id}", False
+                active_tid = self._active_arm_trials.get(arm_id)
+                if active_tid is None:
+                    if self.require_registered_attribution:
+                        return None, arm_id, f"missing_active_trial_for_arm:{arm_id}", False
+                    self._arm_in_flight[arm_id] = self._arm_in_flight.get(arm_id, 0) + 1
+                    return None, arm_id, None, True
+                reg_arm = self._registered_trials.get(active_tid)
+                if reg_arm != arm_id:
+                    return active_tid, arm_id, f"mismatched_arm_trial:{arm_id}!={reg_arm}", False
+                self._arm_in_flight[arm_id] = self._arm_in_flight.get(arm_id, 0) + 1
+                return active_tid, arm_id, None, True
+
+            if trial_id is not None:
+                if self.require_registered_attribution:
+                    reg_arm = self._registered_trials.get(trial_id)
+                    if reg_arm is None:
+                        return trial_id, arm_id, f"unknown_trial_id:{trial_id}", False
+                    if arm_id is not None and arm_id != reg_arm:
+                        return trial_id, arm_id, f"mismatched_trial_arm:{trial_id}:{arm_id}!={reg_arm}", False
+                    return trial_id, reg_arm, None, False
+                return trial_id, self._registered_trials.get(trial_id, arm_id), None, False
+
+            if self.require_registered_attribution:
+                return None, None, "missing_attribution_identity", False
+            return None, None, None, False
 
     def append_event(self, event: dict[str, Any]) -> None:
         line = json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
@@ -704,10 +883,49 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
         req_id = f"s1-{uuid.uuid4().hex[:16]}"
         ts = time.time()
         parsed = urllib.parse.urlsplit(self.path)
-        client_path = parsed.path
+        raw_path = parsed.path
+        parsed_tid, parsed_arm, client_path, attr_valid = parse_attribution_path(raw_path)
+        trial_id, arm_id, attr_err, acquired_daemon_slot = srv.validate_and_acquire_attribution(
+            parsed_tid, parsed_arm
+        )
+        try:
+            self._handle_post(
+                srv=srv,
+                req_id=req_id,
+                ts=ts,
+                raw_path=raw_path,
+                client_path=client_path,
+                trial_id=trial_id,
+                arm_id=arm_id,
+                attr_valid=attr_valid,
+                attr_err=attr_err,
+            )
+        finally:
+            if acquired_daemon_slot:
+                srv.end_arm_request(arm_id)
 
-        # 1. Strict endpoint allowlist
-        if client_path not in ALLOWED_CLIENT_ENDPOINTS:
+    def _handle_post(
+        self,
+        *,
+        srv: S1ProxyServer,
+        req_id: str,
+        ts: float,
+        raw_path: str,
+        client_path: str,
+        trial_id: str | None,
+        arm_id: str | None,
+        attr_valid: bool,
+        attr_err: str | None,
+    ) -> None:
+
+        # 1. Strict attribution validation & endpoint allowlist (fail closed before dispatch)
+        if not attr_valid or attr_err is not None or client_path not in ALLOWED_CLIENT_ENDPOINTS:
+            if not attr_valid:
+                rej_detail = f"invalid_attribution_path:{raw_path}"
+            elif client_path not in ALLOWED_CLIENT_ENDPOINTS:
+                rej_detail = f"disallowed_endpoint:{client_path}"
+            else:
+                rej_detail = f"attribution_rejected:{attr_err}"
             srv.ledger.record_rejected(
                 req_id=req_id,
                 model="unknown",
@@ -715,17 +933,21 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 endpoint=client_path,
                 state="rejected_route",
                 http_status=403,
-                detail=f"disallowed_endpoint:{client_path}",
+                detail=rej_detail,
+                trial_id=trial_id,
+                arm_id=arm_id,
             )
             srv.append_event({
                 "req_id": req_id,
                 "timestamp": ts,
+                "trial_id": trial_id,
+                "arm_id": arm_id,
                 "endpoint": client_path,
                 "http_status": 403,
                 "ledger_state": "rejected_route",
-                "detail": f"disallowed_endpoint:{client_path}",
+                "detail": rej_detail,
             })
-            self._send_json(403, {"error": {"message": f"Endpoint not allowlisted: {client_path}"}})
+            self._send_json(403, {"error": {"message": f"Rejected before dispatch: {rej_detail}"}})
             return
 
         # 2. Read request body (bounded by MAX_REQUEST_BODY_BYTES)
@@ -764,10 +986,14 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 state="rejected_unpriced",
                 http_status=402,
                 detail=f"model_mismatch:client={client_model!r} pinned={srv.pinned_model!r}",
+                trial_id=trial_id,
+                arm_id=arm_id,
             )
             srv.append_event({
                 "req_id": req_id,
                 "timestamp": ts,
+                "trial_id": trial_id,
+                "arm_id": arm_id,
                 "endpoint": client_path,
                 "wire_bytes": wire_bytes,
                 "client_model": client_model,
@@ -794,10 +1020,14 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                         state="rejected_unpriced",
                         http_status=402,
                         detail=f"provider_mismatch:client={c_only!r}",
+                        trial_id=trial_id,
+                        arm_id=arm_id,
                     )
                     srv.append_event({
                         "req_id": req_id,
                         "timestamp": ts,
+                        "trial_id": trial_id,
+                        "arm_id": arm_id,
                         "endpoint": client_path,
                         "wire_bytes": wire_bytes,
                         "client_model": client_model,
@@ -829,10 +1059,14 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 state="rejected_unpriced",
                 http_status=402,
                 detail=f"missing_pricing_bound:{pricing_key!r}",
+                trial_id=trial_id,
+                arm_id=arm_id,
             )
             srv.append_event({
                 "req_id": req_id,
                 "timestamp": ts,
+                "trial_id": trial_id,
+                "arm_id": arm_id,
                 "endpoint": client_path,
                 "wire_bytes": wire_bytes,
                 "client_model": client_model,
@@ -858,10 +1092,14 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 state="rejected_unpriced",
                 http_status=402,
                 detail=bound_status,
+                trial_id=trial_id,
+                arm_id=arm_id,
             )
             srv.append_event({
                 "req_id": req_id,
                 "timestamp": ts,
+                "trial_id": trial_id,
+                "arm_id": arm_id,
                 "endpoint": client_path,
                 "wire_bytes": wire_bytes,
                 "client_model": client_model,
@@ -879,11 +1117,15 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
             provider_tag=effective_provider_tag,
             endpoint=client_path,
             candidate_max_usd=candidate_max_usd,
+            trial_id=trial_id,
+            arm_id=arm_id,
         )
         if not reserved_ok:
             srv.append_event({
                 "req_id": req_id,
                 "timestamp": ts,
+                "trial_id": trial_id,
+                "arm_id": arm_id,
                 "endpoint": client_path,
                 "wire_bytes": wire_bytes,
                 "client_model": client_model,
@@ -940,6 +1182,7 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
         failure_state = "unsettled_unknown"
         detail = ""
         headers_sent = False
+        deferred_response: tuple[int, str, str | None, bytes] | None = None
         conn: http.client.HTTPConnection | None = None
 
         try:
@@ -990,18 +1233,7 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 except Exception as exc:
                     detail = f"response_json_parse_error:{exc}"
 
-                self.send_response(http_status)
-                self.send_header("Content-Type", resp_ct)
-                self.send_header("Content-Length", str(len(raw_resp)))
-                if cache_status is not None:
-                    self.send_header("X-OpenRouter-Cache-Status", cache_status)
-                self.send_header("Connection", "close")
-                self.end_headers()
-                headers_sent = True
-                try:
-                    self.wfile.write(raw_resp)
-                except BrokenPipeError:
-                    pass
+                deferred_response = (http_status, resp_ct, cache_status, raw_resp)
 
             if usage_info["cost_status"] != "captured":
                 failure_state = "unsettled_error" if (http_status is None or http_status >= 400) else "unsettled_unknown"
@@ -1010,19 +1242,15 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
             detail = f"upstream_timeout:{exc}"
             http_status = 504
             if not headers_sent:
-                try:
-                    self._send_json(504, {"error": {"message": f"Upstream timeout: {exc}"}})
-                except Exception:
-                    pass
+                err_body = json.dumps({"error": {"message": f"Upstream timeout: {exc}"}}, separators=(",", ":")).encode("utf-8")
+                deferred_response = (504, "application/json", None, err_body)
         except Exception as exc:
             failure_state = "unsettled_error"
             detail = f"upstream_error:{exc}"
             http_status = 502
             if not headers_sent:
-                try:
-                    self._send_json(502, {"error": {"message": f"Upstream error: {exc}"}})
-                except Exception:
-                    pass
+                err_body = json.dumps({"error": {"message": f"Upstream error: {exc}"}}, separators=(",", ":")).encode("utf-8")
+                deferred_response = (502, "application/json", None, err_body)
         finally:
             if conn is not None:
                 try:
@@ -1030,9 +1258,10 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     pass
 
-        upstream_rtt_ms = round((time.monotonic_ns() - t0_ns) / 1e6, 3)
+        t1_ns = time.monotonic_ns()
+        upstream_rtt_ms = round((t1_ns - t0_ns) / 1e6, 3)
 
-        # 9. Reconcile durable ledger
+        # 9. Reconcile durable ledger BEFORE sending non-streaming/error response to client
         final_state = srv.ledger.reconcile(
             req_id=req_id,
             settled_usd=usage_info["actual_cost_usd"],
@@ -1045,13 +1274,15 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
             detail=detail,
         )
 
-        # 10. Append sanitized event (zero auth headers, zero secrets)
+        # 10. Append sanitized event (zero auth headers, zero secrets) BEFORE client receives response
         sanitized_client_headers = {
             k: v for k, v in self.headers.items() if not _is_sensitive_header(k)
         }
         srv.append_event({
             "req_id": req_id,
             "timestamp": ts,
+            "trial_id": trial_id,
+            "arm_id": arm_id,
             "endpoint": client_path,
             "stream": client_stream,
             "wire_bytes": wire_bytes,
@@ -1063,6 +1294,8 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
             "client_route_discrepancy": discrepancies,
             "candidate_max_usd": candidate_max_usd,
             "http_status": http_status,
+            "upstream_start_mono_ns": t0_ns,
+            "upstream_end_mono_ns": t1_ns,
             "upstream_rtt_ms": upstream_rtt_ms,
             "ttft_ms": round(ttft_ms, 3) if ttft_ms is not None else None,
             "response_provider": response_provider,
@@ -1075,6 +1308,21 @@ class S1ProxyHandler(http.server.BaseHTTPRequestHandler):
             "ledger_state": final_state,
             "detail": detail,
         })
+
+        # 11. Send deferred non-streaming / error HTTP response after ledger & event log are durable
+        if deferred_response is not None and not headers_sent:
+            d_status, d_ct, d_cache, d_body = deferred_response
+            try:
+                self.send_response(d_status)
+                self.send_header("Content-Type", d_ct)
+                self.send_header("Content-Length", str(len(d_body)))
+                if d_cache is not None:
+                    self.send_header("X-OpenRouter-Cache-Status", d_cache)
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(d_body)
+            except BrokenPipeError:
+                pass
 
 
 def main(argv: list[str] | None = None) -> int:

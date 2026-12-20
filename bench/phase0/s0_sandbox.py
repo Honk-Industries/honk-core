@@ -348,6 +348,46 @@ def allocate_unbound_loopback_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _is_real_node_executable(path: Path) -> Path | None:
+    """Return resolved Path iff `path` resolves to an actual executable named `node` (not a shim launcher like `mise`)."""
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return None
+    if resolved.name != "node" or not resolved.is_file() or not os.access(resolved, os.X_OK):
+        return None
+    return resolved
+
+
+def resolve_real_node_dir(real_home: Path | None = None) -> str | None:
+    """Find a directory containing a real `node` binary under scrubbed, non-interactive environments."""
+    home = (real_home or Path.home()).resolve()
+    candidates: list[Path] = []
+    which_node = shutil.which("node")
+    if which_node:
+        candidates.append(Path(which_node))
+
+    for glob_root, pattern in (
+        (home / ".local" / "share" / "mise" / "installs" / "node", "*/bin/node"),
+        (home / ".hermes" / "tools", "node-*/bin/node"),
+        (home / ".nvm" / "versions" / "node", "*/bin/node"),
+    ):
+        if glob_root.is_dir():
+            candidates.extend(sorted(glob_root.glob(pattern), reverse=True))
+
+    candidates.extend([
+        Path("/opt/homebrew/opt/node/bin/node"),
+        Path("/opt/homebrew/bin/node"),
+        Path("/usr/local/bin/node"),
+    ])
+
+    for cand in candidates:
+        real_node = _is_real_node_executable(cand)
+        if real_node is not None:
+            return str(real_node.parent)
+    return None
+
+
 def build_scrubbed_env(
     *,
     scratch_root: Path,
@@ -373,15 +413,9 @@ def build_scrubbed_env(
         str(real_home / ".local" / "bin"),
         str(real_home / ".opencode" / "bin"),
     ]
-    node_bin = shutil.which("node")
-    if node_bin:
-        safe_path_parts.append(str(Path(node_bin).resolve().parent))
-    else:
-        mise_node_root = real_home / ".local" / "share" / "mise" / "installs" / "node"
-        if mise_node_root.is_dir():
-            candidates = sorted(mise_node_root.glob("*/bin/node"), reverse=True)
-            if candidates:
-                safe_path_parts.append(str(candidates[0].resolve().parent))
+    real_node_dir = resolve_real_node_dir(real_home)
+    if real_node_dir:
+        safe_path_parts.append(real_node_dir)
     safe_path_parts.extend([
         "/opt/homebrew/bin",
         "/usr/local/bin",

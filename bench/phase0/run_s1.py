@@ -92,10 +92,257 @@ def _extract_tokens(usage: dict[str, Any] | None) -> dict[str, int | None]:
     }
 
 
+def _arm_slug(arm_id: str) -> str:
+    return "".join(ch if (ch.isalnum() or ch in "._-") else "_" for ch in arm_id)
+
+
+def validate_yaml_no_duplicate_keys(yaml_text: str, *, hermes_py: Path) -> dict[str, Any]:
+    """Parse YAML using strict duplicate-key rejection (matching Hermes strict config loader)."""
+    helper = r"""
+import json, sys, yaml
+
+class UniqueKeyLoader(yaml.SafeLoader):  # SafeLoader subclass: safe against arbitrary Python object tags
+    pass
+
+def _construct_mapping(loader, node, deep=False):
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise ValueError(f"duplicate YAML key: {key!r}")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_mapping,
+)
+
+raw = sys.stdin.read()
+try:
+    data = yaml.load(raw, Loader=UniqueKeyLoader)
+except Exception as exc:
+    sys.stderr.write(f"YAML_STRICT_ERROR: {exc}\n")
+    sys.exit(2)
+if not isinstance(data, dict):
+    sys.stderr.write("YAML_STRICT_ERROR: top-level document must be a mapping\n")
+    sys.exit(2)
+print(json.dumps(data, default=str))
+"""
+    cp = subprocess.run(
+        [str(hermes_py), "-c", helper],
+        input=yaml_text,
+        capture_output=True,
+        text=True,
+        timeout=15.0,
+    )
+    if cp.returncode != 0:
+        raise ValueError(cp.stderr.strip() or f"strict YAML validation failed rc={cp.returncode}")
+    return json.loads(cp.stdout)
+
+
+def build_s1_hprod_config(
+    *,
+    real_hermes_config: Path,
+    hermes_py: Path,
+    base_url: str,
+    model: str,
+    provider_only: list[str],
+    gw_port: int,
+) -> str:
+    """Build sanitized H-Prod YAML via structured dict mutation and strict duplicate-key validation."""
+    base_yaml = run_s0.build_sanitized_hprod_config(
+        real_hermes_config=real_hermes_config,
+        hermes_py=hermes_py,
+        base_url=base_url,
+        model=model,
+        gw_port=gw_port,
+    )
+    helper = r"""
+import json, sys, yaml
+model = sys.argv[1]
+provider_only = json.loads(sys.argv[2])
+cfg = yaml.safe_load(sys.stdin.read()) or {}
+if not isinstance(cfg, dict):
+    raise SystemExit("sanitized base config is not a mapping")
+# Replace provider_routing structurally so no duplicate keys or stale per-model fallbacks survive.
+cfg["provider_routing"] = {
+    "only": list(provider_only),
+    "allow_fallbacks": False,
+    "data_collection": "deny",
+}
+print(yaml.safe_dump(cfg, sort_keys=False))
+"""
+    mutated = subprocess.check_output(
+        [str(hermes_py), "-c", helper, model, json.dumps(list(provider_only))],
+        input=base_yaml,
+        text=True,
+        timeout=15.0,
+    )
+    parsed = validate_yaml_no_duplicate_keys(mutated, hermes_py=hermes_py)
+    if (parsed.get("gateway") or {}).get("api_port") != gw_port:
+        raise ValueError(f"H-Prod config validation failed: expected gateway.api_port={gw_port}")
+    if (parsed.get("provider_routing") or {}).get("only") != list(provider_only):
+        raise ValueError(f"H-Prod config validation failed: provider_routing.only mismatch")
+    return mutated
+
+
+def _merge_interval_union_ms(intervals_ns: list[tuple[int, int]]) -> tuple[float | None, bool]:
+    """Compute merged elapsed union duration (ms) and whether any intervals overlapped."""
+    if not intervals_ns:
+        return None, False
+    ordered = sorted((min(a, b), max(a, b)) for a, b in intervals_ns)
+    merged: list[list[int]] = [[ordered[0][0], ordered[0][1]]]
+    overlap = False
+    for start, end in ordered[1:]:
+        if start < merged[-1][1]:
+            overlap = True
+            if end > merged[-1][1]:
+                merged[-1][1] = end
+        else:
+            merged.append([start, end])
+    union_ns = sum(e - s for s, e in merged)
+    return round(union_ns / 1e6, 3), overlap
+
+
+def aggregate_trial_proxy_events(proxy_ev: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate EVERY attributable inference event (main, aux, retries, failures, missing usage)."""
+    prompt_sum = 0
+    cached_sum = 0
+    comp_sum = 0
+    reason_sum = 0
+    any_prompt = False
+    any_cached = False
+    any_comp = False
+    any_reason = False
+
+    total_cost_usd = 0.0
+    any_actual_cost = False
+    total_upstream_cost_usd = 0.0
+    any_upstream_cost = False
+
+    wire_total = 0
+    wire_system = 0
+    wire_tools = 0
+    wire_messages = 0
+
+    upstream_rtt_sum = 0.0
+    any_rtt = False
+    upstream_intervals_ns: list[tuple[int, int]] = []
+    first_ttft_ms: float | None = None
+
+    settled_count = 0
+    failed_or_rejected_count = 0
+    missing_usage_count = 0
+    unknown_cost_count = 0
+    pin_injected_count = 0
+
+    for ev in proxy_ev:
+        wb = ev.get("wire_bytes") or {}
+        wire_total += int(wb.get("total") or 0)
+        wire_system += int(wb.get("system") or 0)
+        wire_tools += int(wb.get("tools") or 0)
+        wire_messages += int(wb.get("messages") or 0)
+
+        rtt = ev.get("upstream_rtt_ms")
+        if rtt is not None:
+            upstream_rtt_sum += float(rtt)
+            any_rtt = True
+        s_ns = ev.get("upstream_start_mono_ns")
+        e_ns = ev.get("upstream_end_mono_ns")
+        if isinstance(s_ns, int) and isinstance(e_ns, int) and e_ns >= s_ns:
+            upstream_intervals_ns.append((s_ns, e_ns))
+        if first_ttft_ms is None and ev.get("ttft_ms") is not None:
+            first_ttft_ms = float(ev["ttft_ms"])
+
+        usage = ev.get("usage")
+        if isinstance(usage, dict):
+            tok = _extract_tokens(usage)
+            if tok["prompt_tokens"] is not None:
+                prompt_sum += tok["prompt_tokens"]
+                any_prompt = True
+            if tok["cached_tokens"] is not None:
+                cached_sum += tok["cached_tokens"]
+                any_cached = True
+            if tok["completion_tokens"] is not None:
+                comp_sum += tok["completion_tokens"]
+                any_comp = True
+            if tok["reasoning_tokens"] is not None:
+                reason_sum += tok["reasoning_tokens"]
+                any_reason = True
+        else:
+            missing_usage_count += 1
+
+        if ev.get("actual_cost_usd") is not None:
+            total_cost_usd += float(ev["actual_cost_usd"])
+            any_actual_cost = True
+        if ev.get("upstream_inference_cost_usd") is not None:
+            total_upstream_cost_usd += float(ev["upstream_inference_cost_usd"])
+            any_upstream_cost = True
+
+        lstate = str(ev.get("ledger_state") or "")
+        cstat = str(ev.get("cost_status") or "")
+        if lstate == "settled":
+            settled_count += 1
+        else:
+            failed_or_rejected_count += 1
+        if cstat == "unknown":
+            unknown_cost_count += 1
+        if ev.get("proxy_injected_route_pin"):
+            pin_injected_count += 1
+
+    cumulative_rtt_ms = round(upstream_rtt_sum, 3) if any_rtt else None
+    union_wall_ms, overlap_detected = _merge_interval_union_ms(upstream_intervals_ns)
+    # If monotonic intervals were not supplied (e.g., synthetic single-request events), only fall back
+    # to cumulative duration when there is at most one timed request (guaranteeing zero overlap).
+    rtt_event_count = sum(1 for ev in proxy_ev if ev.get("upstream_rtt_ms") is not None)
+    if union_wall_ms is None and rtt_event_count == 1:
+        union_wall_ms = cumulative_rtt_ms
+
+    return {
+        "tokens": {
+            "prompt_tokens": prompt_sum if any_prompt else None,
+            "cached_tokens": cached_sum if any_cached else None,
+            "completion_tokens": comp_sum if any_comp else None,
+            "reasoning_tokens": reason_sum if any_reason else None,
+        },
+        "wire_bytes": {
+            "total": wire_total,
+            "system": wire_system,
+            "tools": wire_tools,
+            "messages": wire_messages,
+        },
+        "actual_cost_usd": round(total_cost_usd, 8) if any_actual_cost else None,
+        "upstream_inference_cost_usd": round(total_upstream_cost_usd, 8) if any_upstream_cost else None,
+        "upstream_rtt_ms": cumulative_rtt_ms,
+        "upstream_cumulative_rtt_ms": cumulative_rtt_ms,
+        "upstream_union_wall_ms": union_wall_ms,
+        "upstream_overlap_detected": overlap_detected,
+        "ttft_ms": first_ttft_ms,
+        "event_counts": {
+            "total": len(proxy_ev),
+            "settled": settled_count,
+            "failed_or_rejected": failed_or_rejected_count,
+            "missing_usage": missing_usage_count,
+            "unknown_cost": unknown_cost_count,
+            "proxy_injected_pin": pin_injected_count,
+        },
+        "cost_statuses": [e.get("cost_status") for e in proxy_ev],
+        "response_providers": [e.get("response_provider") for e in proxy_ev],
+        "cache_statuses": [e.get("cache_status") for e in proxy_ev],
+        "http_statuses": [e.get("http_status") for e in proxy_ev],
+        "proxy_injected_route_pin": pin_injected_count > 0,
+        "client_route_discrepancies": [
+            e.get("client_route_discrepancy") for e in proxy_ev if e.get("client_route_discrepancy")
+        ],
+    }
+
+
 def _setup_arm_context(
     arm_id: str,
     *,
     model: str,
+    provider_only: list[str],
     base_url: str,
     proxy_port: int,
     sink_port: int,
@@ -106,13 +353,16 @@ def _setup_arm_context(
     real_hermes_config: Path,
 ) -> dict[str, Any]:
     short_tag = hashlib.sha256(arm_id.encode("utf-8")).hexdigest()[:4]
+    arm_slug = _arm_slug(arm_id)
     arm_scratch = run_scratch / short_tag
     arm_scratch.mkdir(parents=True, exist_ok=True)
     is_daemon = arm_id in DAEMON_BACKED_ARMS
     cpu_scope = "cli_client_only_excludes_daemon" if is_daemon else "client_reaped_descendants"
+    arm_base_url = f"http://127.0.0.1:{proxy_port}/a/{arm_slug}/v1" if is_daemon else base_url
 
     ctx: dict[str, Any] = {
         "arm_id": arm_id,
+        "arm_slug": arm_slug,
         "arm_scratch": arm_scratch,
         "is_daemon": is_daemon,
         "cpu_scope": cpu_scope,
@@ -132,16 +382,17 @@ def _setup_arm_context(
             cfg_text = (
                 (HERE / "hermes_zero_config.yaml")
                 .read_text(encoding="utf-8")
-                .replace("__MOCK_BASE_URL__", base_url)
+                .replace("__MOCK_BASE_URL__", arm_base_url)
                 .replace("__GATEWAY_API_PORT__", str(gw_port))
             )
+            validate_yaml_no_duplicate_keys(cfg_text, hermes_py=hermes_py)
         elif arm_id == "H-Stock":
             cfg_text = (
                 f"_config_version: 60\n"
                 f"model:\n"
                 f"  default: \"{model}\"\n"
                 f"  provider: \"openrouter\"\n"
-                f"  base_url: \"{base_url}\"\n"
+                f"  base_url: \"{arm_base_url}\"\n"
                 f"  api_mode: \"chat_completions\"\n"
                 f"webapp:\n"
                 f"  enabled: false\n"
@@ -150,16 +401,16 @@ def _setup_arm_context(
                 f"  unmanaged_idle_exit_seconds: 600\n"
                 f"  multiplex_profiles: false\n"
             )
+            validate_yaml_no_duplicate_keys(cfg_text, hermes_py=hermes_py)
         else:
-            cfg_text = run_s0.build_sanitized_hprod_config(
+            cfg_text = build_s1_hprod_config(
                 real_hermes_config=real_hermes_config,
                 hermes_py=hermes_py,
-                base_url=base_url,
+                base_url=arm_base_url,
                 model=model,
+                provider_only=provider_only,
                 gw_port=gw_port,
             )
-            # Pin H-Prod to the single verified S1 provider route so it does not trip provider_mismatch.
-            cfg_text += "\nprovider_routing:\n  only:\n    - \"fireworks/spot/flex\"\n  allow_fallbacks: false\n"
         (hh / "config.yaml").write_text(cfg_text, encoding="utf-8")
         (hh / ".env").write_text(f"OPENROUTER_API_KEY={FAKE_SENTINEL_API_KEY}\n", encoding="utf-8")
 
@@ -287,12 +538,16 @@ def _run_single_trial(
     hermes_py: Path,
     proxy_log_path: Path,
     sink_log_path: Path,
+    proxy_srv: s1_proxy.S1ProxyServer | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     arm_id = ctx["arm_id"]
+    arm_slug = ctx.get("arm_slug") or _arm_slug(arm_id)
     arm_scratch: Path = ctx["arm_scratch"]
     fid = fx["id"]
     prompt = fx["prompt"]
     phase_label = "cold" if rep == 1 else "warm"
+    trial_id = f"r{rep}_{fid}_{arm_slug}"
+    trial_base_url = f"http://127.0.0.1:{proxy_port}/t/{trial_id}/v1"
 
     p_off = proxy_log_path.stat().st_size if proxy_log_path.exists() else 0
     s_off = sink_log_path.stat().st_size if sink_log_path.exists() else 0
@@ -305,7 +560,7 @@ def _run_single_trial(
         extra_env = {"OPENROUTER_API_KEY": FAKE_SENTINEL_API_KEY}
         cmd = [
             sys.executable, str(HERE / "clean_room_t0.py"),
-            "--base-url", base_url, "--model", model,
+            "--base-url", trial_base_url, "--model", model,
             "--provider-only", ",".join(provider_only),
             "--prompt", prompt, "--json-out",
         ]
@@ -313,7 +568,7 @@ def _run_single_trial(
         extra_env = {
             "OPENROUTER_API_KEY": FAKE_SENTINEL_API_KEY,
             "HERMES_AGENT_ROOT": str(hermes_root),
-            "MOCK_BASE_URL": base_url,
+            "MOCK_BASE_URL": trial_base_url,
             "S0_MODEL": model,
             "S0_PROMPTS_JSON": json.dumps([{"id": fid, "prompt": prompt}]),
             "HERMES_INSTALL_STATE_DIR": str(arm_scratch / "install_state"),
@@ -332,7 +587,22 @@ def _run_single_trial(
             cmd.append("--ignore-rules")
         cmd.extend(["-q", prompt])
     elif arm_id == "Ref-Pi":
-        extra_env = {"PI_CODING_AGENT_DIR": str(arm_scratch / "pi_agent"), "PI_OFFLINE": "1"}
+        pi_dir = arm_scratch / "pi_agent"
+        pi_dir.mkdir(parents=True, exist_ok=True)
+        (pi_dir / "models.json").write_text(
+            json.dumps({
+                "providers": {
+                    "s1proxy": {
+                        "baseUrl": trial_base_url,
+                        "api": "openai-completions",
+                        "apiKey": FAKE_SENTINEL_API_KEY,
+                        "models": [{"id": model, "name": "s1-pinned"}],
+                    }
+                }
+            }),
+            encoding="utf-8",
+        )
+        extra_env = {"PI_CODING_AGENT_DIR": str(pi_dir), "PI_OFFLINE": "1"}
         cmd = [
             ctx["bin"], "-p", "--no-session", "--no-tools",
             "--no-extensions", "--no-skills", "--no-prompt-templates",
@@ -341,6 +611,22 @@ def _run_single_trial(
         ]
     elif arm_id == "Ref-OC":
         trial_internal_port = allocate_unbound_loopback_port()
+        oc_cfg_dir = arm_scratch / "xdg_config" / "opencode"
+        oc_cfg_dir.mkdir(parents=True, exist_ok=True)
+        (oc_cfg_dir / "opencode.json").write_text(
+            json.dumps({
+                "$schema": "https://opencode.ai/config.json",
+                "provider": {
+                    "s1proxy": {
+                        "npm": "@ai-sdk/openai-compatible",
+                        "name": "s1proxy",
+                        "options": {"baseURL": trial_base_url, "apiKey": FAKE_SENTINEL_API_KEY},
+                        "models": {model: {"name": "s1-pinned"}},
+                    }
+                },
+            }),
+            encoding="utf-8",
+        )
         extra_env = {
             "OPENCODE_DISABLE_AUTOCOMPACT": "1",
             "OPENCODE_DISABLE_MODELS_FETCH": "1",
@@ -350,8 +636,16 @@ def _run_single_trial(
             "-m", f"s1proxy/{model}", prompt,
         ]
     elif arm_id == "Ref-Codex":
+        cx_home = arm_scratch / "codex_home"
+        cx_home.mkdir(parents=True, exist_ok=True)
+        (cx_home / "config.toml").write_text(
+            f'model = "{model}"\nmodel_provider = "s1proxy"\n\n'
+            f'[model_providers.s1proxy]\nname = "s1proxy"\nbase_url = "{trial_base_url}"\n'
+            f'env_key = "S1_CODEX_API_KEY"\nwire_api = "responses"\n',
+            encoding="utf-8",
+        )
         extra_env = {
-            "CODEX_HOME": str(arm_scratch / "codex_home"),
+            "CODEX_HOME": str(cx_home),
             "S1_CODEX_API_KEY": FAKE_SENTINEL_API_KEY,
         }
         cmd = [
@@ -362,20 +656,33 @@ def _run_single_trial(
         raise ValueError(f"Unknown arm_id: {arm_id}")
 
     env = build_scrubbed_env(scratch_root=arm_scratch, sink_port=sink_port, extra_env=extra_env)
-    res = native_time_runner.run_timed_sandboxed(
-        cmd,
-        scratch_dir=arm_scratch,
-        mock_port=proxy_port,
-        sink_port=sink_port,
-        sentinel_cred_dir=sentinel_cred_dir,
-        env=env,
-        cwd=arm_scratch / "home",
-        internal_port=trial_internal_port,
-        timeout_s=90.0,
-        cpu_scope=ctx["cpu_scope"],
-    )
+    if proxy_srv is not None:
+        proxy_srv.register_trial(trial_id, arm_slug)
+        if ctx["is_daemon"]:
+            proxy_srv.register_daemon_arm(arm_slug)
+            if not proxy_srv.wait_for_arm_quiescence(arm_slug, timeout_s=5.0):
+                raise RuntimeError(f"Daemon arm {arm_slug!r} failed quiescence before binding {trial_id!r}")
+            proxy_srv.set_active_arm_trial(arm_slug, trial_id)
+    try:
+        res = native_time_runner.run_timed_sandboxed(
+            cmd,
+            scratch_dir=arm_scratch,
+            mock_port=proxy_port,
+            sink_port=sink_port,
+            sentinel_cred_dir=sentinel_cred_dir,
+            env=env,
+            cwd=arm_scratch / "home",
+            internal_port=trial_internal_port,
+            timeout_s=90.0,
+            cpu_scope=ctx["cpu_scope"],
+        )
+    finally:
+        if ctx["is_daemon"] and proxy_srv is not None:
+            proxy_srv.set_active_arm_trial(arm_slug, None)
 
-    proxy_ev, _ = run_s0.read_jsonl_since(proxy_log_path, p_off)
+    raw_window_ev, _ = run_s0.read_jsonl_since(proxy_log_path, p_off)
+    # Filter strictly by explicit trial_id so delayed async calls from prior trials never bleed in.
+    proxy_ev = [e for e in raw_window_ev if e.get("trial_id") == trial_id]
     sink_ev, _ = run_s0.read_jsonl_since(sink_log_path, s_off)
 
     answer_text = res["stdout"]
@@ -399,18 +706,15 @@ def _run_single_trial(
     ok_assert, assert_detail = run_s0.verify_assertion(answer_text, fx["assertion"])
     passed = (res["returncode"] == 0) and ok_assert
 
-    total_cost_usd = sum(float(e["actual_cost_usd"]) for e in proxy_ev if e.get("actual_cost_usd") is not None)
-    upstream_rtt_sum = sum(float(e["upstream_rtt_ms"]) for e in proxy_ev if e.get("upstream_rtt_ms") is not None)
-    wall_residual = round(res["wall_ms"] - upstream_rtt_sum, 3) if proxy_ev else None
-
-    first_ev = proxy_ev[0] if proxy_ev else {}
-    tok = _extract_tokens(first_ev.get("usage"))
-    wire_total = sum(int((e.get("wire_bytes") or {}).get("total", 0)) for e in proxy_ev)
-    wire_system = sum(int((e.get("wire_bytes") or {}).get("system", 0)) for e in proxy_ev)
-    wire_tools = sum(int((e.get("wire_bytes") or {}).get("tools", 0)) for e in proxy_ev)
-    wire_messages = sum(int((e.get("wire_bytes") or {}).get("messages", 0)) for e in proxy_ev)
+    agg = aggregate_trial_proxy_events(proxy_ev)
+    wall_residual = (
+        round(res["wall_ms"] - agg["upstream_union_wall_ms"], 3)
+        if agg["upstream_union_wall_ms"] is not None
+        else None
+    )
 
     trial = {
+        "trial_id": trial_id,
         "arm_id": arm_id,
         "fixture_id": fid,
         "replica": rep,
@@ -420,32 +724,31 @@ def _run_single_trial(
         "passed": passed,
         "assertion_detail": assert_detail,
         "wall_ms": res["wall_ms"],
-        "upstream_rtt_ms": round(upstream_rtt_sum, 3) if proxy_ev else None,
+        "upstream_rtt_ms": agg["upstream_cumulative_rtt_ms"],
+        "upstream_cumulative_rtt_ms": agg["upstream_cumulative_rtt_ms"],
+        "upstream_union_wall_ms": agg["upstream_union_wall_ms"],
+        "upstream_overlap_detected": agg["upstream_overlap_detected"],
         "wall_residual_ms": wall_residual,
-        "ttft_ms": first_ev.get("ttft_ms"),
+        "ttft_ms": agg["ttft_ms"],
         "cpu_user_ms": res["cpu_user_ms"],
         "cpu_sys_ms": res["cpu_sys_ms"],
         "cpu_total_ms": res["cpu_total_ms"],
         "cpu_status": res["cpu_status"],
         "cpu_scope": ctx["cpu_scope"],
-        "proxy_request_count": len(proxy_ev),
+        "proxy_request_count": agg["event_counts"]["total"],
+        "event_counts": agg["event_counts"],
         "sink_blocked_count": len(sink_ev),
-        "wire_bytes": {
-            "total": wire_total,
-            "system": wire_system,
-            "tools": wire_tools,
-            "messages": wire_messages,
-        },
-        "tokens": tok,
-        "actual_cost_usd": round(total_cost_usd, 8) if any(e.get("actual_cost_usd") is not None for e in proxy_ev) else None,
-        "upstream_inference_cost_usd": first_ev.get("upstream_inference_cost_usd"),
+        "wire_bytes": agg["wire_bytes"],
+        "tokens": agg["tokens"],
+        "actual_cost_usd": agg["actual_cost_usd"],
+        "upstream_inference_cost_usd": agg["upstream_inference_cost_usd"],
         "harness_reported_cost_usd": harness_reported_cost,
-        "cost_statuses": [e.get("cost_status") for e in proxy_ev],
-        "response_providers": [e.get("response_provider") for e in proxy_ev],
-        "cache_statuses": [e.get("cache_status") for e in proxy_ev],
-        "http_statuses": [e.get("http_status") for e in proxy_ev],
-        "proxy_injected_route_pin": any(bool(e.get("proxy_injected_route_pin")) for e in proxy_ev),
-        "client_route_discrepancies": [e.get("client_route_discrepancy") for e in proxy_ev if e.get("client_route_discrepancy")],
+        "cost_statuses": agg["cost_statuses"],
+        "response_providers": agg["response_providers"],
+        "cache_statuses": agg["cache_statuses"],
+        "http_statuses": agg["http_statuses"],
+        "proxy_injected_route_pin": agg["proxy_injected_route_pin"],
+        "client_route_discrepancies": agg["client_route_discrepancies"],
     }
     return trial, proxy_ev
 
@@ -495,6 +798,7 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
         pinned_model=model,
         pinned_provider_tag=pinned_provider_tag,
         enforce_pinned_route=True,
+        require_registered_attribution=True,
     )
     proxy_port = proxy_srv.server_address[1]
     threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
@@ -528,10 +832,13 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
         audit_scratch = run_scratch / "audit"
         audit_scratch.mkdir(parents=True, exist_ok=True)
         for mode_name, stream_flag in (("non_streaming", False), ("streaming", True)):
+            audit_tid = f"wire_audit_{mode_name}"
+            proxy_srv.register_trial(audit_tid, "WireAudit_CR-0")
+            audit_base_url = f"http://127.0.0.1:{proxy_port}/t/{audit_tid}/v1"
             p_off = proxy_log.stat().st_size if proxy_log.exists() else 0
             cmd = [
                 sys.executable, str(HERE / "clean_room_t0.py"),
-                "--base-url", base_url, "--model", model,
+                "--base-url", audit_base_url, "--model", model,
                 "--provider-only", pinned_provider_tag,
                 "--prompt", f"Reply with exact token AUDIT_{mode_name.upper()}_OK and nothing else.",
                 "--max-tokens", "64", "--json-out",
@@ -584,6 +891,7 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
                 arm_ctxs[arm_id] = _setup_arm_context(
                     arm_id,
                     model=model,
+                    provider_only=provider_only,
                     base_url=base_url,
                     proxy_port=proxy_port,
                     sink_port=sink_port,
@@ -623,6 +931,7 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
                             hermes_py=hermes_py,
                             proxy_log_path=proxy_log,
                             sink_log_path=sink_log,
+                            proxy_srv=proxy_srv,
                         )
                         all_trials.append(trial)
 
@@ -661,6 +970,60 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
 
     pt_after = snapshot_directory_tree(protected_dir)
     pt_diff = diff_directory_snapshots(pt_before, pt_after)
+
+    # Reconcile ALL logged proxy events post-shutdown strictly by explicit trial_id so
+    # delayed post-exit async calls (e.g. Ref-OC title-gen) are attributed to their owning trial
+    # AND checked by the final provider-escape and unknown-cost gates.
+    unattributed_events: list[dict[str, Any]] = []
+    if proxy_log.exists():
+        all_proxy_ev, _ = run_s0.read_jsonl_since(proxy_log, 0)
+        ev_by_trial: dict[str, list[dict[str, Any]]] = {}
+        reconciled_live = 0
+        reconciled_unknown = 0
+        for ev in all_proxy_ev:
+            tid = ev.get("trial_id")
+            if isinstance(tid, str) and tid:
+                ev_by_trial.setdefault(tid, []).append(ev)
+            else:
+                unattributed_events.append(ev)
+            st = ev.get("http_status")
+            if isinstance(st, int) and 200 <= st < 300:
+                reconciled_live += 1
+                if ev.get("cost_status") != "captured":
+                    reconciled_unknown += 1
+                rp = ev.get("response_provider")
+                if abort_reason is None and (not rp or rp.lower() != expected_provider.lower()):
+                    abort_reason = f"post_reconcile_provider_escape:{tid}:{rp!r}"
+        total_live_calls = reconciled_live
+        unknown_cost_calls = reconciled_unknown
+        for trial in all_trials:
+            tid = trial.get("trial_id")
+            if not tid:
+                continue
+            full_evs = ev_by_trial.get(tid, [])
+            agg = aggregate_trial_proxy_events(full_evs)
+            trial["proxy_request_count"] = agg["event_counts"]["total"]
+            trial["event_counts"] = agg["event_counts"]
+            trial["wire_bytes"] = agg["wire_bytes"]
+            trial["tokens"] = agg["tokens"]
+            trial["actual_cost_usd"] = agg["actual_cost_usd"]
+            trial["upstream_inference_cost_usd"] = agg["upstream_inference_cost_usd"]
+            trial["upstream_rtt_ms"] = agg["upstream_cumulative_rtt_ms"]
+            trial["upstream_cumulative_rtt_ms"] = agg["upstream_cumulative_rtt_ms"]
+            trial["upstream_union_wall_ms"] = agg["upstream_union_wall_ms"]
+            trial["upstream_overlap_detected"] = agg["upstream_overlap_detected"]
+            trial["ttft_ms"] = agg["ttft_ms"]
+            trial["wall_residual_ms"] = (
+                round(trial["wall_ms"] - agg["upstream_union_wall_ms"], 3)
+                if agg["upstream_union_wall_ms"] is not None
+                else None
+            )
+            trial["cost_statuses"] = agg["cost_statuses"]
+            trial["response_providers"] = agg["response_providers"]
+            trial["cache_statuses"] = agg["cache_statuses"]
+            trial["http_statuses"] = agg["http_statuses"]
+            trial["proxy_injected_route_pin"] = agg["proxy_injected_route_pin"]
+            trial["client_route_discrepancies"] = agg["client_route_discrepancies"]
 
     # Final unknown cost gate check
     unknown_rate = (unknown_cost_calls / total_live_calls) if total_live_calls > 0 else 0.0
@@ -721,6 +1084,7 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
         "total_live_2xx_calls": total_live_calls,
         "unknown_cost_calls": unknown_cost_calls,
         "unknown_cost_rate": round(unknown_rate, 6),
+        "unattributed_event_count": len(unattributed_events),
         "ledger_summary": ledger_summary,
         "hostname_cache_caveat": (
             "All arms targeted loopback 127.0.0.1 proxy rather than native openrouter.ai; "
@@ -735,18 +1099,24 @@ def run_s1(out_dir: Path, *, cap_usd: float | None = None, max_replicas: int | N
     results_path = out_dir / "s1_results.json"
     results_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    # Manifest
-    manifest_files = {}
+    # Portable manifest: separate git-tracked artifacts from local gitignored raw logs (*.jsonl)
+    tracked_files: dict[str, Any] = {}
+    local_external_files: dict[str, Any] = {}
     for p in sorted(out_dir.iterdir()):
         if p.is_file() and p.name != "s1_manifest.json":
-            manifest_files[p.name] = {"sha256": _sha256_file(p), "bytes": p.stat().st_size}
+            entry = {"sha256": _sha256_file(p), "bytes": p.stat().st_size}
+            if p.suffix == ".jsonl" or p.name.endswith(("-wal", "-shm")):
+                local_external_files[p.name] = entry
+            else:
+                tracked_files[p.name] = entry
     manifest = {
         "contract_version": contract["contract_version"],
         "timestamp_utc": report["timestamp_utc"],
         "profile_sha256": _sha256_file(PROFILE_PATH),
         "s1_proxy_sha256": _sha256_file(HERE / "s1_proxy.py"),
         "run_s1_sha256": _sha256_file(HERE / "run_s1.py"),
-        "files": manifest_files,
+        "files": tracked_files,
+        "local_external_files": local_external_files,
     }
     (out_dir / "s1_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
