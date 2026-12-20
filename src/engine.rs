@@ -107,13 +107,14 @@ pub fn assemble_messages(
     msgs
 }
 
-/// Conservative upper bound on prompt tokens (1 token per 2 UTF-8 bytes + 64 framing slack).
+/// Conservative upper bound on prompt tokens (1 token per UTF-8 byte + 64 framing slack,
+/// safe against worst-case byte-level BPE single-byte tokenization).
 fn conservative_prompt_tokens_upper(messages: &[ChatMessage]) -> u64 {
     let total_bytes: usize = messages
         .iter()
         .map(|m| m.role.len() + m.content.len() + 16)
         .sum();
-    ((total_bytes as u64).saturating_add(1) / 2).saturating_add(64)
+    (total_bytes as u64).saturating_add(64)
 }
 
 /// Execute one single-shot or multi-turn inference under the exact B3 6-step protocol.

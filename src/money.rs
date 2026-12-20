@@ -10,16 +10,56 @@
 //! - `BillingStatus::Settled(PicoUsd)`: provider-reported positive settled `usage.cost`.
 //! - `BillingStatus::Unknown(reason)`: missing, malformed, negative, or ambiguous cost (never 0.0!).
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, Deserializer, Visitor};
+use serde::{Deserialize, Serialize, Serializer};
 use std::fmt;
 
 pub const PICO_PER_USD: i128 = 1_000_000_000_000;
 const DECIMALS: usize = 12;
 
 /// Non-negative exact USD amount represented in pico-dollars (`10^-12 USD`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+///
+/// Serializes as an exact unsigned 64-bit integer when `<= u64::MAX` (~$18.44M) or as an
+/// exact base-10 integer string for larger `i128` values, avoiding `serde`'s internal
+/// `Content` `i128` limitation inside internally tagged enums (`LedgerEntry`, `BillingOutcome`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PicoUsd(i128);
+
+impl Serialize for PicoUsd {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Ok(v) = u64::try_from(self.0) {
+            serializer.serialize_u64(v)
+        } else {
+            serializer.serialize_str(&self.0.to_string())
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PicoUsd {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PicoVisitor;
+        impl<'de> Visitor<'de> for PicoVisitor {
+            type Value = PicoUsd;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a non-negative integer pico-dollar count (u64 or integer string)")
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(PicoUsd(v as i128))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                PicoUsd::from_picos(v as i128).map_err(E::custom)
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                let n: i128 = s
+                    .trim()
+                    .parse()
+                    .map_err(|_| E::custom(format!("invalid pico integer string: {s:?}")))?;
+                PicoUsd::from_picos(n).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_any(PicoVisitor)
+    }
+}
 
 impl PicoUsd {
     pub const ZERO: Self = Self(0);

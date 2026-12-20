@@ -1,0 +1,1924 @@
+//! Offline B3 / B5 / Milestone 1B invariant suite (strictly $0.00, loopback only).
+//!
+//! Exercises the real `honk` library and the compiled `honk` binary against a local
+//! `std::net::TcpListener` mock HTTP server. Zero external network calls, zero live
+//! inference, zero external crates beyond the crate's existing dependencies.
+
+use honk::config::HonkConfig;
+use honk::durability::snapshot_dir_tree;
+use honk::http_client::parse_usage_and_billing;
+use honk::ledger::{self, OpLedgerState};
+use honk::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
+use honk::store::{self, DispatchReceiptPayload, ThreadEventKind, ThreadInspectOutcome};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+// ---------------------------------------------------------------------------
+// Shared test infrastructure (loopback mock HTTP server, temp dirs, binary).
+// ---------------------------------------------------------------------------
+
+static DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let n = DIR_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "honk-inv-{name}-{}-{n}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn join(&self, rel: &str) -> PathBuf {
+        self.path.join(rel)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct MockRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+struct MockResponse {
+    status: u16,
+    content_type: String,
+    body: Vec<u8>,
+}
+
+impl MockResponse {
+    fn json(status: u16, body: Value) -> Self {
+        Self {
+            status,
+            content_type: "application/json".to_string(),
+            body: serde_json::to_vec(&body).unwrap(),
+        }
+    }
+
+    fn sse(raw: String) -> Self {
+        Self {
+            status: 200,
+            content_type: "text/event-stream".to_string(),
+            body: raw.into_bytes(),
+        }
+    }
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Option<MockRequest> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut rl_parts = request_line.split_whitespace();
+    let method = rl_parts.next().unwrap_or("").to_string();
+    let path = rl_parts.next().unwrap_or("").to_string();
+    let mut headers = Vec::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+        }
+    }
+    let content_length: usize = headers
+        .iter()
+        .find(|(k, _)| k == "content-length")
+        .and_then(|(_, v)| v.parse().ok())
+        .unwrap_or(0);
+    let body_start = header_end + 4;
+    while buf.len() < body_start + content_length {
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let body_end = (body_start + content_length).min(buf.len());
+    let body = buf[body_start..body_end].to_vec();
+    Some(MockRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+fn write_http_response(stream: &mut TcpStream, resp: &MockResponse) {
+    let reason = match resp.status {
+        200 => "OK",
+        500 => "Internal Server Error",
+        _ => "STATUS",
+    };
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        resp.status,
+        reason,
+        resp.content_type,
+        resp.body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&resp.body);
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+struct MockServer {
+    addr: SocketAddr,
+    requests: Arc<Mutex<Vec<MockRequest>>>,
+    stop: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl MockServer {
+    fn start<F>(handler: F) -> Self
+    where
+        F: Fn(&MockRequest, usize) -> MockResponse + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback mock");
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let requests_thread = Arc::clone(&requests);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        let handler = Arc::new(handler);
+        let handler_thread = Arc::clone(&handler);
+        let join = thread::spawn(move || {
+            while !stop_thread.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        if let Some(req) = read_http_request(&mut stream) {
+                            let idx = {
+                                let mut guard = requests_thread.lock().unwrap();
+                                guard.push(req.clone());
+                                guard.len() - 1
+                            };
+                            let resp = handler_thread(&req, idx);
+                            write_http_response(&mut stream, &resp);
+                        }
+                    }
+                    Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        });
+        Self {
+            addr,
+            requests,
+            stop,
+            join: Some(join),
+        }
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://{}/v1", self.addr)
+    }
+
+    fn request_count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+
+    fn requests(&self) -> Vec<MockRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Drop for MockServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
+}
+
+fn chat_json(provider: &str, content: &str, cost: &str) -> Value {
+    json!({
+        "provider": provider,
+        "model": "mock-model",
+        "choices": [{"message": {"role": "assistant", "content": content}}],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "prompt_tokens_details": {"cached_tokens": 0},
+            "completion_tokens_details": {"reasoning_tokens": 0},
+            "cost": cost
+        }
+    })
+}
+
+fn write_config(path: &Path, value: &Value) -> PathBuf {
+    fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
+    path.to_path_buf()
+}
+
+fn capped_config(
+    base_url: &str,
+    ledger_dir: &Path,
+    cap_usd: &str,
+    allow_dispatch: bool,
+    allow_reconcile: bool,
+) -> Value {
+    json!({
+        "route": {
+            "base_url": base_url,
+            "model": "mock-model",
+            "allow_fallbacks": false,
+            "timeout_seconds": 10,
+            "max_tokens": 100,
+            "pricing_bound": {
+                "input_usd_per_1m": "1.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 1500,
+                "max_prompt_tokens": 131072
+            }
+        },
+        "budget": {
+            "cap_usd": cap_usd,
+            "ledger_dir": ledger_dir.display().to_string()
+        },
+        "authority": {
+            "allow_dispatch": allow_dispatch,
+            "allow_reconcile": allow_reconcile
+        }
+    })
+}
+
+struct CmdResult {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+fn honk_cmd(args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_honk"));
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd
+}
+
+fn output_to_result(out: Output) -> CmdResult {
+    CmdResult {
+        status: out.status,
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn run_honk(args: &[&str]) -> CmdResult {
+    run_honk_in(args, None)
+}
+
+fn run_honk_in(args: &[&str], cwd: Option<&Path>) -> CmdResult {
+    let mut cmd = honk_cmd(args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let out = cmd.output().expect("spawn honk binary");
+    output_to_result(out)
+}
+
+fn inspect_thread_clean(path: &Path) -> (usize, Vec<String>, Vec<ThreadEventKind>) {
+    match store::inspect_readonly(path) {
+        ThreadInspectOutcome::Clean {
+            events,
+            unresolved_intents,
+        } => {
+            let kinds = events.iter().map(|e| e.kind).collect();
+            (events.len(), unresolved_intents, kinds)
+        }
+        other => panic!("expected clean thread, got {other:?}"),
+    }
+}
+
+fn copy_dir_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let ty = entry.file_type().unwrap();
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_tree(&from, &to);
+        } else if ty.is_file() {
+            fs::copy(&from, &to).unwrap();
+        }
+    }
+}
+
+fn entries_in(dir: &Path) -> usize {
+    fs::read_dir(dir).unwrap().count()
+}
+
+/// Candidate max reservation for the capped test config with prompt `"hi"`:
+/// role("user"=4) + content("hi"=2) + 16 = 22 bytes -> 22 + 64 = 86 prompt tokens (1 tok/byte BPE bound).
+/// 86 prompt tokens * $1.00/1M + 100 completion tokens * $2.00/1M = 286,000,000 picos,
+/// plus 1500 bps safety buffer = 328,900,000 picos (exact).
+const EXPECTED_CANDIDATE_PICOS: i128 = 328_900_000;
+const CAP_350M: i128 = 350_000_000;
+const SETTLED_COST_PICOS: i128 = 100_000_000;
+
+// ---------------------------------------------------------------------------
+// 1. B5 exact PicoUsd conservation, ceiling rounding, billing classification.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_b5_exact_pico_usd_conservation_and_rounding() {
+    // 1,000 fractional $0.000007725 bills aggregate with zero float drift.
+    let unit = PicoUsd::parse_decimal_str("0.000007725", false).unwrap();
+    assert_eq!(unit.as_picos(), 7_725_000);
+    let mut total = PicoUsd::ZERO;
+    for _ in 0..1000 {
+        total = total.checked_add(unit).unwrap();
+    }
+    assert_eq!(total.as_picos(), 7_725_000_000);
+    assert_eq!(total.to_decimal_string(), "0.007725");
+    assert_eq!(format!("{total}"), "$0.007725");
+    assert_eq!(
+        PicoUsd::from_picos(7_725_000_000).unwrap(),
+        total,
+        "exact integer pico representation must match aggregate"
+    );
+
+    // Ceil parse for sub-pico precision; strict parse rejects it.
+    assert!(PicoUsd::parse_decimal_str("0.0000000000001", false).is_err());
+    assert_eq!(
+        PicoUsd::parse_decimal_str("0.0000000000001", true)
+            .unwrap()
+            .as_picos(),
+        1
+    );
+    assert!(PicoUsd::parse_decimal_str("-0.01", false).is_err());
+    assert!(PicoUsd::parse_decimal_str("NaN", false).is_err());
+
+    // Conservative upward ceiling rounding on token cost and candidate max.
+    let one_pico = PicoUsd::from_picos(1).unwrap();
+    let zero = PicoUsd::ZERO;
+    assert_eq!(compute_token_cost_ceil(0, one_pico).unwrap().as_picos(), 0);
+    assert_eq!(compute_token_cost_ceil(1, one_pico).unwrap().as_picos(), 1);
+    assert_eq!(
+        compute_token_cost_ceil(1_000_000, one_pico)
+            .unwrap()
+            .as_picos(),
+        1
+    );
+    assert_eq!(
+        compute_token_cost_ceil(1_000_001, one_pico)
+            .unwrap()
+            .as_picos(),
+        2,
+        "must round upward whenever any fractional pico remains"
+    );
+    assert_eq!(compute_token_cost_ceil(3, one_pico).unwrap().as_picos(), 1);
+
+    assert_eq!(
+        compute_candidate_max_picos(0, 0, zero, zero, zero, 0)
+            .unwrap()
+            .as_picos(),
+        0
+    );
+    // 1 prompt token at 1 pico/1M + 1 completion token at 1 pico/1M = 1 + 1 = 2 picos.
+    assert_eq!(
+        compute_candidate_max_picos(1, 1, one_pico, one_pico, zero, 0)
+            .unwrap()
+            .as_picos(),
+        2
+    );
+    // 1 bps buffer over 2 picos: ceil(2 * 10001 / 10000) = 3.
+    assert_eq!(
+        compute_candidate_max_picos(1, 1, one_pico, one_pico, zero, 1)
+            .unwrap()
+            .as_picos(),
+        3
+    );
+    // Base 3 picos with 1 bps: ceil(3 * 10001 / 10000) = ceil(3.0003) = 4.
+    assert_eq!(
+        compute_candidate_max_picos(1, 1, one_pico, one_pico, one_pico, 1)
+            .unwrap()
+            .as_picos(),
+        4
+    );
+    // Exact multiples must not be spuriously rounded up.
+    let fee_10k = PicoUsd::from_picos(10_000).unwrap();
+    assert_eq!(
+        compute_candidate_max_picos(0, 0, zero, zero, fee_10k, 100)
+            .unwrap()
+            .as_picos(),
+        10_100
+    );
+    // Non-multiple with buffer must round up: ceil(10001 * 10100 / 10000) = 10102.
+    let fee_10001 = PicoUsd::from_picos(10_001).unwrap();
+    assert_eq!(
+        compute_candidate_max_picos(0, 0, zero, zero, fee_10001, 100)
+            .unwrap()
+            .as_picos(),
+        10_102
+    );
+
+    // Billing classification matrix.
+    // VerifiedZero: free/local route.
+    let (_, _, _, _, billing) = parse_usage_and_billing(None, true, None);
+    match billing {
+        BillingOutcome::VerifiedZero { reason } => {
+            assert!(reason.contains("verified_free_or_local"));
+        }
+        other => panic!("expected VerifiedZero, got {other:?}"),
+    }
+
+    // Unknown: missing usage on paid route.
+    let (_, _, _, _, billing) = parse_usage_and_billing(None, false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(reason.contains("missing_usage_object"), "reason={reason}");
+        }
+        other => panic!("expected Unknown, got {other:?}"),
+    }
+
+    // Unknown: missing cost on paid route.
+    let usage_missing_cost = json!({"prompt_tokens": 10, "completion_tokens": 5});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_missing_cost), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(reason.contains("missing_usage_cost"), "reason={reason}");
+        }
+        other => panic!("expected Unknown, got {other:?}"),
+    }
+
+    // Unknown: null cost on paid route.
+    let usage_null_cost = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": null});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_null_cost), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(reason.contains("missing_usage_cost"), "reason={reason}");
+        }
+        other => panic!("expected Unknown, got {other:?}"),
+    }
+
+    // Unknown: malformed string cost.
+    let usage_bad_cost =
+        json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "not-a-number"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_bad_cost), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(
+                reason.contains("malformed_or_negative_usage_cost"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected Unknown, got {other:?}"),
+    }
+
+    // Unknown: negative cost.
+    let usage_neg_cost = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "-0.01"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_neg_cost), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(
+                reason.contains("malformed_or_negative_usage_cost"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected Unknown, got {other:?}"),
+    }
+
+    // Unknown: excessive cost above the 10x sanity ceiling; exact boundary settles.
+    let ceiling = PicoUsd::from_picos(1_000_000_000).unwrap(); // $0.001
+    let usage_over = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.001000000001"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_over), false, Some(ceiling));
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(reason.contains("excessive_usage_cost"), "reason={reason}");
+        }
+        other => panic!("expected Unknown(excessive), got {other:?}"),
+    }
+    let usage_at = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.001"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_at), false, Some(ceiling));
+    assert_eq!(
+        billing,
+        BillingOutcome::Settled {
+            cost_picos: PicoUsd::from_picos(1_000_000_000).unwrap()
+        }
+    );
+
+    // VerifiedZero: 100%-cached prompt with zero completion on a paid route.
+    let usage_cache_hit = json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 0,
+        "prompt_tokens_details": {"cached_tokens": 100},
+        "cost": 0.0
+    });
+    let (pt, cached, ct, _, billing) = parse_usage_and_billing(Some(&usage_cache_hit), false, None);
+    assert_eq!(pt, Some(100));
+    assert_eq!(cached, Some(100));
+    assert_eq!(ct, Some(0));
+    match billing {
+        BillingOutcome::VerifiedZero { reason } => {
+            assert!(
+                reason.contains("verified_100pct_free_cache_hit"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected VerifiedZero(cache hit), got {other:?}"),
+    }
+
+    // Unknown: $0.00 with nonzero uncached tokens on paid route.
+    let usage_uncached = json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 0,
+        "prompt_tokens_details": {"cached_tokens": 50},
+        "cost": "0.00"
+    });
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_uncached), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(
+                reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected Unknown(zero cost paid), got {other:?}"),
+    }
+
+    // Unknown: $0.00 with nonzero completion on paid route.
+    let usage_completion = json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 1,
+        "prompt_tokens_details": {"cached_tokens": 100},
+        "cost": "0.00"
+    });
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_completion), false, None);
+    match billing {
+        BillingOutcome::Unknown { reason } => {
+            assert!(
+                reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected Unknown(completion), got {other:?}"),
+    }
+
+    // VerifiedZero: paid route with zero tokens and zero cost.
+    let usage_zero_tokens = json!({"prompt_tokens": 0, "completion_tokens": 0, "cost": "0.00"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_zero_tokens), false, None);
+    match billing {
+        BillingOutcome::VerifiedZero { reason } => {
+            assert!(reason.contains("zero_tokens_zero_cost"), "reason={reason}");
+        }
+        other => panic!("expected VerifiedZero(zero tokens), got {other:?}"),
+    }
+
+    // VerifiedZero: free/local route with explicit $0.00 cost and nonzero tokens.
+    let usage_free_zero = json!({
+        "prompt_tokens": 10,
+        "completion_tokens": 5,
+        "cost": "0.00"
+    });
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_free_zero), true, None);
+    match billing {
+        BillingOutcome::VerifiedZero { reason } => {
+            assert!(
+                reason.contains("verified_free_or_local_zero_cost"),
+                "reason={reason}"
+            );
+        }
+        other => panic!("expected VerifiedZero(free zero), got {other:?}"),
+    }
+
+    // Settled: positive exact usage.cost (string and JSON number).
+    let usage_settled = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.000007725"});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_settled), false, None);
+    assert_eq!(
+        billing,
+        BillingOutcome::Settled {
+            cost_picos: PicoUsd::from_picos(7_725_000).unwrap()
+        }
+    );
+    let usage_settled_num = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.25});
+    let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_settled_num), false, None);
+    assert_eq!(
+        billing,
+        BillingOutcome::Settled {
+            cost_picos: PicoUsd::from_picos(250_000_000_000).unwrap()
+        }
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. B3 real SIGKILL crash matrix across every crash step.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_b3_six_step_real_sigkill_crash_matrix() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let assert_sigkill = |res: &CmdResult, step: &str| {
+        assert!(
+            res.status.code().is_none(),
+            "{step}: expected signal termination, code={:?} stderr={}",
+            res.status.code(),
+            res.stderr
+        );
+        assert_eq!(res.status.signal(), Some(9), "{step}: expected SIGKILL (9)");
+    };
+
+    let assert_uncertain_refusal = |res: &CmdResult, step: &str| {
+        assert!(
+            !res.status.success(),
+            "{step}: follow-up run must be refused, stdout={}",
+            res.stdout
+        );
+        assert!(
+            res.stderr.contains("uncertain_external_effect"),
+            "{step}: stderr missing uncertain_external_effect: {}",
+            res.stderr
+        );
+    };
+
+    let crash_run = |cfg: &Path, thread: &Path, op_id: &str, step: &str| -> CmdResult {
+        let cfg_s = cfg.to_str().unwrap();
+        let thread_s = thread.to_str().unwrap();
+        run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            op_id,
+            "--thread",
+            thread_s,
+            "--crash-step",
+            step,
+        ])
+    };
+
+    // --- Step pair 1->2: after_intent_before_reserve ---
+    {
+        let root = TestDir::new("crash-intent");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
+        );
+        let res = crash_run(
+            &cfg,
+            &thread_dir,
+            "op-intent",
+            "after_intent_before_reserve",
+        );
+        assert_sigkill(&res, "after_intent_before_reserve");
+        assert_eq!(
+            mock.request_count(),
+            0,
+            "no request before reserve/dispatch"
+        );
+
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(sum.total_committed_picos, PicoUsd::ZERO);
+        assert_eq!(sum.entry_count, 0);
+        assert!(sum.ops.is_empty());
+
+        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(unresolved, vec!["op-intent".to_string()]);
+
+        let follow = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-intent-follow",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert_uncertain_refusal(&follow, "after_intent_before_reserve");
+        assert_eq!(
+            mock.request_count(),
+            0,
+            "refused follow-up must not dispatch"
+        );
+    }
+
+    // --- Step pair 2->3: after_reserve_before_dispatch ---
+    {
+        let root = TestDir::new("crash-reserve");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
+        );
+        let res = crash_run(
+            &cfg,
+            &thread_dir,
+            "op-reserve",
+            "after_reserve_before_dispatch",
+        );
+        assert_sigkill(&res, "after_reserve_before_dispatch");
+        assert_eq!(mock.request_count(), 0, "mock must see 0 requests");
+
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec = sum.ops.get("op-reserve").expect("reserved op present");
+        assert_eq!(rec.state, OpLedgerState::InFlightReserved);
+        assert_eq!(rec.candidate_max_picos.as_picos(), EXPECTED_CANDIDATE_PICOS);
+        assert_eq!(
+            sum.in_flight_reserved_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+        assert_eq!(
+            sum.total_committed_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+
+        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(unresolved, vec!["op-reserve".to_string()]);
+
+        let follow = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-reserve-follow",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert_uncertain_refusal(&follow, "after_reserve_before_dispatch");
+        assert_eq!(mock.request_count(), 0);
+    }
+
+    // --- Step pair 3->4: after_dispatch_before_receipt ---
+    {
+        let root = TestDir::new("crash-dispatch");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
+        );
+        let res = crash_run(
+            &cfg,
+            &thread_dir,
+            "op-dispatch",
+            "after_dispatch_before_receipt",
+        );
+        assert_sigkill(&res, "after_dispatch_before_receipt");
+        assert_eq!(mock.request_count(), 1, "mock must see exactly 1 request");
+
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec = sum.ops.get("op-dispatch").expect("reserved op present");
+        assert_eq!(rec.state, OpLedgerState::InFlightReserved);
+        assert_eq!(rec.candidate_max_picos.as_picos(), EXPECTED_CANDIDATE_PICOS);
+        assert_eq!(
+            sum.in_flight_reserved_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+
+        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(unresolved, vec!["op-dispatch".to_string()]);
+
+        let follow = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-dispatch-follow",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert_uncertain_refusal(&follow, "after_dispatch_before_receipt");
+        assert_eq!(
+            mock.request_count(),
+            1,
+            "zero auto-retry: follow-up must not redispatch"
+        );
+    }
+
+    // --- Step pair 4->5/5->6: after_receipt_before_settle + idempotent reconcile ---
+    {
+        let root = TestDir::new("crash-receipt");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
+        );
+        let res = crash_run(
+            &cfg,
+            &thread_dir,
+            "op-receipt",
+            "after_receipt_before_settle",
+        );
+        assert_sigkill(&res, "after_receipt_before_settle");
+        assert_eq!(mock.request_count(), 1);
+
+        // Durable receipt exists in thread store while ledger is still InFlightReserved.
+        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+        assert!(unresolved.is_empty());
+        assert!(kinds.contains(&ThreadEventKind::DispatchIntent));
+        assert!(kinds.contains(&ThreadEventKind::DispatchReceipt));
+        assert!(kinds.contains(&ThreadEventKind::AssistantMessage));
+        assert_eq!(
+            kinds,
+            vec![
+                ThreadEventKind::DispatchIntent,
+                ThreadEventKind::DispatchReceipt,
+                ThreadEventKind::UserMessage,
+                ThreadEventKind::AssistantMessage,
+            ]
+        );
+
+        let sum_before = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec_before = sum_before.ops.get("op-receipt").unwrap();
+        assert_eq!(rec_before.state, OpLedgerState::InFlightReserved);
+        assert_eq!(
+            sum_before.in_flight_reserved_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+
+        // First reconcile settles WITHOUT redispatching and releases verified surplus.
+        let rec1 = run_honk(&[
+            "ledger",
+            "reconcile",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(rec1.status.success(), "reconcile failed: {}", rec1.stderr);
+        let v1: Value = serde_json::from_str(&rec1.stdout).unwrap();
+        assert_eq!(v1["settled_from_receipts"], json!(["op-receipt"]));
+        assert_eq!(v1["already_settled_idempotent"], json!([]));
+        assert_eq!(v1["uncertain_intents_without_receipt"], json!([]));
+        assert_eq!(mock.request_count(), 1, "reconcile must not redispatch");
+
+        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec_after = sum_after.ops.get("op-receipt").unwrap();
+        assert_eq!(rec_after.state, OpLedgerState::Settled);
+        assert_eq!(
+            rec_after.settled_picos,
+            Some(PicoUsd::from_picos(SETTLED_COST_PICOS).unwrap())
+        );
+        assert_eq!(sum_after.in_flight_reserved_picos, PicoUsd::ZERO);
+        assert_eq!(sum_after.unsettled_liability_picos, PicoUsd::ZERO);
+        assert_eq!(sum_after.settled_picos.as_picos(), SETTLED_COST_PICOS);
+        assert_eq!(
+            sum_after.total_committed_picos.as_picos(),
+            SETTLED_COST_PICOS,
+            "verified surplus (candidate_max - settled) must be released"
+        );
+        let entries_after_first = sum_after.entry_count;
+        assert_eq!(entries_after_first, 2, "reserve + settle frames");
+
+        let status = run_honk(&[
+            "ledger",
+            "status",
+            "--ledger",
+            ledger_dir.to_str().unwrap(),
+            "--cap-usd",
+            "1.00",
+        ]);
+        assert!(
+            status.status.success(),
+            "ledger status failed: {}",
+            status.stderr
+        );
+        let sv: Value = serde_json::from_str(&status.stdout).unwrap();
+        assert_eq!(sv["settled_usd"], json!("0.0001"));
+        assert_eq!(sv["in_flight_reserved_usd"], json!("0.00"));
+        assert_eq!(sv["unsettled_liability_usd"], json!("0.00"));
+        assert_eq!(sv["written_off_liability_usd"], json!("0.00"));
+        assert_eq!(sv["total_committed_usd"], json!("0.0001"));
+        assert_eq!(sv["remaining_under_cap_usd"], json!("0.9999"));
+
+        // Second reconcile is idempotent.
+        let rec2 = run_honk(&[
+            "ledger",
+            "reconcile",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(
+            rec2.status.success(),
+            "second reconcile failed: {}",
+            rec2.stderr
+        );
+        let v2: Value = serde_json::from_str(&rec2.stdout).unwrap();
+        assert_eq!(v2["settled_from_receipts"], json!([]));
+        assert_eq!(v2["already_settled_idempotent"], json!(["op-receipt"]));
+        assert_eq!(mock.request_count(), 1);
+
+        let sum_final = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(
+            sum_final.entry_count, entries_after_first,
+            "idempotent reconcile must not append ledger frames"
+        );
+        assert_eq!(sum_final.settled_picos.as_picos(), SETTLED_COST_PICOS);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. B3 concurrency, backup authority, revocation, write-off, --no-store cap.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
+    // --- Concurrent reservation under a cap that allows only 1 reservation ---
+    {
+        let root = TestDir::new("concurrent-cap");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
+        );
+        let td1 = root.join("thread1");
+        let td2 = root.join("thread2");
+        let cfg_s = cfg.to_str().unwrap().to_string();
+        let td1_s = td1.to_str().unwrap().to_string();
+        let td2_s = td2.to_str().unwrap().to_string();
+
+        let child1 = honk_cmd(&[
+            "run",
+            "--config",
+            &cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-conc-1",
+            "--thread",
+            &td1_s,
+        ])
+        .spawn()
+        .unwrap();
+        let child2 = honk_cmd(&[
+            "run",
+            "--config",
+            &cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-conc-2",
+            "--thread",
+            &td2_s,
+        ])
+        .spawn()
+        .unwrap();
+        let out1 = output_to_result(child1.wait_with_output().unwrap());
+        let out2 = output_to_result(child2.wait_with_output().unwrap());
+
+        let successes = [&out1, &out2].iter().filter(|r| r.status.success()).count();
+        assert_eq!(successes, 1, "exactly one concurrent run may succeed");
+        let failure = if out1.status.success() { &out2 } else { &out1 };
+        assert!(
+            failure.stderr.contains("budget_cap_exceeded"),
+            "loser stderr missing budget_cap_exceeded: {}",
+            failure.stderr
+        );
+        assert_eq!(mock.request_count(), 1, "only the winner dispatched");
+
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(sum.ops.len(), 1);
+        assert_eq!(sum.settled_picos.as_picos(), SETTLED_COST_PICOS);
+        assert_eq!(sum.in_flight_reserved_picos, PicoUsd::ZERO);
+        assert!(sum.total_committed_picos.as_picos() <= CAP_350M);
+    }
+
+    // --- Restored older thread backup cannot exceed cap or reuse reserved op_id ---
+    {
+        let root = TestDir::new("backup-authority");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.0005", true, true),
+        );
+        let thread_a = root.join("thread_a");
+        let backup = root.join("backup");
+        let thread_b = root.join("thread_b");
+        let cfg_s = cfg.to_str().unwrap();
+
+        // Turn op0 succeeds in thread A (settled $0.0001), then back up A.
+        let r0 = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-backup-0",
+            "--thread",
+            thread_a.to_str().unwrap(),
+        ]);
+        assert!(r0.status.success(), "op0 failed: {}", r0.stderr);
+        assert_eq!(mock.request_count(), 1);
+        copy_dir_tree(&thread_a, &backup);
+
+        // Turn op1 succeeds in thread A (settled $0.0002 total, remaining $0.00015).
+        let r1 = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-backup-1",
+            "--thread",
+            thread_a.to_str().unwrap(),
+        ]);
+        assert!(r1.status.success(), "op1 failed: {}", r1.stderr);
+        assert_eq!(mock.request_count(), 2);
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(sum.settled_picos.as_picos(), 2 * SETTLED_COST_PICOS);
+
+        // Restore the older backup (knows only op0) into thread B.
+        copy_dir_tree(&backup, &thread_b);
+
+        // Restored data cannot reuse an already-reserved op_id.
+        let dup = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-backup-1",
+            "--thread",
+            thread_b.to_str().unwrap(),
+        ]);
+        assert!(!dup.status.success(), "duplicate op_id must be refused");
+        assert!(
+            dup.stderr.contains("duplicate reservation rejected"),
+            "expected duplicate reservation error, got: {}",
+            dup.stderr
+        );
+        assert_eq!(mock.request_count(), 2, "duplicate op must not dispatch");
+
+        // Restored data cannot exceed the unchanged cap (remaining $0.00015 < candidate).
+        let over = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-backup-2",
+            "--thread",
+            thread_b.to_str().unwrap(),
+        ]);
+        assert!(
+            !over.status.success(),
+            "restored thread must not exceed cap"
+        );
+        assert!(
+            over.stderr.contains("budget_cap_exceeded"),
+            "expected budget_cap_exceeded, got: {}",
+            over.stderr
+        );
+        assert_eq!(mock.request_count(), 2, "cap-rejected op must not dispatch");
+
+        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(sum_after.ops.len(), 2);
+        assert_eq!(sum_after.settled_picos.as_picos(), 2 * SETTLED_COST_PICOS);
+    }
+
+    // --- Revoked authority: dispatch blocked; inspect/ledger status read-only immutable ---
+    {
+        let root = TestDir::new("revoked-authority");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let normal_cfg = write_config(
+            &root.join("normal.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
+        );
+        let setup = run_honk(&[
+            "run",
+            "--config",
+            normal_cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-auth",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(setup.status.success(), "setup run failed: {}", setup.stderr);
+        assert_eq!(mock.request_count(), 1);
+
+        let dispatch_revoked_cfg = write_config(
+            &root.join("dispatch_revoked.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", false, true),
+        );
+
+        let thread_before = snapshot_dir_tree(&thread_dir).unwrap();
+        let ledger_before = snapshot_dir_tree(&ledger_dir).unwrap();
+
+        // Revoked allow_dispatch blocks honk run.
+        let blocked = run_honk(&[
+            "run",
+            "--config",
+            dispatch_revoked_cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-blocked",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(!blocked.status.success(), "revoked dispatch must fail");
+        assert!(
+            blocked.stderr.contains("authority_revoked"),
+            "expected authority_revoked, got: {}",
+            blocked.stderr
+        );
+        assert_eq!(mock.request_count(), 1);
+
+        // Read-only inspect and ledger status still succeed.
+        let inspect = run_honk(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
+        assert!(
+            inspect.status.success(),
+            "inspect failed: {}",
+            inspect.stderr
+        );
+        let iv: Value = serde_json::from_str(&inspect.stdout).unwrap();
+        assert_eq!(iv["status"], json!("clean"));
+        assert!(iv["event_count"].as_u64().unwrap() >= 1);
+        assert_eq!(iv["unresolved_intents"], json!([]));
+
+        let status = run_honk(&[
+            "ledger",
+            "status",
+            "--ledger",
+            ledger_dir.to_str().unwrap(),
+            "--cap-usd",
+            "0.00035",
+        ]);
+        assert!(
+            status.status.success(),
+            "ledger status failed: {}",
+            status.stderr
+        );
+        let sv: Value = serde_json::from_str(&status.stdout).unwrap();
+        assert_eq!(sv["settled_usd"], json!("0.0001"));
+        assert_eq!(sv["remaining_under_cap_usd"], json!("0.00025"));
+
+        // Byte-for-byte SHA-256 directory immutability after revoked run + read-only ops.
+        let thread_after = snapshot_dir_tree(&thread_dir).unwrap();
+        let ledger_after = snapshot_dir_tree(&ledger_dir).unwrap();
+        assert_eq!(
+            thread_before, thread_after,
+            "thread directory must be byte-for-byte immutable for revoked/read-only ops"
+        );
+        assert_eq!(
+            ledger_before, ledger_after,
+            "ledger directory must be byte-for-byte immutable for revoked/read-only ops"
+        );
+
+        // Revoked allow_reconcile blocks ledger reconcile and writeoff.
+        let reconcile_revoked_cfg = write_config(
+            &root.join("reconcile_revoked.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, false),
+        );
+        let thread_before2 = snapshot_dir_tree(&thread_dir).unwrap();
+        let ledger_before2 = snapshot_dir_tree(&ledger_dir).unwrap();
+
+        let rec_blocked = run_honk(&[
+            "ledger",
+            "reconcile",
+            "--config",
+            reconcile_revoked_cfg.to_str().unwrap(),
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(!rec_blocked.status.success(), "revoked reconcile must fail");
+        assert!(
+            rec_blocked.stderr.contains("authority_revoked"),
+            "expected authority_revoked for reconcile, got: {}",
+            rec_blocked.stderr
+        );
+
+        let wo_blocked = run_honk(&[
+            "ledger",
+            "writeoff",
+            "--config",
+            reconcile_revoked_cfg.to_str().unwrap(),
+            "--op-id",
+            "op-auth",
+            "--reason",
+            "should be blocked",
+        ]);
+        assert!(!wo_blocked.status.success(), "revoked writeoff must fail");
+        assert!(
+            wo_blocked.stderr.contains("authority_revoked"),
+            "expected authority_revoked for writeoff, got: {}",
+            wo_blocked.stderr
+        );
+
+        assert_eq!(thread_before2, snapshot_dir_tree(&thread_dir).unwrap());
+        assert_eq!(ledger_before2, snapshot_dir_tree(&ledger_dir).unwrap());
+    }
+
+    // --- Audited write-off retains liability and restores zero cap headroom ---
+    {
+        let root = TestDir::new("writeoff");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(500, json!({"error": "upstream exploded"}))
+        });
+        let ledger_dir = root.join("ledger");
+        let thread_dir = root.join("thread");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
+        );
+        let failed = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-writeoff",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(!failed.status.success(), "HTTP 500 run must fail");
+        assert_eq!(mock.request_count(), 1);
+
+        let sum_before = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec_before = sum_before.ops.get("op-writeoff").unwrap();
+        assert_eq!(rec_before.state, OpLedgerState::UnsettledLiability);
+        assert_eq!(
+            sum_before.unsettled_liability_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+        assert_eq!(
+            sum_before.total_committed_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+        assert_eq!(sum_before.written_off_liability_picos, PicoUsd::ZERO);
+
+        let wo = run_honk(&[
+            "ledger",
+            "writeoff",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--op-id",
+            "op-writeoff",
+            "--reason",
+            "audited test writeoff",
+        ]);
+        assert!(wo.status.success(), "writeoff failed: {}", wo.stderr);
+        let wv: Value = serde_json::from_str(&wo.stdout).unwrap();
+        assert_eq!(wv["status"], json!("written_off_liability_retained"));
+        assert_eq!(wv["op_id"], json!("op-writeoff"));
+
+        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec_after = sum_after.ops.get("op-writeoff").unwrap();
+        assert_eq!(rec_after.state, OpLedgerState::WrittenOffLiability);
+        assert_eq!(
+            sum_after.written_off_liability_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS
+        );
+        assert_eq!(sum_after.unsettled_liability_picos, PicoUsd::ZERO);
+        assert_eq!(
+            sum_after.total_committed_picos.as_picos(),
+            EXPECTED_CANDIDATE_PICOS,
+            "write-off must retain total committed liability"
+        );
+
+        // Next run under the unchanged cap still fails budget_cap_exceeded.
+        let next_thread = root.join("thread_next");
+        let next = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-after-writeoff",
+            "--thread",
+            next_thread.to_str().unwrap(),
+        ]);
+        assert!(!next.status.success(), "write-off must not free capacity");
+        assert!(
+            next.stderr.contains("budget_cap_exceeded"),
+            "expected budget_cap_exceeded, got: {}",
+            next.stderr
+        );
+        assert_eq!(mock.request_count(), 1);
+    }
+
+    // --- --no-store still enforces strict cap; zero thread files created ---
+    {
+        let root = TestDir::new("nostore-cap");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        });
+        let ledger_dir = root.join("ledger");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
+        );
+        let cwd = root.join("cwd");
+        fs::create_dir_all(&cwd).unwrap();
+
+        let first = run_honk_in(
+            &[
+                "run",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--prompt",
+                "hi",
+                "--op-id",
+                "op-nostore-1",
+                "--no-store",
+            ],
+            Some(&cwd),
+        );
+        assert!(
+            first.status.success(),
+            "first --no-store failed: {}",
+            first.stderr
+        );
+        assert_eq!(mock.request_count(), 1);
+        assert_eq!(
+            entries_in(&cwd),
+            0,
+            "--no-store must create zero files in cwd"
+        );
+
+        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+        let rec = sum
+            .ops
+            .get("op-nostore-1")
+            .expect("ledger reservation recorded");
+        assert_eq!(rec.state, OpLedgerState::Settled);
+        assert_eq!(rec.thread_ref, "stateless_no_store");
+        assert_eq!(sum.settled_picos.as_picos(), SETTLED_COST_PICOS);
+
+        // Second --no-store run still hits the strict cap.
+        let second = run_honk_in(
+            &[
+                "run",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--prompt",
+                "hi",
+                "--op-id",
+                "op-nostore-2",
+                "--no-store",
+            ],
+            Some(&cwd),
+        );
+        assert!(
+            !second.status.success(),
+            "second --no-store must be cap-blocked"
+        );
+        assert!(
+            second.stderr.contains("budget_cap_exceeded"),
+            "expected budget_cap_exceeded, got: {}",
+            second.stderr
+        );
+        assert_eq!(mock.request_count(), 1, "cap-blocked run must not dispatch");
+        assert_eq!(entries_in(&cwd), 0, "still zero thread files created");
+        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
+        assert_eq!(sum_after.ops.len(), 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Core blank single-shot, multi-turn prefix + SSE, provider escape, strict
+//    config and CLI rejection.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
+    // --- Blank single-shot: 1 invoke = 1 HTTP request, zero extras, zero disk writes ---
+    {
+        let root = TestDir::new("blank-single-shot");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("MockProv", "blank-reply", "0.00"))
+        });
+        let cfg = write_config(
+            &root.join("config.json"),
+            &json!({
+                "route": {
+                    "base_url": mock.base_url(),
+                    "model": "mock-model",
+                    "verified_free_or_local": true,
+                    "allow_fallbacks": false,
+                    "timeout_seconds": 10
+                }
+            }),
+        );
+        let cwd = root.join("cwd");
+        fs::create_dir_all(&cwd).unwrap();
+
+        let res = run_honk_in(
+            &[
+                "run",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--prompt",
+                "hello blank",
+                "--no-store",
+            ],
+            Some(&cwd),
+        );
+        assert!(res.status.success(), "blank run failed: {}", res.stderr);
+        assert_eq!(mock.request_count(), 1, "1 invoke = 1 HTTP request");
+        assert_eq!(
+            entries_in(&cwd),
+            0,
+            "blank run must write zero files in cwd"
+        );
+
+        let reqs = mock.requests();
+        let req = &reqs[0];
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.path, "/v1/chat/completions");
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body["model"], json!("mock-model"));
+        assert_eq!(body["stream"], json!(false));
+        assert!(
+            body.get("tools").is_none(),
+            "blank run must send zero tools"
+        );
+        assert!(
+            body.get("system").is_none(),
+            "blank run must send zero system config"
+        );
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 1, "blank run must send exactly the user prompt");
+        assert_eq!(msgs[0]["role"], json!("user"));
+        assert_eq!(msgs[0]["content"], json!("hello blank"));
+        assert!(
+            !msgs.iter().any(|m| m["role"] == json!("system")),
+            "blank run must contain zero system messages"
+        );
+
+        let out: Value = serde_json::from_str(&res.stdout).unwrap();
+        assert_eq!(out["assistant_text"], json!("blank-reply"));
+        assert_eq!(out["billing"]["status"], json!("verified_zero"));
+        assert_eq!(out["prompt_tokens"], json!(10));
+        assert_eq!(out["completion_tokens"], json!(5));
+    }
+
+    // --- Multi-turn: byte-identical message prefixes + SSE exact text/cost ---
+    {
+        let root = TestDir::new("multiturn-sse");
+        let expected_turns: [(&str, &str, i64); 3] = [
+            ("alpha", "0.00005", 50_000_000),
+            ("beta", "0.00006", 60_000_000),
+            ("gamma", "0.00007", 70_000_000),
+        ];
+        let mock = MockServer::start(move |_, idx| {
+            let (text, cost, _) = expected_turns[idx.min(expected_turns.len() - 1)];
+            let (chunk_a, chunk_b) = text.split_at(2);
+            let raw = format!(
+                "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({
+                    "provider": "MockProv",
+                    "model": "mock-model",
+                    "choices": [{"delta": {"content": chunk_a}}]
+                }),
+                json!({"choices": [{"delta": {"content": chunk_b}}]}),
+                json!({
+                    "usage": {
+                        "prompt_tokens": 10,
+                        "completion_tokens": 5,
+                        "cost": cost
+                    }
+                })
+            );
+            MockResponse::sse(raw)
+        });
+        let cfg = write_config(
+            &root.join("config.json"),
+            &json!({
+                "route": {
+                    "base_url": mock.base_url(),
+                    "model": "mock-model",
+                    "stream": true,
+                    "allow_fallbacks": false,
+                    "timeout_seconds": 10
+                }
+            }),
+        );
+        let thread_dir = root.join("thread");
+        for (turn_idx, (text, _, expected_cost)) in expected_turns.iter().enumerate() {
+            let turn = turn_idx + 1;
+            let op_id = format!("turn-{turn}");
+            let prompt = format!("turn-{turn} prompt");
+            let res = run_honk(&[
+                "run",
+                "--config",
+                cfg.to_str().unwrap(),
+                "--prompt",
+                &prompt,
+                "--op-id",
+                &op_id,
+                "--thread",
+                thread_dir.to_str().unwrap(),
+            ]);
+            assert!(res.status.success(), "turn {turn} failed: {}", res.stderr);
+            let out: Value = serde_json::from_str(&res.stdout).unwrap();
+            assert_eq!(out["assistant_text"], json!(*text));
+            assert_eq!(out["billing"]["status"], json!("settled"));
+            assert_eq!(out["billing"]["cost_picos"], json!(*expected_cost));
+            assert_eq!(out["prompt_tokens"], json!(10));
+            assert_eq!(out["completion_tokens"], json!(5));
+        }
+        assert_eq!(mock.request_count(), 3);
+
+        let reqs = mock.requests();
+        let mut message_prefixes: Vec<Vec<u8>> = Vec::new();
+        let mut expected_lengths = vec![1usize, 3, 5];
+        for (idx, req) in reqs.iter().enumerate() {
+            let accept = req
+                .headers
+                .iter()
+                .find(|(k, _)| k == "accept")
+                .map(|(_, v)| v.as_str());
+            assert_eq!(accept, Some("text/event-stream"));
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["stream"], json!(true));
+            assert_eq!(body["stream_options"]["include_usage"], json!(true));
+            assert_eq!(
+                body["messages"].as_array().unwrap().len(),
+                expected_lengths[idx]
+            );
+            message_prefixes.push(extract_messages_inner(&req.body));
+        }
+        assert!(
+            message_prefixes[1].starts_with(&message_prefixes[0]),
+            "turn 2 messages must carry byte-identical turn 1 prefix"
+        );
+        assert!(
+            message_prefixes[2].starts_with(&message_prefixes[1]),
+            "turn 3 messages must carry byte-identical turn 2 prefix"
+        );
+        assert!(message_prefixes[0].len() < message_prefixes[1].len());
+        assert!(message_prefixes[1].len() < message_prefixes[2].len());
+        expected_lengths.clear();
+    }
+
+    // --- Provider escape fails closed and appends no assistant message ---
+    {
+        let root = TestDir::new("provider-escape");
+        let mock = MockServer::start(|_, _| {
+            MockResponse::json(200, chat_json("OtherProvider", "escaped text", "0.0001"))
+        });
+        let cfg = write_config(
+            &root.join("config.json"),
+            &json!({
+                "route": {
+                    "base_url": mock.base_url(),
+                    "model": "mock-model",
+                    "expected_response_provider": "Fireworks",
+                    "allow_fallbacks": false,
+                    "timeout_seconds": 10
+                }
+            }),
+        );
+        let thread_dir = root.join("thread");
+        let res = run_honk(&[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--op-id",
+            "op-escape",
+            "--thread",
+            thread_dir.to_str().unwrap(),
+        ]);
+        assert!(!res.status.success(), "provider escape must fail closed");
+        assert!(
+            res.stderr.contains("provider_escape"),
+            "stderr missing provider_escape: {}",
+            res.stderr
+        );
+        assert_eq!(mock.request_count(), 1);
+
+        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+        assert!(unresolved.is_empty());
+        assert!(
+            !kinds.contains(&ThreadEventKind::AssistantMessage),
+            "escaped response must not append assistant message: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&ThreadEventKind::UserMessage),
+            "escaped response must not commit conversation turns: {kinds:?}"
+        );
+        assert_eq!(
+            kinds,
+            vec![
+                ThreadEventKind::DispatchIntent,
+                ThreadEventKind::DispatchReceipt
+            ]
+        );
+
+        let events = match store::inspect_readonly(&thread_dir) {
+            ThreadInspectOutcome::Clean { events, .. } => events,
+            other => panic!("expected clean thread, got {other:?}"),
+        };
+        let receipt_event = events
+            .iter()
+            .find(|e| e.kind == ThreadEventKind::DispatchReceipt)
+            .expect("dispatch receipt present");
+        let receipt: DispatchReceiptPayload =
+            serde_json::from_slice(&receipt_event.payload_bytes).unwrap();
+        assert!(receipt
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("provider_escape"));
+    }
+
+    // --- Strict config rejection (library + binary path) ---
+    {
+        let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+
+        // Valid baseline parses cleanly.
+        let baseline = format!(r#"{{"route":{route_ok}}}"#);
+        assert!(HonkConfig::parse_strict_json(&baseline).is_ok());
+
+        // Duplicate top-level key.
+        let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
+        let err = HonkConfig::parse_strict_json(&dup_top).unwrap_err();
+        assert!(
+            err.contains("duplicate JSON key"),
+            "expected duplicate JSON key, got: {err}"
+        );
+
+        // Duplicate nested key.
+        let route_dup = r#"{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+        let dup_nested = format!(r#"{{"route":{route_dup}}}"#);
+        let err = HonkConfig::parse_strict_json(&dup_nested).unwrap_err();
+        assert!(
+            err.contains("duplicate JSON key"),
+            "expected nested duplicate JSON key, got: {err}"
+        );
+
+        // Unknown top-level key.
+        let unknown_top = format!(r#"{{"route":{route_ok},"mystery":true}}"#);
+        let err = HonkConfig::parse_strict_json(&unknown_top).unwrap_err();
+        assert!(
+            err.contains("invalid config schema"),
+            "expected unknown field rejection, got: {err}"
+        );
+
+        // Unknown nested key.
+        let route_unknown = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","bogus":1}"#;
+        let unknown_nested = format!(r#"{{"route":{route_unknown}}}"#);
+        let err = HonkConfig::parse_strict_json(&unknown_nested).unwrap_err();
+        assert!(
+            err.contains("invalid config schema"),
+            "expected nested unknown field rejection, got: {err}"
+        );
+
+        // allow_fallbacks: true with pinned provider_only.
+        let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
+        let err = HonkConfig::parse_strict_json(pinned_fallbacks).unwrap_err();
+        assert!(
+            err.contains("allow_fallbacks"),
+            "expected allow_fallbacks rejection, got: {err}"
+        );
+
+        // Unpriced strict-cap route (no pricing_bound).
+        let unpriced = format!(
+            r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
+        );
+        let err = HonkConfig::parse_strict_json(&unpriced).unwrap_err();
+        assert!(
+            err.contains("pricing_bound"),
+            "expected unpriced route rejection, got: {err}"
+        );
+
+        // Unbounded strict-cap route (pricing_bound present but max_tokens missing).
+        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00"}}"#;
+        let unbounded = format!(
+            r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
+        );
+        let err = HonkConfig::parse_strict_json(&unbounded).unwrap_err();
+        assert!(
+            err.contains("max_tokens"),
+            "expected unbounded route rejection, got: {err}"
+        );
+
+        // Binary path also rejects duplicate JSON keys fail-closed.
+        let root = TestDir::new("strict-config-cli");
+        let dup_path = root.join("dup.json");
+        fs::write(&dup_path, &dup_top).unwrap();
+        let res = run_honk(&[
+            "run",
+            "--config",
+            dup_path.to_str().unwrap(),
+            "--prompt",
+            "hi",
+            "--no-store",
+        ]);
+        assert!(
+            !res.status.success(),
+            "duplicate config must be rejected by binary"
+        );
+        assert!(
+            res.stderr.contains("duplicate JSON key"),
+            "binary stderr missing duplicate key error: {}",
+            res.stderr
+        );
+    }
+
+    // --- Strict CLI flag rejection ---
+    {
+        let root = TestDir::new("cli-flags");
+        let cfg = write_config(
+            &root.join("config.json"),
+            &json!({
+                "route": {
+                    "base_url": "http://127.0.0.1:9/v1",
+                    "model": "mock-model",
+                    "verified_free_or_local": true,
+                    "allow_fallbacks": false,
+                    "timeout_seconds": 10
+                }
+            }),
+        );
+        let cfg_s = cfg.to_str().unwrap();
+
+        let unknown = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--bogus-flag",
+            "value",
+        ]);
+        assert!(!unknown.status.success(), "unknown flag must be rejected");
+        assert!(
+            unknown.stderr.contains("unknown or unexpected argument"),
+            "stderr={}",
+            unknown.stderr
+        );
+
+        let duplicate = run_honk(&[
+            "run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi",
+        ]);
+        assert!(
+            !duplicate.status.success(),
+            "duplicate flag must be rejected"
+        );
+        assert!(
+            duplicate.stderr.contains("duplicate flag rejected"),
+            "stderr={}",
+            duplicate.stderr
+        );
+
+        let duplicate_bool = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--no-store",
+            "--no-store",
+        ]);
+        assert!(!duplicate_bool.status.success());
+        assert!(
+            duplicate_bool.stderr.contains("duplicate flag rejected"),
+            "stderr={}",
+            duplicate_bool.stderr
+        );
+
+        let conflicting = run_honk(&[
+            "run",
+            "--config",
+            cfg_s,
+            "--prompt",
+            "hi",
+            "--no-store",
+            "--thread",
+            "/tmp/honk-conflicting-thread",
+        ]);
+        assert!(
+            !conflicting.status.success(),
+            "conflicting flags must be rejected"
+        );
+        assert!(
+            conflicting.stderr.contains("conflicting flags"),
+            "stderr={}",
+            conflicting.stderr
+        );
+    }
+}
+
+/// Extract the raw serialized bytes inside the `messages` array of a wire request body.
+fn extract_messages_inner(body: &[u8]) -> Vec<u8> {
+    let key = b"\"messages\":";
+    let key_pos = find_subslice(body, key).expect("messages key present");
+    let bracket = key_pos + key.len();
+    assert_eq!(body[bracket], b'[');
+    let mut i = bracket + 1;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escape = false;
+    while i < body.len() {
+        let b = body[i];
+        if in_string {
+            if escape {
+                escape = false;
+            } else if b == b'\\' {
+                escape = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b'[' | b'{' => depth += 1,
+                b']' => {
+                    if depth == 0 {
+                        return body[bracket + 1..i].to_vec();
+                    }
+                    depth -= 1;
+                }
+                b'}' => depth -= 1,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    panic!("unterminated messages array in wire request");
+}

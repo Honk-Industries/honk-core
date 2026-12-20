@@ -154,12 +154,13 @@ pub fn parse_usage_and_billing(
                     } else {
                         let p_tok = prompt_tokens.unwrap_or(0);
                         let c_tok = completion_tokens.unwrap_or(0);
+                        let r_tok = reasoning_tokens.unwrap_or(0);
                         let cached = cached_tokens.unwrap_or(0);
-                        if p_tok == 0 && c_tok == 0 {
+                        if p_tok == 0 && c_tok == 0 && r_tok == 0 {
                             BillingOutcome::VerifiedZero {
                                 reason: "zero_tokens_zero_cost".to_string(),
                             }
-                        } else if p_tok > 0 && cached == p_tok && c_tok == 0 {
+                        } else if p_tok > 0 && cached == p_tok && c_tok == 0 && r_tok == 0 {
                             BillingOutcome::VerifiedZero {
                                 reason: "verified_100pct_free_cache_hit".to_string(),
                             }

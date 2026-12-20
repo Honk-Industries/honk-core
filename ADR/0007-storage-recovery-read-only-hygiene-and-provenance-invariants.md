@@ -102,6 +102,16 @@ Separating **binding invariants** (accepted now) from **concrete storage impleme
 
 `partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; Stage S0 OS-enforced protected-target immutability, pre/post protected-target tree SHA-256 diff hygiene, and authenticated SHA-256 artifact manifests verified on 2026-12-20 (bench/phase0/results/2026-12-20-s0/); all Phase 1 storage candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.`
 
+### Scoped Amendment — Milestone 1A Round A Provisional Admission (2026-12-20)
+
+Owner-authorized scoped amendment to the Phase 1 storage verification record; earlier accepted invariants and preserved candidates above remain unchanged.
+
+- **Honk macOS APFS Round A provisionally admitted:** Round A v1 (result SHA-256 `96c759e9…`) and corrected v2 (result SHA-256 `85c37997…`) on isolated branch `phase1/m1a-round-a-storage` (`a857455`) are admitted **provisionally** for macOS APFS only. Corrected v2 passed `11/11` B1/B2 oracle checks (`all_oracle_passed: true`) and independent `@oracle` review PASS. Durability evidence remains `SIGKILL`/torn-write and explicit `F_FULLFSYNC`/directory-barrier scope, not verified hardware power-loss durability.
+- **Provisional selection of Candidate 1:** Candidate 1 (ASCII-framed hash-chained log + external content-addressed blobs + `flock`) is provisionally selected for the Milestone 1B native `honk` implementation. The selection keeps storage-format decisions reversible and does **not** introduce a generic storage abstraction.
+- **FreeBSD/ZFS verification deferred:** Native FreeBSD 15.2 / ZFS verification on Lando2 is deferred due to a dead battery. Cross-platform FreeBSD/ZFS correctness and performance remain **unverified**; this is **not** a complete cross-platform admission.
+- **Candidate 4 retained as frozen evidence:** Candidate 4 (per-thread SQLite `DELETE` + `BEGIN IMMEDIATE`) is retained as frozen experimental evidence on `phase1/m1a-round-a-storage` (`a857455`) without further modification.
+- **Dependency phrasing correction:** The Candidate 1 subtree (`libc`, `sha2`) has no bundled C implementation and no C compilation dependency; it invokes OS POSIX syscalls through `libc` FFI declarations.
+
 ## Related decisions
 
 - `ADR-0001`: refines Layer 3 storage from an assumed JSONL format to mechanism-agnostic single-authoritative-store invariants.

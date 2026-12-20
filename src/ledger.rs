@@ -300,6 +300,28 @@ fn parse_ledger_bytes(raw: &[u8]) -> LedgerParse {
         };
 
         if frame_end > total {
+            if payload_end < total {
+                if raw[payload_end] != b'\n' {
+                    return LedgerParse::Corrupt {
+                        detail: format!("missing ledger payload newline at seq {seq}"),
+                    };
+                }
+                let actual_sha =
+                    compute_ledger_hash(seq, prev_sha, &raw[payload_start..payload_end]);
+                if actual_sha != claimed_sha {
+                    return LedgerParse::Corrupt {
+                        detail: format!(
+                            "corrupt ledger payload before partial trailer at seq {seq}"
+                        ),
+                    };
+                }
+                let partial_trailer = &raw[(payload_end + 1)..];
+                if !trailer_expected.as_bytes().starts_with(partial_trailer) {
+                    return LedgerParse::Corrupt {
+                        detail: format!("corrupt ledger trailer prefix at seq {seq}"),
+                    };
+                }
+            }
             return LedgerParse::TruncatedTail {
                 truncated_offset: frame_start as u64,
                 detail: format!("truncated ledger frame at seq {seq}"),
