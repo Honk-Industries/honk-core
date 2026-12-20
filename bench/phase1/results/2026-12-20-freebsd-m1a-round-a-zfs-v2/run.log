@@ -1,0 +1,94 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded cfg-if v1.0.5
+  Downloaded block-buffer v0.10.4
+  Downloaded cpufeatures v0.2.17
+  Downloaded crypto-common v0.1.7
+  Downloaded generic-array v0.14.7
+  Downloaded fallible-iterator v0.3.0
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded ahash v0.8.17
+  Downloaded digest v0.10.7
+  Downloaded hashlink v0.9.1
+  Downloaded sha2 v0.10.9
+  Downloaded smallvec v1.16.7
+  Downloaded pkg-config v0.3.34
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded bitflags v2.13.2
+  Downloaded typenum v1.20.1
+  Downloaded hashbrown v0.14.5
+  Downloaded cc v1.15.0
+  Downloaded rusqlite v0.32.1
+  Downloaded zerocopy v0.8.66
+  Downloaded libc v0.2.192
+  Downloaded libsqlite3-sys v0.30.1
+   Compiling version_check v0.9.5
+   Compiling zerocopy v0.8.66
+   Compiling cfg-if v1.0.5
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling once_cell v1.21.4
+   Compiling cc v1.15.0
+   Compiling libc v0.2.192
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling generic-array v0.14.7
+   Compiling ahash v0.8.17
+   Compiling cpufeatures v0.2.17
+   Compiling bitflags v2.13.2
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.7
+   Compiling libsqlite3-sys v0.30.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling hashbrown v0.14.5
+   Compiling hashlink v0.9.1
+   Compiling rusqlite v0.32.1
+   Compiling honk-round-a-storage v0.1.0 (<FREEBSD_WORKSPACE>/round-a-storage)
+    Finished `release` profile [optimized] target(s) in 50.98s
+{
+  "os": "freebsd",
+  "arch": "x86_64",
+  "file_sync_primitive": "fsync(2)",
+  "dir_sync_outcome": "fsync",
+  "durability_honesty_boundary": "Process SIGKILL and partial-write tests verify atomic publication and torn-write recovery against OS page-cache semantics, NOT hardware power-loss durability.",
+  "sqlite_meta": {
+    "version": "3.46.0",
+    "journal_mode": "delete",
+    "synchronous": 3,
+    "fullfsync": 1,
+    "compile_options_count": 51
+  },
+  "all_oracle_passed": true,
+  "oracle_checks": [
+    {"name": "b1_cross_candidate_parity", "passed": true, "detail": "5 events + 3 external blobs + unresolved=[\"intent-unsettled-1\"] identical across Cand 1 & Cand 4"},
+    {"name": "b2_sigkill_blob_and_commit_matrix", "passed": true, "detail": "10/10 real-SIGKILL post-barrier cases verified across Cand 1 & Cand 4"},
+    {"name": "b2_cand1_partial_frame_writes", "passed": true, "detail": "all 3 deterministic partial-write cuts (header, payload, trailer) refused on inspect (0 mutation), refused on open, and cleanly repaired by explicit recover_writer"},
+    {"name": "b2_cand4_real_hot_journal_sigkill", "passed": true, "detail": "real SQLite BEGIN IMMEDIATE hot-journal SIGKILL refused on inspect (0 mutation), refused on open, and rolled back cleanly to seq 1..2 by explicit recover_writer"},
+    {"name": "b2_interior_corruption_and_dangling_blob", "passed": true, "detail": "interior corruption and dangling external blobs refused on BOTH inspect_readonly and recover_writer across Cand 1 & Cand 4"},
+    {"name": "b2_concurrency_immutability_and_backup", "passed": true, "detail": "single-writer flock contention, unquiesced backup refusal, read-only protected-target SHA-256 immutability, and index-free backup parity verified across Cand 1 & Cand 4"},
+    {"name": "b2_no_store_zero_storage_io", "passed": true, "detail": "stateless --no-store exited 0 with zero storage files created"},
+    {"name": "regression_duplicate_op_id_parity", "passed": true, "detail": "duplicate op_id rejected identically by Cand 1 and Cand 4 (same session and after reopen) with prior events left clean"},
+    {"name": "regression_malformed_truncated_header_classification", "passed": true, "detail": "malformed EOF headers refused as corruption on inspect & recover; genuine truncated header prefixes still classify as clean truncation"},
+    {"name": "regression_overflow_payload_len_no_panic", "passed": true, "detail": "payload_len usize::MAX, usize::MAX-5, and frame_end overflow boundary all refused as corruption without panic on inspect_readonly and recover_writer"},
+    {"name": "regression_dangling_blob_both_candidates", "passed": true, "detail": "dangling external blobs refused on inspect_readonly and recover_writer for BOTH Cand 1 and Cand 4"}
+  ],
+  "performance": [
+    {"workload": "single_commit_cold_10", "candidate": "cand1", "n_commits": 10, "commit_p50_ms": 2.9944, "commit_p95_ms": null, "commit_p99_ms": null, "commit_min_ms": 2.8570, "commit_max_ms": 3.9571, "inspect_n": 10, "inspect_p50_ms": 0.1264, "inspect_min_ms": 0.1256, "inspect_max_ms": 0.2296, "logical_payload_bytes": 40960, "app_bytes_written": 43300, "dir_logical_bytes": 43300, "dir_allocated_bytes": 10240, "delta_cpu_user_ms": 7.951, "delta_cpu_sys_ms": 0.000, "peak_rss_bytes": 5636096},
+    {"workload": "single_commit_cold_10", "candidate": "cand4", "n_commits": 10, "commit_p50_ms": 12.3940, "commit_p95_ms": null, "commit_p99_ms": null, "commit_min_ms": 10.5234, "commit_max_ms": 13.2717, "inspect_n": 10, "inspect_p50_ms": 0.5474, "inspect_min_ms": 0.3489, "inspect_max_ms": 0.7593, "logical_payload_bytes": 40960, "app_bytes_written": 40960, "dir_logical_bytes": 163840, "dir_allocated_bytes": 10240, "delta_cpu_user_ms": 21.742, "delta_cpu_sys_ms": 12.211, "peak_rss_bytes": 5832704},
+    {"workload": "inline_4kb_100", "candidate": "cand1", "n_commits": 100, "commit_p50_ms": 1.1453, "commit_p95_ms": 1.3799, "commit_p99_ms": 1.4586, "commit_min_ms": 1.0312, "commit_max_ms": 1.4889, "inspect_n": 10, "inspect_p50_ms": 4.0210, "inspect_min_ms": 3.7055, "inspect_max_ms": 7.9189, "logical_payload_bytes": 409600, "app_bytes_written": 433432, "dir_logical_bytes": 433432, "dir_allocated_bytes": 1024, "delta_cpu_user_ms": 35.050, "delta_cpu_sys_ms": 27.171, "peak_rss_bytes": 6230016},
+    {"workload": "inline_4kb_100", "candidate": "cand4", "n_commits": 100, "commit_p50_ms": 5.8373, "commit_p95_ms": 7.0169, "commit_p99_ms": 8.8355, "commit_min_ms": 4.5662, "commit_max_ms": 9.9465, "inspect_n": 10, "inspect_p50_ms": 2.3817, "inspect_min_ms": 2.3614, "inspect_max_ms": 6.7052, "logical_payload_bytes": 409600, "app_bytes_written": 409600, "dir_logical_bytes": 475136, "dir_allocated_bytes": 1024, "delta_cpu_user_ms": 71.940, "delta_cpu_sys_ms": 80.025, "peak_rss_bytes": 6569984},
+    {"workload": "inline_4kb_1000", "candidate": "cand1", "n_commits": 1000, "commit_p50_ms": 1.3103, "commit_p95_ms": 1.5392, "commit_p99_ms": 1.6407, "commit_min_ms": 1.0337, "commit_max_ms": 4.6628, "inspect_n": 10, "inspect_p50_ms": 44.4268, "inspect_min_ms": 43.0298, "inspect_max_ms": 44.8100, "logical_payload_bytes": 4096000, "app_bytes_written": 4336283, "dir_logical_bytes": 4336283, "dir_allocated_bytes": 1024, "delta_cpu_user_ms": 597.331, "delta_cpu_sys_ms": 93.448, "peak_rss_bytes": 10604544},
+    {"workload": "inline_4kb_1000", "candidate": "cand4", "n_commits": 1000, "commit_p50_ms": 6.5758, "commit_p95_ms": 7.2981, "commit_p99_ms": 11.9023, "commit_min_ms": 4.5979, "commit_max_ms": 15.0620, "inspect_n": 10, "inspect_p50_ms": 26.8543, "inspect_min_ms": 25.1075, "inspect_max_ms": 33.7133, "logical_payload_bytes": 4096000, "app_bytes_written": 4096000, "dir_logical_bytes": 4636672, "dir_allocated_bytes": 1024, "delta_cpu_user_ms": 633.141, "delta_cpu_sys_ms": 1138.649, "peak_rss_bytes": 8810496},
+    {"workload": "extblob_64kb_100", "candidate": "cand1", "n_commits": 100, "commit_p50_ms": 5.1310, "commit_p95_ms": 6.7772, "commit_p99_ms": 8.9721, "commit_min_ms": 4.1508, "commit_max_ms": 9.3034, "inspect_n": 10, "inspect_p50_ms": 32.8961, "inspect_min_ms": 31.3233, "inspect_max_ms": 33.1883, "logical_payload_bytes": 6579200, "app_bytes_written": 6609632, "dir_logical_bytes": 6609632, "dir_allocated_bytes": 52224, "delta_cpu_user_ms": 462.254, "delta_cpu_sys_ms": 42.387, "peak_rss_bytes": 6135808},
+    {"workload": "extblob_64kb_100", "candidate": "cand4", "n_commits": 100, "commit_p50_ms": 10.5814, "commit_p95_ms": 13.0329, "commit_p99_ms": 14.8653, "commit_min_ms": 8.0966, "commit_max_ms": 16.5445, "inspect_n": 10, "inspect_p50_ms": 33.3085, "inspect_min_ms": 31.5536, "inspect_max_ms": 33.5139, "logical_payload_bytes": 6579200, "app_bytes_written": 6579200, "dir_logical_bytes": 6615040, "dir_allocated_bytes": 52224, "delta_cpu_user_ms": 528.458, "delta_cpu_sys_ms": 143.181, "peak_rss_bytes": 6094848}
+  ]
+}
+
+OK: ../results/m1a-round-a-freebsd-zfs-v2/round_a_results.json
+ENV: ../results/m1a-round-a-freebsd-zfs-v2/host-env-FreeBSD.txt
+META: ../results/m1a-round-a-freebsd-zfs-v2/artifact-meta.txt

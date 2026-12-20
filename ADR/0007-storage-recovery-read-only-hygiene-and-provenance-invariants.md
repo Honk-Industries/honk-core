@@ -100,7 +100,7 @@ Separating **binding invariants** (accepted now) from **concrete storage impleme
 
 ## Verification status
 
-`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; Stage S0 OS-enforced protected-target immutability, pre/post protected-target tree SHA-256 diff hygiene, and authenticated SHA-256 artifact manifests verified on 2026-12-20 (bench/phase0/results/2026-12-20-s0/); all Phase 1 storage candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.`
+`partially verified: all cited peer failure modes verified from pinned source, commits, and primary issue/PR records on 2026-12-19; Stage S0 OS-enforced protected-target immutability, pre/post protected-target tree SHA-256 diff hygiene, and authenticated SHA-256 artifact manifests verified on 2026-12-20 (bench/phase0/results/2026-12-20-s0/); all Phase 1 storage candidate complexity, energy, write-amplification, startup, and durability characteristics remain unmeasured pending Phase 1 Round A/B benchmarks on Honk and Lando2.` (Superseded in relevant part by the Phase 1 Cross-Platform Storage Admission scoped amendment below, 2026-12-20.)
 
 ### Scoped Amendment — Milestone 1A Round A Provisional Admission (2026-12-20)
 
@@ -111,6 +111,18 @@ Owner-authorized scoped amendment to the Phase 1 storage verification record; ea
 - **FreeBSD/ZFS verification deferred:** Native FreeBSD 15.2 / ZFS verification on Lando2 is deferred due to a dead battery. Cross-platform FreeBSD/ZFS correctness and performance remain **unverified**; this is **not** a complete cross-platform admission.
 - **Candidate 4 retained as frozen evidence:** Candidate 4 (per-thread SQLite `DELETE` + `BEGIN IMMEDIATE`) is retained as frozen experimental evidence on `phase1/m1a-round-a-storage` (`a857455`) without further modification.
 - **Dependency phrasing correction:** The Candidate 1 subtree (`libc`, `sha2`) has no bundled C implementation and no C compilation dependency; it invokes OS POSIX syscalls through `libc` FFI declarations.
+
+### Scoped Amendment — Phase 1 Cross-Platform Storage Admission (2026-12-20, Owner Accepted Subject to Final Independent Exit Review)
+
+Owner-authorized scoped amendment recording the Phase 1 storage decision and scope boundaries; earlier accepted invariants, candidate definitions, and historical evidence remain unchanged.
+
+- **Candidate 1 admitted as canonical storage:** Candidate 1 (ASCII-framed SHA-256 hash-chained append-only log + external content-addressed blobs + `flock`) is admitted as the canonical storage implementation on the tested **macOS arm64/APFS** and **FreeBSD 15.2 amd64/ZFS** platforms, within the demonstrated correctness and durability scope. This supersedes the provisional macOS-only limitation of the Milestone 1A scoped amendment.
+- **Candidate 4 retained frozen:** Candidate 4 (per-thread SQLite `DELETE` + `BEGIN IMMEDIATE`) remains frozen as comparative evidence only; no Round B experiment and no additional storage optimization are authorized.
+- **Accepted evidence:** macOS APFS Round A corrected v2 (`85c37997…`, `11/11` B1/B2 checks), FreeBSD 15.2/ZFS Round A v2 (`f158e580…`, `11/11` B1/B2 checks; `zroot` ONLINE, `sync=standard`, `recordsize=128K`, `compression=lz4`, `atime=off`), macOS M1C PASS (`bench/phase1/results/2026-12-20-m1c-macos-r2/`), and FreeBSD native build/correctness/accounting/recovery/storage evidence (`bench/phase1/results/2026-12-20-freebsd-*/`) are accepted. Independent `@oracle` FreeBSD review returned CONDITIONAL PASS with 0 blocking findings; Phase 1 exit review by GPT-6.3 Astra remains pending.
+- **Durability scope preserved:** Evidence remains real-process `SIGKILL`, bounded partial-write/fault-injection, and SQLite hot-journal recovery semantics on real APFS/ZFS filesystems. **Physical hardware power-loss durability remains unverified on both platforms.**
+- **Containment and platform boundaries:** **FreeBSD OS containment remains unimplemented and is not certified** (no weakening of macOS Seatbelt guarantees). **Linux remains unverified.** FreeBSD native invocation diagnostic is explicitly uncontained and not a cross-hardware performance ranking.
+- **Dependency scope:** Direct dependency allowlist and active-host dependency verification are admitted on both tested hosts; full-lockfile SPDX evidence remains incomplete offline where target-specific crates are unavailable and is retained explicitly rather than treated as verified.
+- **No storage abstraction:** No generic storage backend abstraction, new dependency, portability abstraction, or additional benchmark is introduced by this admission.
 
 ## Related decisions
 

@@ -1,0 +1,9 @@
+captured_at_utc=2026-12-20T23:12:27Z
+git_head=8f3c365037bdeeaa1c725203f9348d27aa8082f8
+git_branch=phase1/m1b-honk-native
+git_status_porcelain_begin
+git_status_porcelain_end
+release_binary=target/release/honk
+release_binary_bytes=4439192
+release_binary_sha256=d1090bc540e6ef1cfd662345a7fc95e6313939ac76f97446e2041db7b592d7eb
+cargo_build_log_sha256=81f0c593e542cf322e4fbdb24ba631d743fd5bcc2e087f203f9763e181b3dd26

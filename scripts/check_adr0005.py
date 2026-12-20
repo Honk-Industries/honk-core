@@ -441,8 +441,9 @@ def main(argv: list[str] | None = None) -> int:
             "cli_subcommand_contracts": ["run", "inspect", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
-            "verified_target_platforms": ["macos-arm64-apfs"],
-            "unverified_target_platforms": ["freebsd-15.2-amd64-zfs"],
+            "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],
+            "unverified_target_platforms": ["linux"],
+            "platform_verification_notes": "macOS arm64 APFS and FreeBSD 15.2 amd64 ZFS accepted for tested Phase 1 scope; FreeBSD OS containment unimplemented and not certified; physical power-loss durability unverified on both platforms; Linux unverified.",
             "dependency_evidence_limitations": {
                 "spdx_verification_complete": deps["spdx_verification_complete"],
                 "unavailable_evidence": deps["spdx_unavailable_evidence"],
