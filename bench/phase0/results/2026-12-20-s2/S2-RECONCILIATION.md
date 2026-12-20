@@ -6,7 +6,7 @@ All raw Stage S2 artifacts in this directory (`s2_results.json`, `s2_manifest.js
 
 | Measurement Scope | Status | Basis |
 |---|---|---|
-| **Multi-turn state retention & correctness (3 x 5 turns, 7 arms, zero leaked answers)** | **VALID** | `105/105` turns passed (`15/15` on every arm); `0` unknown-cost calls; `0` provider escapes; `100%` settled on pinned `Fireworks` (`$0.01093886` / `$1.50` cap). |
+| **Multi-turn state retention & correctness (3 x 5 turns, 7 arms, zero leaked answers)** | **VALID** | `105/105` turns passed (`15/15` on every arm); `0` unknown-cost calls; `0` provider escapes; `100%` settled on pinned `Fireworks` (`$0.0109388625` / `$1.50` cap). |
 | **Intra-conversation prompt caching, hidden auxiliary calls, tool-call inflation, wire/CPU/union-wall timing** | **VALID** | Exact per-trial registered attribution (`s1-ledger-v2`), monotonic interval-union wall timing (`Ref-OC` T1 async overlap isolated), zero unsettled liabilities (`$0.00`). |
 | **Post-turn `>=35-minute` (`2,100 s`) idle hold (`>1,500 s` warming horizon)** | **VALID (with daemon-exit scope note)** | Held `2,100.567 s` (`h0py_ready: true`, `idle_held_s: 2100.15 s`, `0` idle proxy attempts, `0` idle `2xx` calls, `0` idle sink attempts). All 3 Hermes daemons exited cleanly (`rc=0`) past their `600 s` `unmanaged_idle_exit_seconds` timer (`H-Stock` `616.6 s`, `H0-CLI` `644.2 s`, `H-Prod` `648.5 s`); resident `H0-Py` remained alive for the full `2,100 s`. |
 | **Intended T3->T4 `360 s` pause & cache-retention / cache-expiry comparison** | **UNMEASURED (Invalidated)** | `turn3_to_turn4_pauses: []` (`s2_results.json:32`). `run_s2.py` (`4c9abfec...`) checked `if wave_turns is turns[3:]`, which compared two fresh list slices and evaluated `False`, skipping all 3 pauses. Fixed post-run in `run_s2.py` + `test_s2_pause.py` (offline verified with real monotonic elapsed-time assertions). Per owner Phase 0 closure decision, no supplementary live run was dispatched; T3->T4 cache retention/expiry across pauses is recorded as **unmeasured**. |
@@ -24,7 +24,7 @@ All raw Stage S2 artifacts in this directory (`s2_results.json`, `s2_manifest.js
 | **`H-Prod`** | **15/15** | 17 (+2 extra) | `$0.00348762` | 244,915 | 157,816 | 64.44% | 738 / 381 | 2,537.3 | 1,578.2 | 1,940.0* | 137 |
 | **`Ref-Codex`** | N/A | — | — | — | — | — | — | — | — | — | — |
 
-\* Daemon-backed arms (`H0-CLI`, `H-Stock`, `H-Prod`) report `cli_client_only_excludes_daemon` CPU (not directly comparable to standalone client CPU). Ledger total: `$0.01093886` across `115` settled calls + `115` `rejected_route` (`/api/show` `403` probes); `$0.00` in-flight or unsettled liability.
+\* Daemon-backed arms (`H0-CLI`, `H-Stock`, `H-Prod`) report `cli_client_only_excludes_daemon` CPU (not directly comparable to standalone client CPU). Ledger total: `$0.0109388625` across `115` settled calls + `115` `rejected_route` (`/api/show` `403` probes); `$0.00` in-flight or unsettled liability.
 
 ## 3. Provider Prompt-Cache Horizon Verification (Fireworks AI)
 
@@ -34,5 +34,5 @@ Per official Fireworks AI prompt-caching documentation (`https://docs.fireworks.
 
 ## 4. Phase 0 Closure Status
 
-Phase 0 is **CLOSED** without further live benchmarking. The skipped T3->T4 pause / cache-retention comparison is recorded as **unmeasured** (deferred; not claimed). The pause defect is fixed offline (`bench/phase0/run_s2.py` + `bench/phase0/test_s2_pause.py`) for future benchmark stages. Total Phase 0 live OpenRouter spend across S0 (`$0.00`), S1 (`$0.02545522` settled + `$0.35670853` unresolved historical reservation `s1-9fa58c7b2ff44ffe`), and S2 (`$0.01093886` settled, `$0.00` unsettled): **`$0.03639408` settled** (`$0.39310261` committed including historical S1 unresolved reservation) against the `$3.00` Phase 0 ceiling.
+Phase 0 is **CLOSED** without further live benchmarking. The skipped T3->T4 pause / cache-retention comparison is recorded as **unmeasured** (deferred; not claimed). The pause defect is fixed offline (`bench/phase0/run_s2.py` + `bench/phase0/test_s2_pause.py`) for future benchmark stages. Total Phase 0 full-precision live OpenRouter spend across S0 (`$0.00`), S1 (`$0.025455225` settled + `$0.35670853` unresolved historical reservation `s1-9fa58c7b2ff44ffe`), and S2 (`$0.0109388625` settled, `$0.00` unsettled): **`$0.0363940875` settled** (`$0.3931026175` committed including historical S1 unresolved reservation) against the `$3.00` Phase 0 ceiling.
 

@@ -2,7 +2,7 @@
 
 Minimal, deterministic, auditable agent harness and distributed specialist execution architecture for Honk Industries.
 
-**Current status:** Discovery & architecture accepted; Phase 0 Stage S0 closed and verified offline (`bench/phase0/results/2026-12-20-s0-native-time-supplement/`), Stage S1 completed as a scoped success (`bench/phase0/results/2026-12-20-s1/S1-RECONCILIATION.md`). Stopped before Stage S2 pending separate owner authorization; see `HANDOFF.md` for live status and `AGENTS.md` for repository operating rules. Production Hermes installations remain untouched.
+**Current status:** Discovery & architecture accepted (`ADR/0001`–`0007`); **Phase 0 CLOSED (`GO` per independent `gpt-6.3-astra` review in `reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md`)** without further live benchmarking. Total Phase 0 full-precision live settled spend: `$0.0363940875` (`$0.3931026175` committed including preserved historical S1 liability `$0.35670853` vs `$3.00` ceiling); S2 T3->T4 cache retention recorded as `unmeasured`. Authorized to proceed to **Phase 1 Milestone 1A** (isolated Round A native Rust storage experiment on Honk APFS + Lando2 ZFS) with binding milestone-specific acceptance gates `B1`–`B5` recorded in `HANDOFF.md`. See `AGENTS.md` for operating rules. Production Hermes installations remain untouched.
 
 ## Purpose
 
