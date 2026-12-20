@@ -1,0 +1,126 @@
+{
+  "schema": "honk_apfs_host_meta.v1",
+  "experiment": "exp/round-a-storage (Phase 1 M1A Round A storage spike)",
+  "captured_at_utc": "2026-12-20T18:04:29Z",
+  "host": {
+    "os": "macOS",
+    "product_version": "27.3",
+    "build_version": "26C62",
+    "kernel": "Darwin 27.3.0",
+    "arch": "arm64"
+  },
+  "toolchain": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "rustc_commit_hash": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+    "rustc_commit_date": "2026-11-25",
+    "rustc_host": "aarch64-apple-darwin",
+    "llvm_version": "23.1.7",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)"
+  },
+  "filesystem": {
+    "type": "apfs",
+    "file_system_personality": "APFS",
+    "allocation_block_size_bytes": 4096,
+    "volume_read_only": true,
+    "solid_state": true,
+    "notes": "diskutil info / reports read-only APFS root snapshot (macOS default sealed root)."
+  },
+  "artifact": {
+    "binary": "target/release/honk-round-a-storage",
+    "binary_size_bytes": 2550456,
+    "binary_sha256": "2d88336050509c18fb18985d7612e817f354c83c21151be9fcadf2fc0ad23339",
+    "results_json": "results/honk_apfs_round_a.json",
+    "results_json_size_bytes": 6024,
+    "results_json_sha256": "96c759e963fca6fa2f53c792f2f25332c7b74f3b5dfc9184f89d81bf44596f31"
+  },
+  "loc": {
+    "method": "total lines = wc -l; LOC = non-empty lines that are not standalone // or /* */ comment lines",
+    "files": {
+      "cand1_log.rs": {"total_lines": 659, "loc": 586, "comment_lines": 28, "blank_lines": 45},
+      "cand4_sqlite.rs": {"total_lines": 523, "loc": 460, "comment_lines": 28, "blank_lines": 35},
+      "durability.rs": {"total_lines": 354, "loc": 302, "comment_lines": 27, "blank_lines": 25},
+      "main.rs": {"total_lines": 1353, "loc": 1268, "comment_lines": 27, "blank_lines": 58},
+      "model.rs": {"total_lines": 163, "loc": 140, "comment_lines": 12, "blank_lines": 11}
+    },
+    "total": {"total_lines": 3052, "loc": 2756, "comment_lines": 122, "blank_lines": 174}
+  },
+  "dependencies": {
+    "lock_package_count_including_root": 42,
+    "normal_build_tree_package_count_including_root": 28,
+    "normal_build_tree_dependency_count": 27,
+    "excluded_from_normal_build_tree": [
+      "bumpalo", "getrandom", "js-sys", "proc-macro2", "quote", "r-efi",
+      "rustversion", "syn 2.0.119", "syn 3.0.10", "unicode-ident",
+      "wasm-bindgen", "wasm-bindgen-macro", "wasm-bindgen-macro-support",
+      "wasm-bindgen-shared", "zerocopy-derive"
+    ],
+    "cand1_only_subtree": {
+      "roots": ["libc", "sha2"],
+      "count": 10,
+      "packages": [
+        "libc 0.2.192", "sha2 0.10.9", "cfg-if 1.0.5", "cpufeatures 0.2.17",
+        "digest 0.10.7", "block-buffer 0.10.4", "crypto-common 0.1.7",
+        "generic-array 0.14.7", "typenum 1.20.1", "version_check 0.9.5"
+      ]
+    },
+    "cand4_added_subtree": {
+      "roots": ["rusqlite", "libsqlite3-sys"],
+      "count": 17,
+      "note": "Excludes cfg-if and version_check already present in the Cand-1 subtree.",
+      "packages": [
+        "rusqlite 0.32.1", "libsqlite3-sys 0.30.1", "bitflags 2.13.2",
+        "fallible-iterator 0.3.0", "fallible-streaming-iterator 0.1.9",
+        "hashlink 0.9.1", "hashbrown 0.14.5", "ahash 0.8.17",
+        "once_cell 1.21.4", "zerocopy 0.8.66", "cc 1.15.0",
+        "find-msvc-tools 0.1.18", "shlex 2.0.1", "pkg-config 0.3.34",
+        "vcpkg 0.2.15", "smallvec 1.16.7"
+      ]
+    },
+    "spdx_licenses_by_package": {
+      "honk-round-a-storage 0.1.0": "Apache-2.0",
+      "ahash 0.8.17": "MIT OR Apache-2.0",
+      "bitflags 2.13.2": "MIT OR Apache-2.0",
+      "block-buffer 0.10.4": "MIT OR Apache-2.0",
+      "bumpalo 3.20.4": "MIT OR Apache-2.0",
+      "cc 1.15.0": "MIT OR Apache-2.0",
+      "cfg-if 1.0.5": "MIT OR Apache-2.0",
+      "cpufeatures 0.2.17": "MIT OR Apache-2.0",
+      "crypto-common 0.1.7": "MIT OR Apache-2.0",
+      "digest 0.10.7": "MIT OR Apache-2.0",
+      "fallible-iterator 0.3.0": "MIT/Apache-2.0",
+      "fallible-streaming-iterator 0.1.9": "MIT/Apache-2.0",
+      "find-msvc-tools 0.1.18": "MIT OR Apache-2.0",
+      "generic-array 0.14.7": "MIT",
+      "getrandom 0.4.4": "MIT OR Apache-2.0",
+      "hashbrown 0.14.5": "MIT OR Apache-2.0",
+      "hashlink 0.9.1": "MIT OR Apache-2.0",
+      "js-sys 0.3.107": "MIT OR Apache-2.0",
+      "libc 0.2.192": "MIT OR Apache-2.0",
+      "libsqlite3-sys 0.30.1": "MIT",
+      "once_cell 1.21.4": "MIT OR Apache-2.0",
+      "pkg-config 0.3.34": "MIT OR Apache-2.0",
+      "proc-macro2 1.0.107": "MIT OR Apache-2.0",
+      "quote 1.0.47": "MIT OR Apache-2.0",
+      "r-efi 7.2.0": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+      "rusqlite 0.32.1": "MIT",
+      "rustversion 1.0.23": "MIT OR Apache-2.0",
+      "sha2 0.10.9": "MIT OR Apache-2.0",
+      "shlex 2.0.1": "MIT OR Apache-2.0",
+      "smallvec 1.16.7": "MIT OR Apache-2.0",
+      "syn 2.0.119": "MIT OR Apache-2.0",
+      "syn 3.0.10": "MIT OR Apache-2.0",
+      "typenum 1.20.1": "MIT OR Apache-2.0",
+      "unicode-ident 1.0.27": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "vcpkg 0.2.15": "MIT/Apache-2.0",
+      "version_check 0.9.5": "MIT/Apache-2.0",
+      "wasm-bindgen 0.2.130": "MIT OR Apache-2.0",
+      "wasm-bindgen-macro 0.2.130": "MIT OR Apache-2.0",
+      "wasm-bindgen-macro-support 0.2.130": "MIT OR Apache-2.0",
+      "wasm-bindgen-shared 0.2.130": "MIT OR Apache-2.0",
+      "zerocopy 0.8.66": "BSD-2-Clause OR Apache-2.0 OR MIT",
+      "zerocopy-derive 0.8.66": "BSD-2-Clause OR Apache-2.0 OR MIT"
+    },
+    "license_summary": "All 42 locked packages are permissive (MIT and/or Apache-2.0; zerocopy BSD-2-Clause OR Apache-2.0 OR MIT). Only non-host conditional packages carry LGPL-2.1-or-later (r-efi, Windows-only) or Unicode-3.0 (unicode-ident, proc-macro/transitive non-host); neither is in the macOS/FreeBSD normal+build tree."
+  },
+  "runner_script": "exp/round-a-storage/run_host_round_a.sh"
+}

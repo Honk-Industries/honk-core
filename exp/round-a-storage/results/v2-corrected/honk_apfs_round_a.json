@@ -1,0 +1,38 @@
+{
+  "os": "macos",
+  "arch": "aarch64",
+  "file_sync_primitive": "fcntl(F_FULLFSYNC)",
+  "dir_sync_outcome": "F_FULLFSYNC",
+  "durability_honesty_boundary": "Process SIGKILL and partial-write tests verify atomic publication and torn-write recovery against OS page-cache semantics, NOT hardware power-loss durability.",
+  "sqlite_meta": {
+    "version": "3.46.0",
+    "journal_mode": "delete",
+    "synchronous": 3,
+    "fullfsync": 1,
+    "compile_options_count": 51
+  },
+  "all_oracle_passed": true,
+  "oracle_checks": [
+    {"name": "b1_cross_candidate_parity", "passed": true, "detail": "5 events + 3 external blobs + unresolved=[\"intent-unsettled-1\"] identical across Cand 1 & Cand 4"},
+    {"name": "b2_sigkill_blob_and_commit_matrix", "passed": true, "detail": "10/10 real-SIGKILL post-barrier cases verified across Cand 1 & Cand 4"},
+    {"name": "b2_cand1_partial_frame_writes", "passed": true, "detail": "all 3 deterministic partial-write cuts (header, payload, trailer) refused on inspect (0 mutation), refused on open, and cleanly repaired by explicit recover_writer"},
+    {"name": "b2_cand4_real_hot_journal_sigkill", "passed": true, "detail": "real SQLite BEGIN IMMEDIATE hot-journal SIGKILL refused on inspect (0 mutation), refused on open, and rolled back cleanly to seq 1..2 by explicit recover_writer"},
+    {"name": "b2_interior_corruption_and_dangling_blob", "passed": true, "detail": "interior corruption and dangling external blobs refused on BOTH inspect_readonly and recover_writer across Cand 1 & Cand 4"},
+    {"name": "b2_concurrency_immutability_and_backup", "passed": true, "detail": "single-writer flock contention, unquiesced backup refusal, read-only protected-target SHA-256 immutability, and index-free backup parity verified across Cand 1 & Cand 4"},
+    {"name": "b2_no_store_zero_storage_io", "passed": true, "detail": "stateless --no-store exited 0 with zero storage files created"},
+    {"name": "regression_duplicate_op_id_parity", "passed": true, "detail": "duplicate op_id rejected identically by Cand 1 and Cand 4 (same session and after reopen) with prior events left clean"},
+    {"name": "regression_malformed_truncated_header_classification", "passed": true, "detail": "malformed EOF headers refused as corruption on inspect & recover; genuine truncated header prefixes still classify as clean truncation"},
+    {"name": "regression_overflow_payload_len_no_panic", "passed": true, "detail": "payload_len usize::MAX, usize::MAX-5, and frame_end overflow boundary all refused as corruption without panic on inspect_readonly and recover_writer"},
+    {"name": "regression_dangling_blob_both_candidates", "passed": true, "detail": "dangling external blobs refused on inspect_readonly and recover_writer for BOTH Cand 1 and Cand 4"}
+  ],
+  "performance": [
+    {"workload": "single_commit_cold_10", "candidate": "cand1", "n_commits": 10, "commit_p50_ms": 6.9876, "commit_p95_ms": null, "commit_p99_ms": null, "commit_min_ms": 6.1054, "commit_max_ms": 8.0037, "inspect_n": 10, "inspect_p50_ms": 0.1101, "inspect_min_ms": 0.1029, "inspect_max_ms": 0.1974, "logical_payload_bytes": 40960, "app_bytes_written": 43300, "dir_logical_bytes": 43300, "dir_allocated_bytes": 81920, "delta_cpu_user_ms": 1.428, "delta_cpu_sys_ms": 6.658, "peak_rss_bytes": 2359296},
+    {"workload": "single_commit_cold_10", "candidate": "cand4", "n_commits": 10, "commit_p50_ms": 24.9700, "commit_p95_ms": null, "commit_p99_ms": null, "commit_min_ms": 24.0407, "commit_max_ms": 28.1337, "inspect_n": 10, "inspect_p50_ms": 0.2466, "inspect_min_ms": 0.2355, "inspect_max_ms": 0.5202, "logical_payload_bytes": 40960, "app_bytes_written": 40960, "dir_logical_bytes": 163840, "dir_allocated_bytes": 163840, "delta_cpu_user_ms": 7.252, "delta_cpu_sys_ms": 25.655, "peak_rss_bytes": 3915776},
+    {"workload": "inline_4kb_100", "candidate": "cand1", "n_commits": 100, "commit_p50_ms": 3.0192, "commit_p95_ms": 3.9948, "commit_p99_ms": 4.0333, "commit_min_ms": 2.8766, "commit_max_ms": 4.0473, "inspect_n": 10, "inspect_p50_ms": 3.8368, "inspect_min_ms": 3.0303, "inspect_max_ms": 6.8884, "logical_payload_bytes": 409600, "app_bytes_written": 433432, "dir_logical_bytes": 433432, "dir_allocated_bytes": 434176, "delta_cpu_user_ms": 45.542, "delta_cpu_sys_ms": 16.246, "peak_rss_bytes": 3489792},
+    {"workload": "inline_4kb_100", "candidate": "cand4", "n_commits": 100, "commit_p50_ms": 10.9140, "commit_p95_ms": 11.1966, "commit_p99_ms": 11.9917, "commit_min_ms": 9.8175, "commit_max_ms": 12.0443, "inspect_n": 10, "inspect_p50_ms": 2.5872, "inspect_min_ms": 2.2363, "inspect_max_ms": 4.3875, "logical_payload_bytes": 409600, "app_bytes_written": 409600, "dir_logical_bytes": 475136, "dir_allocated_bytes": 503808, "delta_cpu_user_ms": 40.060, "delta_cpu_sys_ms": 96.103, "peak_rss_bytes": 4538368},
+    {"workload": "inline_4kb_1000", "candidate": "cand1", "n_commits": 1000, "commit_p50_ms": 3.0036, "commit_p95_ms": 4.0230, "commit_p99_ms": 4.1895, "commit_min_ms": 2.8439, "commit_max_ms": 6.0859, "inspect_n": 10, "inspect_p50_ms": 14.1170, "inspect_min_ms": 13.9590, "inspect_max_ms": 30.4548, "logical_payload_bytes": 4096000, "app_bytes_written": 4336283, "dir_logical_bytes": 4336283, "dir_allocated_bytes": 5345280, "delta_cpu_user_ms": 213.029, "delta_cpu_sys_ms": 92.726, "peak_rss_bytes": 7503872},
+    {"workload": "inline_4kb_1000", "candidate": "cand4", "n_commits": 1000, "commit_p50_ms": 10.0195, "commit_p95_ms": 12.0200, "commit_p99_ms": 12.9974, "commit_min_ms": 8.9146, "commit_max_ms": 19.8674, "inspect_n": 10, "inspect_p50_ms": 10.1080, "inspect_min_ms": 8.2061, "inspect_max_ms": 24.2891, "logical_payload_bytes": 4096000, "app_bytes_written": 4096000, "dir_logical_bytes": 4636672, "dir_allocated_bytes": 5296128, "delta_cpu_user_ms": 235.459, "delta_cpu_sys_ms": 861.237, "peak_rss_bytes": 6881280},
+    {"workload": "extblob_64kb_100", "candidate": "cand1", "n_commits": 100, "commit_p50_ms": 10.8063, "commit_p95_ms": 11.8074, "commit_p99_ms": 13.7547, "commit_min_ms": 9.6094, "commit_max_ms": 16.7298, "inspect_n": 10, "inspect_p50_ms": 12.2075, "inspect_min_ms": 11.6103, "inspect_max_ms": 36.1558, "logical_payload_bytes": 6579200, "app_bytes_written": 6609632, "dir_logical_bytes": 6609632, "dir_allocated_bytes": 6610944, "delta_cpu_user_ms": 237.312, "delta_cpu_sys_ms": 88.805, "peak_rss_bytes": 3031040},
+    {"workload": "extblob_64kb_100", "candidate": "cand4", "n_commits": 100, "commit_p50_ms": 18.7388, "commit_p95_ms": 19.9695, "commit_p99_ms": 20.8125, "commit_min_ms": 16.8837, "commit_max_ms": 20.8380, "inspect_n": 10, "inspect_p50_ms": 12.2603, "inspect_min_ms": 11.6207, "inspect_max_ms": 37.2079, "logical_payload_bytes": 6579200, "app_bytes_written": 6579200, "dir_logical_bytes": 6615040, "dir_allocated_bytes": 6615040, "delta_cpu_user_ms": 259.153, "delta_cpu_sys_ms": 170.826, "peak_rss_bytes": 4227072}
+  ]
+}
