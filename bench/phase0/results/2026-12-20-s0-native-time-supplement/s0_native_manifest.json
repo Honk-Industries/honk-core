@@ -1,0 +1,28 @@
+{
+  "generated_utc": "2026-12-20T10:19:58.250348Z",
+  "runner": {
+    "path": "bench/phase0/native_time_runner.py",
+    "sha256": "23676fc6b041795203c9f34addf2f60463d55e9671326b8625f79b1e604c1432"
+  },
+  "containment_profile": {
+    "path": "bench/phase0/s0_containment.sb",
+    "sha256": "8237981cb2593243f95f773cb9ee3e8a7f9d28ed54602a528cfe5e968c7a1aa1"
+  },
+  "artifacts": [
+    {
+      "name": "s0_native_preflight.json",
+      "size_bytes": 4188,
+      "sha256": "616d5323c73034a5da7c24a8be784dd5f426370e02b58abf3fa0f0b3fdfa245f"
+    },
+    {
+      "name": "s0_native_time_results.json",
+      "size_bytes": 103813,
+      "sha256": "1d943597d987b4f9c22837328f42d8e25a6f75824e2ae988855e66ede6500bd1"
+    },
+    {
+      "name": "s0_native_validation.json",
+      "size_bytes": 13064,
+      "sha256": "00c28cd32be4dfd1898da6baaa78f4df36c0ddfb8d784955dfc80163e7221107"
+    }
+  ]
+}

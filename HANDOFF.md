@@ -1,7 +1,7 @@
 # honk-core Session Handoff
 
 **Date:** 2026-12-20
-**Repository state:** Discovery & architectural design accepted; **Phase 0 / Stage S0 COMPLETED & VERIFIED** (`bench/phase0/` executable harness + sanitized empirical results & authenticated SHA-256 manifest in `bench/phase0/results/2026-12-20-s0/`). Zero changes to stock Hermes (`2d275bd138eeab50b638125b3610450493702e48`, clean tree verified before and after) or live fleet hosts. **Ready for separate owner authorization of Phase 0 / Stage S1.**
+**Repository state:** Discovery & architectural design accepted; **Phase 0 / Stage S0 CLOSED & VERIFIED** (`bench/phase0/` executable harness + original S0 archive `bench/phase0/results/2026-12-20-s0/` [13/13 manifest intact; polling resource rankings marked historical/unvalidated] + invalid audit supplement `bench/phase0/results/2026-12-20-s0-audit-supplement/` [preserved with `INVALID.md` & `VALIDATION-STATUS.md`; custom collectors disabled] + final `@oracle`-reviewed native-utility supplement `bench/phase0/results/2026-12-20-s0-native-time-supplement/` [9/9 arms, 135/135 trials PASS, `integrity_ok: true`]). Zero changes to stock Hermes (`2d275bd138eeab50b638125b3610450493702e48`, clean tree verified before and after) or live fleet hosts. **Ready for separate owner authorization of Phase 0 / Stage S1.**
 
 ### Repository HEAD Lineage Reconciliation
 - Previous handoff prompt referenced `origin/main` @ `dbc9b6175bc6f44caefd4bff68adcc19a33644c5` (`docs: reconcile adversarial review findings, uphold product vision, and archive independent reviews`).
@@ -37,9 +37,19 @@
 - **Completed & Verified Phase 0 / Stage S0 (`2026-12-20`, `$0.00` offline spend, `bench/phase0/` & `bench/phase0/results/2026-12-20-s0/`):**
   - Built strictly offline harness (`mock_server.py`, `s0_containment.sb`, `s0_sandbox.py`, `test_s0_containment.py`, `clean_room_t0.py`, `hermes_zero_config.yaml`, `fixtures.json`, `run_s0.py`); passed all negative OS containment preflight probes under unprivileged `sandbox-exec` (strict 2-port + daemon internal-port + offline AST audit).
   - Measured all 10 `BENCHMARK.md` metrics across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod`, `Ref-OC`, `Ref-Codex` (15/15 primary), and `Ref-Pi` / `Ref-Pi-Tools` (0/15 primary due to non-interactive `mise` `node` PATH omission, retained honestly in `s0_results.json`; fixed in `s0_sandbox.py` and verified 15/15 in labeled `s0_pi_supplement.json`).
-  - `CR-0` beat Hermes Zero (`H0-Py` / `H0-CLI`) on every verified positive metric: `0.0638x` / `0.0812x` wall time, `0.0145x` / `0.0176x` client energy (`ri_energy_nj`), `0.0593x` / `0.0288x` simultaneous peak RSS, `246 B` total wire (`0 B` system prompt, `allow_fallbacks: false`), `0` hidden aux calls, `0` catalog fetches, `0` blocked egress.
-  - Completed `2,100.04 s` baseline idle hold (`H0-Py` `238.84 MiB` / `0.0088 J`; `H0-CLI` gateway `325.25 MiB` / `2.7709 J`, self-exiting cleanly at `663.22 s` via `unmanaged_idle_exit_seconds=600`; `0` idle inference/egress) and `1,560 s` human-paced warming positive control (**verdict: `warmed`** at `1,500.15 s` on `openai/gpt-5.6-sol` `30m` tier; proved `prompt_caching.idle_warming: false` is a no-op on stock Hermes `2d275bd138eeab50b638125b3610450493702e48` while `prompt_caching.cache_ttl: "off"` disables warming).
-  - Resolved all remaining Hermes Zero edge cases (`hermes chat -Q` cold auto-detach `service_manager_unavailable` under no-`launchctl` containment vs in-sandbox `gateway run` on pinned `gateway.api_port`; `--ignore-rules` `-798 B` wire reduction; hostname-dependent cache policy `openrouter.ai` vs `127.0.0.1`; startup egress host inventory across all arms) and updated verification statuses in `ADR/0001`, `ADR/0003`, `ADR/0004`, `ADR/0005`, `ADR/0007`, `RESEARCH.md`, and `README.md`.
+  - **Stage S0 Native-Utility Measurement Closure (`2026-12-20`, `bench/phase0/native_time_runner.py` @ SHA-256 `23676fc6b041795203c9f34addf2f60463d55e9671326b8625f79b1e604c1432`, `bench/phase0/results/2026-12-20-s0-native-time-supplement/`):**
+    - Following audit invalidation of original S0 polling resource rankings and disablement of custom XNU collectors (`2026-12-20-s0-audit-supplement/INVALID.md`, `VALIDATION-STATUS.md`), admitted **controller monotonic wall time (`time.monotonic_ns()`)** and **client + reaped-descendant CPU (`/usr/bin/time -p -o <SCRATCH_DIR/.time_out/...>`, empirically verified `floor_centisecond` `[0,+10) ms/field`, `[0,+20) ms` total)** under unchanged `s0_containment.sb`.
+    - Passed independent `@oracle` static + protocol review (`PASS` after 1 correction cycle) and targeted re-review (`PASS`) of the 3 final integration fixes + on-disk `s0_native_manifest.json` verification (`MANIFEST_ALL_OK: True`).
+    - Passed negative containment preflight (`s0_native_preflight.json`), `12/12` contained synthetic validation checks (`s0_native_validation.json`), and **9/9 S0 arms (`135/135` trials PASS, `integrity_ok: true`)**:
+      - **`Ref-Codex` (15/15):** warm wall `165.8 ms` (`0.0858x` of `H0-Py`), warm client CPU `85.0 ms` (`0.0482x` of `H0-Py`).
+      - **`CR-0` (15/15):** warm wall `170.9 ms` (`0.0949x` of `H0-Py`), warm client CPU `35.0 ms` (`0.0202x` of `H0-Py`).
+      - **`Ref-Pi-Tools` / `Ref-Pi` (15/15 each):** warm wall `401.3 / 427.8 ms`, warm client CPU `400.0 / 400.0 ms`.
+      - **`Ref-OC` (15/15):** warm wall `1,207.9 ms`, warm client CPU `1,465.0 ms`.
+      - **`H-Stock` / `H0-CLI` / `H-Prod` (15/15 each):** warm wall `1,392.5 / 1,463.9 / 1,499.7 ms` (gw startup `1,898 / 2,081 / 2,562 ms`); CPU `excluded_daemon_cpu_scope_mismatch` (CLI-only `1,820 / 1,815 / 1,850 ms`, excludes daemon).
+      - **`H0-Py` (15/15 baseline):** warm wall `1,822.6 ms`, warm client CPU `1,730.0 ms`.
+    - **Key architectural conclusion for Honk Core:** Substantial agent functionality need not entail substantial execution overhead. `Ref-Codex` provides compelling preliminary evidence, matching bare HTTP client `CR-0` in warm wall time (`165.8 ms` vs `170.9 ms`) while running ~11x faster in wall time and ~20x lower in client CPU than `H0-Py`.
+    - **Deferred metrics (do not block S1):** Simultaneous multi-process peak RSS, client energy (`J`), cumulative disk I/O, and daemon-backed CPU remain explicitly deferred per `ADR-0005` / `BENCHMARK.md`.
+  - Original S0 wire-byte, containment, `2,100.04 s` baseline idle (`0` idle inference/egress), `1,560 s` human-paced warming positive control (`warmed` at `1,500.15 s`; proved `idle_warming: false` is a no-op while `cache_ttl: "off"` disables warming), and Hermes Zero edge-case findings remain verified in `bench/phase0/results/2026-12-20-s0/`. Original S0 polling RSS/CPU/energy/disk rankings remain historical/unvalidated.
 
 ### Preserved Local Research Artifacts (Outside This Repo)
 Original local investigation reports were left untouched in their original locations on the workstation (not copied here to avoid duplicating superseded drafts or leaking private session IDs):
@@ -74,7 +84,11 @@ Original local investigation reports were left untouched in their original locat
 
 ## 3. Stage S1 Separate Authorization Package (DO NOT START WITHOUT OWNER SIGN-OFF)
 
-Stage S0 is complete and frozen. **Do not implement live OpenRouter forwarding or execute any paid API call until the owner explicitly authorizes Stage S1.**
+Stage S0 is closed and frozen (including validated native-utility wall/client-CPU supplement; simultaneous peak RSS, client energy, cumulative disk I/O, and daemon CPU remain deferred and do not block S1). **Do not implement live OpenRouter forwarding or execute any paid API call until the owner explicitly authorizes Stage S1.**
+
+### S1 Measurement Policy (Carrying Forward from Closed S0)
+- **Admitted in S1:** Provider-settled USD billing & token accounting (`usage.cost`, `usage.cost_details.upstream_inference_cost`, `X-OpenRouter-Cache-Status`, `response.provider`, `cost_status`), wire bytes, hidden aux / retry / blocked-egress counts, verified task correctness, controller monotonic wall time (`time.monotonic_ns()`), and client+reaped CPU (`/usr/bin/time -p -o`, excluding daemon-backed arms from total-arm CPU comparisons).
+- **Explicitly deferred (do not reopen in S1):** Custom XNU/process-tree profilers, simultaneous multi-process peak RSS, client energy (`J`), and cumulative disk I/O.
 
 ### Proposed Stage S1 Scope & Mandatory Safety Controls
 1. **Separate S1 live proxy (`bench/phase0/s1_proxy.py`, leaving offline `mock_server.py` untouched):**
