@@ -8,7 +8,7 @@ Controlled comparison methodology anchoring **Hermes Zero** as the experimental 
 
 | Arm ID | Role | Runtime & Configuration |
 |---|---|---|
-| **`H0-Py` / `H0-CLI`** | **Primary Control (Hermes Zero)** | Stock Hermes (`2d275bd138`) in an isolated scratch `HERMES_HOME`: empty memory/skills/tools/MCP, `prompt_caching.cache_ttl: "off"`, response cache off, lazy installs off, single pinned route. Tested via both direct Python `AIAgent(platform=None, skip_context_files=True, session_db=None)` (`H0-Py`) and `hermes chat -Q` (`H0-CLI`). |
+| **`H0-Py` / `H0-CLI`** | **Primary Control (Hermes Zero)** | Stock Hermes (`2d275bd138eeab50b638125b3610450493702e48`, full SHA to avoid tag ambiguity) in an isolated scratch `HERMES_HOME`: empty memory/skills/tools/MCP, `prompt_caching.cache_ttl: "off"`, response cache off, lazy installs off, single pinned route. Tested via both direct Python `AIAgent(platform=None, skip_context_files=True, session_db=None)` (`H0-Py`) and `hermes chat -Q` (`H0-CLI`). |
 | **`CR-0`** | **Clean-Room Tier 0 Treatment** | Independent ~250 LOC zero-dependency Python 3 stdlib stateless runner (`http.client` + `json`), 0 B default system prompt, explicit route pin (`allow_fallbacks: false`), inline `usage.cost` capture. (Superseded by `honk-core` Rust binary in Phase 1+.) |
 | **`H-Stock`** | Stock Hermes Baseline | Fresh isolated `HERMES_HOME` with untouched default config and pinned route only. |
 | **`H-Prod`** | Production Baseline | Read-only sanitized snapshot of optimized Honk production config (default + read-only specialist sub-arm), pinned route, isolated scratch home (zero writes to live state). |
@@ -43,7 +43,7 @@ Every run records all nine metrics per arm:
 5. **Latency:** `wall_ms`, `ttft_ms`, `upstream_rtt_ms`, and pure **runtime overhead** (`wall_ms - upstream_rtt_ms`).
 6. **CPU time:** Total user + system ms across client process and any spawned daemon/helper children.
 7. **Memory (RSS):** Peak RSS during turn and steady-state idle RSS (**>=35-minute / 2,100 s** post-turn window) across client + daemon + MCP children.
-8. **Disk writes:** Bytes and file count written inside the isolated home directory per run.
+8. **Disk writes & side-effect-free read hygiene:** Bytes and file count written inside the isolated home directory per run, PLUS a **pre/post directory-tree hash & file-inventory diff** during read-only/inspection runs (specifically catching `-wal`/`-shm` creation, in-place migration rewrites, cache/dir creation, and partial-clone Git pack expansion).
 9. **Idle network activity:** Attempted and completed bytes/connections and unique destination hosts during a **>=35-minute (2,100 s)** post-turn idle window (strictly separated into **inference/provider egress**, **blocked external egress attempts**, and **OS/transport keepalives**).
 
 ---
@@ -79,3 +79,4 @@ Total Phase 0 live budget ceiling (S0 + S1 + S2): **$3.00** (proxy-enforced).
   3. **Disabled-component initialization:** disabled tools, MCP servers, context transforms, or optional modules perform zero init, zero child spawns, and zero network/disk allocation.
   4. **Policy enforcement:** malformed policy/unknown config keys abort fail-closed at startup; non-overridable `deny` rules block credential paths; sandboxed subprocesses deny non-allowlisted egress.
   5. **Interrupted mutation recovery:** crash prior to receipt commit transitions runs to explicit `interrupted` with zero automatic retry.
+  6. **Real-storage crash, concurrency & side-effect-free read tests (`ADR-0007` proposed):** real-filesystem `SIGKILL` torn-write recovery, concurrent-writer containment, independent backup recovery without external indexes, and zero-mutation read-only tree verification (no mock-only persistence suites).

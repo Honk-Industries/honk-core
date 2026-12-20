@@ -8,7 +8,7 @@
 ## 1. Current State
 
 ### Completed & Accepted
-- Evaluated Hermes Zero feasibility against stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138`).
+- Evaluated Hermes Zero feasibility against stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138eeab50b638125b3610450493702e48`).
 - Evaluated 8 systems (`Hermes`, `Pi`, `T3 Code`, `Codex`, `Claude Code`, `OpenCode`, `Aider`, `Goose`) across source/license, architecture, execution model, extensibility, context management, security boundaries, and inference economics.
 - Evaluated 7 distributed/specialist architectures (declarative profiles, ephemeral workers, persistent agents, actor models, external harness adapters, capability routing, workflow graphs) and 5-axis decoupling (Identity, State, Execution, Model, Host).
 - Reconciled all owner corrections (`ADR-0003`):
@@ -23,7 +23,8 @@
   - **C4 resolved:** CLI + thin external TUI first; evaluate `hermes-native` reuse vs The-Lounge-style web client afterward.
   - **Execution boundary:** Strictly separate execution environment from tool permissions; establish `ExecutionBackend` contract in Phase 2 with Apple Container as a planned optional backend deferred until justified; establish FreeBSD 15.2 native build + execution in Phase 1.
   - **Compatibility & optimization posture:** No legacy runtime compatibility tax (data portable via documented formats + offline migrations); prefer native platform primitives; permit isolated optimization experiments independently of demonstrated production benefit, requiring empirical justification before adoption as defaults.
-- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `PRD.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0006`).
+- Consolidated authoritative project docs in `Honk-Industries/honk-core` (`README.md`, `PRD.md`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`, `HANDOFF.md`, `ADR/0001-0006` accepted, `ADR/0007` proposed).
+- Completed 10-dimension cross-harness systems forensics at pinned revisions across Pi (`v0.84.2`), T3 Code (`e2f49af1`), Codex (`d58d0e58`/`3e3cd91a`/`d2f76324`), Claude Code (`v2.1.90`/`v2.1.274`/`v2.1.292`), OpenCode (`d21b0790`/`33a387cd`/`v2.6.4`), Goose (PRs `#6809`-`#8064`), and Aider (`v0.86.0`), plus validated Hermes git/gateway forensics (`REPORT_VALIDATION.md`, `data/monthly.csv`, PR `#106742`/`#134889`/`#143547`). Drafted proposed **`ADR-0007`** (awaiting owner sign-off) challenging naive JSONL, multi-process SQLite WAL, dual-store splits, read-only side effects, in-binary self-updaters, and mock-only persistence tests.
 
 ### Preserved Local Research Artifacts (Outside This Repo)
 Original local investigation reports were left untouched in their original locations on the workstation (not copied here to avoid duplicating superseded drafts or leaking private session IDs):
@@ -37,6 +38,8 @@ Original local investigation reports were left untouched in their original locat
 - `~/Code/hermes-native/docs/` (`P2-VERIFICATION.md`, `P2.1-VERIFICATION.md`, `review/b26b288/README.md`)
 - `~/wiki/projects/concepts/apple-container-isolation.md` & `~/wiki/projects/concepts/hermes-worker-confinement.md`
 - `~/Hermes Projects/ctwmtob-historical-research-dossier/FINDINGS-REGISTER.md`
+- `~/Hermes Projects/hermes-git-history-forensics-2026-12-19/REPORT_VALIDATION.md` & `data/monthly.csv` (validated replacement dataset superseding unvalidated rows of `hermes-agent-architecture-forensics-21d80ca683-to-2d275bd138-2026-12-19.md`)
+- `~/Hermes Projects/hermes-gateway-106742-134889-2026-12-19/REPORT.md` (primary-source audit of PR `#106742`, `#134889`, `#143547`, and `v0.22.x`/`v0.23.0` rollout)
 
 ---
 
@@ -54,6 +57,8 @@ Original local investigation reports were left untouched in their original locat
    - CI scripts for `<10K` handwritten core LOC, `1K`/file review check, and dependency allowlist/transitive graph checks (cannot fully detect semantic metric gaming without human review).
    - Baseline-derived performance regression thresholds (blocked until Phase 0 S0-S1 and Phase 1 measurements exist).
    - Mechanical test suites for all five zero-tolerance invariants (accounting, idle inference, disabled-component init, policy enforcement, interrupted mutation recovery).
+7. **Owner review of proposed `ADR-0007` & Phase 1 storage mechanism spike:** Preserve single-writer ownership, monotonic sequencing, torn-write crash recovery, and independent state recovery **without prematurely selecting** CAS-on-JSONL, SQLite, or a resident coordinator; run a Phase 1 crash/concurrency spike on macOS and FreeBSD (prohibiting dual-store splits and mock-only tests).
+8. **Side-effect-free read hygiene & partial-clone git discipline:** Distinguish read-only access from side-effect-free execution (zero `-wal` creation, zero in-place migration rewrites, `--no-optional-locks` on Git, never running blob/tree-history queries directly on a live partial-clone `blob:none` repository); always use isolated copies, full 40-char SHAs, and explicit UTC timestamps.
 
 ---
 
@@ -61,15 +66,18 @@ Original local investigation reports were left untouched in their original locat
 
 Do **not** skip directly to Phase 1 Rust code or paid API runs. Execute in strict order upon owner authorization:
 
-1. **Create a clean Phase 0 / Stage S0 harness directory** inside this repo (e.g., `bench/phase0/`) or an isolated scratch dir (per owner preference):
+1. **Create a clean Phase 0 / Stage S0 harness directory** inside this repo (e.g., `bench/phase0/`) with all mutable runtime state isolated in a scratch directory:
    - `mock_server.py`: zero-dependency Python 3 stdlib strictly offline loopback mock + recording server (`127.0.0.1`) with header-secret stripping and JSONL wire capture (**no live-provider forwarder or spending circuit breaker in S0**; defer those to S1).
    - `loopback_sandbox.sb` (or equivalent OS network confinement wrapper): enforces loopback-only networking (`127.0.0.1`/`::1` only, blocking all non-loopback egress) plus loopback proxy sink logging so mock configuration alone is never trusted to prevent external requests.
    - `clean_room_t0.py`: ~250 LOC zero-dependency Python 3 stdlib stateless inference runner (`CR-0`).
-   - `hermes_zero_config.yaml`: isolated `HERMES_HOME` config for `H0-Py` and `H0-CLI`.
-   - `run_s0.py`: reproducible Stage S0 runner measuring all 9 metrics in `BENCHMARK.md` across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`, including a **>=35-minute (2,100 s)** idle observation window to capture the previously observed ~1,500 s warming behavior.
-2. **Execute Stage S0 (`$0.00` spend, offline loopback-enforced):** Record real measurements, resolve the 3 unconfirmed Hermes edge cases above, and update `RESEARCH.md` and `ADR-0004` verification status with exact command outputs and artifacts.
+   - `hermes_zero_config.yaml`: isolated `HERMES_HOME` config for `H0-Py` and `H0-CLI` pinned to stock Hermes full SHA `2d275bd138eeab50b638125b3610450493702e48`.
+   - `run_s0.py`: reproducible Stage S0 runner measuring all 9 metrics in `BENCHMARK.md` across `CR-0`, `H0-Py`, `H0-CLI`, `H-Stock`, `H-Prod` (read-only snapshot), and local `pi` / `opencode` / `codex`, including:
+     - a **>=35-minute (2,100 s)** idle observation window to capture the previously observed ~1,500 s warming behavior,
+     - a **pre/post directory-tree hash & file-inventory diff** during read-only/inspection flows (catching `-wal` creation, in-place migration rewrites, cache writes, and Git pack expansion), and
+     - explicit **UTC timestamps** and **SHA-256 digests** on all emitted benchmark artifacts.
+2. **Execute Stage S0 (`$0.00` spend, strictly offline loopback-enforced):** Record real measurements, resolve the 3 unconfirmed Hermes edge cases above, confirm whether `ADR-0007` should move from `proposed` to `accepted`, and update `RESEARCH.md` and `ADR-0004` verification status with exact command outputs and artifact digests.
 3. **Request owner sign-off before Stage S1:** Only after S0 completes, implement the live OpenRouter forwarder + hard USD spending circuit breaker (`$1.50` cap) for Stage S1.
-4. **Review Phase 0 Go/No-Go gate** (`BENCHMARK.md` section 5) before starting Phase 1 Rust `honk-core` implementation.
+4. **Review Phase 0 Go/No-Go gate** (`BENCHMARK.md` section 5) before starting Phase 1 Rust `honk-core` implementation (including the Phase 1 storage-mechanism crash spike and native FreeBSD 15.2 build/execution verification).
 
 ---
 

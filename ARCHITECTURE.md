@@ -2,7 +2,7 @@
 
 This document defines the accepted architecture for `honk-core`, reconciled with all investigation findings and owner corrections as of 2026-12-19. Every claim distinguishes **verified findings**, **design targets (unmeasured)**, and **untested assumptions**.
 
-See `PRD.md` for consolidated product requirements, `ADR/` for formal decision records (`ADR-0001` through `ADR-0006`), and `RESEARCH.md` for source citations.
+See `PRD.md` for consolidated product requirements, `ADR/` for formal decision records (`ADR-0001` through `ADR-0006` accepted; `ADR-0007` proposed), and `RESEARCH.md` for source citations.
 
 ---
 
@@ -41,7 +41,10 @@ Layer 4: Surfaces, Adapters & Optional Host Node (interchangeable, zero core cou
   - Optional thin Tailscale host executor (`honk-node`: POST /runs + replayable SSE)
 ------------------------------------------------------------------------------
 Layer 3: Session, Policy, Hooks & Execution Sandbox
-  - Append-only JSONL v1 DAG thread store (`events.jsonl` + `usage.jsonl`)
+  - Single authoritative per-thread store (no dual-store split; single-writer
+    ownership, monotonic sequencing, torn-write crash safety, independent state
+    recovery; concrete mechanism chosen in Phase 1 without premature CAS/SQLite
+    commitment; see proposed `ADR-0007`)
   - Declarative fail-closed policy engine (`allow | ask | deny` + path/command globs;
     non-overridable `deny`; refuses startup on malformed policy)
   - Deterministic hook runner (`PreToolUse`, `PostToolUse`, `PreCompact`; exit 2 vetoes)
@@ -79,7 +82,7 @@ Layer 1: Pure Single-Call Wire & Accounting Engine
 | **Goose** (`block/goose`) | Decoupled `POST /runs` + replayable SSE (`Last-Event-ID`, PR #7834), ACP interop, fail-closed startup abort on malformed policy YAML (PR #7458). | Opaque automatic lead/worker model wrappers (removed in PR #7989), heavy MCP-first Electron coupling. |
 | **Aider** | Deterministic zero-inference Tree-sitter/graph RepoMap, explicit caller-driven Architect/Editor splits with separate billing. | LiteLLM catalog pricing drift, lack of general tool/sandbox/MCP boundaries. |
 | **Claude Code** | Deterministic `PreToolUse`/`PostToolUse`/`PreCompact` veto hooks (exit code 2), non-overridable `deny` rules. | Proprietary closed-source binary, vendor lock-in, default-on idle/precomputed compaction. |
-| **Hermes** | Specialist domain separation, raw wire request dumping for verification, `@gepa`/`@oracle` benchmark and adversarial audit discipline. | 3.1M LOC monolith, mandatory CLI daemon auto-spawn, 2,269 B mandatory prompt floor, ambient `HERMES_HOME`, silent aux fallbacks, `0.0` billing placeholders, eager idle MCP children. |
+| **Hermes** | Specialist domain separation, raw wire request dumping for verification, `@gepa`/`@oracle` benchmark and adversarial audit discipline. | `2.46M` prod-line (`5.42M` total source) monolith, unified gateway `#106742` (`+184,316/-48,158` all-file diff across 1,968 files incl. tests/TS/docs) + mandatory CLI daemon auto-spawn, 2,269 B mandatory prompt floor, ambient `HERMES_HOME`, silent aux fallbacks, `0.0` billing placeholders, eager idle MCP children. |
 
 ---
 
@@ -126,6 +129,7 @@ Deterministic Capability Router (pure library, zero inference)
 5. **Safe-boundary context transforms & execution control (`ADR-0005`, `ADR-0006`):** Compaction/pruning, cooperative `pause`/`resume`, and mid-turn `steer` occur strictly at safe execution boundaries, preserving authoritative execution and billing records untouched in the append-only JSONL DAG; pending instructions are acknowledged, ordered, and never silently discarded.
 6. **Orthogonal Execution Environment vs Tool Permissions (`ADR-0006`):** *Where* an agent runs (`ExecutionBackend`: native OS sandbox, Git worktree workspace scope, or planned optional Apple Container micro-VM) is strictly orthogonal to *what* it is allowed to do (declarative capability policy). No implicit container startup, no silent posture rewrites, and no silent fallback from container to host execution.
 7. **Strict-cap pre-dispatch reservation vs ordinary accounting (`ADR-0006`):** Strict budget mode reserves conservative worst-case upper bounds atomically before dispatch (requiring explicit `max_tokens` + rate ceilings; failing closed if unestablished) and reconciles against provider-settled `usage.cost` afterward. Ordinary usage accounting remains independent of strict budget enforcement.
+8. **Single-authoritative-store recovery, read-only vs side-effect-free hygiene, and out-of-band provenance (`ADR-0007` proposed):** Prohibit dual-store splits (Codex `#40426`/`#41614`/`#41814`); preserve single-writer ownership, monotonic sequencing, torn-write recovery, and independent state recovery without prematurely selecting CAS, SQLite, or a resident coordinator; separate read-only permissions from side-effect-free zero-write inspection (no `-wal` creation, no in-place migration on open, `--no-optional-locks` on Git); verify artifacts via SHA-256 and release provenance out-of-band (no in-binary self-updater, avoiding Goose `#8064`).
 
 ---
 
@@ -133,7 +137,7 @@ Deterministic Capability Router (pure library, zero inference)
 
 | Alternative | Status | Primary Evidence for Rejection |
 |---|---|---|
-| **Independently reimplement Hermes** | Rejected (`ADR-0001`) | Inherits 3.1M LOC architectural surface (gateway + Electron + Kanban + curator + plugin PM + ambient globals) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
+| **Independently reimplement Hermes** | Rejected (`ADR-0001`) | Inherits a `2.46M` prod-line (`5.42M` total source) architectural surface (unified gateway `#106742` + Electron + Kanban + curator + plugin PM + ambient globals) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
 | **Maintain a local Hermes fork** | Rejected (`ADR-0001`) | Conflicts with Honk policy to preserve stock upstream Hermes; high daily rebase churn across accounting and cache-lifecycle modules. |
 | **Adopt Pi / Codex / OpenCode / Goose / Aider wholesale** | Rejected (`ADR-0001`) | Every candidate fails at least two hard requirements (static catalog billing, OS sandbox absence, OpenAI/vendor lock-in, Bun/Node FreeBSD gaps, or hidden background inference). |
 | **Adopt Claude Code** | Disqualified (`ADR-0001`) | Proprietary closed-source binary ("All rights reserved", Commercial ToS), modification forbidden, Anthropic-only, default idle compaction. |

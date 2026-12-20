@@ -10,7 +10,7 @@
 
 Honk Industries evaluated minimum-overhead inference baselines (Hermes Zero vs a clean-room runtime) and surveyed eight existing agent harnesses and control planes (`Hermes`, `Pi`, `T3 Code`, `Codex`, `Claude Code`, `OpenCode`, `Aider`, and `Goose`).
 
-Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138`) showed ~1.34M Python LOC + ~1.80M JS/TS LOC, a mandatory 2,269 B CLI system-prompt floor (1,933 B Python `AIAgent`), unforwarded OpenRouter `allow_fallbacks: false`, `0.0` actual-cost SQLite placeholders, ~270 MB unmanaged CLI gateway daemons, and no OS kernel tool sandbox. Simultaneously, every surveyed alternative failed at least two hard Honk Industries requirements (provider-settled billing, OS-level sandboxing, zero idle/hidden inference, open permissive licensing, or macOS arm64 + FreeBSD 15.2 portability).
+Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138eeab50b638125b3610450493702e48`, validated in `RESEARCH.md` section 1) showed `2,463,761` production / `2,952,477` test physical source lines across all languages (`5,422,869` total; Python `1,337,215` prod / `2,143,041` test; `apps/desktop` `817,150` non-test / `664,618` test), a mandatory 2,269 B CLI system-prompt floor (1,933 B Python `AIAgent`), unforwarded OpenRouter `allow_fallbacks: false`, `0.0` actual-cost SQLite placeholders, ~270 MB unmanaged CLI gateway daemons, and no OS kernel tool sandbox. Simultaneously, every surveyed alternative failed at least two hard Honk Industries requirements (provider-settled billing, OS-level sandboxing, zero idle/hidden inference, open permissive licensing, or macOS arm64 + FreeBSD 15.2 portability).
 
 ## Constraints and requirements
 
@@ -25,7 +25,7 @@ Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138`) s
 
 | Alternative | Why it was weighed | Why it lost |
 |---|---|---|
-| Independently reimplement Hermes | Direct compatibility with existing Hermes configs and workflows | Reproduces 3.1M LOC architectural coupling (gateway + UI + Kanban + ambient globals + non-sandboxed execution) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
+| Independently reimplement Hermes | Direct compatibility with existing Hermes configs and workflows | Reproduces a `2.46M` prod-line (`5.42M` total source) monolithic surface (unified gateway `#106742` + Electron + Kanban + curator + plugin PM + ambient globals + non-sandboxed execution) and creates permanent upstream parity chase (`_config_version: 60`, `SCHEMA_VERSION: 35`). |
 | Patch and maintain a local Hermes fork | Fastest incremental path to fix billing and warming | Violates Honk policy to preserve stock upstream Hermes; high daily upstream rebase churn across accounting and cache modules. |
 | Adopt Pi (`pi-mono`, MIT) wholesale | Closest architectural match (8.5K LOC `pi-agent-core`, 4 core tools, JSONL tree, zero idle inference) | Node/TS/`jiti` runtime dependency tree, static catalog `calculateCost()` billing (`models.js`), no built-in OS kernel sandbox, weaker standalone FreeBSD ergonomics. |
 | Adopt Codex (`openai/codex`, Apache-2.0) wholesale | Best-in-class Rust OS sandbox (Seatbelt/Landlock+bwrap + network proxy) and JSON-RPC `app-server` | Tightly OpenAI-coupled (encrypted compaction breaks third-party Responses resume `#45401`, `is_openai()` gate `#42313`, CLA upstream, composer predictions). |
@@ -58,7 +58,7 @@ An original minimal core lets Honk Industries enforce all six operational invari
 
 ## Supporting evidence
 
-- `RESEARCH.md` sections 1-2 (local inspection of `NousResearch/hermes-agent` @ `2d275bd138` and `@earendil-works/pi-coding-agent` v0.84.2; upstream repo/issue citations for Codex `#42313`/`#45401`, OpenCode `#4959`/`#7175`/`#46371`/`#47788`, Goose `#7458`/`#7834`/`#7989`, T3 Code `docs/internals/01_architecture.md`, Claude Code legal/docs).
+- `RESEARCH.md` sections 1-2 (validated forensic inspection of `NousResearch/hermes-agent` @ `2d275bd138eeab50b638125b3610450493702e48` and `@earendil-works/pi-coding-agent` v0.84.2; upstream repo/issue citations for Hermes `#106742`/`#134889`/`#143547`, Codex `#42313`/`#45401`, OpenCode `#4959`/`#7175`/`#46371`/`#47788`, Goose `#7458`/`#7834`/`#7989`, T3 Code `docs/internals/01_architecture.md`, Claude Code legal/docs).
 - `ARCHITECTURE.md` sections 2 and 4.
 
 ## Verification status
@@ -72,3 +72,4 @@ An original minimal core lets Honk Industries enforce all six operational invari
 - `ADR-0004`: defines the Phase 0 benchmark control (Hermes Zero) gating Phase 1 implementation.
 - `ADR-0005`: codifies structural complexity controls, CI/dependency ceilings, and core admission gates protecting this architecture.
 - `ADR-0006`: resolves two-binary workspace split, pre-dispatch reservations, native platform primitives, client sequencing, and orthogonal `ExecutionBackend` boundary.
+- `ADR-0007` (proposed): replaces premature JSONL commitment with mechanism-agnostic single-authoritative-store, crash-recovery, side-effect-free read, and out-of-band provenance invariants.

@@ -8,14 +8,14 @@
 
 ## Context and problem
 
-Direct git-history and codebase inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138`) revealed how an agent runtime grows into an unmaintainable monolith when nothing structurally gates additive changes:
+Independently validated git-history and primary-record forensics of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138eeab50b638125b3610450493702e48`, `verify.py` 20/20 PASS) revealed how an agent runtime grows into a large monolith when nothing structurally gates additive changes:
 
-- **92,478 commits** from **7,032 unique authors** in 18 months (2025-07 to 2026-12), accelerating from 7-32 commits/month to **20,829 commits in 2026-09 alone** (~694 commits/day).
-- **~3.14M total source LOC** (excluding tests/venvs/build outputs): `apps/desktop` `1.48M` LOC (`src/` 1,271,853 + `electron/` 209,915), `hermes_cli/` `323,945` LOC, `agent/` `156,234` LOC, `gateway/` `132,495` LOC, `ui-tui/` `131,114` LOC, `web/src/` `70,938` LOC, `plugins/platforms/` `64,093` LOC, `persistence/sqlite/` `49,710` LOC, `tui_gateway/` `46,049` LOC, `cron/` `24,602` LOC, `pm/` `20,790` LOC, `kanban_db.py` `4,152` LOC.
-- Individual helper modules grew larger than complete minimal agents: `agent/auxiliary_client.py` (`8,135` LOC), `agent/context_compressor.py` + `agent/conversation_compression.py` (`9,095` LOC combined), `slack/adapter.py` (`7,061` LOC), `telegram/adapter.py` (`6,666` LOC), `discord/adapter.py` (`6,598` LOC), `agent/chat_completion_helpers.py` (`3,890` LOC).
-- Backward-compatibility accretion left `_config_version: 60`, `SCHEMA_VERSION: 35`, three overlapping transport stacks, phantom config keys (`prompt_caching.idle_warming`), and silent auxiliary fallback ladders.
+- **Scale & growth (`21d80ca683` 2025-07-22 to `2d275bd138eeab50b638125b3610450493702e48` 2026-12-19, 515 days, 17 active months):** **`92,478` reachable commits** (`88,029` non-merge, `4,449` merge; `70,983` first-parent) across **`7,042` distinct author names** (`7,923` name+email pairs), peaking at **`20,855` UTC author-month commits in 2026-09** (`12,803,981` insertions / `6,526,637` deletions). Commit-volume co-movement with LOC growth is associational; git data alone does not establish a causal claim about authoring tools.
+- **Validated endpoint size (`5,422,869` physical source lines across 22,853 files):** `2,463,761` production + `2,952,477` test + `6,631` docs. Python (component rule): `1,337,215` prod (`4,061` modules) + `2,143,041` test (`10,296` modules); recursive `hermes_cli/` `394,488`, `gateway/` `165,249`, `persistence/` `60,670`, `plugin-catalog/` `3,198` files. `apps/desktop`: `817,150` non-test (`709,447` `src/` + `107,703` `electron/`) + `664,618` test lines.
+- **Causal evidence that one-time cleanup did not prevent subsequent additive regrowth:** Whole-codebase refactor `d3630f8532` (2026-09-04, `#102117`) cut Python prod LOC **-34.4%** (`1,061,937 -> 696,500`) and durably split god files (`gateway/run.py` `34,847 -> 5,512 -> 4,878`), after which Python prod LOC regrew **+92.0%** (`696,500 -> 1,337,215`) in 3.5 months through subsequent identifiable additions (including Unified Gateway Runtime PR `#106742` `eb75627faf`, `+184,316 / -48,158` all-file diff across 1,968 files including tests/TS/docs, net `+136,158` all-file lines; accidental `v0.22.1` release exposure; `227` tracker-attributed open post-merge items on `#143547` as of Nov 23). Note: the refactor did not *cause* the regrowth; it demonstrates that one-time cleanup without ongoing admission gates does not contain subsequent growth.
+- **Causal supply-chain & compat-shim evidence:** Named PyPI incidents (`litellm` quarantine `18cbd18fa9`; Mini Shai-Hulud worm on `mistralai 2.4.6` `c1eb2dcda7`) forced exact pinning (`40/48` core deps) and a core scope rule; `a5bd246865` retired **328 `PLUGIN-COMPAT` shim blocks + 3 stub modules**; `cli-config.yaml.example` carries `98` leaf keys (`127` nested mapping keys) at `_config_version = 60`.
 
-With AI-assisted code generation, **writing code is cheap while permanent ownership is expensive**. Without binding admission rules and mechanical CI/test gates, `honk-core` will drift toward the same complexity failure mode regardless of its initial architecture (`ADR-0001`, `ADR-0002`).
+In modern software engineering where **generating code is cheap while permanent ownership is expensive**, relying on periodic refactors or informal discipline fails. Without binding admission rules and mechanical CI/test gates, `honk-core` will drift toward the same complexity failure mode regardless of its initial architecture (`ADR-0001`, `ADR-0002`).
 
 ## Constraints and requirements
 
@@ -29,7 +29,7 @@ With AI-assisted code generation, **writing code is cheap while permanent owners
 
 | Alternative | Why it was weighed | Why it lost |
 |---|---|---|
-| Informal style guidance ("keep it small") without mechanical gates | Zero CI setup overhead | Fails immediately under high-velocity or agent-assisted iteration; Hermes reached 3.1M LOC one "reasonable" PR at a time. |
+| Informal style guidance ("keep it small") without mechanical gates | Zero CI setup overhead | Fails immediately under high-velocity additive iteration; Hermes regrew +92.0% in Python prod LOC within 3.5 months after its -34.4% refactor (`d3630f8532`). |
 | Strict repository-wide total LOC cap including benchmarks, tests, and docs | Simple single metric | Penalizes thorough tests, verification harnesses, and ADRs while failing to target the real risk: mandatory runtime execution-path complexity. |
 | Allow deprecated runtime fallbacks alongside new implementations for smooth transitions | Reduces short-term migration friction | Creates permanent dual-engine maintenance, phantom config keys, and untestable interaction matrices; offline migration utilities solve upgrades without polluting runtime code. |
 
@@ -86,12 +86,12 @@ Code generation collapses the cost of adding features while leaving debugging, s
 
 ## Supporting evidence
 
-- Local git/LOC audit of `NousResearch/hermes-agent` @ `2d275bd138` (`RESEARCH.md` section 1): `92,478` commits, `7,032` authors, `20,829` commits in 2026-09, `~3.14M` source LOC, `apps/desktop` `1.48M` LOC, `auxiliary_client.py` `8,135` LOC, dual compressors `9,095` LOC, `_config_version: 60`, `SCHEMA_VERSION: 35`.
+- Validated git/blob forensic datasets for `NousResearch/hermes-agent` @ `2d275bd138eeab50b638125b3610450493702e48` (`RESEARCH.md` section 1; `verify.py` 20/20 PASS; `REPORT_VALIDATION.md`; `hermes-gateway-106742-134889-2026-12-19/REPORT.md`): `92,478` commits, `7,042` author names / `7,923` name+email pairs, `20,855` UTC author commits in 2026-09, `5,422,869` physical source lines (`2,463,761` prod / `2,952,477` test), `d3630f8532` (`-34.4%` followed by `+92.0%` regrowth), `c1eb2dcda7` (worm-driven pinning), `eb75627faf` (`#106742` `+184,316/-48,158`, `#143547` 227 open tracker-attributed items), `a5bd246865` (328 compat shims removed), `98` config leaf keys (`127` nested keys), `_config_version: 60`.
 - `ADR-0001`, `ADR-0002`, `ADR-0003`, `ADR-0004`.
 
 ## Verification status
 
-`partially verified: historical Hermes growth evidence verified directly from local git repository (2d275bd138) on 2026-12-19; all proposed CI gates, dependency checks, invariant test suites, and measured benchmark thresholds remain unimplemented pending Phase 0-3.`
+`partially verified: historical Hermes growth, refactor regrowth, supply-chain pinning, and PR #106742 forensic findings verified from independently audited git blobs and GitHub API records (2d275bd138eeab50b638125b3610450493702e48) on 2026-12-19; all proposed CI gates, dependency checks, invariant test suites, and measured benchmark thresholds remain unimplemented pending Phase 0-3.`
 
 ## Related decisions
 
@@ -100,3 +100,4 @@ Code generation collapses the cost of adding features while leaving debugging, s
 - `ADR-0003`: defines the accounting, idle-inference, lease, and interrupted-recovery invariants that Section 9 requires testing mechanically.
 - `ADR-0004`: defines the Phase 0 benchmark methodology that will supply measured baselines for Section 6 regression thresholds.
 - `ADR-0006`: preserves Section 5's compile-time zero-LLM-dep rule via a two-binary workspace (`honk` + `honk-node`), rejects legacy runtime compatibility tax, and separates execution environment from tool permissions.
+- `ADR-0007` (proposed): extends dependency governance (`deny.toml` advisory removal conditions), prohibits in-binary self-updaters, mandates real-storage crash tests, and defers concrete storage mechanism selection to Phase 1.
