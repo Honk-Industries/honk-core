@@ -1884,6 +1884,160 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 4. Dedicated zero-tolerance suites for ADR-0005 section 9.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn test_zero_tolerance_idle_and_unsolicited_inference() {
+    let root = TestDir::new("zt-idle");
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("MockProv", "idle-reply", "0.00"))
+    });
+    let cfg = write_config(
+        &root.join("config.json"),
+        &json!({
+            "route": {
+                "base_url": mock.base_url(),
+                "model": "mock-model",
+                "verified_free_or_local": true,
+                "allow_fallbacks": false,
+                "timeout_seconds": 10
+            }
+        }),
+    );
+    let res = run_honk(&[
+        "run",
+        "--config",
+        cfg.to_str().unwrap(),
+        "--prompt",
+        "idle probe",
+        "--no-store",
+    ]);
+    assert!(res.status.success(), "idle probe failed: {}", res.stderr);
+    assert_eq!(mock.request_count(), 1, "1 invoke = 1 HTTP request");
+    let reqs = mock.requests();
+    assert_eq!(reqs[0].method, "POST");
+    assert_eq!(reqs[0].path, "/v1/chat/completions");
+    let body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert!(body.get("tools").is_none(), "no hidden tool/catalog request");
+    assert!(body.get("system").is_none(), "no hidden system prompt");
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        mock.request_count(),
+        1,
+        "no delayed or unsolicited inference after completion"
+    );
+}
+
+#[test]
+fn test_zero_tolerance_disabled_component_zero_storage_io() {
+    let root = TestDir::new("zt-nostore");
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("MockProv", "nostore-reply", "0.00"))
+    });
+    let cfg = write_config(
+        &root.join("config.json"),
+        &json!({
+            "route": {
+                "base_url": mock.base_url(),
+                "model": "mock-model",
+                "verified_free_or_local": true,
+                "allow_fallbacks": false,
+                "timeout_seconds": 10
+            }
+        }),
+    );
+    let cwd = root.join("cwd");
+    fs::create_dir_all(&cwd).unwrap();
+    let root_before = entries_in(&root.path);
+    let res = run_honk_in(
+        &[
+            "run",
+            "--config",
+            cfg.to_str().unwrap(),
+            "--prompt",
+            "storage probe",
+            "--no-store",
+        ],
+        Some(&cwd),
+    );
+    assert!(res.status.success(), "no-store run failed: {}", res.stderr);
+    assert_eq!(mock.request_count(), 1);
+    assert_eq!(
+        entries_in(&cwd),
+        0,
+        "--no-store must perform zero storage I/O in working directory"
+    );
+    assert_eq!(
+        entries_in(&root.path),
+        root_before,
+        "--no-store must not create any storage files beside config"
+    );
+    let out: Value = serde_json::from_str(&res.stdout).unwrap();
+    assert_eq!(out["billing"]["status"], json!("verified_zero"));
+}
+
+#[test]
+fn test_zero_tolerance_policy_enforcement_fail_closed() {
+    let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+    let baseline = format!(r#"{{"route":{route_ok}}}"#);
+    assert!(HonkConfig::parse_strict_json(&baseline).is_ok());
+
+    let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
+    let dup_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m"}}"#;
+    let unknown_top = format!(r#"{{"route":{route_ok},"mystery":true}}"#);
+    let unknown_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","bogus":1}}"#;
+    let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
+    for (label, raw) in [
+        ("duplicate_top", dup_top.as_str()),
+        ("duplicate_nested", dup_nested),
+        ("unknown_top", unknown_top.as_str()),
+        ("unknown_nested", unknown_nested),
+        ("allow_fallbacks", pinned_fallbacks),
+    ] {
+        assert!(
+            HonkConfig::parse_strict_json(raw).is_err(),
+            "strict config must fail closed on {label}"
+        );
+    }
+
+    let root = TestDir::new("zt-policy");
+    let ledger = root.join("ledger");
+    let unpriced = format!(
+        r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"{}"}}}}"#,
+        ledger.display()
+    );
+    assert!(
+        HonkConfig::parse_strict_json(&unpriced).is_err(),
+        "strict cap requires pricing_bound"
+    );
+
+    let cfg = write_config(
+        &root.join("config.json"),
+        &json!({
+            "route": {
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "mock-model",
+                "verified_free_or_local": true,
+                "allow_fallbacks": false,
+                "timeout_seconds": 10
+            },
+            "authority": {"allow_dispatch": false, "allow_reconcile": true}
+        }),
+    );
+    let cfg_s = cfg.to_str().unwrap();
+    let unknown = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--bogus-flag", "v"]);
+    assert!(!unknown.status.success() && unknown.stderr.contains("unknown or unexpected argument"));
+    let dup = run_honk(&["run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi"]);
+    assert!(!dup.status.success() && dup.stderr.contains("duplicate flag rejected"));
+    let conflict = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store", "--thread", "/tmp/honk-zt-conflict"]);
+    assert!(!conflict.status.success() && conflict.stderr.contains("conflicting flags"));
+    let revoked = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store"]);
+    assert!(!revoked.status.success() && revoked.stderr.contains("authority_revoked"));
+}
+
 /// Extract the raw serialized bytes inside the `messages` array of a wire request body.
 fn extract_messages_inner(body: &[u8]) -> Vec<u8> {
     let key = b"\"messages\":";

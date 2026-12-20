@@ -1,0 +1,77 @@
+{
+  "generated_utc": "2026-12-20T23:02:01.378201Z",
+  "inputs": [
+    {
+      "path": "bench/phase1/M1C_CERTIFICATION_CONTRACT.md",
+      "size_bytes": 11445,
+      "sha256": "78c4e41647339373bbf7f5a7e8869b6dc5f71633b49ad8695fb98c1f10a77104"
+    },
+    {
+      "path": "bench/phase1/certify_m1c.py",
+      "size_bytes": 40512,
+      "sha256": "9fe1e71928354756fc6392f4d30e5c43eb8dd47cfb78402826bc7a6740c481f1"
+    },
+    {
+      "path": "scripts/check_adr0005.py",
+      "size_bytes": 17772,
+      "sha256": "9e9ee636909991e44a32f74bafdf5e60f2ac718c2c23ee9b9fe05727790cbf21"
+    },
+    {
+      "path": "bench/phase0/native_time_runner.py",
+      "size_bytes": 49556,
+      "sha256": "23676fc6b041795203c9f34addf2f60463d55e9671326b8625f79b1e604c1432"
+    },
+    {
+      "path": "bench/phase0/s0_containment.sb",
+      "size_bytes": 4193,
+      "sha256": "8237981cb2593243f95f773cb9ee3e8a7f9d28ed54602a528cfe5e968c7a1aa1"
+    },
+    {
+      "path": "bench/phase0/mock_server.py",
+      "size_bytes": 31989,
+      "sha256": "9ee19d93735de3e0818bb343bd12f0add3a820bebdb3713d81114a66e7972c68"
+    },
+    {
+      "path": "bench/phase0/fixtures.json",
+      "size_bytes": 2895,
+      "sha256": "3ac5ba3516d0d57ee4a5da0ea0d3d18e9542f70a770e913df903125a9fc29a30"
+    },
+    {
+      "path": "bench/phase0/results/2026-12-20-s0-native-time-supplement/s0_native_time_results.json",
+      "size_bytes": 103813,
+      "sha256": "1d943597d987b4f9c22837328f42d8e25a6f75824e2ae988855e66ede6500bd1"
+    },
+    {
+      "path": "Cargo.toml",
+      "size_bytes": 520,
+      "sha256": "ab650f1128d9d23751b22d97fd6cf5d282ad52365b0fdcf66cba0ae8aff6abb2"
+    },
+    {
+      "path": "Cargo.lock",
+      "size_bytes": 20566,
+      "sha256": "bf570b05c036178045fe4917c73b6ca650b97b9f6240c11994a4c01e7cd27085"
+    },
+    {
+      "path": "target/release/honk",
+      "size_bytes": 3292440,
+      "sha256": "4e46aba06e714929ba7232f8f8dd1bc9527f29e313f5e86290b75579993ac344"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "m1c_adr0005_report.json",
+      "size_bytes": 6898,
+      "sha256": "860506d8219cad02896905568278c5090b35a52f7eb0e3481376efa13191dae8"
+    },
+    {
+      "name": "m1c_certification_results.json",
+      "size_bytes": 47854,
+      "sha256": "6932768b2c80d9fe435a7de141f2d5eb23174031ab7c2fd7db7a1e464b60a93d"
+    },
+    {
+      "name": "m1c_containment_preflight.json",
+      "size_bytes": 4188,
+      "sha256": "80c0a1d9cb2eb0cdaeab6bb7bcabe8e475c98f3b50482c12fa352ea8ee171c90"
+    }
+  ]
+}
