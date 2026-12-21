@@ -64,5 +64,12 @@
 - `@oracle` review of the FreeBSD evidence set and cross-platform storage recommendation: **CONDITIONAL PASS**; **0 blocking findings**, no benchmark rerun required.
 - Oracle-accepted scope: evidence supports scoped admission of Candidate 1 on tested macOS APFS and FreeBSD 15.2/ZFS configurations with Candidate 4 frozen; no Round B trigger; not a hardware power-loss or FreeBSD containment certification.
 - Non-blocking review points reconciled: path-hygiene fragments removed from tracked FreeBSD artifacts and manifest regenerated (no experiment rerun); accepted checker's static macOS-only platform label corrected in current checker with historical report/artifacts retained unchanged; retained sanitized host records are not an independent remote binary re-hash; FreeBSD diagnostic remains explicitly uncontained; full-lockfile SPDX incomplete offline; SIGKILL/torn-write tests remain process-crash/page-cache evidence, not hardware power-loss durability.
-- Cross-platform storage admission was accepted by the owner on 2026-12-20 and is recorded in `ADR/0007`; final independent Phase 1 exit review is pending (`reviews/2026-12-20-phase1-exit-review-package.md`).
+- Cross-platform storage admission was accepted by the owner on 2026-12-20 and is recorded in `ADR/0007`; final independent Phase 1 exit review completed and mandatory corrections were resolved (`reviews/2026-12-20-phase1-exit-review-remediation.md`).
+- **Historical spike qualification (F3):** the frozen M1A Candidate 1 log parser contains the same corrupt-length-with-intact-trailer classification pattern found in production; spike results are preserved as historical evidence, but the broader claim that its corruption oracle ruled out this case is superseded. Production thread/ledger recovery now refuses truncation when an intact matching trailer contradicts a damaged length, verified by macOS and FreeBSD regressions.
 
+## 8. F12 Corrected Native Verification (Post-Exit-Review)
+
+- **Revision:** `36f56e516981176fd43bbd8b864ac71792f2ae46` clean clone on Lando2 FreeBSD 15.2.
+- **Results:** `cargo build --release --locked --offline` PASS (`42.39 s`); `cargo test --offline --locked` **22/22 PASS**; `scripts/check_adr0005.py` `all_passed: true` (core LOC `4,157`, max `src/ledger.rs 961`, 5 direct allowlisted deps, active-host 70 external crates, 87 lockfile, SPDX 71 verified / 16 unavailable retained, 5/5 distinct invariant tests).
+- **Corrected binary:** `4,560,136 B`, SHA-256 `4e6620d807816f2e40cb86bc54704099de7e73796fa3801b24cdba1c9d655021`.
+- **Artifacts:** `bench/phase1/results/2026-12-20-freebsd-corrected-36f56e5/` with manifest; historical `8f3c365` artifacts preserved unchanged. Correctness verification only; no benchmark rerun.

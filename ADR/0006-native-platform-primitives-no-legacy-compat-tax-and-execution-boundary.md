@@ -86,6 +86,12 @@ These choices remove every identified contradiction across discovery and ADRs 00
 
 `partially verified: historical Apple Container, isolated_output, FreeBSD/Lando2, and hermes-native evidence verified from local records on 2026-12-19; two-binary workspace, pre-dispatch reservation engine, Phase 2 ExecutionBackend contract, and FreeBSD Phase 1 build remain unverified pending implementation.`
 
+### Scoped Amendment — Phase 1 Exit Review Accounting Corrections (2026-12-20)
+
+- **Live strict-cap dispatch unavailable:** strict budget caps are accepted only on loopback/local routes with explicit `pricing_bound` plus required `prompt_transform_overhead_bps` complete-envelope bounds; live external provider routes with a strict cap are refused at config validation (`strict_budget_unavailable_for_live_route`) until a defensible provider-enforced billing contract is verified. Ordinary provider usage capture remains distinct and available without a strict cap.
+- **Accounting breaches preserve exposure:** reported cost above the reserved maximum, or response token counts above the declared prompt/completion bounds, durably transition the ledger operation to `AccountingBreach` (`SettleOverrun` frame). Actual reported exposure (including excessive-cost `Unknown.reported_cost_picos`) is preserved and never clipped to the reservation; subsequent reservations are refused pending reconciliation; `AccountingBreach` cannot be silently written off or converted to settled.
+- **Historical measurements unchanged:** no confirmed defect invalidates the admitted macOS M1C timing evidence; it remains attributed to accepted revision `8f3c365`, not to corrected binaries.
+
 ## Related decisions
 
 - `ADR-0001`: core 4-layer runtime extended with explicit `ExecutionBackend` separation and C4 client sequencing.

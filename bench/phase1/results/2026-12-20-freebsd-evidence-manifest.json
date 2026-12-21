@@ -1,6 +1,6 @@
 {
   "schema": "honk_freebsd_m1c_evidence_manifest.v1",
-  "generated_utc": "2026-12-20T23:30:00Z",
+  "generated_utc": "2026-12-20T23:20:00Z",
   "platform_scope": "freebsd-15.2-amd64-zfs (Lando2); separate from accepted macOS M1C",
   "accepted_revision": "8f3c365037bdeeaa1c725203f9348d27aa8082f8",
   "frozen_m1a_revision": "a857455dfc69a78236376b442f9305ec0fc331b0",
@@ -74,8 +74,8 @@
     },
     {
       "path": "bench/phase1/FREEBSD_M1C_EVIDENCE.md",
-      "size_bytes": 10488,
-      "sha256": "498b2d8bfc61706624365add9794b19ef02accbd3b5b7687ac7b635b394a40b2"
+      "size_bytes": 11834,
+      "sha256": "6adf5aa428f7b6eec6084fb2472bb532ce10e5869330e5f96783e01154e1c18b"
     }
   ]
 }
