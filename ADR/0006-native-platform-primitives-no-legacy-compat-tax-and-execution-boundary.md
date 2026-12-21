@@ -92,6 +92,10 @@ These choices remove every identified contradiction across discovery and ADRs 00
 - **Accounting breaches preserve exposure:** reported cost above the reserved maximum, or response token counts above the declared prompt/completion bounds, durably transition the ledger operation to `AccountingBreach` (`SettleOverrun` frame). Actual reported exposure (including excessive-cost `Unknown.reported_cost_picos`) is preserved and never clipped to the reservation; subsequent reservations are refused pending reconciliation; `AccountingBreach` cannot be silently written off or converted to settled.
 - **Historical measurements unchanged:** no confirmed defect invalidates the admitted macOS M1C timing evidence; it remains attributed to accepted revision `8f3c365`, not to corrected binaries.
 
+### Scoped Amendment — Historical Log Format Naming (D3) (2026-12-20)
+
+- The filenames `events.jsonl` and `usage.jsonl` cited in Decision item 1 (line 45) are superseded as the canonical storage format by Candidate 1 (ASCII-framed SHA-256 hash-chained log + external content-addressed blobs + `flock`) admitted in `ADR-0007`'s Phase 1 Cross-Platform Storage Admission amendment (2026-12-20). The underlying data-portability and offline-migration policy remains unchanged.
+
 ## Related decisions
 
 - `ADR-0001`: core 4-layer runtime extended with explicit `ExecutionBackend` separation and C4 client sequencing.

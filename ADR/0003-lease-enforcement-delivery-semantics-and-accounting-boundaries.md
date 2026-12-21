@@ -59,6 +59,12 @@ Accurate invariants prevent false confidence in security boundaries, failure rec
 
 `partially verified: billing failure modes verified against local Hermes DBs on 2026-12-19; Stage S0 offline benchmark (2026-12-20, bench/phase0/results/2026-12-20-s0/) empirically measured Hermes Zero idle RAM/network over 2,100.04 s (H0-Py 238.84 MiB / 0.0088 J; H0-CLI gateway 325.25 MiB / 2.7709 J self-exiting at 663.22 s; 0 idle inference/egress) and proved on a human-paced positive control (verdict: warmed at 1,500.15 s) that prompt_caching.cache_ttl: "off" disables keep-alives while prompt_caching.idle_warming: false is a no-op on stock Hermes 2d275bd138eeab50b638125b3610450493702e48; live Stage S1 billing capture, honk-node idle RAM/network, lease isolation, and crash-recovery state transitions remain unverified pending Phase 0 S1 and Phase 1-3 implementation.`
 
+### Scoped Amendment — Billing States (D-1) (2026-12-20)
+
+- Billing outcome states are exactly three: **`Settled`** (provider-reported positive settled `usage.cost`), **`VerifiedZero`** (with an explicit reason; free cache hit and verified free/local run are reasons), and **`Unknown`** (missing, malformed, negative, or ambiguous cost; nullable, never `0.0`).
+- **`included` is dropped** from the `cost_status` set above: nothing in `honk-core` can produce it because `ADR-0005` forbids borrowed subscription credentials.
+- This supersedes the four-value `cost_status IN (actual, free_cache_hit, included, unknown)` wording in Decision item 4 above (accepted text retained untouched).
+
 ## Related decisions
 
 - `ADR-0002`: constrains the lease manager, durable inbox, and `honk-node` idle claims.

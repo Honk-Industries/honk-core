@@ -94,6 +94,11 @@ Code generation collapses the cost of adding features while leaving debugging, s
 
 `partially verified: historical Hermes growth, refactor regrowth, supply-chain pinning, and PR #106742 forensic findings verified from independently audited git blobs and GitHub API records (2d275bd138eeab50b638125b3610450493702e48) on 2026-12-19; Stage S0 Exp A offline empirical baselines (CR-0, H0-Py, H0-CLI, H-Stock, H-Prod, Ref-Pi, Ref-OC, Ref-Codex) frozen on 2026-12-20 in bench/phase0/results/2026-12-20-s0/; Stage S1 live baselines and all proposed Phase 1-3 CI gates, dependency checks, invariant test suites, and regression thresholds remain unimplemented pending S1 authorization and Phase 1-3.`
 
+### Scoped Amendment — Six Zero-Tolerance Invariant Suites (D-2) (2026-12-20)
+
+- There are **six** zero-tolerance invariant suites, not five. **`BENCHMARK.md:95-101` is the canonical list** (adding the real-storage bounded systematic crash, concurrency, backup, and scoped read-hygiene suite from `ADR-0007` and expanding interrupted-effect recovery to cover `uncertain_external_effect`, retained unsettled reservations, and authority revalidation).
+- This supersedes the "five zero-tolerance invariant suites" phrasing in Decision item 9 and the summary table above (accepted text retained untouched).
+
 ## Related decisions
 
 - `ADR-0001`: establishes the `<10K` LOC original 4-layer core that this ADR protects against drift.

@@ -104,6 +104,8 @@ Separating **binding invariants** (accepted now) from **concrete storage impleme
 
 ### Scoped Amendment — Milestone 1A Round A Provisional Admission (2026-12-20)
 
+> Superseded in relevant part by the Phase 1 Cross-Platform Storage Admission scoped amendment (2026-12-20, below) for platform scope and by the Phase 1 Exit Review Remediation scoped amendment (2026-12-20, below) for the corrupt-payload-length oracle claim.
+
 Owner-authorized scoped amendment to the Phase 1 storage verification record; earlier accepted invariants and preserved candidates above remain unchanged.
 
 - **Honk macOS APFS Round A provisionally admitted:** Round A v1 (result SHA-256 `96c759e9…`) and corrected v2 (result SHA-256 `85c37997…`) on isolated branch `phase1/m1a-round-a-storage` (`a857455`) are admitted **provisionally** for macOS APFS only. Corrected v2 passed `11/11` B1/B2 oracle checks (`all_oracle_passed: true`) and independent `@oracle` review PASS. Durability evidence remains `SIGKILL`/torn-write and explicit `F_FULLFSYNC`/directory-barrier scope, not verified hardware power-loss durability.
@@ -113,6 +115,8 @@ Owner-authorized scoped amendment to the Phase 1 storage verification record; ea
 - **Dependency phrasing correction:** The Candidate 1 subtree (`libc`, `sha2`) has no bundled C implementation and no C compilation dependency; it invokes OS POSIX syscalls through `libc` FFI declarations.
 
 ### Scoped Amendment — Phase 1 Cross-Platform Storage Admission (2026-12-20, Owner Accepted Subject to Final Independent Exit Review)
+
+> Superseded in relevant part by the Phase 1 Exit Review Remediation scoped amendment (2026-12-20, below) for the pending exit-review / F12 native verification status.
 
 Owner-authorized scoped amendment recording the Phase 1 storage decision and scope boundaries; earlier accepted invariants, candidate definitions, and historical evidence remain unchanged.
 

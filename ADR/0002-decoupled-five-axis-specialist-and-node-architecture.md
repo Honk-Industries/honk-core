@@ -74,3 +74,8 @@ Separating identity, state, execution, model, and host eliminates per-specialist
 - `ADR-0005`: prohibits direct/transitive LLM client dependencies and provider credential access in `honk-node` and enforces external-first feature admission.
 - `ADR-0006`: formalizes the two-binary workspace (`honk` + `honk-node`), Phase 1 FreeBSD 15.2 compatibility, and orthogonal `ExecutionBackend` boundary.
 - `ADR-0007`: preserves single-writer and independent recovery invariants without prematurely selecting CAS, SQLite, or resident coordination.
+
+### Scoped Amendment — Storage Selection & Implemented Route-Pin Fields (2026-12-20)
+
+- **Storage (D2):** The Phase 1 thread-store mechanism choice referenced in Decision item 2 above is resolved by `ADR-0007`'s Phase 1 Cross-Platform Storage Admission amendment (2026-12-20): Candidate 1 is canonical on tested macOS APFS and FreeBSD 15.2/ZFS; Candidate 4 remains frozen; no Round B is authorized.
+- **Route-pin tuple vs `src/config.rs`:** Decision item 4 above uses conceptual names `(provider, model, upstream_only, allow_fallbacks=false, max_usd)`. The implemented Phase 1 config (`src/config.rs:31-66,108-113`) uses `route.{base_url, model, provider_only, allow_fallbacks, expected_response_provider}` (plus optional wire/bound fields) and separates the budget cap into `budget.cap_usd`; `upstream_only` and `max_usd` do not exist as `RouteConfig` fields.

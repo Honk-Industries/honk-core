@@ -77,3 +77,7 @@ An original minimal core lets Honk Industries enforce all six operational invari
 - `ADR-0005`: codifies structural complexity controls, CI/dependency ceilings, and core admission gates protecting this architecture.
 - `ADR-0006`: resolves two-binary workspace split, pre-dispatch reservations, native platform primitives, client sequencing, and orthogonal `ExecutionBackend` boundary.
 - `ADR-0007`: replaces premature JSONL commitment with mechanism-agnostic single-authoritative-store, crash-recovery, scoped side-effect-free read, and out-of-band provenance invariants.
+
+### Scoped Amendment — Storage Selection Closed (D2) (2026-12-20)
+
+- The Phase 1 storage-mechanism choice referenced in Decision Layer 3 above is resolved by `ADR-0007`'s Phase 1 Cross-Platform Storage Admission amendment (2026-12-20): Candidate 1 (ASCII-framed SHA-256 hash-chained log + external content-addressed blobs + `flock`) is canonical on tested macOS APFS and FreeBSD 15.2/ZFS; Candidate 4 remains frozen; no Round B is authorized.
