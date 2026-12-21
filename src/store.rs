@@ -518,11 +518,14 @@ fn is_valid_truncated_header_prefix(prefix: &str, expected_seq: u64, expected_pr
                     }
                 }
                 3 => {
-                    const KINDS: [&str; 4] = [
+                    const KINDS: [&str; 7] = [
                         "user_message",
                         "assistant_message",
                         "dispatch_intent",
                         "dispatch_receipt",
+                        "dispatch_error",
+                        "tool_intent",
+                        "tool_receipt",
                     ];
                     if is_partial {
                         KINDS.iter().any(|k| k.starts_with(tok))

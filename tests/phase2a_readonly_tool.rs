@@ -3,24 +3,33 @@
 //! Strictly offline ($0.00 live spend, loopback mock HTTP only). Exercises the real
 //! compiled `honk` binary (`CARGO_BIN_EXE_honk`) and macOS Seatbelt OS confinement.
 
-use honk::config::{ExecutionBackendKind, HonkConfig};
+use honk::config::{ExecutionBackendKind, HonkConfig, PolicyAction, PolicyConfig};
+#[cfg(target_os = "macos")]
 use honk::durability::{sha256_hex, snapshot_dir_tree};
 use honk::ledger::{self, OpLedgerState};
-use honk::sandbox::{capability_matrix, ensure_backend_supported, spawn_confined_seatbelt};
+use honk::policy::{evaluate_read_policy, PolicyDecision};
+#[cfg(target_os = "macos")]
+use honk::sandbox::{spawn_confined_seatbelt, SEATBELT_READ_PROFILE};
+use honk::sandbox::{capability_matrix, ensure_backend_supported, run_confined_read_worker};
+#[cfg(target_os = "macos")]
+use honk::store::ToolReceiptPayload;
 use honk::store::{
-    self, DispatchErrorPayload, ThreadEventKind, ThreadInspectOutcome, ToolReceiptPayload,
+    self, DispatchErrorPayload, ThreadEventKind, ThreadInspectOutcome, ThreadWriter,
 };
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+#[cfg(target_os = "macos")]
 use std::os::unix::io::IntoRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+#[cfg(target_os = "macos")]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -77,6 +86,7 @@ struct MockRequest {
     body: Vec<u8>,
 }
 
+#[allow(dead_code)]
 enum MockAction {
     Json(u16, Value),
     DropConnection,
@@ -236,6 +246,7 @@ fn write_cfg(dir: &TestDir, name: &str, val: Value) -> PathBuf {
     p
 }
 
+#[allow(dead_code)]
 fn tool_call_resp(call_id: &str, name: &str, args_json: &str, cost: &str) -> Value {
     json!({
         "id": "gen-tool-1",
@@ -585,6 +596,7 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
 // 2. Phase 2A End-to-End Confined Read-Only Tool Round Trip & Accounting
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 #[test]
 fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     let dir = TestDir::new("e2e-roundtrip");
@@ -737,7 +749,15 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
     fs::create_dir_all(&ws).unwrap();
 
     // Explicit per-backend capability matrices (ADR-0006, I-13).
+    #[cfg(target_os = "macos")]
     assert!(capability_matrix(ExecutionBackendKind::Seatbelt).supported_on_host);
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(!capability_matrix(ExecutionBackendKind::Seatbelt).supported_on_host);
+        assert!(ensure_backend_supported(ExecutionBackendKind::Seatbelt)
+            .unwrap_err()
+            .contains("unsupported_confinement_backend"));
+    }
     assert!(!capability_matrix(ExecutionBackendKind::Capsicum).supported_on_host);
     assert!(!capability_matrix(ExecutionBackendKind::Landlock).supported_on_host);
     assert!(!capability_matrix(ExecutionBackendKind::Disabled).supported_on_host);
@@ -889,6 +909,60 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
             "case {name}: expected {expected_err:?}, got {err:?}"
         );
     }
+
+    // Real binary `honk run` must also refuse unsupported/disabled confinement backends
+    // before making any HTTP call or creating any thread directory (I-4, I-13).
+    let unsupported_cli_backends: &[(&str, &str)] = &[
+        ("capsicum", "unsupported_confinement_backend"),
+        ("landlock", "unsupported_confinement_backend"),
+        ("disabled", "confinement_disabled_fail_closed"),
+        #[cfg(not(target_os = "macos"))]
+        ("seatbelt", "unsupported_confinement_backend"),
+    ];
+
+    for &(backend_name, expected_err) in unsupported_cli_backends {
+        let cfg_file = write_cfg(
+            &dir,
+            &format!("unsupported-{backend_name}.json"),
+            json!({
+                "route": {
+                    "base_url": srv.base_url(),
+                    "model": "mock/local-2a",
+                    "verified_free_or_local": true
+                },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": backend_name }
+            }),
+        );
+        let td = dir.join(&format!("thread-unsupported-{backend_name}"));
+        let out = run_honk(&[
+            "run",
+            "--config",
+            cfg_file.to_str().unwrap(),
+            "--prompt",
+            "must refuse",
+            "--op-id",
+            &format!("op-unsupported-{backend_name}"),
+            "--thread",
+            td.to_str().unwrap(),
+        ]);
+        assert!(
+            !out.status.success(),
+            "backend {backend_name} must refuse execution on {}",
+            std::env::consts::OS
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_err),
+            "backend {backend_name}: expected {expected_err:?}, got stderr={stderr:?}"
+        );
+        assert!(
+            !td.exists(),
+            "refused backend {backend_name} must not create thread files"
+        );
+    }
+
     assert_eq!(
         srv.captured_requests().len(),
         1,
@@ -900,6 +974,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
 // 4. Policy, Traversal, Symlink, Non-Regular, Tool-Args, and File/Output Bounds
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 #[test]
 fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     let dir = TestDir::new("policy-and-bounds");
@@ -1155,6 +1230,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
 // 5. Request / Tool / Spend / Wall-Time Bounds
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 #[test]
 fn p2a_bounds_requests_tools_spend_and_wall_time() {
     let dir = TestDir::new("run-bounds");
@@ -1260,6 +1336,7 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
 // 6. Durable Tool Intent SIGKILL (No Auto-Replay) & Safe-Boundary Cancellation
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 #[test]
 fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
     let dir = TestDir::new("sigkill-and-cancel");
@@ -1475,6 +1552,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
 // 7. Synthetic Negative Confinement Controls (Real OS Seatbelt Kernel Proof)
 // ---------------------------------------------------------------------------
 
+#[cfg(target_os = "macos")]
 #[test]
 fn p2a_synthetic_negative_confinement_controls_seatbelt() {
     let dir = TestDir::new("seatbelt-negative-controls");
@@ -1578,13 +1656,17 @@ fn main() {
         String::from_utf8_lossy(&comp.stderr)
     );
 
-    // Intentionally set a sensitive credential in parent env AND open a leaked non-CLOEXEC fd.
-    env_set_for_test("OPENROUTER_API_KEY", "sk-or-canary-secret-never-leak");
-    let raw_fd = fs::File::open(&leaked_secret_file).unwrap().into_raw_fd();
-    unsafe {
-        // Explicitly CLEAR FD_CLOEXEC so this fd WOULD leak unless spawn_confined_seatbelt scrubs it!
-        assert_eq!(libc::fcntl(raw_fd, libc::F_SETFD, 0), 0);
-    }
+    // Intentionally set a sensitive credential in parent env AND open a leaked non-CLOEXEC fd
+    // at fd >= 64 (via F_DUPFD, which clears FD_CLOEXEC and avoids colliding with low fds like
+    // fd 3 that macOS dyld/libSystem may allocate inside the confined probe process).
+    env_set_for_test("OPENROUTER_API_KEY", "sk-or-...leak");
+    let orig_fd = fs::File::open(&leaked_secret_file).unwrap().into_raw_fd();
+    let raw_fd = unsafe {
+        let dup = libc::fcntl(orig_fd, libc::F_DUPFD, 64);
+        libc::close(orig_fd);
+        assert!(dup >= 64, "F_DUPFD failed: {}", std::io::Error::last_os_error());
+        dup
+    };
 
     let fd_str = raw_fd.to_string();
     let net_str = decoy_addr.to_string();
@@ -1630,9 +1712,304 @@ fn main() {
         decoy.accept().is_err(),
         "decoy loopback listener must receive zero connections"
     );
+
+    // Blocker #1 regression: Seatbelt's own credential deny rules MUST override earlier
+    // `(allow file-read-data/metadata (literal (param "TARGET")))` even when TARGET points
+    // directly at `$HOME/.ssh/*` or `$HOME/.netrc` (independent of parent policy).
+    // Invokes `/usr/bin/sandbox-exec` directly with the verbatim `SEATBELT_READ_PROFILE`
+    // and synthetic REAL_HOME/CANON_HOME params (avoids mutating process-global HOME across threads).
+    let fake_home = dir.join("fake-home");
+    fs::create_dir_all(fake_home.join(".ssh")).unwrap();
+    let ssh_canary = fake_home.join(".ssh").join("id_test");
+    let netrc_canary = fake_home.join(".netrc");
+    fs::write(&ssh_canary, "SSH_SECRET_CANARY").unwrap();
+    fs::write(&netrc_canary, "NETRC_SECRET_CANARY").unwrap();
+    let fake_home_canon = fs::canonicalize(&fake_home).unwrap();
+    let ssh_canon = fs::canonicalize(&ssh_canary).unwrap();
+    let netrc_canon = fs::canonicalize(&netrc_canary).unwrap();
+    let honk_canon = fs::canonicalize(honk_bin()).unwrap();
+
+    for (label, cred_target) in [("ssh", &ssh_canon), ("netrc", &netrc_canon)] {
+        let cred_out = Command::new("/usr/bin/sandbox-exec")
+            .env_clear()
+            .env("LC_ALL", "C")
+            .arg("-p")
+            .arg(SEATBELT_READ_PROFILE)
+            .arg("-D")
+            .arg(format!("EXE={}", honk_canon.to_str().unwrap()))
+            .arg("-D")
+            .arg(format!("TARGET={}", cred_target.to_str().unwrap()))
+            .arg("-D")
+            .arg(format!("REAL_HOME={}", fake_home.to_str().unwrap()))
+            .arg("-D")
+            .arg(format!("CANON_HOME={}", fake_home_canon.to_str().unwrap()))
+            .arg("--")
+            .arg(&honk_canon)
+            .args([
+                "__confined-read",
+                "--path",
+                cred_target.to_str().unwrap(),
+                "--max-file-bytes",
+                "4096",
+                "--max-output-bytes",
+                "1024",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            !cred_out.status.success(),
+            "Seatbelt must deny reading {label} TARGET directly; stdout={}",
+            String::from_utf8_lossy(&cred_out.stdout)
+        );
+        let cred_stderr = String::from_utf8_lossy(&cred_out.stderr);
+        assert!(
+            cred_stderr.contains("Operation not permitted")
+                || cred_stderr.contains("Permission denied"),
+            "Seatbelt {label} denial expected EPERM/EACCES, got stderr={cred_stderr}"
+        );
+    }
 }
 
+#[cfg(target_os = "macos")]
 fn env_set_for_test(k: &str, v: &str) {
     // Edition 2021 safe set_var; isolated to this test binary process.
     std::env::set_var(k, v);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Portable Security Boundary & Regression Tests (macOS + FreeBSD)
+// ---------------------------------------------------------------------------
+
+/// Explicitly tests and documents the POSIX hardlink security boundary:
+/// - Configured `hard_deny`, built-in `hard_deny` (`.env`), and symlinks to them are blocked.
+/// - A pre-existing local hardlink inside `read_allow` pointing to the same inode (`nlink >= 2`)
+///   DOES bypass path-based policy (`evaluate_read_policy`) and path-based Seatbelt `(literal TARGET)`.
+#[test]
+fn p2a_hardlink_security_boundary_against_hard_deny() {
+    let dir = TestDir::new("hardlink-boundary");
+    let ws = dir.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+
+    let secret_hard_deny = ws.join("hard_blocked.txt");
+    fs::write(&secret_hard_deny, "CONFIGURED_HARD_DENY_SECRET").unwrap();
+    let builtin_env = ws.join(".env");
+    fs::write(&builtin_env, "BUILTIN_ENV_SECRET=1").unwrap();
+
+    let symlink_alias = ws.join("symlink_alias.txt");
+    std::os::unix::fs::symlink(&secret_hard_deny, &symlink_alias).unwrap();
+
+    let hardlink_configured = ws.join("hardlink_configured.txt");
+    fs::hard_link(&secret_hard_deny, &hardlink_configured).unwrap();
+    let hardlink_builtin = ws.join("hardlink_builtin.txt");
+    fs::hard_link(&builtin_env, &hardlink_builtin).unwrap();
+
+    // Confirm real POSIX hardlink metadata: identical (dev, ino) and nlink >= 2.
+    let m_orig = fs::symlink_metadata(&secret_hard_deny).unwrap();
+    let m_link = fs::symlink_metadata(&hardlink_configured).unwrap();
+    assert_eq!(m_orig.dev(), m_link.dev());
+    assert_eq!(m_orig.ino(), m_link.ino());
+    assert!(m_link.nlink() >= 2);
+
+    let policy = PolicyConfig {
+        default_action: PolicyAction::Deny,
+        read_allow: vec![ws.to_str().unwrap().to_string()],
+        read_ask: vec![],
+        read_deny: vec![],
+        hard_deny: vec![secret_hard_deny.to_str().unwrap().to_string()],
+    };
+
+    // 1. Direct paths and symlink alias are refused.
+    assert_eq!(
+        evaluate_read_policy(&policy, secret_hard_deny.to_str().unwrap()).label(),
+        "hard_deny"
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, builtin_env.to_str().unwrap()).label(),
+        "hard_deny"
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, symlink_alias.to_str().unwrap()),
+        PolicyDecision::Deny {
+            reason: "symlink_target_rejected".to_string()
+        }
+    );
+
+    // 2. Hardlinks inside `read_allow` bypass path-based policy & worker open (documented boundary).
+    let canon_hl_cfg = match evaluate_read_policy(&policy, hardlink_configured.to_str().unwrap()) {
+        PolicyDecision::Allow { canonical_path, .. } => canonical_path,
+        other => panic!("expected documented hardlink bypass to return Allow, got {other:?}"),
+    };
+    let read_cfg = run_confined_read_worker(&canon_hl_cfg, 4096, 1024).unwrap();
+    assert_eq!(read_cfg.content, "CONFIGURED_HARD_DENY_SECRET");
+
+    let canon_hl_env = match evaluate_read_policy(&policy, hardlink_builtin.to_str().unwrap()) {
+        PolicyDecision::Allow { canonical_path, .. } => canonical_path,
+        other => panic!("expected documented builtin hardlink bypass to return Allow, got {other:?}"),
+    };
+    let read_env = run_confined_read_worker(&canon_hl_env, 4096, 1024).unwrap();
+    assert_eq!(read_env.content, "BUILTIN_ENV_SECRET=1");
+
+    // 3. On macOS, Seatbelt path matching `(literal (param "TARGET"))` also permits reading
+    //    the hardlink inside `read_allow` because Seatbelt evaluates paths, not inodes.
+    #[cfg(target_os = "macos")]
+    {
+        let sb_out = spawn_confined_seatbelt(
+            Path::new(honk_bin()),
+            &canon_hl_cfg,
+            &[
+                "__confined-read",
+                "--path",
+                canon_hl_cfg.to_str().unwrap(),
+                "--max-file-bytes",
+                "4096",
+                "--max-output-bytes",
+                "1024",
+            ],
+            Duration::from_secs(10),
+            16_384,
+        )
+        .unwrap();
+        assert_eq!(sb_out.exit_code, Some(0));
+        let parsed: Value = serde_json::from_slice(&sb_out.stdout).unwrap();
+        assert_eq!(parsed["content"], "CONFIGURED_HARD_DENY_SECRET");
+    }
+}
+
+/// Blocker #2 regression: torn/truncated headers for Phase 2A event kinds
+/// (`dispatch_error`, `tool_intent`, `tool_receipt`) must be classified as `TruncatedTail`
+/// and cleanly repaired by `honk recover`, never misclassified as `InteriorCorruption`.
+#[test]
+fn p2a_recover_truncated_header_for_phase2a_event_kinds() {
+    let dir = TestDir::new("recover-p2a-kinds");
+
+    for (case_name, torn_header) in [
+        ("dispatch_error_partial", "HLOG1 2 op-1:error dispatch_er"),
+        ("dispatch_error_full", "HLOG1 2 op-1:error dispatch_error op-1 - 0"),
+        ("tool_intent_partial", "HLOG1 2 op-1-t1:intent tool_in"),
+        ("tool_intent_full", "HLOG1 2 op-1-t1:intent tool_intent op-1-t1 - 0"),
+        ("tool_receipt_partial", "HLOG1 2 op-1-t1:receipt tool_rec"),
+        ("tool_receipt_full", "HLOG1 2 op-1-t1:receipt tool_receipt op-1-t1 - 0"),
+    ] {
+        let td = dir.join(case_name);
+        {
+            let mut w = ThreadWriter::open(&td).unwrap();
+            w.append("op-1:user", ThreadEventKind::UserMessage, None, b"hello")
+                .unwrap();
+        }
+        {
+            let mut f = OpenOptions::new()
+                .append(true)
+                .open(td.join("thread.hlog"))
+                .unwrap();
+            f.write_all(torn_header.as_bytes()).unwrap();
+            f.sync_all().unwrap();
+        }
+
+        match store::inspect_readonly(&td) {
+            ThreadInspectOutcome::RefusedTruncatedTail {
+                valid_prefix_count, ..
+            } => {
+                assert_eq!(valid_prefix_count, 1, "case {case_name}");
+            }
+            other => panic!(
+                "case {case_name}: expected RefusedTruncatedTail, got {other:?}"
+            ),
+        }
+
+        let rec = run_honk(&["recover", "--thread", td.to_str().unwrap()]);
+        assert!(
+            rec.status.success(),
+            "case {case_name}: recover failed: {}",
+            String::from_utf8_lossy(&rec.stderr)
+        );
+        let rec_json: Value = serde_json::from_slice(&rec.stdout).unwrap();
+        assert_eq!(
+            rec_json["thread"]["status"], "repaired_trailing_truncate",
+            "case {case_name}"
+        );
+        assert_eq!(rec_json["thread"]["event_count"], 1, "case {case_name}");
+        assert_eq!(
+            rec_json["thread"]["truncated_bytes"],
+            torn_header.len() as u64,
+            "case {case_name}"
+        );
+    }
+}
+
+/// Portable policy & confined-worker bounds test (runs on FreeBSD as well as macOS).
+#[test]
+fn p2a_portable_policy_and_worker_bounds() {
+    let dir = TestDir::new("portable-policy-worker");
+    let ws = dir.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let outside = dir.join("outside.txt");
+    fs::write(&outside, "outside-secret").unwrap();
+
+    let ok_file = ws.join("ok.txt");
+    fs::write(&ok_file, "portable-ok").unwrap();
+    let key_file = ws.join("alpha.key");
+    fs::write(&key_file, "key-material").unwrap();
+    let big_file = ws.join("big.txt");
+    fs::write(&big_file, "x".repeat(5000)).unwrap();
+    let trunc_file = ws.join("trunc.txt");
+    let mut utf8_data = "a".repeat(1022);
+    utf8_data.push_str("€€€");
+    fs::write(&trunc_file, &utf8_data).unwrap();
+    let stray_file = ws.join("stray.bin");
+    fs::write(&stray_file, [0xF0u8, 0x00, 0x01, 0x02]).unwrap();
+    let sym_escape = ws.join("escape.txt");
+    std::os::unix::fs::symlink(&outside, &sym_escape).unwrap();
+    let fifo_path = ws.join("pipe.fifo");
+    let c_fifo = std::ffi::CString::new(fifo_path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+    let policy = PolicyConfig {
+        default_action: PolicyAction::Deny,
+        read_allow: vec![ws.to_str().unwrap().to_string()],
+        read_ask: vec![],
+        read_deny: vec![],
+        hard_deny: vec![format!("{}/*.key", ws.to_str().unwrap())],
+    };
+
+    assert_eq!(
+        evaluate_read_policy(&policy, ok_file.to_str().unwrap()).label(),
+        "allow"
+    );
+    assert_eq!(
+        evaluate_read_policy(
+            &policy,
+            fs::canonicalize(&key_file).unwrap().to_str().unwrap()
+        )
+        .label(),
+        "hard_deny"
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, sym_escape.to_str().unwrap()).label(),
+        "deny"
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, fifo_path.to_str().unwrap()).label(),
+        "deny"
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, &format!("{}/../outside.txt", ws.to_str().unwrap())).label(),
+        "deny"
+    );
+
+    assert!(run_confined_read_worker(&big_file, 4096, 1024)
+        .unwrap_err()
+        .contains("file_size_bound_exceeded"));
+    assert!(run_confined_read_worker(&stray_file, 4096, 1)
+        .unwrap_err()
+        .contains("non_utf8_file_rejected"));
+    assert!(run_confined_read_worker(&sym_escape, 4096, 1024)
+        .unwrap_err()
+        .contains("open_refused"));
+    assert!(run_confined_read_worker(&fifo_path, 4096, 1024)
+        .unwrap_err()
+        .contains("non_regular_file_rejected"));
+
+    let trunc = run_confined_read_worker(&trunc_file, 4096, 1024).unwrap();
+    assert!(trunc.truncated);
+    assert_eq!(trunc.bytes_read, 1022);
 }

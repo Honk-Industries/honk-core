@@ -2,6 +2,12 @@
 //!
 //! Strictly orthogonal to `src/sandbox.rs`: determines *what* paths may be read,
 //! never *where* or how OS confinement runs.
+//!
+//! Security boundary (POSIX hardlinks): evaluation is path-based (`lstat` + `canonicalize` +
+//! zero-symlink walk). A pre-existing local hardlink inside `read_allow` sharing an inode with
+//! a `hard_deny` path bypasses both path-based policy and path-based Seatbelt rules (equivalent
+//! local write authority to copying the bytes into `read_allow`). Tested explicitly in
+//! `tests/phase2a_readonly_tool.rs`.
 
 use crate::config::{PolicyAction, PolicyConfig};
 use std::fs;

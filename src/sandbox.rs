@@ -69,7 +69,10 @@ pub const SEATBELT_READ_PROFILE: &str = r#"(version 1)
 (allow file-read-data (literal (param "EXE")) (literal (param "TARGET")))
 (allow file-read-metadata (literal (param "EXE")) (literal (param "TARGET")))
 (allow file-map-executable (literal (param "EXE")))
-(deny file-read*
+;; Match exact operations (`file-read-data`, `file-read-metadata`) alongside `file-read*`:
+;; in macOS SBPL, more-specific earlier `allow file-read-data` shadows a later wildcard
+;; `deny file-read*` unless the specific operations are denied explicitly.
+(deny file-read* file-read-data file-read-metadata
   (subpath "/Library/Keychains")
   (subpath (string-append (param "REAL_HOME") "/Library/Keychains"))
   (subpath (string-append (param "REAL_HOME") "/.ssh"))
