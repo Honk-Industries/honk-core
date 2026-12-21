@@ -71,7 +71,7 @@ All concrete regression thresholds are derived strictly from measured baselines 
   - Thin `honk-node` (Phase 3): durable inbox/outbox, coordinator-enforced stateful resource leases (requiring brokered/isolated access paths), disconnect-safe long-running jobs, live log streaming, reattachment, explicit cancellation, and checksum-verified artifact retrieval.
 
 ### B. External to Kernel (Broader Honk Product)
-- **Interactive surfaces:** Thin, keyboard-driven, information-dense **TUI** built first alongside CLI (separate binary/repo consuming `honk-core`'s event protocol: streaming, uninterrupted input, collapsible execution trees, specialist views, persistent context/cost visibility). Afterward, evaluate reusing `~/Code/hermes-native` vs a The-Lounge-style self-hosted web client (never building both in parallel).
+- **Interactive surfaces:** Thin, keyboard-driven, information-dense **TUI** built first alongside CLI (separate binary/repo consuming `honk-core`'s event protocol: streaming, uninterrupted input, collapsible execution trees, specialist views, persistent context/cost visibility; appearance specified by the golden transcripts in `honk-tui-golden/`). Afterward, evaluate reusing `~/Code/hermes-native` vs a The-Lounge-style self-hosted web client (never building both in parallel).
 - **External deterministic ops & memory utilities:** Host monitoring, WoL, scheduling (`launchd`/cron), Git worktree wrappers, external indexing/retrieval (`rg`, Tree-sitter RepoMap, wiki search), reviewable Markdown memory proposal/recall/forgetting helpers (`~/wiki`).
 - **Thin adapters & DAG runner:** Client-side static DAG runner; External Harness Adapters wrapping stock Hermes (`@comms`, legacy workflows), Codex, or Pi.
 

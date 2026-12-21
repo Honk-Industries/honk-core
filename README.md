@@ -40,7 +40,7 @@ Early. Phase 1 is complete: the single-request client, multi-turn threads, crash
 
 **Not yet**
 
-- Tools, sandboxed execution, an interactive TUI, Linux support.
+- Tools, sandboxed execution, an interactive TUI (its design is specified in [`honk-tui-golden/`](honk-tui-golden/)), Linux support.
 - Strict caps on live provider routes. These are refused by design until a provider offers an enforceable upper bound on cost.
 
 ## Build
@@ -96,6 +96,7 @@ One headline number, with its scope: a single blank request against a local mock
 | [`RESEARCH.md`](RESEARCH.md) | Survey of eight agent harnesses and lessons learned |
 | [`HANDOFF.md`](HANDOFF.md) | Current state and stop gates |
 | [`AGENTS.md`](AGENTS.md) | Operating rules for agents working in this repository |
+| [`honk-tui-golden/`](honk-tui-golden/) | The terminal interface's design, as golden transcripts |
 
 ## Relationship to Hermes Agent
 
