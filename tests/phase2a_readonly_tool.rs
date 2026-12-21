@@ -10,7 +10,10 @@ use honk::ledger::{self, OpLedgerState};
 use honk::policy::{evaluate_read_policy, PolicyDecision};
 #[cfg(target_os = "macos")]
 use honk::sandbox::{spawn_confined_seatbelt, SEATBELT_READ_PROFILE};
-use honk::sandbox::{capability_matrix, ensure_backend_supported, run_confined_read_worker};
+use honk::sandbox::{
+    capability_matrix, ensure_backend_supported, resolve_home_params_with_env,
+    run_confined_read_worker,
+};
 #[cfg(target_os = "macos")]
 use honk::store::ToolReceiptPayload;
 use honk::store::{
@@ -1657,14 +1660,43 @@ fn main() {
     );
 
     // Intentionally set a sensitive credential in parent env AND open a leaked non-CLOEXEC fd
-    // at fd >= 64 (via F_DUPFD, which clears FD_CLOEXEC and avoids colliding with low fds like
-    // fd 3 that macOS dyld/libSystem may allocate inside the confined probe process).
+    // above the former 65_536 scrub ceiling (when RLIMIT_NOFILE allows raising soft limit),
+    // falling back to fd >= 64 only if the host hard limit is lower.
     env_set_for_test("OPENROUTER_API_KEY", "sk-or-...leak");
+    let target_min_fd: libc::c_int = unsafe {
+        let mut rl = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl) == 0 {
+            let desired: libc::rlim_t = 66_560;
+            if rl.rlim_cur < desired && (rl.rlim_max == libc::RLIM_INFINITY || rl.rlim_max >= desired) {
+                let raised = libc::rlimit {
+                    rlim_cur: desired,
+                    rlim_max: rl.rlim_max,
+                };
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+                    rl.rlim_cur = desired;
+                }
+            }
+            if rl.rlim_cur >= desired {
+                66_000
+            } else {
+                64
+            }
+        } else {
+            64
+        }
+    };
     let orig_fd = fs::File::open(&leaked_secret_file).unwrap().into_raw_fd();
     let raw_fd = unsafe {
-        let dup = libc::fcntl(orig_fd, libc::F_DUPFD, 64);
+        let dup = libc::fcntl(orig_fd, libc::F_DUPFD, target_min_fd);
         libc::close(orig_fd);
-        assert!(dup >= 64, "F_DUPFD failed: {}", std::io::Error::last_os_error());
+        assert!(
+            dup >= target_min_fd,
+            "F_DUPFD({target_min_fd}) failed: {}",
+            std::io::Error::last_os_error()
+        );
         dup
     };
 
@@ -1713,23 +1745,36 @@ fn main() {
         "decoy loopback listener must receive zero connections"
     );
 
-    // Blocker #1 regression: Seatbelt's own credential deny rules MUST override earlier
-    // `(allow file-read-data/metadata (literal (param "TARGET")))` even when TARGET points
-    // directly at `$HOME/.ssh/*` or `$HOME/.netrc` (independent of parent policy).
-    // Invokes `/usr/bin/sandbox-exec` directly with the verbatim `SEATBELT_READ_PROFILE`
-    // and synthetic REAL_HOME/CANON_HOME params (avoids mutating process-global HOME across threads).
-    let fake_home = dir.join("fake-home");
-    fs::create_dir_all(fake_home.join(".ssh")).unwrap();
-    let ssh_canary = fake_home.join(".ssh").join("id_test");
-    let netrc_canary = fake_home.join(".netrc");
-    fs::write(&ssh_canary, "SSH_SECRET_CANARY").unwrap();
-    fs::write(&netrc_canary, "NETRC_SECRET_CANARY").unwrap();
-    let fake_home_canon = fs::canonicalize(&fake_home).unwrap();
-    let ssh_canon = fs::canonicalize(&ssh_canary).unwrap();
-    let netrc_canon = fs::canonicalize(&netrc_canary).unwrap();
+    // Blocker #1 + HOME-mutation regression: Seatbelt's own credential deny rules MUST override
+    // earlier `(allow file-read-data/metadata (literal (param "TARGET")))` for BOTH the
+    // authoritative OS passwd home (`PW_HOME`/`PW_CANON_HOME`) AND a distinct mutated `ENV_HOME`
+    // (`ENV_HOME`/`ENV_CANON_HOME`), even when TARGET points directly at `.ssh/*` or `.netrc`.
+    let fake_pw_home = dir.join("fake-pw-home");
+    let fake_env_home = dir.join("fake-env-home");
+    fs::create_dir_all(fake_pw_home.join(".ssh")).unwrap();
+    fs::create_dir_all(fake_env_home.join(".ssh")).unwrap();
+    let pw_ssh = fake_pw_home.join(".ssh").join("id_test");
+    let pw_netrc = fake_pw_home.join(".netrc");
+    let env_ssh = fake_env_home.join(".ssh").join("id_test");
+    let env_netrc = fake_env_home.join(".netrc");
+    fs::write(&pw_ssh, "PW_SSH_SECRET_CANARY").unwrap();
+    fs::write(&pw_netrc, "PW_NETRC_SECRET_CANARY").unwrap();
+    fs::write(&env_ssh, "ENV_SSH_SECRET_CANARY").unwrap();
+    fs::write(&env_netrc, "ENV_NETRC_SECRET_CANARY").unwrap();
+    let fake_pw_canon = fs::canonicalize(&fake_pw_home).unwrap();
+    let fake_env_canon = fs::canonicalize(&fake_env_home).unwrap();
+    let pw_ssh_canon = fs::canonicalize(&pw_ssh).unwrap();
+    let pw_netrc_canon = fs::canonicalize(&pw_netrc).unwrap();
+    let env_ssh_canon = fs::canonicalize(&env_ssh).unwrap();
+    let env_netrc_canon = fs::canonicalize(&env_netrc).unwrap();
     let honk_canon = fs::canonicalize(honk_bin()).unwrap();
 
-    for (label, cred_target) in [("ssh", &ssh_canon), ("netrc", &netrc_canon)] {
+    for (label, cred_target) in [
+        ("pw_ssh", &pw_ssh_canon),
+        ("pw_netrc", &pw_netrc_canon),
+        ("env_ssh", &env_ssh_canon),
+        ("env_netrc", &env_netrc_canon),
+    ] {
         let cred_out = Command::new("/usr/bin/sandbox-exec")
             .env_clear()
             .env("LC_ALL", "C")
@@ -1740,9 +1785,13 @@ fn main() {
             .arg("-D")
             .arg(format!("TARGET={}", cred_target.to_str().unwrap()))
             .arg("-D")
-            .arg(format!("REAL_HOME={}", fake_home.to_str().unwrap()))
+            .arg(format!("PW_HOME={}", fake_pw_home.to_str().unwrap()))
             .arg("-D")
-            .arg(format!("CANON_HOME={}", fake_home_canon.to_str().unwrap()))
+            .arg(format!("PW_CANON_HOME={}", fake_pw_canon.to_str().unwrap()))
+            .arg("-D")
+            .arg(format!("ENV_HOME={}", fake_env_home.to_str().unwrap()))
+            .arg("-D")
+            .arg(format!("ENV_CANON_HOME={}", fake_env_canon.to_str().unwrap()))
             .arg("--")
             .arg(&honk_canon)
             .args([
@@ -1780,13 +1829,15 @@ fn env_set_for_test(k: &str, v: &str) {
 // 8. Portable Security Boundary & Regression Tests (macOS + FreeBSD)
 // ---------------------------------------------------------------------------
 
-/// Explicitly tests and documents the POSIX hardlink security boundary:
-/// - Configured `hard_deny`, built-in `hard_deny` (`.env`), and symlinks to them are blocked.
-/// - A pre-existing local hardlink inside `read_allow` pointing to the same inode (`nlink >= 2`)
-///   DOES bypass path-based policy (`evaluate_read_policy`) and path-based Seatbelt `(literal TARGET)`.
+/// Fail-closed hardlink regression test (macOS + FreeBSD):
+/// - Direct `hard_deny`, built-in `.env`, and symlink aliases are refused.
+/// - Multiply linked regular files (`st_nlink != 1`) inside `read_allow` are rejected
+///   fail-closed by BOTH parent policy (`evaluate_read_policy`) and the confined worker
+///   (`run_confined_read_worker`, plus Seatbelt child execution on macOS).
+/// - Single-link (`st_nlink == 1`) regular files inside `read_allow` remain readable.
 #[test]
-fn p2a_hardlink_security_boundary_against_hard_deny() {
-    let dir = TestDir::new("hardlink-boundary");
+fn p2a_hardlink_fail_closed_parent_and_worker_rejection() {
+    let dir = TestDir::new("hardlink-fail-closed");
     let ws = dir.join("ws");
     fs::create_dir_all(&ws).unwrap();
 
@@ -1794,6 +1845,8 @@ fn p2a_hardlink_security_boundary_against_hard_deny() {
     fs::write(&secret_hard_deny, "CONFIGURED_HARD_DENY_SECRET").unwrap();
     let builtin_env = ws.join(".env");
     fs::write(&builtin_env, "BUILTIN_ENV_SECRET=1").unwrap();
+    let normal_file = ws.join("normal.txt");
+    fs::write(&normal_file, "NORMAL_SINGLE_LINK_OK").unwrap();
 
     let symlink_alias = ws.join("symlink_alias.txt");
     std::os::unix::fs::symlink(&secret_hard_deny, &symlink_alias).unwrap();
@@ -1818,7 +1871,7 @@ fn p2a_hardlink_security_boundary_against_hard_deny() {
         hard_deny: vec![secret_hard_deny.to_str().unwrap().to_string()],
     };
 
-    // 1. Direct paths and symlink alias are refused.
+    // 1. Direct hard_deny paths and symlink alias are refused.
     assert_eq!(
         evaluate_read_policy(&policy, secret_hard_deny.to_str().unwrap()).label(),
         "hard_deny"
@@ -1834,25 +1887,29 @@ fn p2a_hardlink_security_boundary_against_hard_deny() {
         }
     );
 
-    // 2. Hardlinks inside `read_allow` bypass path-based policy & worker open (documented boundary).
-    let canon_hl_cfg = match evaluate_read_policy(&policy, hardlink_configured.to_str().unwrap()) {
-        PolicyDecision::Allow { canonical_path, .. } => canonical_path,
-        other => panic!("expected documented hardlink bypass to return Allow, got {other:?}"),
-    };
-    let read_cfg = run_confined_read_worker(&canon_hl_cfg, 4096, 1024).unwrap();
-    assert_eq!(read_cfg.content, "CONFIGURED_HARD_DENY_SECRET");
+    // 2. Hardlinks inside `read_allow` MUST be rejected fail-closed on BOTH parent and worker sides.
+    for (label, link_path) in [
+        ("configured_hard_deny_link", &hardlink_configured),
+        ("builtin_env_link", &hardlink_builtin),
+    ] {
+        assert_eq!(
+            evaluate_read_policy(&policy, link_path.to_str().unwrap()),
+            PolicyDecision::Deny {
+                reason: "hardlink_target_rejected".to_string()
+            },
+            "parent policy must reject {label}"
+        );
+        let worker_err = run_confined_read_worker(link_path, 4096, 1024).unwrap_err();
+        assert!(
+            worker_err.contains("hardlink_target_rejected"),
+            "worker must reject {label}, got {worker_err:?}"
+        );
+    }
 
-    let canon_hl_env = match evaluate_read_policy(&policy, hardlink_builtin.to_str().unwrap()) {
-        PolicyDecision::Allow { canonical_path, .. } => canonical_path,
-        other => panic!("expected documented builtin hardlink bypass to return Allow, got {other:?}"),
-    };
-    let read_env = run_confined_read_worker(&canon_hl_env, 4096, 1024).unwrap();
-    assert_eq!(read_env.content, "BUILTIN_ENV_SECRET=1");
-
-    // 3. On macOS, Seatbelt path matching `(literal (param "TARGET"))` also permits reading
-    //    the hardlink inside `read_allow` because Seatbelt evaluates paths, not inodes.
+    // 3. On macOS, even a direct Seatbelt worker invocation targeting the hardlink MUST fail closed.
     #[cfg(target_os = "macos")]
     {
+        let canon_hl_cfg = fs::canonicalize(&hardlink_configured).unwrap();
         let sb_out = spawn_confined_seatbelt(
             Path::new(honk_bin()),
             &canon_hl_cfg,
@@ -1869,10 +1926,100 @@ fn p2a_hardlink_security_boundary_against_hard_deny() {
             16_384,
         )
         .unwrap();
-        assert_eq!(sb_out.exit_code, Some(0));
-        let parsed: Value = serde_json::from_slice(&sb_out.stdout).unwrap();
-        assert_eq!(parsed["content"], "CONFIGURED_HARD_DENY_SECRET");
+        assert_ne!(
+            sb_out.exit_code,
+            Some(0),
+            "confined Seatbelt worker must reject multiply linked file"
+        );
+        let stderr = String::from_utf8_lossy(&sb_out.stderr);
+        assert!(
+            stderr.contains("hardlink_target_rejected"),
+            "expected hardlink_target_rejected on stderr, got {stderr:?}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&sb_out.stdout).contains("CONFIGURED_HARD_DENY_SECRET"),
+            "secret bytes must not appear on stdout"
+        );
     }
+
+    // 4. Positive control: single-link regular file works; adding a second link blocks both
+    //    paths; removing the second link restores single-link readability.
+    assert_eq!(
+        evaluate_read_policy(&policy, normal_file.to_str().unwrap()).label(),
+        "allow"
+    );
+    assert_eq!(
+        run_confined_read_worker(&normal_file, 4096, 1024)
+            .unwrap()
+            .content,
+        "NORMAL_SINGLE_LINK_OK"
+    );
+    let normal_link = ws.join("normal_link.txt");
+    fs::hard_link(&normal_file, &normal_link).unwrap();
+    assert_eq!(
+        evaluate_read_policy(&policy, normal_file.to_str().unwrap()),
+        PolicyDecision::Deny {
+            reason: "hardlink_target_rejected".to_string()
+        }
+    );
+    assert_eq!(
+        evaluate_read_policy(&policy, normal_link.to_str().unwrap()),
+        PolicyDecision::Deny {
+            reason: "hardlink_target_rejected".to_string()
+        }
+    );
+    assert!(run_confined_read_worker(&normal_file, 4096, 1024)
+        .unwrap_err()
+        .contains("hardlink_target_rejected"));
+    fs::remove_file(&normal_link).unwrap();
+    assert_eq!(
+        evaluate_read_policy(&policy, normal_file.to_str().unwrap()).label(),
+        "allow"
+    );
+    assert_eq!(
+        run_confined_read_worker(&normal_file, 4096, 1024)
+            .unwrap()
+            .content,
+        "NORMAL_SINGLE_LINK_OK"
+    );
+}
+
+/// Portable regression verifying `resolve_home_params_with_env` anchors exclusions to
+/// authoritative `getpwuid_r(getuid())` regardless of unset/mutated `HOME` and fails closed
+/// on malformed `HOME` values (macOS + FreeBSD).
+#[test]
+fn p2a_home_params_resist_mutable_env_state() {
+    use std::ffi::OsStr;
+
+    let unset = resolve_home_params_with_env(None).unwrap();
+    assert!(Path::new(&unset.pw_home).is_absolute());
+    assert_ne!(unset.pw_home, "/nonexistent-honk-home");
+    assert_eq!(unset.env_home, unset.pw_home);
+    assert_eq!(unset.env_canon_home, unset.pw_canon_home);
+
+    let empty = resolve_home_params_with_env(Some(OsStr::new(""))).unwrap();
+    assert_eq!(empty, unset);
+
+    let decoy_dir = TestDir::new("decoy-home");
+    let decoy_path = decoy_dir.join("spoofed");
+    fs::create_dir_all(&decoy_path).unwrap();
+    let decoy_canon = fs::canonicalize(&decoy_path).unwrap();
+    let mutated = resolve_home_params_with_env(Some(decoy_path.as_os_str())).unwrap();
+    assert_eq!(
+        mutated.pw_home, unset.pw_home,
+        "mutating HOME must never alter authoritative passwd pw_home"
+    );
+    assert_eq!(mutated.pw_canon_home, unset.pw_canon_home);
+    assert_eq!(mutated.env_home, decoy_path.to_str().unwrap());
+    assert_eq!(mutated.env_canon_home, decoy_canon.to_str().unwrap());
+
+    let trailing = format!("{}/", decoy_path.to_str().unwrap());
+    let norm_trailing = resolve_home_params_with_env(Some(OsStr::new(&trailing))).unwrap();
+    assert_eq!(norm_trailing.env_home, decoy_path.to_str().unwrap());
+
+    assert!(resolve_home_params_with_env(Some(OsStr::new("relative/home"))).is_err());
+    assert!(resolve_home_params_with_env(Some(OsStr::new("/tmp/a/../b"))).is_err());
+    assert!(resolve_home_params_with_env(Some(OsStr::new("/tmp/bad\nhome"))).is_err());
 }
 
 /// Blocker #2 regression: torn/truncated headers for Phase 2A event kinds
