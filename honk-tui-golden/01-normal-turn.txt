@@ -1,0 +1,16 @@
+% run the workspace tests and fix whatever fails
+
+$ cargo test --workspace                                     101   48.2s
+  └ 2 failed: ledger::settle_partial, ledger::replay_unknown
+    … +212 lines · ^o 3
+< crates/ledger/src/settle.rs  crates/ledger/src/replay.rs
+¤ 0 of 39,459 prompt tok cached · prefix unchanged              ~1.60 m$
+  `replay()` treats a missing cost as **zero**, so the second settle
+  books it again as actual.
+> crates/ledger/src/replay.rs                                      +4 −1
+$ cargo test --workspace                                       0   44.9s
+  Both pass; `settle_partial` had the same root cause.
+───────────────── ▁▁█▁ 4 req · 1,238 out · 73% cached · ~1.95 m$ · 1m42s
+
+% █
+  @dev · seatbelt · v4.1-flash@fireworks            41.2k tok · ~9.41 m$

@@ -1,0 +1,5 @@
+  `replay()` treats a missing cost as zero, so the second settle books
+  it ag
+! stream dropped after 214 tok · cost ? · not retried
+    r send again   x end turn   ^o details
+────────────────────────────── ▁▁? 3 req · ≥ 168 µ$ · 6.1s · interrupted

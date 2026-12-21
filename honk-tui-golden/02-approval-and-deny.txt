@@ -1,0 +1,6 @@
+! $ cargo clean -p ledger                             @dev 3f9c1e2 · ask
+    wants  write ./target/**        has  read ./**  write ./crates/**
+    why    "stale artifacts after the lockfile bump"
+    y allow once   n deny   e edit first              4th time · /policy
+
+× $ cat .env                                     hard_deny · not askable

@@ -1,0 +1,5 @@
+% /resume 7c2e
+! uncertain $ git push origin main                         intent 2h ago
+    no receipt · the worker exited before settlement · not retried
+    authority rechecked: @dev 9e1d4a0 (was 3f9c1e2) now asks for push
+    y it happened   n it didn't   l leave open   ^o inspect

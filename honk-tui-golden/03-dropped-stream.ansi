@@ -1,0 +1,5 @@
+  [2m`[0mreplay()[2m`[0m treats a missing cost as zero, so the second settle books
+  it ag
+[38;5;208m![0m stream dropped after 214 tok · cost [1m?[0m · not retried
+    [1mr[0m send again   [1mx[0m end turn   [1m^o[0m details
+[2m──────────────────────────────[0m ▁▁? 3 req · ≥ 168 µ$ · 6.1s · interrupted

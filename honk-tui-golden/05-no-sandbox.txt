@@ -1,0 +1,5 @@
+# @infra is the zfs scrub finished?█
+  → @infra 3f9c1e2 · NO SANDBOX · net open · 2 tools
+
+# █
+  @infra · NO SANDBOX · v4.1-flash@fireworks         12.0k tok · ~640 µ$
