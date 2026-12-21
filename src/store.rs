@@ -26,6 +26,9 @@ pub enum ThreadEventKind {
     AssistantMessage,
     DispatchIntent,
     DispatchReceipt,
+    DispatchError,
+    ToolIntent,
+    ToolReceipt,
 }
 
 impl ThreadEventKind {
@@ -35,6 +38,9 @@ impl ThreadEventKind {
             Self::AssistantMessage => "assistant_message",
             Self::DispatchIntent => "dispatch_intent",
             Self::DispatchReceipt => "dispatch_receipt",
+            Self::DispatchError => "dispatch_error",
+            Self::ToolIntent => "tool_intent",
+            Self::ToolReceipt => "tool_receipt",
         }
     }
 
@@ -44,9 +50,45 @@ impl ThreadEventKind {
             "assistant_message" => Ok(Self::AssistantMessage),
             "dispatch_intent" => Ok(Self::DispatchIntent),
             "dispatch_receipt" => Ok(Self::DispatchReceipt),
+            "dispatch_error" => Ok(Self::DispatchError),
+            "tool_intent" => Ok(Self::ToolIntent),
+            "tool_receipt" => Ok(Self::ToolReceipt),
             other => Err(format!("unknown thread event kind: {other}")),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DispatchErrorPayload {
+    pub op_id: String,
+    pub error_detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolIntentPayload {
+    pub tool_op_id: String,
+    pub call_id: String,
+    pub tool_name: String,
+    pub requested_path: String,
+    pub canonical_path: String,
+    pub backend: String,
+    pub policy_decision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolReceiptPayload {
+    pub tool_op_id: String,
+    pub call_id: String,
+    pub tool_name: String,
+    pub requested_path: String,
+    pub executed: bool,
+    pub policy_decision: String,
+    pub backend: String,
+    pub bytes_read: Option<u64>,
+    pub file_size: Option<u64>,
+    pub truncated: bool,
+    pub content_sha256: Option<String>,
+    pub error_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,27 +258,47 @@ fn encode_frame(
 }
 
 pub fn classify_unresolved_intents(events: &[StoredThreadEvent]) -> Vec<String> {
-    let mut intents: Vec<String> = Vec::new();
-    let mut receipts: BTreeSet<String> = BTreeSet::new();
+    let mut dispatch_intents: Vec<String> = Vec::new();
+    let mut dispatch_receipts: BTreeSet<String> = BTreeSet::new();
+    let mut tool_intents: Vec<String> = Vec::new();
+    let mut tool_receipts: BTreeSet<String> = BTreeSet::new();
     for ev in events {
         match ev.kind {
             ThreadEventKind::DispatchIntent => {
                 if let Some(ref iid) = ev.intent_id {
-                    intents.push(iid.clone());
+                    dispatch_intents.push(iid.clone());
                 }
             }
             ThreadEventKind::DispatchReceipt => {
                 if let Some(ref iid) = ev.intent_id {
-                    receipts.insert(iid.clone());
+                    dispatch_receipts.insert(iid.clone());
                 }
             }
-            _ => {}
+            ThreadEventKind::ToolIntent => {
+                if let Some(ref iid) = ev.intent_id {
+                    tool_intents.push(iid.clone());
+                }
+            }
+            ThreadEventKind::ToolReceipt => {
+                if let Some(ref iid) = ev.intent_id {
+                    tool_receipts.insert(iid.clone());
+                }
+            }
+            ThreadEventKind::UserMessage
+            | ThreadEventKind::AssistantMessage
+            | ThreadEventKind::DispatchError => {}
         }
     }
-    intents
+    let mut unresolved: Vec<String> = dispatch_intents
         .into_iter()
-        .filter(|id| !receipts.contains(id))
-        .collect()
+        .filter(|id| !dispatch_receipts.contains(id))
+        .collect();
+    unresolved.extend(
+        tool_intents
+            .into_iter()
+            .filter(|id| !tool_receipts.contains(id)),
+    );
+    unresolved
 }
 
 /// Exclusive single-writer handle holding `flock` across logical operations.

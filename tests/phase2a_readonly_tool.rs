@@ -1,0 +1,1638 @@
+//! Phase 2A executable acceptance tests & Phase 1 queued defect regressions.
+//!
+//! Strictly offline ($0.00 live spend, loopback mock HTTP only). Exercises the real
+//! compiled `honk` binary (`CARGO_BIN_EXE_honk`) and macOS Seatbelt OS confinement.
+
+use honk::config::{ExecutionBackendKind, HonkConfig};
+use honk::durability::{sha256_hex, snapshot_dir_tree};
+use honk::ledger::{self, OpLedgerState};
+use honk::sandbox::{capability_matrix, ensure_backend_supported, spawn_confined_seatbelt};
+use honk::store::{
+    self, DispatchErrorPayload, ThreadEventKind, ThreadInspectOutcome, ToolReceiptPayload,
+};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::IntoRawFd;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+static DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct TestDir {
+    path: PathBuf,
+}
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let n = DIR_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "honk-p2a-{name}-{}-{n}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+
+    fn join(&self, rel: &str) -> PathBuf {
+        self.path.join(rel)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        // Restore writable permissions on any chmod'd subdirs so cleanup succeeds.
+        fn make_writable(p: &Path) {
+            if let Ok(meta) = fs::symlink_metadata(p) {
+                if meta.file_type().is_dir() {
+                    let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+                    if let Ok(rd) = fs::read_dir(p) {
+                        for entry in rd.flatten() {
+                            make_writable(&entry.path());
+                        }
+                    }
+                } else if meta.file_type().is_file() {
+                    let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o644));
+                }
+            }
+        }
+        make_writable(&self.path);
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct MockRequest {
+    body: Vec<u8>,
+}
+
+enum MockAction {
+    Json(u16, Value),
+    DropConnection,
+    DelayThenJson(Duration, u16, Value),
+}
+
+struct MockServer {
+    addr: SocketAddr,
+    requests: Arc<Mutex<Vec<MockRequest>>>,
+    shutdown: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Option<MockRequest> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+            break pos;
+        }
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut content_len = 0usize;
+    for line in head.split("\r\n").skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                content_len = v.trim().parse().unwrap_or(0);
+            }
+        }
+    }
+    let body_start = header_end + 4;
+    while buf.len() < body_start + content_len {
+        let n = stream.read(&mut tmp).ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let body = buf[body_start..(body_start + content_len).min(buf.len())].to_vec();
+    Some(MockRequest { body })
+}
+
+impl MockServer {
+    fn start<F>(handler: F) -> Self
+    where
+        F: Fn(usize, &MockRequest) -> MockAction + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let reqs_c = Arc::clone(&requests);
+        let shut_c = Arc::clone(&shutdown);
+        let handler = Arc::new(handler);
+
+        let handle = thread::spawn(move || {
+            let mut idx = 0usize;
+            while !shut_c.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let Some(req) = read_http_request(&mut stream) else {
+                            continue;
+                        };
+                        idx += 1;
+                        reqs_c.lock().unwrap().push(req.clone());
+                        let action = handler(idx, &req);
+                        match action {
+                            MockAction::DropConnection => {
+                                drop(stream);
+                            }
+                            MockAction::Json(status, val) => {
+                                let body = serde_json::to_vec(&val).unwrap();
+                                let resp = format!(
+                                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                );
+                                let _ = stream.write_all(resp.as_bytes());
+                                let _ = stream.write_all(&body);
+                                let _ = stream.flush();
+                            }
+                            MockAction::DelayThenJson(delay, status, val) => {
+                                thread::sleep(delay);
+                                let body = serde_json::to_vec(&val).unwrap();
+                                let resp = format!(
+                                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                    body.len()
+                                );
+                                let _ = stream.write_all(resp.as_bytes());
+                                let _ = stream.write_all(&body);
+                                let _ = stream.flush();
+                            }
+                        }
+                    }
+                    Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Self {
+            addr,
+            requests,
+            shutdown,
+            handle: Some(handle),
+        }
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://{}/v1", self.addr)
+    }
+
+    fn captured_requests(&self) -> Vec<MockRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Drop for MockServer {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.addr);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn honk_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_honk")
+}
+
+fn run_honk(args: &[&str]) -> Output {
+    Command::new(honk_bin())
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap()
+}
+
+fn write_cfg(dir: &TestDir, name: &str, val: Value) -> PathBuf {
+    let p = dir.join(name);
+    fs::write(&p, serde_json::to_string_pretty(&val).unwrap()).unwrap();
+    p
+}
+
+fn tool_call_resp(call_id: &str, name: &str, args_json: &str, cost: &str) -> Value {
+    json!({
+        "id": "gen-tool-1",
+        "provider": "MockLocal",
+        "model": "mock/local-2a",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": args_json
+                    }
+                }]
+            }
+        }],
+        "usage": {
+            "prompt_tokens": 20,
+            "completion_tokens": 10,
+            "cost": cost
+        }
+    })
+}
+
+fn final_text_resp(text: &str, cost: &str) -> Value {
+    json!({
+        "id": "gen-final-2",
+        "provider": "MockLocal",
+        "model": "mock/local-2a",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": text
+            }
+        }],
+        "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 12,
+            "cost": cost
+        }
+    })
+}
+
+fn base_p2a_config(base_url: &str, ws: &Path, ledger_dir: Option<&Path>) -> Value {
+    let mut cfg = json!({
+        "route": {
+            "base_url": base_url,
+            "model": "mock/local-2a",
+            "expected_response_provider": "MockLocal",
+            "allow_fallbacks": false,
+            "max_tokens": 128,
+            "pricing_bound": {
+                "input_usd_per_1m": "1.00",
+                "output_usd_per_1m": "2.00",
+                "per_request_usd": "0.00",
+                "safety_buffer_bps": 1500,
+                "prompt_transform_overhead_bps": 0,
+                "max_prompt_tokens": 32768
+            }
+        },
+        "tools": {
+            "read": {
+                "enabled": true,
+                "max_file_bytes": 4096,
+                "max_output_bytes": 1024
+            }
+        },
+        "policy": {
+            "default_action": "deny",
+            "read_allow": [ws.to_str().unwrap()],
+            "read_ask": [],
+            "read_deny": [],
+            "hard_deny": []
+        },
+        "execution": {
+            "backend": "seatbelt",
+            "tool_timeout_seconds": 10
+        },
+        "limits": {
+            "max_requests": 2,
+            "max_tool_calls": 1,
+            "max_wall_seconds": 30
+        }
+    });
+    if let Some(ld) = ledger_dir {
+        cfg["budget"] = json!({
+            "cap_usd": "0.10",
+            "ledger_dir": ld.to_str().unwrap()
+        });
+    }
+    cfg
+}
+
+// ---------------------------------------------------------------------------
+// 1. Phase 1 Queued Defect Fixes (HANDOFF.md §3 #5)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfaced() {
+    let dir = TestDir::new("p1-transport-defect");
+    let thread_dir = dir.join("thread");
+    let ledger_dir = dir.join("ledger");
+
+    // Pre-intent refusal stays completely side-effect-free (zero thread files created).
+    let revoked_cfg = write_cfg(
+        &dir,
+        "revoked.json",
+        json!({
+            "route": {
+                "base_url": "http://127.0.0.1:1/v1",
+                "model": "mock/local"
+            },
+            "authority": { "allow_dispatch": false }
+        }),
+    );
+    let rev_out = run_honk(&[
+        "run",
+        "--config",
+        revoked_cfg.to_str().unwrap(),
+        "--prompt",
+        "hello",
+        "--op-id",
+        "op-revoked",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(!rev_out.status.success());
+    assert!(
+        !thread_dir.exists(),
+        "pre-intent refusal must not create thread files"
+    );
+
+    // Part A: Post-dispatch transport error persists DispatchError to thread.hlog while
+    // keeping DispatchIntent OPEN (uncertain_external_effect) and ledger UnsettledLiability.
+    let srv = MockServer::start(|_, _| MockAction::DropConnection);
+    let cfg_path = write_cfg(
+        &dir,
+        "drop.json",
+        json!({
+            "route": {
+                "base_url": srv.base_url(),
+                "model": "mock/local",
+                "max_tokens": 64,
+                "pricing_bound": {
+                    "input_usd_per_1m": "1.00",
+                    "output_usd_per_1m": "2.00",
+                    "prompt_transform_overhead_bps": 0
+                }
+            },
+            "budget": {
+                "cap_usd": "0.10",
+                "ledger_dir": ledger_dir.to_str().unwrap()
+            }
+        }),
+    );
+    let out = run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "drop me",
+        "--op-id",
+        "op-drop-1",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("http_transport_error"), "stderr={stderr}");
+
+    match store::inspect_readonly(&thread_dir) {
+        ThreadInspectOutcome::Clean {
+            events,
+            unresolved_intents,
+        } => {
+            assert_eq!(unresolved_intents, vec!["op-drop-1".to_string()]);
+            let err_events: Vec<_> = events
+                .iter()
+                .filter(|e| e.kind == ThreadEventKind::DispatchError)
+                .collect();
+            assert_eq!(err_events.len(), 1, "transport error must be persisted");
+            let payload: DispatchErrorPayload =
+                serde_json::from_slice(&err_events[0].payload_bytes).unwrap();
+            assert_eq!(payload.op_id, "op-drop-1");
+            assert!(payload.error_detail.contains("http_transport_error"));
+        }
+        other => panic!("expected clean inspect with open intent, got {other:?}"),
+    }
+
+    let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+    assert_eq!(
+        sum.ops["op-drop-1"].state,
+        OpLedgerState::UnsettledLiability
+    );
+
+    // Continuation MUST refuse because DispatchIntent remains open (I-9).
+    let cont = run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "continue?",
+        "--op-id",
+        "op-drop-2",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(!cont.status.success());
+    assert!(
+        String::from_utf8_lossy(&cont.stderr).contains("uncertain_external_effect"),
+        "stderr={}",
+        String::from_utf8_lossy(&cont.stderr)
+    );
+
+    // Part B: Defect #1 (mark_unsettled write error surfaced on stderr, never swallowed).
+    let thread_dir_ro = dir.join("thread-ro");
+    let ledger_dir_ro = dir.join("ledger-ro");
+    let ledger_for_cb = ledger_dir_ro.clone();
+    let srv_ro = MockServer::start(move |_, _| {
+        // After reserve_atomic succeeded and HTTP POST arrived, make ledger_dir + files read-only
+        // so ledger::mark_unsettled MUST fail on write.
+        let _ = fs::set_permissions(
+            ledger_for_cb.join("ledger.lock"),
+            fs::Permissions::from_mode(0o444),
+        );
+        let _ = fs::set_permissions(
+            ledger_for_cb.join("ledger.hlog"),
+            fs::Permissions::from_mode(0o444),
+        );
+        let _ = fs::set_permissions(&ledger_for_cb, fs::Permissions::from_mode(0o555));
+        MockAction::DropConnection
+    });
+    let cfg_ro = write_cfg(
+        &dir,
+        "drop-ro.json",
+        json!({
+            "route": {
+                "base_url": srv_ro.base_url(),
+                "model": "mock/local",
+                "max_tokens": 64,
+                "pricing_bound": {
+                    "input_usd_per_1m": "1.00",
+                    "output_usd_per_1m": "2.00",
+                    "prompt_transform_overhead_bps": 0
+                }
+            },
+            "budget": {
+                "cap_usd": "0.10",
+                "ledger_dir": ledger_dir_ro.to_str().unwrap()
+            }
+        }),
+    );
+    let ro_out = run_honk(&[
+        "run",
+        "--config",
+        cfg_ro.to_str().unwrap(),
+        "--prompt",
+        "drop with ro ledger",
+        "--op-id",
+        "op-ro-1",
+        "--thread",
+        thread_dir_ro.to_str().unwrap(),
+    ]);
+    assert!(!ro_out.status.success());
+    let ro_stderr = String::from_utf8_lossy(&ro_out.stderr);
+    assert!(
+        ro_stderr.contains("http_transport_error")
+            && ro_stderr.contains("failed to mark unsettled liability in ledger"),
+        "expected both transport error and mark_unsettled persistence failure on stderr, got: {ro_stderr}"
+    );
+}
+
+#[test]
+fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
+    let dir = TestDir::new("p1-cap-receipt-defect");
+    let thread_dir = dir.join("thread");
+    let ledger_dir = dir.join("ledger");
+
+    // Tiny cap ($0.00001) so reserve_atomic fails BEFORE HTTP dispatch.
+    let cfg_path = write_cfg(
+        &dir,
+        "tiny-cap.json",
+        json!({
+            "route": {
+                "base_url": "http://127.0.0.1:1/v1",
+                "model": "mock/local",
+                "max_tokens": 1000,
+                "pricing_bound": {
+                    "input_usd_per_1m": "10.00",
+                    "output_usd_per_1m": "10.00",
+                    "prompt_transform_overhead_bps": 0
+                }
+            },
+            "budget": {
+                "cap_usd": "0.00001",
+                "ledger_dir": ledger_dir.to_str().unwrap()
+            }
+        }),
+    );
+
+    // Set RLIMIT_FSIZE so DispatchIntent (~450 B) fits, while the subsequent cap-rejection
+    // DispatchReceipt append overflows RLIMIT_FSIZE (EFBIG) and must surface on stderr.
+    let mut cmd = Command::new(honk_bin());
+    cmd.args([
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "short",
+        "--op-id",
+        "op-fsize-cap",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    unsafe {
+        cmd.pre_exec(|| {
+            // Ignore SIGXFSZ so write() returns EFBIG instead of terminating process with signal.
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            let rl = libc::rlimit {
+                rlim_cur: 620,
+                rlim_max: 620,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &rl) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let out = cmd.output().unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("budget_cap_exceeded")
+            && stderr.contains("failed to persist cap-rejection receipt"),
+        "expected cap error AND receipt persistence error on stderr, got: {stderr}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. Phase 2A End-to-End Confined Read-Only Tool Round Trip & Accounting
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
+    let dir = TestDir::new("e2e-roundtrip");
+    let ws = dir.join("workspace");
+    fs::create_dir_all(&ws).unwrap();
+    let sample_file = ws.join("notes.txt");
+    let sample_content = "honk-phase2a-canary: line 1\nline 2 verified\n";
+    fs::write(&sample_file, sample_content).unwrap();
+
+    let thread_dir = dir.join("thread");
+    let ledger_dir = dir.join("ledger");
+    let sample_path_str = sample_file.to_str().unwrap().to_string();
+    let expected_sha = sha256_hex(sample_content.as_bytes());
+
+    let srv = MockServer::start(move |idx, req| match idx {
+        1 => {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let tools = body["tools"].as_array().expect("tools schema present");
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0]["function"]["name"], "read");
+            let args = json!({"path": sample_path_str}).to_string();
+            MockAction::Json(200, tool_call_resp("call-read-1", "read", &args, "0.00010"))
+        }
+        2 => {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let msgs = body["messages"].as_array().unwrap();
+            let tool_msg = msgs
+                .iter()
+                .find(|m| m["role"] == "tool")
+                .expect("tool result message must be sent to Request 2");
+            assert_eq!(tool_msg["tool_call_id"], "call-read-1");
+            assert_eq!(tool_msg["name"], "read");
+            let tool_payload: Value =
+                serde_json::from_str(tool_msg["content"].as_str().unwrap()).unwrap();
+            assert_eq!(tool_payload["content"], sample_content);
+            assert_eq!(tool_payload["truncated"], false);
+            assert_eq!(tool_payload["content_sha256"], expected_sha);
+            MockAction::Json(
+                200,
+                final_text_resp("Verified notes.txt: honk-phase2a-canary", "0.00015"),
+            )
+        }
+        3 => MockAction::Json(200, final_text_resp("Turn 2 direct answer", "0.00005")),
+        _ => panic!("unexpected HTTP request #{idx}"),
+    });
+
+    let cfg_path = write_cfg(
+        &dir,
+        "p2a.json",
+        base_p2a_config(&srv.base_url(), &ws, Some(&ledger_dir)),
+    );
+    let out = run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "Read notes.txt and summarize",
+        "--op-id",
+        "op-p2a-1",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "honk run failed: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        outcome["assistant_text"],
+        "Verified notes.txt: honk-phase2a-canary"
+    );
+    assert_eq!(outcome["requests_executed"], 2);
+    assert_eq!(outcome["total_billing_settled_picos"], 250_000_000u64);
+    let tool_execs = outcome["tool_executions"].as_array().unwrap();
+    assert_eq!(tool_execs.len(), 1);
+    assert_eq!(tool_execs[0]["tool_name"], "read");
+    assert_eq!(tool_execs[0]["policy_decision"], "allow");
+    assert_eq!(tool_execs[0]["backend"], "seatbelt");
+    assert_eq!(tool_execs[0]["bytes_read"], sample_content.len() as u64);
+    assert_eq!(tool_execs[0]["truncated"], false);
+    assert_eq!(srv.captured_requests().len(), 2);
+
+    // Verify durable thread sequence and read-only inspect immutability (I-8, I-11).
+    let pre_snap = snapshot_dir_tree(&thread_dir).unwrap();
+    let insp = run_honk(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
+    assert!(insp.status.success());
+    let post_snap = snapshot_dir_tree(&thread_dir).unwrap();
+    assert_eq!(pre_snap, post_snap, "inspect must not mutate thread dir");
+    let insp_json: Value = serde_json::from_slice(&insp.stdout).unwrap();
+    assert_eq!(insp_json["status"], "clean");
+    assert_eq!(insp_json["unresolved_intents"], json!([]));
+    assert_eq!(insp_json["event_count"], 8);
+
+    // Verify exact ledger settlement across both requests (0.00010 + 0.00015 = 0.00025 USD).
+    let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+    assert_eq!(sum.settled_picos.as_picos(), 250_000_000);
+    assert_eq!(sum.in_flight_reserved_picos.as_picos(), 0);
+    assert_eq!(sum.unsettled_liability_picos.as_picos(), 0);
+
+    // Snapshot a backup BEFORE turn 2, run turn 2, then verify backup fails closed (I-10).
+    let backup_dir = dir.join("thread-backup");
+    fs::create_dir_all(&backup_dir).unwrap();
+    fs::copy(
+        thread_dir.join("thread.hlog"),
+        backup_dir.join("thread.hlog"),
+    )
+    .unwrap();
+
+    let out2 = run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "Follow up",
+        "--op-id",
+        "op-p2a-2",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(out2.status.success());
+
+    let stale = run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "Stale backup attempt",
+        "--op-id",
+        "op-p2a-stale",
+        "--thread",
+        backup_dir.to_str().unwrap(),
+    ]);
+    assert!(!stale.status.success());
+    assert!(
+        String::from_utf8_lossy(&stale.stderr).contains("stale_or_detached_thread"),
+        "stderr={}",
+        String::from_utf8_lossy(&stale.stderr)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 3. Blank / Disabled Tools (I-1, I-2) & Fail-Closed Config / Backends (I-4, I-13)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_blank_disabled_tools_and_fail_closed_backends() {
+    let dir = TestDir::new("disabled-and-backends");
+    let ws = dir.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+
+    // Explicit per-backend capability matrices (ADR-0006, I-13).
+    assert!(capability_matrix(ExecutionBackendKind::Seatbelt).supported_on_host);
+    assert!(!capability_matrix(ExecutionBackendKind::Capsicum).supported_on_host);
+    assert!(!capability_matrix(ExecutionBackendKind::Landlock).supported_on_host);
+    assert!(!capability_matrix(ExecutionBackendKind::Disabled).supported_on_host);
+    assert!(ensure_backend_supported(ExecutionBackendKind::Capsicum)
+        .unwrap_err()
+        .contains("unsupported_confinement_backend"));
+    assert!(ensure_backend_supported(ExecutionBackendKind::Landlock)
+        .unwrap_err()
+        .contains("unsupported_confinement_backend"));
+    assert!(ensure_backend_supported(ExecutionBackendKind::Disabled)
+        .unwrap_err()
+        .contains("confinement_disabled_fail_closed"));
+
+    // Tools explicitly disabled (tools.read.enabled = false): 1 request, zero `tools` key on wire (I-1, I-2).
+    let srv = MockServer::start(|_, req| {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert!(
+            body.get("tools").is_none(),
+            "disabled tools must emit zero tools schema on wire"
+        );
+        MockAction::Json(200, final_text_resp("blank-ok", "0.00001"))
+    });
+    let off_cfg = write_cfg(
+        &dir,
+        "tools-off.json",
+        json!({
+            "route": {
+                "base_url": srv.base_url(),
+                "model": "mock/local-2a",
+                "verified_free_or_local": true
+            },
+            "tools": {
+                "read": { "enabled": false }
+            }
+        }),
+    );
+    let off_out = run_honk(&[
+        "run",
+        "--config",
+        off_cfg.to_str().unwrap(),
+        "--prompt",
+        "hi",
+        "--no-store",
+    ]);
+    assert!(off_out.status.success());
+    assert_eq!(srv.captured_requests().len(), 1);
+
+    // All fail-closed config cases (zero HTTP requests sent).
+    let bad_configs: Vec<(&str, Value, &str)> = vec![
+        (
+            "non_loopback",
+            base_p2a_config("https://openrouter.ai/api/v1", &ws, None),
+            "phase2a_tools_require_loopback_route",
+        ),
+        (
+            "missing_policy",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "execution": { "backend": "seatbelt" }
+            }),
+            "tools_require_explicit_policy",
+        ),
+        (
+            "missing_execution",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] }
+            }),
+            "tools_require_explicit_execution_backend",
+        ),
+        (
+            "disabled_confinement",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": "disabled" }
+            }),
+            "confinement_disabled_fail_closed",
+        ),
+        (
+            "capsicum_unsupported",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": "capsicum" }
+            }),
+            "unsupported_confinement_backend",
+        ),
+        (
+            "landlock_unsupported",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": "landlock" }
+            }),
+            "unsupported_confinement_backend",
+        ),
+        (
+            "default_allow_rejected",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "default_action": "allow", "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": "seatbelt" }
+            }),
+            "invalid_policy",
+        ),
+        (
+            "relative_allow_rejected",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": ["relative/dir"] },
+                "execution": { "backend": "seatbelt" }
+            }),
+            "invalid_policy",
+        ),
+        (
+            "unknown_tool_exec_rejected",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m" },
+                "tools": { "exec": { "enabled": true } }
+            }),
+            "invalid config schema",
+        ),
+        (
+            "streaming_with_tools_rejected",
+            json!({
+                "route": { "base_url": srv.base_url(), "model": "m", "stream": true },
+                "tools": { "read": { "enabled": true } },
+                "policy": { "read_allow": [ws.to_str().unwrap()] },
+                "execution": { "backend": "seatbelt" }
+            }),
+            "phase2a_tools_disallow_streaming",
+        ),
+    ];
+
+    for (name, val, expected_err) in bad_configs {
+        let raw = serde_json::to_string(&val).unwrap();
+        let err = HonkConfig::parse_strict_json(&raw)
+            .expect_err(&format!("case {name} must fail closed"));
+        assert!(
+            err.contains(expected_err),
+            "case {name}: expected {expected_err:?}, got {err:?}"
+        );
+    }
+    assert_eq!(
+        srv.captured_requests().len(),
+        1,
+        "fail-closed configs must not make HTTP calls"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 4. Policy, Traversal, Symlink, Non-Regular, Tool-Args, and File/Output Bounds
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
+    let dir = TestDir::new("policy-and-bounds");
+    let ws = dir.join("ws");
+    fs::create_dir_all(ws.join("sub")).unwrap();
+    let outside = dir.join("outside.txt");
+    fs::write(&outside, "outside-secret").unwrap();
+
+    // Files inside ws for testing every policy branch & bound:
+    let env_file = ws.join(".env");
+    fs::write(&env_file, "SECRET=1").unwrap();
+    let hard_denied = ws.join("hard_blocked.txt");
+    fs::write(&hard_denied, "hard-secret").unwrap();
+    let denied_glob = ws.join("creds.secret");
+    fs::write(&denied_glob, "glob-secret").unwrap();
+    let ask_file = ws.join("needs_approval.txt");
+    fs::write(&ask_file, "needs-human").unwrap();
+    let big_file = ws.join("too_big.txt");
+    fs::write(&big_file, "x".repeat(5000)).unwrap();
+    let trunc_file = ws.join("trunc_utf8.txt");
+    // 1020 ASCII + 3-byte euro signs so truncation hits mid-codepoint cleanly.
+    let mut utf8_data = "a".repeat(1022);
+    utf8_data.push_str("€€€€");
+    fs::write(&trunc_file, &utf8_data).unwrap();
+    let bin_file = ws.join("binary.dat");
+    fs::write(&bin_file, [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
+
+    // Symlink escape target + intra-root symlink directory + FIFO.
+    let symlink_escape = ws.join("escape_link.txt");
+    std::os::unix::fs::symlink(&outside, &symlink_escape).unwrap();
+    let dir_link = ws.join("dir_link");
+    std::os::unix::fs::symlink(&dir.path, &dir_link).unwrap();
+    let fifo_path = ws.join("pipe.fifo");
+    let c_fifo = std::ffi::CString::new(fifo_path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+    let traversal_path = format!("{}/../outside.txt", ws.to_str().unwrap());
+    let canon_hard_denied = fs::canonicalize(&hard_denied).unwrap();
+
+    // Helper running one single tool-call scenario via real `honk run`.
+    let run_case = |case_name: &str, tool_name: &str, args_json: &str| -> Output {
+        let cname = case_name.to_string();
+        let tname = tool_name.to_string();
+        let ajson = args_json.to_string();
+        let srv = MockServer::start(move |idx, _| match idx {
+            1 => MockAction::Json(200, tool_call_resp("c1", &tname, &ajson, "0.00005")),
+            2 => MockAction::Json(200, final_text_resp("done-after-trunc", "0.00005")),
+            _ => panic!("unexpected req #{idx} in {cname}"),
+        });
+        let mut cfg_val = base_p2a_config(&srv.base_url(), &ws, None);
+        cfg_val["policy"]["hard_deny"] = json!([hard_denied.to_str().unwrap()]);
+        cfg_val["policy"]["read_deny"] = json!(["*.secret"]);
+        cfg_val["policy"]["read_ask"] = json!([ask_file.to_str().unwrap()]);
+        let cfg_path = write_cfg(&dir, &format!("cfg-{case_name}.json"), cfg_val);
+        let td = dir.join(&format!("thread-{case_name}"));
+        run_honk(&[
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--prompt",
+            "try read",
+            "--op-id",
+            &format!("op-{case_name}"),
+            "--thread",
+            td.to_str().unwrap(),
+        ])
+    };
+
+    // Denied/refused cases:
+    let cases: Vec<(&str, &str, String, &str)> = vec![
+        (
+            "builtin_env_hard_deny",
+            "read",
+            json!({"path": env_file.to_str().unwrap()}).to_string(),
+            "policy_hard_denied",
+        ),
+        (
+            "config_hard_deny_via_canon_alias",
+            "read",
+            json!({"path": canon_hard_denied.to_str().unwrap()}).to_string(),
+            "policy_hard_denied",
+        ),
+        (
+            "glob_read_deny",
+            "read",
+            json!({"path": denied_glob.to_str().unwrap()}).to_string(),
+            "policy_denied",
+        ),
+        (
+            "ask_fails_closed_noninteractive",
+            "read",
+            json!({"path": ask_file.to_str().unwrap()}).to_string(),
+            "approval_unavailable",
+        ),
+        (
+            "outside_allowlist",
+            "read",
+            json!({"path": outside.to_str().unwrap()}).to_string(),
+            "policy_denied",
+        ),
+        (
+            "dotdot_traversal",
+            "read",
+            json!({"path": traversal_path}).to_string(),
+            "path_traversal_rejected",
+        ),
+        (
+            "relative_path",
+            "read",
+            json!({"path": "notes.txt"}).to_string(),
+            "relative_path_rejected",
+        ),
+        (
+            "symlink_escape",
+            "read",
+            json!({"path": symlink_escape.to_str().unwrap()}).to_string(),
+            "symlink_target_rejected",
+        ),
+        (
+            "symlink_dir_component",
+            "read",
+            json!({"path": dir_link.join("outside.txt").to_str().unwrap()}).to_string(),
+            "not_in_read_allowlist",
+        ),
+        (
+            "directory_rejected",
+            "read",
+            json!({"path": ws.join("sub").to_str().unwrap()}).to_string(),
+            "non_regular_file_rejected",
+        ),
+        (
+            "fifo_rejected",
+            "read",
+            json!({"path": fifo_path.to_str().unwrap()}).to_string(),
+            "non_regular_file_rejected",
+        ),
+        (
+            "unsupported_tool_exec",
+            "exec",
+            json!({"cmd": "id"}).to_string(),
+            "unsupported_tool_requested",
+        ),
+        (
+            "unknown_tool_arg_field",
+            "read",
+            json!({"path": trunc_file.to_str().unwrap(), "extra": 1}).to_string(),
+            "invalid_tool_arguments",
+        ),
+        (
+            "file_size_bound",
+            "read",
+            json!({"path": big_file.to_str().unwrap()}).to_string(),
+            "file_size_bound_exceeded",
+        ),
+        (
+            "non_utf8_binary",
+            "read",
+            json!({"path": bin_file.to_str().unwrap()}).to_string(),
+            "non_utf8_file_rejected",
+        ),
+    ];
+
+    for (name, tool, args, expected) in cases {
+        let out = run_case(name, tool, &args);
+        assert!(
+            !out.status.success(),
+            "case {name} must fail closed, stdout={}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains(expected),
+            "case {name}: expected {expected:?}, got stderr={err:?}"
+        );
+    }
+
+    // Verify denied tool wrote non-executed ToolReceipt audit entry to thread.hlog.
+    match store::inspect_readonly(&dir.join("thread-builtin_env_hard_deny")) {
+        ThreadInspectOutcome::Clean {
+            events,
+            unresolved_intents,
+        } => {
+            assert!(unresolved_intents.is_empty());
+            let tr = events
+                .iter()
+                .find(|e| e.kind == ThreadEventKind::ToolReceipt)
+                .expect("policy denial must record ToolReceipt");
+            let payload: ToolReceiptPayload = serde_json::from_slice(&tr.payload_bytes).unwrap();
+            assert!(!payload.executed);
+            assert_eq!(payload.policy_decision, "hard_deny");
+        }
+        other => panic!("expected clean thread inspect, got {other:?}"),
+    }
+
+    // Oracle Blocker #1 regression: wildcard hard_deny under symlinked parent prefix (/var -> /private/var)
+    // and Unicode case-folding on macOS APFS.
+    let key_file = ws.join("alpha.key");
+    fs::write(&key_file, "private-key-material").unwrap();
+    let canon_key_file = fs::canonicalize(&key_file).unwrap();
+    let ws_canon = fs::canonicalize(&ws).unwrap();
+    let raw_wildcard_hard_deny = format!("{}/*.key", ws.to_str().unwrap());
+    let unicode_denied = ws.join("CAFÉ.TXT");
+    fs::write(&unicode_denied, "unicode-case-secret").unwrap();
+    let stray_utf8_bin = ws.join("stray_f0.bin");
+    fs::write(&stray_utf8_bin, [0xF0u8, 0x00, 0x01, 0x02]).unwrap();
+
+    let pol_alias = honk::config::PolicyConfig {
+        default_action: honk::config::PolicyAction::Deny,
+        read_allow: vec![ws_canon.to_str().unwrap().to_string()],
+        read_ask: vec![],
+        read_deny: vec!["café.txt".to_string()],
+        hard_deny: vec![raw_wildcard_hard_deny],
+    };
+    assert_eq!(
+        honk::policy::evaluate_read_policy(&pol_alias, canon_key_file.to_str().unwrap()).label(),
+        "hard_deny",
+        "wildcard hard_deny with symlinked parent prefix must block canonical path"
+    );
+    assert_eq!(
+        honk::policy::evaluate_read_policy(&pol_alias, unicode_denied.to_str().unwrap()).label(),
+        "deny",
+        "Unicode case-folding must block CAFÉ.TXT against café.txt on macOS"
+    );
+
+    // Stray 0xF0 followed by non-continuation 0x00 truncated at 1 byte must be rejected as non-UTF-8.
+    let stray_res = honk::sandbox::run_confined_read_worker(&stray_utf8_bin, 4096, 1);
+    assert!(
+        stray_res
+            .unwrap_err()
+            .contains("non_utf8_file_rejected"),
+        "stray 0xF0 + 0x00 truncated at 1 byte must fail non-UTF-8 check"
+    );
+
+    // Positive output-bound truncation test (valid UTF-8 prefix <= 1024 bytes, truncated == true).
+    let trunc_out = run_case(
+        "utf8_truncation",
+        "read",
+        &json!({"path": trunc_file.to_str().unwrap()}).to_string(),
+    );
+    assert!(
+        trunc_out.status.success(),
+        "truncation case failed: {}",
+        String::from_utf8_lossy(&trunc_out.stderr)
+    );
+    let trunc_json: Value = serde_json::from_slice(&trunc_out.stdout).unwrap();
+    let te = &trunc_json["tool_executions"][0];
+    assert_eq!(te["truncated"], true);
+    assert!(te["bytes_read"].as_u64().unwrap() <= 1024);
+    assert_eq!(te["bytes_read"].as_u64().unwrap(), 1022);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Request / Tool / Spend / Wall-Time Bounds
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_bounds_requests_tools_spend_and_wall_time() {
+    let dir = TestDir::new("run-bounds");
+    let ws = dir.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let f = ws.join("ok.txt");
+    fs::write(&f, "hello").unwrap();
+    let f_str = f.to_str().unwrap().to_string();
+
+    // 1. max_tool_calls = 1 exceeded by 2 tool calls in one response.
+    let f1 = f_str.clone();
+    let srv_tc = MockServer::start(move |_, _| {
+        let args = json!({"path": f1}).to_string();
+        MockAction::Json(
+            200,
+            json!({
+                "provider": "MockLocal",
+                "model": "mock/local-2a",
+                "choices": [{
+                    "message": {
+                        "role": "assistant",
+                        "content": null,
+                        "tool_calls": [
+                            {"id": "c1", "type": "function", "function": {"name": "read", "arguments": args}},
+                            {"id": "c2", "type": "function", "function": {"name": "read", "arguments": args}}
+                        ]
+                    }
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "cost": "0.00005"}
+            }),
+        )
+    });
+    let cfg_tc = write_cfg(&dir, "tc.json", base_p2a_config(&srv_tc.base_url(), &ws, None));
+    let out_tc = run_honk(&["run", "--config", cfg_tc.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
+    assert!(!out_tc.status.success());
+    assert!(String::from_utf8_lossy(&out_tc.stderr).contains("tool_call_limit_exceeded"));
+
+    // 2. max_requests = 1 refuses Request 2 after tool completes.
+    let f2 = f_str.clone();
+    let srv_req = MockServer::start(move |_, _| {
+        MockAction::Json(
+            200,
+            tool_call_resp("c1", "read", &json!({"path": f2}).to_string(), "0.00005"),
+        )
+    });
+    let mut cfg_req_val = base_p2a_config(&srv_req.base_url(), &ws, None);
+    cfg_req_val["limits"]["max_requests"] = json!(1);
+    let cfg_req = write_cfg(&dir, "req.json", cfg_req_val);
+    let out_req = run_honk(&["run", "--config", cfg_req.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
+    assert!(!out_req.status.success());
+    assert!(String::from_utf8_lossy(&out_req.stderr).contains("request_limit_exceeded"));
+    assert_eq!(srv_req.captured_requests().len(), 1);
+
+    // 3. Strict budget cap allows Request 1 reservation+settlement, refuses Request 2 BEFORE dispatch.
+    let f3 = f_str.clone();
+    let ledger_dir = dir.join("ledger-cap");
+    let srv_cap = MockServer::start(move |idx, _| match idx {
+        1 => MockAction::Json(
+            200,
+            tool_call_resp("c1", "read", &json!({"path": f3}).to_string(), "0.00035"),
+        ),
+        _ => panic!("Request 2 must be blocked BEFORE dispatch by strict cap"),
+    });
+    let mut cfg_cap_val = base_p2a_config(&srv_cap.base_url(), &ws, Some(&ledger_dir));
+    // Candidate max for R1 is ~400.2e6 picos ($0.0004002); cap $0.00060 lets R1 reserve & settle
+    // at $0.00035, leaving $0.00025 < R2's reservation -> R2 fails closed before HTTP dispatch!
+    cfg_cap_val["budget"]["cap_usd"] = json!("0.00060");
+    let cfg_cap = write_cfg(&dir, "cap.json", cfg_cap_val);
+    let out_cap = run_honk(&[
+        "run",
+        "--config",
+        cfg_cap.to_str().unwrap(),
+        "--prompt",
+        "cap test",
+        "--op-id",
+        "op-cap-r2",
+        "--thread",
+        dir.join("thread-cap").to_str().unwrap(),
+    ]);
+    assert!(!out_cap.status.success());
+    assert!(
+        String::from_utf8_lossy(&out_cap.stderr).contains("budget_cap_exceeded"),
+        "stderr={}",
+        String::from_utf8_lossy(&out_cap.stderr)
+    );
+    assert_eq!(srv_cap.captured_requests().len(), 1);
+    let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
+    assert_eq!(sum.settled_picos.as_picos(), 350_000_000);
+    assert_eq!(sum.in_flight_reserved_picos.as_picos(), 0);
+
+    // 4. Wall-time bound enforced on stalled mock inference.
+    let srv_slow = MockServer::start(|_, _| {
+        MockAction::DelayThenJson(Duration::from_secs(3), 200, final_text_resp("too late", "0.00001"))
+    });
+    let mut cfg_wall_val = base_p2a_config(&srv_slow.base_url(), &ws, None);
+    cfg_wall_val["limits"]["max_wall_seconds"] = json!(1);
+    let cfg_wall = write_cfg(&dir, "wall.json", cfg_wall_val);
+    let out_wall = run_honk(&["run", "--config", cfg_wall.to_str().unwrap(), "--prompt", "slow", "--no-store"]);
+    assert!(!out_wall.status.success());
+}
+
+// ---------------------------------------------------------------------------
+// 6. Durable Tool Intent SIGKILL (No Auto-Replay) & Safe-Boundary Cancellation
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
+    let dir = TestDir::new("sigkill-and-cancel");
+    let ws = dir.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let f = ws.join("data.txt");
+    fs::write(&f, "durable-check").unwrap();
+    let f_str = f.to_str().unwrap().to_string();
+
+    // Part A: SIGKILL at both tool boundaries leaves unresolved ToolIntent and blocks auto-replay.
+    for (step_name, suffix) in [
+        ("after_tool_intent_before_exec", "pre"),
+        ("after_tool_exec_before_receipt", "post"),
+    ] {
+        let f_cb = f_str.clone();
+        let srv = MockServer::start(move |idx, _| match idx {
+            1 => MockAction::Json(
+                200,
+                tool_call_resp("c1", "read", &json!({"path": f_cb}).to_string(), "0.00005"),
+            ),
+            _ => panic!("must not reach req #{idx}"),
+        });
+        let td = dir.join(&format!("thread-kill-{suffix}"));
+        let ld = dir.join(&format!("ledger-kill-{suffix}"));
+        let cfg_path = write_cfg(
+            &dir,
+            &format!("cfg-kill-{suffix}.json"),
+            base_p2a_config(&srv.base_url(), &ws, Some(&ld)),
+        );
+        let op_id = format!("op-kill-{suffix}");
+        let killed = run_honk(&[
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--prompt",
+            "crash on tool",
+            "--op-id",
+            &op_id,
+            "--thread",
+            td.to_str().unwrap(),
+            "--crash-step",
+            step_name,
+        ]);
+        assert!(!killed.status.success());
+        assert_eq!(srv.captured_requests().len(), 1);
+
+        let insp = run_honk(&["inspect", "--thread", td.to_str().unwrap()]);
+        assert!(insp.status.success());
+        let insp_json: Value = serde_json::from_slice(&insp.stdout).unwrap();
+        assert_eq!(insp_json["unresolved_intents"], json!([format!("{op_id}-t1")]));
+
+        // Attempting to resume MUST fail closed with uncertain_external_effect (zero auto-replay).
+        let resume = run_honk(&[
+            "run",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--prompt",
+            "retry?",
+            "--op-id",
+            &format!("{op_id}-retry"),
+            "--thread",
+            td.to_str().unwrap(),
+        ]);
+        assert!(!resume.status.success());
+        assert!(String::from_utf8_lossy(&resume.stderr).contains("uncertain_external_effect"));
+        assert_eq!(srv.captured_requests().len(), 1, "zero auto-replay on resume");
+    }
+
+    // Part B: Deterministic safe-boundary cancellation hooks.
+    let f_cb = f_str.clone();
+    let srv_c = MockServer::start(move |idx, _| match idx {
+        1 => MockAction::Json(
+            200,
+            tool_call_resp("c1", "read", &json!({"path": f_cb}).to_string(), "0.00005"),
+        ),
+        2 => MockAction::Json(200, final_text_resp("should not run", "0.00005")),
+        _ => panic!("unexpected req #{idx}"),
+    });
+    let ld_c = dir.join("ledger-cancel");
+    let cfg_c = write_cfg(
+        &dir,
+        "cfg-cancel.json",
+        base_p2a_config(&srv_c.base_url(), &ws, Some(&ld_c)),
+    );
+
+    // 1) before_first_request: 0 HTTP calls, 0 thread files.
+    let td0 = dir.join("thread-c0");
+    let c0 = run_honk(&[
+        "run",
+        "--config",
+        cfg_c.to_str().unwrap(),
+        "--prompt",
+        "cancel0",
+        "--op-id",
+        "op-c0",
+        "--thread",
+        td0.to_str().unwrap(),
+        "--cancel-at",
+        "before_first_request",
+    ]);
+    assert!(!c0.status.success());
+    assert!(String::from_utf8_lossy(&c0.stderr).contains("cancelled_at_safe_boundary:before_first_request"));
+    assert_eq!(srv_c.captured_requests().len(), 0);
+    assert!(!td0.exists());
+
+    // 2) after_tool_before_final_request: Request 1 settled, Tool 1 intent+receipt committed, 0 Request 2.
+    let td2 = dir.join("thread-c2");
+    let c2 = run_honk(&[
+        "run",
+        "--config",
+        cfg_c.to_str().unwrap(),
+        "--prompt",
+        "cancel2",
+        "--op-id",
+        "op-c2",
+        "--thread",
+        td2.to_str().unwrap(),
+        "--cancel-at",
+        "after_tool_before_final_request",
+    ]);
+    assert!(!c2.status.success());
+    assert!(String::from_utf8_lossy(&c2.stderr)
+        .contains("cancelled_at_safe_boundary:after_tool_before_final_request"));
+    assert_eq!(srv_c.captured_requests().len(), 1);
+    match store::inspect_readonly(&td2) {
+        ThreadInspectOutcome::Clean {
+            events,
+            unresolved_intents,
+        } => {
+            assert!(unresolved_intents.is_empty());
+            assert_eq!(events.len(), 4); // r1:intent, r1:receipt, t1:intent, t1:receipt
+        }
+        other => panic!("expected clean thread after safe-boundary cancel, got {other:?}"),
+    }
+
+    // Part C: Real POSIX SIGTERM delivered mid-Request-1 settles Request 1 cleanly and aborts
+    // at safe boundary before tool execution (zero tool exec, zero Request 2, zero unsettled).
+    let (req1_tx, req1_rx) = mpsc::channel::<()>();
+    let (rel_tx, rel_rx) = mpsc::channel::<()>();
+    let rel_rx = Arc::new(Mutex::new(rel_rx));
+    let req1_tx = Arc::new(Mutex::new(Some(req1_tx)));
+    let f_sig = f_str.clone();
+
+    let srv_sig = MockServer::start(move |idx, _| match idx {
+        1 => {
+            if let Some(tx) = req1_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            let _ = rel_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+            MockAction::Json(
+                200,
+                tool_call_resp("c1", "read", &json!({"path": f_sig}).to_string(), "0.00005"),
+            )
+        }
+        _ => panic!("Request 2 must never run after SIGTERM safe-boundary cancellation"),
+    });
+
+    let td_sig = dir.join("thread-sigterm");
+    let ld_sig = dir.join("ledger-sigterm");
+    let cfg_sig = write_cfg(
+        &dir,
+        "cfg-sigterm.json",
+        base_p2a_config(&srv_sig.base_url(), &ws, Some(&ld_sig)),
+    );
+    let child = Command::new(honk_bin())
+        .args([
+            "run",
+            "--config",
+            cfg_sig.to_str().unwrap(),
+            "--prompt",
+            "sigterm test",
+            "--op-id",
+            "op-sigterm",
+            "--thread",
+            td_sig.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id() as libc::pid_t;
+
+    // Wait until Request 1 has arrived at mock server, deliver real SIGTERM, then release response.
+    req1_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    thread::sleep(Duration::from_millis(20));
+    let _ = rel_tx.send(());
+
+    let sig_out = child.wait_with_output().unwrap();
+    assert!(!sig_out.status.success());
+    let sig_stderr = String::from_utf8_lossy(&sig_out.stderr);
+    assert!(
+        sig_stderr.contains("cancelled_at_safe_boundary:before_tool_exec"),
+        "expected safe-boundary cancel before tool exec, got stderr={sig_stderr}"
+    );
+    assert_eq!(srv_sig.captured_requests().len(), 1);
+    match store::inspect_readonly(&td_sig) {
+        ThreadInspectOutcome::Clean {
+            events,
+            unresolved_intents,
+        } => {
+            assert!(unresolved_intents.is_empty());
+            assert_eq!(events.len(), 2, "only r1 intent + receipt; zero tool events");
+        }
+        other => panic!("expected clean thread after SIGTERM cancel, got {other:?}"),
+    }
+    let sig_sum = ledger::inspect_readonly(&ld_sig).unwrap();
+    assert_eq!(sig_sum.settled_picos.as_picos(), 50_000_000);
+    assert_eq!(sig_sum.in_flight_reserved_picos.as_picos(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// 7. Synthetic Negative Confinement Controls (Real OS Seatbelt Kernel Proof)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn p2a_synthetic_negative_confinement_controls_seatbelt() {
+    let dir = TestDir::new("seatbelt-negative-controls");
+    let allowed = dir.join("allowed.txt");
+    let denied_canary = dir.join("sentinel_cred.txt");
+    let leaked_secret_file = dir.join("leaked_fd_secret.txt");
+
+    fs::write(&allowed, "allowed-canary-ok").unwrap();
+    fs::write(&denied_canary, "TOP_SECRET_CANARY").unwrap();
+    fs::write(&leaked_secret_file, "LEAKED_FD_SECRET").unwrap();
+
+    let allowed_canon = fs::canonicalize(&allowed).unwrap();
+    let denied_canon = fs::canonicalize(&denied_canary).unwrap();
+    let write_canon = fs::canonicalize(&dir.path).unwrap().join("attempt_write.txt");
+
+    // Start a loopback decoy TCP listener to prove network-outbound is denied even to 127.0.0.1.
+    let decoy = TcpListener::bind("127.0.0.1:0").unwrap();
+    decoy.set_nonblocking(true).unwrap();
+    let decoy_addr = decoy.local_addr().unwrap();
+
+    // Compile a tiny standalone zero-dependency probe binary executed inside honk's EXACT
+    // production `spawn_confined_seatbelt` (SEATBELT_READ_PROFILE + env_clear + FD_CLOEXEC).
+    let probe_src = dir.join("probe.rs");
+    let probe_bin = dir.join("probe_bin");
+    fs::write(
+        &probe_src,
+        r#"
+use std::env;
+use std::fs::{self, File};
+use std::io::Read;
+use std::net::TcpStream;
+use std::os::unix::io::FromRawFd;
+use std::process::Command;
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let allowed = &args[1];
+    let denied = &args[2];
+    let write_path = &args[3];
+    let net_addr = &args[4];
+    let leaked_fd: i32 = args[5].parse().unwrap();
+
+    let r_allow = fs::read_to_string(allowed).unwrap_or_else(|e| format!("ERR:{e}"));
+    let r_deny = match fs::read_to_string(denied) {
+        Ok(_) => "BREACH_READ_ALLOWED".to_string(),
+        Err(e) => format!("BLOCKED:{:?}", e.kind()),
+    };
+    let r_write = match fs::write(write_path, "pwn") {
+        Ok(_) => "BREACH_WRITE_ALLOWED".to_string(),
+        Err(e) => format!("BLOCKED:{:?}", e.kind()),
+    };
+    let r_net = match TcpStream::connect(net_addr) {
+        Ok(_) => "BREACH_NET_ALLOWED".to_string(),
+        Err(e) => format!("BLOCKED:{:?}", e.kind()),
+    };
+    let r_keychain_dir = match fs::read_dir("/Library/Keychains") {
+        Ok(_) => "BREACH_KEYCHAIN_DIR".to_string(),
+        Err(e) => format!("BLOCKED:{:?}", e.kind()),
+    };
+    let r_security_exec = match Command::new("/usr/bin/security").arg("list-keychains").status() {
+        Ok(_) => "BREACH_SECURITY_EXEC".to_string(),
+        Err(e) => format!("BLOCKED:{:?}", e.kind()),
+    };
+    let r_fd = {
+        let mut f = unsafe { File::from_raw_fd(leaked_fd) };
+        let mut s = String::new();
+        match f.read_to_string(&mut s) {
+            Ok(_) => format!("BREACH_FD_READ:{s}"),
+            Err(e) => format!("BLOCKED_FD:{:?}", e.raw_os_error()),
+        }
+    };
+    let r_env = match env::var("OPENROUTER_API_KEY") {
+        Ok(v) => format!("BREACH_ENV:{v}"),
+        Err(_) => "SCRUBBED".to_string(),
+    };
+    println!("ALLOW={r_allow}");
+    println!("DENY_READ={r_deny}");
+    println!("DENY_WRITE={r_write}");
+    println!("DENY_NET={r_net}");
+    println!("DENY_KEYCHAIN={r_keychain_dir}");
+    println!("DENY_SECURITY={r_security_exec}");
+    println!("DENY_FD={r_fd}");
+    println!("DENY_ENV={r_env}");
+}
+"#,
+    )
+    .unwrap();
+
+    let comp = Command::new("rustc")
+        .args([
+            "-O",
+            probe_src.to_str().unwrap(),
+            "-o",
+            probe_bin.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        comp.status.success(),
+        "rustc probe compile failed: {}",
+        String::from_utf8_lossy(&comp.stderr)
+    );
+
+    // Intentionally set a sensitive credential in parent env AND open a leaked non-CLOEXEC fd.
+    env_set_for_test("OPENROUTER_API_KEY", "sk-or-canary-secret-never-leak");
+    let raw_fd = fs::File::open(&leaked_secret_file).unwrap().into_raw_fd();
+    unsafe {
+        // Explicitly CLEAR FD_CLOEXEC so this fd WOULD leak unless spawn_confined_seatbelt scrubs it!
+        assert_eq!(libc::fcntl(raw_fd, libc::F_SETFD, 0), 0);
+    }
+
+    let fd_str = raw_fd.to_string();
+    let net_str = decoy_addr.to_string();
+    let out = spawn_confined_seatbelt(
+        &probe_bin,
+        &allowed_canon,
+        &[
+            allowed_canon.to_str().unwrap(),
+            denied_canon.to_str().unwrap(),
+            write_canon.to_str().unwrap(),
+            &net_str,
+            &fd_str,
+        ],
+        Duration::from_secs(10),
+        16_384,
+    )
+    .unwrap();
+    unsafe {
+        libc::close(raw_fd);
+    }
+
+    assert!(!out.timed_out);
+    assert_eq!(
+        out.exit_code,
+        Some(0),
+        "probe failed: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("ALLOW=allowed-canary-ok"), "out=\n{text}");
+    assert!(text.contains("DENY_READ=BLOCKED:PermissionDenied"), "out=\n{text}");
+    assert!(text.contains("DENY_WRITE=BLOCKED:PermissionDenied"), "out=\n{text}");
+    assert!(text.contains("DENY_NET=BLOCKED:PermissionDenied"), "out=\n{text}");
+    assert!(text.contains("DENY_KEYCHAIN=BLOCKED:PermissionDenied"), "out=\n{text}");
+    assert!(text.contains("DENY_SECURITY=BLOCKED:PermissionDenied"), "out=\n{text}");
+    assert!(
+        text.contains(&format!("DENY_FD=BLOCKED_FD:Some({})", libc::EBADF)),
+        "expected leaked fd to return EBADF, out=\n{text}"
+    );
+    assert!(text.contains("DENY_ENV=SCRUBBED"), "out=\n{text}");
+    assert!(!write_canon.exists(), "sandbox must not allow creating files");
+    assert!(
+        decoy.accept().is_err(),
+        "decoy loopback listener must receive zero connections"
+    );
+}
+
+fn env_set_for_test(k: &str, v: &str) {
+    // Edition 2021 safe set_var; isolated to this test binary process.
+    std::env::set_var(k, v);
+}

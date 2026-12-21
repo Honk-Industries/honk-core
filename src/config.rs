@@ -8,11 +8,11 @@
 
 use crate::money::PicoUsd;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +24,137 @@ pub struct HonkConfig {
     pub budget: Option<BudgetConfig>,
     #[serde(default)]
     pub authority: AuthorityConfig,
+    #[serde(default)]
+    pub tools: Option<ToolsConfig>,
+    #[serde(default)]
+    pub policy: Option<PolicyConfig>,
+    #[serde(default)]
+    pub execution: Option<ExecutionConfig>,
+    #[serde(default)]
+    pub limits: Option<RunLimitsConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolsConfig {
+    #[serde(default)]
+    pub read: Option<ReadToolConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadToolConfig {
+    pub enabled: bool,
+    /// Hard maximum file size in bytes (default 65_536; hard ceiling 1_048_576).
+    #[serde(default = "default_max_file_bytes")]
+    pub max_file_bytes: u64,
+    /// Hard maximum UTF-8 output bytes returned to the model (default 16_384; <= max_file_bytes).
+    #[serde(default = "default_max_output_bytes")]
+    pub max_output_bytes: usize,
+}
+
+fn default_max_file_bytes() -> u64 {
+    65_536
+}
+
+fn default_max_output_bytes() -> usize {
+    16_384
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PolicyAction {
+    Allow,
+    Ask,
+    Deny,
+}
+
+fn default_policy_deny() -> PolicyAction {
+    PolicyAction::Deny
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyConfig {
+    #[serde(default = "default_policy_deny")]
+    pub default_action: PolicyAction,
+    #[serde(default)]
+    pub read_allow: Vec<String>,
+    #[serde(default)]
+    pub read_ask: Vec<String>,
+    #[serde(default)]
+    pub read_deny: Vec<String>,
+    #[serde(default)]
+    pub hard_deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionBackendKind {
+    Seatbelt,
+    Capsicum,
+    Landlock,
+    Disabled,
+}
+
+impl ExecutionBackendKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Seatbelt => "seatbelt",
+            Self::Capsicum => "capsicum",
+            Self::Landlock => "landlock",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionConfig {
+    pub backend: ExecutionBackendKind,
+    /// Per-tool wall timeout in seconds (default 10; 1..=120).
+    #[serde(default = "default_tool_timeout_s")]
+    pub tool_timeout_seconds: u64,
+}
+
+fn default_tool_timeout_s() -> u64 {
+    10
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunLimitsConfig {
+    /// Max HTTP inference requests in one run (default 2; 1..=8).
+    #[serde(default = "default_max_requests")]
+    pub max_requests: u32,
+    /// Max confined tool executions in one run (default 1; 1..=4).
+    #[serde(default = "default_max_tool_calls")]
+    pub max_tool_calls: u32,
+    /// Max total wall-clock seconds for the run (default 30; 1..=600).
+    #[serde(default = "default_max_wall_seconds")]
+    pub max_wall_seconds: u64,
+}
+
+impl Default for RunLimitsConfig {
+    fn default() -> Self {
+        Self {
+            max_requests: default_max_requests(),
+            max_tool_calls: default_max_tool_calls(),
+            max_wall_seconds: default_max_wall_seconds(),
+        }
+    }
+}
+
+fn default_max_requests() -> u32 {
+    2
+}
+
+fn default_max_tool_calls() -> u32 {
+    1
+}
+
+fn default_max_wall_seconds() -> u64 {
+    30
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -274,7 +405,88 @@ impl HonkConfig {
         } else if let Some(ref pb) = self.route.pricing_bound {
             let _ = parse_pricing_bound(pb)?;
         }
+
+        if let Some(ref tools) = self.tools {
+            if let Some(ref r) = tools.read {
+                if r.max_file_bytes == 0 || r.max_file_bytes > 1_048_576 {
+                    return Err(format!(
+                        "tools.read.max_file_bytes out of bounds (1..=1048576): {}",
+                        r.max_file_bytes
+                    ));
+                }
+                if r.max_output_bytes == 0 || (r.max_output_bytes as u64) > r.max_file_bytes {
+                    return Err(format!(
+                        "tools.read.max_output_bytes must be 1..=max_file_bytes ({}): {}",
+                        r.max_file_bytes, r.max_output_bytes
+                    ));
+                }
+            }
+        }
+        if let Some(ref p) = self.policy {
+            validate_policy_config(p)?;
+        }
+        if let Some(ref ex) = self.execution {
+            if ex.tool_timeout_seconds == 0 || ex.tool_timeout_seconds > 120 {
+                return Err(format!(
+                    "execution.tool_timeout_seconds out of bounds (1..=120): {}",
+                    ex.tool_timeout_seconds
+                ));
+            }
+        }
+        if let Some(ref lim) = self.limits {
+            if lim.max_requests == 0 || lim.max_requests > 8 {
+                return Err(format!(
+                    "limits.max_requests out of bounds (1..=8): {}",
+                    lim.max_requests
+                ));
+            }
+            if lim.max_tool_calls == 0 || lim.max_tool_calls > 4 {
+                return Err(format!(
+                    "limits.max_tool_calls out of bounds (1..=4): {}",
+                    lim.max_tool_calls
+                ));
+            }
+            if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 600 {
+                return Err(format!(
+                    "limits.max_wall_seconds out of bounds (1..=600): {}",
+                    lim.max_wall_seconds
+                ));
+            }
+        }
+
+        if self.read_tool_enabled() {
+            if !is_loopback_base_url(&self.route.base_url) {
+                return Err(
+                    "phase2a_tools_require_loopback_route: Phase 2A tools permit local loopback inference only"
+                        .to_string(),
+                );
+            }
+            if self.route.stream {
+                return Err(
+                    "phase2a_tools_disallow_streaming: route.stream=true is not supported with Phase 2A tools (fail closed)"
+                        .to_string(),
+                );
+            }
+            if self.policy.is_none() {
+                return Err(
+                    "tools_require_explicit_policy: policy block is mandatory when tools are enabled"
+                        .to_string(),
+                );
+            }
+            let ex = self.execution.as_ref().ok_or_else(|| {
+                "tools_require_explicit_execution_backend: execution block is mandatory when tools are enabled"
+                    .to_string()
+            })?;
+            crate::sandbox::ensure_backend_supported(ex.backend)?;
+        }
         Ok(())
+    }
+
+    pub fn read_tool_enabled(&self) -> bool {
+        self.tools
+            .as_ref()
+            .and_then(|t| t.read.as_ref())
+            .is_some_and(|r| r.enabled)
     }
 
     pub fn validated_pricing_bound(&self) -> Result<Option<ValidatedPricingBound>, String> {
@@ -290,6 +502,51 @@ impl HonkConfig {
             None => Ok(None),
         }
     }
+}
+
+fn validate_policy_config(p: &PolicyConfig) -> Result<(), String> {
+    if p.default_action == PolicyAction::Allow {
+        return Err(
+            "invalid_policy: policy.default_action cannot be 'allow' (fail closed; use explicit read_allow)"
+                .to_string(),
+        );
+    }
+    let check_entry = |field: &str, entry: &str, require_abs: bool| -> Result<(), String> {
+        if entry.trim().is_empty()
+            || entry
+                .bytes()
+                .any(|b| b == 0 || b == b'\n' || b == b'\r' || b.is_ascii_control())
+        {
+            return Err(format!(
+                "invalid_policy: malformed pattern in policy.{field}: {entry:?}"
+            ));
+        }
+        let path = Path::new(entry);
+        if require_abs && !path.is_absolute() {
+            return Err(format!(
+                "invalid_policy: policy.{field} must contain absolute paths: {entry:?}"
+            ));
+        }
+        if path.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(format!(
+                "invalid_policy: traversal '..' forbidden in policy.{field}: {entry:?}"
+            ));
+        }
+        Ok(())
+    };
+    for e in &p.read_allow {
+        check_entry("read_allow", e, true)?;
+    }
+    for e in &p.read_ask {
+        check_entry("read_ask", e, false)?;
+    }
+    for e in &p.read_deny {
+        check_entry("read_deny", e, false)?;
+    }
+    for e in &p.hard_deny {
+        check_entry("hard_deny", e, false)?;
+    }
+    Ok(())
 }
 
 fn parse_pricing_bound(pb: &PricingBoundConfig) -> Result<ValidatedPricingBound, String> {

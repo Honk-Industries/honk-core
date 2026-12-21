@@ -15,9 +15,85 @@ use std::io::{BufRead, BufReader};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCallFunction {
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub function: ToolCallFunction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
-    pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl ChatMessage {
+    pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            content: Some(content.into()),
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
+    pub fn assistant_tool_calls(content: Option<String>, calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: "assistant".to_string(),
+            content,
+            tool_calls: Some(calls),
+            tool_call_id: None,
+            name: None,
+        }
+    }
+
+    pub fn tool_result(
+        call_id: impl Into<String>,
+        name: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self {
+        Self {
+            role: "tool".to_string(),
+            content: Some(content.into()),
+            tool_calls: None,
+            tool_call_id: Some(call_id.into()),
+            name: Some(name.into()),
+        }
+    }
+
+    pub fn approx_byte_len(&self) -> usize {
+        let mut n = self.role.len() + 16;
+        if let Some(ref c) = self.content {
+            n += c.len();
+        }
+        if let Some(ref id) = self.tool_call_id {
+            n += id.len() + 16;
+        }
+        if let Some(ref name) = self.name {
+            n += name.len() + 8;
+        }
+        if let Some(ref calls) = self.tool_calls {
+            for tc in calls {
+                n += tc.id.len() + tc.kind.len() + tc.function.name.len() + tc.function.arguments.len() + 32;
+            }
+        }
+        n
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +106,7 @@ pub struct WireRequest {
 pub struct InferenceResponse {
     pub http_status: u16,
     pub assistant_text: String,
+    pub tool_calls: Vec<ToolCall>,
     pub response_provider: Option<String>,
     pub response_model: Option<String>,
     pub prompt_tokens: Option<u64>,
@@ -40,11 +117,38 @@ pub struct InferenceResponse {
     pub raw_error: Option<String>,
 }
 
+/// Canonical Phase 2A read-only tool schema sent ONLY when `tools.read.enabled == true`.
+pub fn read_tool_wire_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "read",
+            "description": "Read a bounded UTF-8 text file within explicitly allowlisted directories.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path"],
+                "properties": {
+                    "path": { "type": "string" }
+                }
+            }
+        }
+    })
+}
+
 /// Build the canonical deterministic chat-completions wire request.
 /// Identical `(route, messages)` always produces byte-identical JSON (`L-13` prefix stability).
 pub fn build_wire_request(
     route: &RouteConfig,
     messages: &[ChatMessage],
+) -> Result<WireRequest, String> {
+    build_wire_request_with_tools(route, messages, None)
+}
+
+pub fn build_wire_request_with_tools(
+    route: &RouteConfig,
+    messages: &[ChatMessage],
+    tools: Option<&[Value]>,
 ) -> Result<WireRequest, String> {
     let mut payload = serde_json::Map::new();
     payload.insert("model".to_string(), json!(route.model));
@@ -52,6 +156,11 @@ pub fn build_wire_request(
         "messages".to_string(),
         serde_json::to_value(messages).map_err(|e| format!("serialize messages: {e}"))?,
     );
+    if let Some(tool_defs) = tools {
+        if !tool_defs.is_empty() {
+            payload.insert("tools".to_string(), Value::Array(tool_defs.to_vec()));
+        }
+    }
     payload.insert("stream".to_string(), json!(route.stream));
     if route.stream {
         payload.insert("stream_options".to_string(), json!({"include_usage": true}));
@@ -215,10 +324,26 @@ pub fn dispatch_once(
     wire: &WireRequest,
     max_sane_picos: Option<PicoUsd>,
 ) -> Result<InferenceResponse, String> {
+    dispatch_once_with_timeout(
+        route,
+        api_key,
+        wire,
+        max_sane_picos,
+        Duration::from_secs(route.timeout_seconds),
+    )
+}
+
+pub fn dispatch_once_with_timeout(
+    route: &RouteConfig,
+    api_key: Option<&str>,
+    wire: &WireRequest,
+    max_sane_picos: Option<PicoUsd>,
+    timeout: Duration,
+) -> Result<InferenceResponse, String> {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .try_proxy_from_env(false)
-        .timeout(Duration::from_secs(route.timeout_seconds))
+        .timeout(timeout)
         .build();
 
     let mut req = agent
@@ -265,6 +390,7 @@ pub fn dispatch_once(
             Ok(InferenceResponse {
                 http_status: status,
                 assistant_text: String::new(),
+                tool_calls: Vec::new(),
                 response_provider: None,
                 response_model: None,
                 prompt_tokens: None,
@@ -280,6 +406,62 @@ pub fn dispatch_once(
         }
         Err(ureq::Error::Transport(t)) => Err(format!("http_transport_error: {t}")),
     }
+}
+
+fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, String> {
+    let Some(v) = raw_calls else {
+        return Ok(Vec::new());
+    };
+    if v.is_null() {
+        return Ok(Vec::new());
+    }
+    let arr = v
+        .as_array()
+        .ok_or_else(|| "invalid tool_calls: expected array".to_string())?;
+    let mut out = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let obj = entry
+            .as_object()
+            .ok_or_else(|| "invalid tool_calls entry: expected object".to_string())?;
+        let id = obj
+            .get("id")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "invalid tool_calls entry: missing non-empty id".to_string())?;
+        let kind = obj
+            .get("type")
+            .and_then(|s| s.as_str())
+            .ok_or_else(|| "invalid tool_calls entry: missing type".to_string())?;
+        if kind != "function" {
+            return Err(format!(
+                "unsupported tool_call type {kind:?}: only function tools are supported"
+            ));
+        }
+        let func = obj
+            .get("function")
+            .and_then(|f| f.as_object())
+            .ok_or_else(|| "invalid tool_calls entry: missing function object".to_string())?;
+        let name = func
+            .get("name")
+            .and_then(|s| s.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "invalid tool_calls entry: missing function.name".to_string())?;
+        let arguments = func
+            .get("arguments")
+            .and_then(|s| s.as_str())
+            .ok_or_else(|| {
+                "invalid tool_calls entry: missing string function.arguments".to_string()
+            })?;
+        out.push(ToolCall {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            function: ToolCallFunction {
+                name: name.to_string(),
+                arguments: arguments.to_string(),
+            },
+        });
+    }
+    Ok(out)
 }
 
 // Preserve the decimal token on the wire: a Value round-trip through f64
@@ -327,14 +509,17 @@ fn parse_json_response(
         .get("model")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
-    let assistant_text = val
+    let msg = val
         .get("choices")
         .and_then(|c| c.get(0))
         .and_then(|c0| c0.get("message"))
-        .and_then(|m| m.get("content"))
-        .and_then(|s| s.as_str())
-        .ok_or("missing assistant content")?
-        .to_string();
+        .ok_or("missing assistant message")?;
+    let tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
+    let assistant_text = match msg.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        None | Some(Value::Null) if !tool_calls.is_empty() => String::new(),
+        _ => return Err("missing assistant content".to_string()),
+    };
 
     let (pt, ct_cache, ct, rt, billing) =
         parse_usage_and_billing(val.get("usage"), verified_free_or_local, max_sane_picos);
@@ -342,6 +527,7 @@ fn parse_json_response(
     Ok(InferenceResponse {
         http_status: status,
         assistant_text,
+        tool_calls,
         response_provider,
         response_model,
         prompt_tokens: pt,
@@ -414,6 +600,7 @@ fn parse_sse_response<R: std::io::Read>(
     Ok(InferenceResponse {
         http_status: status,
         assistant_text: text,
+        tool_calls: Vec::new(),
         response_provider,
         response_model,
         prompt_tokens: pt,

@@ -15,7 +15,9 @@ use honk::config::HonkConfig;
 use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
 use honk::ledger;
 use honk::money::PicoUsd;
+use honk::sandbox::run_confined_read_worker;
 use honk::store::{self, ThreadInspectOutcome, ThreadRecoveryOutcome};
+use honk::tool_loop::{execute_tool_run, install_signal_handlers, CancelBoundary};
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -72,12 +74,41 @@ fn main() {
         "inspect" => cmd_inspect(&args[2..]),
         "recover" => cmd_recover(&args[2..]),
         "ledger" => cmd_ledger(&args[2..]),
+        "__confined-read" => cmd_confined_read(&args[2..]),
         other => Err(format!("unknown subcommand: {other}")),
     };
     if let Err(e) = res {
         eprintln!("ERROR: {e}");
         std::process::exit(1);
     }
+}
+
+fn cmd_confined_read(args: &[String]) -> Result<(), String> {
+    let (vals, _) = parse_flags(
+        args,
+        &["--path", "--max-file-bytes", "--max-output-bytes"],
+        &[],
+    )?;
+    let path = vals
+        .get("--path")
+        .ok_or_else(|| "missing required --path <path>".to_string())?;
+    let max_file_bytes: u64 = vals
+        .get("--max-file-bytes")
+        .ok_or_else(|| "missing required --max-file-bytes <n>".to_string())?
+        .parse()
+        .map_err(|_| "invalid --max-file-bytes integer".to_string())?;
+    let max_output_bytes: usize = vals
+        .get("--max-output-bytes")
+        .ok_or_else(|| "missing required --max-output-bytes <n>".to_string())?
+        .parse()
+        .map_err(|_| "invalid --max-output-bytes integer".to_string())?;
+
+    let result = run_confined_read_worker(Path::new(path), max_file_bytes, max_output_bytes)?;
+    println!(
+        "{}",
+        serde_json::to_string(&result).map_err(|e| e.to_string())?
+    );
+    Ok(())
 }
 
 fn cmd_run(args: &[String]) -> Result<(), String> {
@@ -89,6 +120,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             "--op-id",
             "--thread",
             "--crash-step",
+            "--cancel-at",
         ],
         &["--no-store"],
     )?;
@@ -106,6 +138,10 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         Some(s) => CrashStep::parse(s)?,
         None => CrashStep::None,
     };
+    let cancel_boundary = match vals.get("--cancel-at") {
+        Some(s) => CancelBoundary::parse(s)?,
+        None => CancelBoundary::None,
+    };
     let thread_dir = if bools.contains("--no-store") {
         None
     } else {
@@ -113,7 +149,17 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     };
 
     let cfg = HonkConfig::load_from_path(Path::new(cfg_path))?;
-    let outcome = execute_run(&cfg, &op_id, prompt, thread_dir, crash_step)?;
+    let outcome = if cfg.read_tool_enabled() {
+        install_signal_handlers();
+        execute_tool_run(&cfg, &op_id, prompt, thread_dir, crash_step, cancel_boundary)?
+    } else {
+        if cancel_boundary != CancelBoundary::None {
+            return Err(
+                "invalid_flag: --cancel-at is only valid when tools are enabled".to_string(),
+            );
+        }
+        execute_run(&cfg, &op_id, prompt, thread_dir, crash_step)?
+    };
     println!(
         "{}",
         serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())?
