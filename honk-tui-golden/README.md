@@ -44,6 +44,22 @@ View a styled scene with `cat 01-normal-turn.ansi`, or `less -R`.
 - Resolving an uncertain effect with `y` or `n` records a human assertion, distinct from a machine-verified receipt (ADR-0007).
 - The dispatch preview always shows sandbox, network and tool count; it shows the route only when it differs from the status line.
 
+## Observable vs Not Observable Today
+
+Like `hermes-tmux-workspace`'s `DESIGN.md`, the renderer may show only facts the runtime actually records. Anything in the right column must not be invented, inferred, or faked before the milestone that writes it.
+
+| Observable today (Phase 1 `thread.hlog` / `ledger.hlog`) | Not observable today (must not be invented; milestone) |
+|---|---|
+| `seq`, `op_id`, `intent_id`, `blob_sha256`, `blob_len` (`src/store.rs:82-90`) | Canonical config digest alongside `request_sha256` (Phase 2A) |
+| `issued_at_unix_ns`, `attempt_nonce`, `model`, `base_url`, `candidate_max_picos`, `request_sha256`, `user_prompt` (`src/store.rs:53-64`) | Runtime-measured monotonic elapsed duration (`48.2s`, `1m42s`; `issued_at_unix_ns` is wall time) (Phase 2A / TUI v1) |
+| `http_status`, `response_provider`, `response_model`, token counts (`prompt`/`cached`/`completion`/`reasoning`), `assistant_text` (`src/store.rs:67-79`) | Post-dispatch transport error text in `thread.hlog` (leaves intent open; error lands in `ledger.hlog` if configured, `src/engine.rs:362-368`) (Phase 2A) |
+| `BillingOutcome`: `Settled`, `VerifiedZero { reason }`, `Unknown { reason, reported_cost_picos }` (`src/money.rs:237-250`) | `prefix unchanged` proof (byte-identical pre-dispatch prefix hash comparison) (Phase 2A+) |
+| `LedgerEntry` / `OpLedgerState` (`InFlightReserved`, `Settled`, `UnsettledLiability`, `WrittenOffLiability`, `AccountingBreach`) (`src/ledger.rs:28-63`) | Tool calls/results, exit codes, diff counts, line truncation (`01-normal-turn`) (Phase 2A `read`, 4-tool milestone) |
+| `DispatchReceipt.error_detail` for cap rejection, provider escape, breach, non-2xx HTTP (`src/engine.rs:320-349,457-466`) | `policy_digest`, `wants`/`has` capability delta, `hard_deny`, approval counts (`02-approval-and-deny`) (Phase 2 policy engine) |
+| Pre-intent refusals stay stderr-only and side-effect-free (record from dispatch onward) | Streaming partial token count after drop (`03-dropped-stream`), human-asserted vs machine-verified uncertain-effect resolution (`04-uncertain-effect`), `ExecutionBackend` / `NO SANDBOX` (`05-no-sandbox`), delegation lineage, remote host/lease fencing (Phase 2–3) |
+
+Do not build a watcher or multi-agent overview before `honk` runs concurrent work worth watching (`ADR-0005`). These transcripts are the whole interface surface until Phase 2A and delegation exist.
+
 ## Changing them
 
 A change to a golden file is a design decision. Make it deliberately, in its own commit, and regenerate both files from `honk-mock.sh` (or later, from the TUI's own fixture runner). All figures are illustrative example data.

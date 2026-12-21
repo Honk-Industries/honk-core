@@ -73,7 +73,7 @@ All concrete regression thresholds are derived strictly from measured baselines 
 ### B. External to Kernel (Broader Honk Product)
 - **Interactive surfaces:** Thin, keyboard-driven, information-dense **TUI** built first alongside CLI (separate binary/repo consuming `honk-core`'s event protocol: streaming, uninterrupted input, collapsible execution trees, specialist views, persistent context/cost visibility; appearance specified by the golden transcripts in `honk-tui-golden/`). Afterward, evaluate reusing `~/Code/hermes-native` vs a The-Lounge-style self-hosted web client (never building both in parallel).
 - **External deterministic ops & memory utilities:** Host monitoring, WoL, scheduling (`launchd`/cron), Git worktree wrappers, external indexing/retrieval (`rg`, Tree-sitter RepoMap, wiki search), reviewable Markdown memory proposal/recall/forgetting helpers (`~/wiki`).
-- **Thin adapters & DAG runner:** Client-side static DAG runner; External Harness Adapters wrapping stock Hermes (`@comms`, legacy workflows), Codex, or Pi.
+- **Thin adapters & DAG runner:** Client-side static DAG runner; External Harness Adapters wrapping stock Hermes (`@comms`, legacy workflows), Codex, or Pi, using **only documented public interfaces** (CLI flags, exit codes, or published protocols such as ACP), never another tool's database, cache files, or internal log formats; if no public interface exists for what is needed, do not build the adapter.
 
 ---
 
