@@ -15,10 +15,12 @@ The intended experience is almost boring. You give it a task. It does the work w
 
 ## In practice
 
-- **Every cost is billed or unknown.** Each request records what the provider actually charged, or is marked unknown. Costs are never estimated from a price catalog, and never written down as $0.00 by default.
-- **Nothing runs that you didn't ask for.** No background calls, no auto-generated titles, no cache warmers, no silent fallback to another model or provider.
-- **What it can't verify, it refuses.** Unknown config keys, unpinned routes and unsupported sandboxes stop the run instead of degrading quietly.
+- **Every cost is billed or unknown.** Each request records what the provider actually charged, or is marked unknown. Costs are never estimated from a price catalog, and never written down as $0.00 by default (`I-6`).
+- **Nothing runs that you didn't ask for.** No background calls, no auto-generated titles, no cache warmers, no silent fallback to another model or provider (`I-2`, `I-3`, `I-5`, `I-18`).
+- **What it can't verify, it refuses.** Unknown config keys, unpinned routes and unsupported sandboxes stop the run instead of degrading quietly (`I-4`, `I-13`).
 - **Effectiveness is measured, not assumed.** Work counts only when it is verified correct. Cost, energy and time are reported separately, never folded into one score.
+
+All 18 binding invariants live in [`INVARIANTS.md`](INVARIANTS.md).
 
 Written in Rust for macOS (arm64) and FreeBSD (amd64). Linux is planned but unverified.
 
@@ -89,7 +91,8 @@ One headline number, with its scope: a single blank request against a local mock
 
 | | |
 |---|---|
-| [`PRD.md`](PRD.md) | What honk is for and its binding invariants |
+| [`INVARIANTS.md`](INVARIANTS.md) | The 18 binding invariants (`I-1`–`I-18`) |
+| [`PRD.md`](PRD.md) | What honk is for, capabilities, targets, and non-goals |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | The four-layer runtime and rejected alternatives |
 | [`ADR/`](ADR/) | Architecture decisions, with dated amendments |
 | [`BENCHMARK.md`](BENCHMARK.md) | Measurement methodology and acceptance gates |
