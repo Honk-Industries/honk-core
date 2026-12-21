@@ -1,6 +1,6 @@
 # honk-core Session Handoff
 
-**Date:** 2026-12-20
+**Date:** 2026-12-21
 **Current status:**
 - **Discovery & ADRs (`ADR/0001`–`0007`):** Accepted on `main` (`a703f4237d885fac7af67896570854967816b614`); Milestone 1A provisional, Phase 1 cross-platform storage-admission, and Phase 1 exit-review amendments recorded in `ADR/0006`/`ADR/0007`.
 - **Phase 0 (S0 / S1 / S2):** **CLOSED (`GO`)** per independent `gpt-6.3-astra` review (`reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md`). Full-precision Phase 0 ledger totals: `$0.0363940875` settled (`S1 $0.025455225` + `S2 $0.0109388625`) + `$0.35670853` retained historical S1 liability (`s1-9fa58c7b2ff44ffe`) = `$0.3931026175` committed vs `$3.00` ceiling.
@@ -9,7 +9,8 @@
 - **Phase 1 Milestone 1C (macOS-Only Offline Certification):** **COMPLETE, OWNER ACCEPTED (macOS `arm64`, APFS, offline `$0.00`; reporting clarifications reconciled)** and `@oracle` **PASS**. Final evidence `bench/phase1/results/2026-12-20-m1c-macos-r2/` under frozen `bench/phase1/M1C_CERTIFICATION_CONTRACT.md` (`78c4e416…`). B4 measurement validity **PASS**, B4 performance acceptance **PASS** (independently admitted), B5 **PASS**, ADR-0005 **PASS**, containment/integrity **PASS**. No blocking oracle findings; no reruns required. Timing evidence remains attributed to accepted `8f3c365`, not corrected binaries.
 - **Phase 1 Milestone 1C FreeBSD 15.2/ZFS Evidence Set:** **OWNER ACCEPTED; `@oracle` CONDITIONAL PASS (0 blocking findings)**: M1A ZFS v2 `11/11`, native `honk` build + 7/7 tests + ADR-0005 PASS, dependency/artifact manifest complete, no portability source changes. Corrected exit-review native verification **F12 PASS** at `36f56e5` (`22/22`, ADR-0005 PASS, `bench/phase1/results/2026-12-20-freebsd-corrected-36f56e5/`). FreeBSD containment remains unimplemented and is **not certified**; native diagnostic is uncontained; full-lockfile SPDX limitations explicit.
 - **Phase 1 Exit Review (GPT-6.3 Astra):** **initial NO-GO -> remediation complete -> `@oracle` PASS**. Astra found two open blockers (F1 restored-thread authority; F2 strict-cap upper bound) and fixed F3-F11; DS1214 implemented F1/F2 corrections with regressions and solved two `@oracle`-identified sub-defects (URL userinfo bypass, lineage TOCTOU); targeted `@oracle` follow-up PASS. Disposition: `reviews/2026-12-20-phase1-exit-review-remediation.md`; archived review `reviews/2026-12-20-phase1-exit-review-gpt-6.3-astra.md`.
-- **Next Gate:** **Phase 1 closure and publication** (commit docs/artifacts, fast-forward `main`, push and verify remote) is authorized by owner once all mandatory gates pass; Phase 1 mandatory gates now pass. Phase 2 implementation remains unauthorized/unstarted except the smallest read-only single-tool entry milestone recommendation below.
+- **Frontend evaluation - T3 Code / ACP (2026-12-21, research only):** Owner disposition **"make our own rice first."** -> **NO-GO** on adopting T3 Code; **ACP** retained as a deferred optional external boundary after Phase 2A; native thin TUI (option E) is the first-party surface; remain CLI-only until Phase 2A passes. Report: `reviews/2026-12-21-t3code-acp-evaluation.md` (T3 Code `d3273818`, ACP spec `0514d64f`, Rust SDK `dd927ca4`; read-only investigation). No adapter implemented, no T3 installation, no Phase 2 work started.
+- **Next Gate:** **Phase 2A entry** (single confined read-only tool round trip) requires explicit owner start; Phase 2 remains unauthorized/unstarted. Phase 1 closure/publication is complete on `main` at `169daf8`.
 
 ---
 
