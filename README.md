@@ -1,49 +1,88 @@
 # honk-core
 
-Minimal, deterministic, auditable agent harness and distributed specialist execution architecture for Honk Industries.
+A small native agent runtime that accounts for every request.
 
-**Current status:** Discovery & architecture accepted (`ADR/0001`–`0007`); **Phase 0 CLOSED (`GO` per independent `gpt-6.3-astra` review in `reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md`)** without further live benchmarking. Total Phase 0 full-precision live settled spend: `$0.0363940875` (`$0.3931026175` committed including preserved historical S1 liability `$0.35670853` vs `$3.00` ceiling); S2 T3->T4 cache retention recorded as `unmeasured`. Authorized to proceed to **Phase 1 Milestone 1A** (isolated Round A native Rust storage experiment on Honk APFS + Lando2 ZFS) with binding milestone-specific acceptance gates `B1`–`B5` recorded in `HANDOFF.md`. See `AGENTS.md` for operating rules. Production Hermes installations remain untouched.
+`honk` sends requests to language models and runs bounded agent loops under three rules:
 
-## Purpose
+- **Every cost is billed or unknown.** Each request records what the provider actually charged, or is marked unknown. Costs are never estimated from a price catalog, and never written down as $0.00 by default.
+- **Nothing runs that you didn't ask for.** No background calls, no auto-generated titles, no cache warmers, no silent fallback to another model or provider.
+- **What it can't verify, it refuses.** Unknown config keys, unpinned routes and unsupported sandboxes stop the run instead of degrading quietly.
 
-`honk-core` exists to give Honk Industries a minimal-complexity, portable inference and specialist-execution core that satisfies six hard operational invariants:
+Written in Rust for macOS (arm64) and FreeBSD (amd64). Linux is planned but unverified.
 
-1. **Minimal core complexity & whole-system discipline:** Layered core targeting `<10,000` LOC (`honk` CLI/worker, plus optional conditional `honk-node` `<2,000` LOC from one workspace if justified by Exp C), tracked alongside whole-system maintenance metrics (`ADR-0005`, `ADR-0006`).
-2. **Deterministic execution:** Zero ambient profile globals, explicit capability manifests, opt-in dependency-preserving context transforms, and fail-closed policy evaluation.
-3. **Explicit routing:** Caller- or profile-pinned `(provider, model, upstream_only, allow_fallbacks=false)` routes with zero silent fallback ladders.
-4. **Conservation-grade accounting:** Immutable per-generation usage records grounded in provider-settled billing (`usage.cost`) with explicit nullable unknowns rather than `0.0` placeholders or static catalog estimates.
-5. **Zero idle inference:** No background prompt-cache warmers, prompt-suggestion generators, background reviewers, auto-title LLM calls, or unsolicited startup catalog fetches.
-6. **Cross-host portability:** Native execution across Honk Industries hosts (macOS arm64 workstations/servers, FreeBSD 15.2 amd64, and Linux) without per-host Python/Node dependency compilation.
+## Status
 
-## Scope and Non-Goals
+Early. Phase 1 is complete: the single-request client, multi-turn threads, crash-safe storage and the spending ledger. Phase 2 (tools and sandboxed execution) has not started. Current state and the next gate are in [`HANDOFF.md`](HANDOFF.md), the only document that tracks live status.
 
-**In scope (explicit owner product requirement, adopted incrementally):**
-- Pure single-call wire client and provider-settled usage accounting (Layer 1; Phase 0 minimal inference utility is an experimental foundation, not the final product).
-- Pure in-memory deterministic agent loop with bounded multi-tool execution and hard call/USD/time caps (Layer 2).
-- Single authoritative per-thread durable store (concrete mechanism chosen empirically in Phase 1 per `ADR-0007`, no premature JSONL/SQLite/coordinator lock-in), declarative fail-closed permission policies, deterministic hooks, and OS-sandboxed tool execution with published per-backend capability matrices (Layer 3).
-- First-class CLI and thin external TUI, optional richer clients, declarative specialists, JSON-RPC/ACP, external harness adapters, and conditional thin host execution (`honk-node`, gated on Exp C) (Layer 4).
-- Controlled separated experiments (Exp A blank client, Exp B bounded agent, Exp C distributed execution) competing against Hermes Zero, optimized Hermes, and selective composition baselines.
+**Works today**
 
-**Out of scope (explicit non-goals):**
-- Reimplementing stock Hermes (`NousResearch/hermes-agent`) or maintaining a local Hermes fork.
-- Building a multi-platform messaging gateway (Telegram/Discord/Slack/etc.) or a custom Electron/mobile GUI (external clients such as T3 Code or stock Hermes can attach over typed RPC/ACP instead).
-- Distributed consensus, live mid-turn cross-host state migration, or heavy workflow brokers (e.g., Temporal/Airflow).
+- `honk run`: one request, one response, attributable cost. Threads are stored optionally.
+- A crash-safe thread log and spending ledger, with inspect, recover and reconcile commands.
+- Strict spending caps on local and loopback routes.
 
-## Repository Map
+**Not yet**
 
-| Path | Contents |
+- Tools, sandboxed execution, an interactive TUI, Linux support.
+- Strict caps on live provider routes. These are refused by design until a provider offers an enforceable upper bound on cost.
+
+## Build
+
+```sh
+cargo build --release --locked
+cargo test --offline --locked
+```
+
+Five direct dependencies. Tested with Rust 1.98.1. The core's size and dependency limits are checked by [`scripts/check_adr0005.py`](scripts/check_adr0005.py).
+
+## Use
+
+Configuration is a single JSON file. Unknown or duplicate keys are rejected, and the API key is read only from the environment variable the config names:
+
+```json
+{
+  "route": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "deepseek/deepseek-v4.1-flash-1214",
+    "provider_only": ["fireworks/spot/flex"],
+    "expected_response_provider": "Fireworks",
+    "allow_fallbacks": false,
+    "api_key_env": "OPENROUTER_API_KEY"
+  }
+}
+```
+
+```sh
+honk run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store
+honk run --config route.json --prompt "..." --thread ./threads/demo
+honk inspect --thread ./threads/demo
+honk recover --thread ./threads/demo
+honk ledger status --ledger ./ledger
+```
+
+`honk run` prints a JSON outcome that includes the billing state: settled, verified zero, or unknown.
+
+## Evidence
+
+Claims in this repository are tagged as verified, unmeasured or hypothesis. Evidence lives in [`bench/`](bench/), and independent reviews live in [`reviews/`](reviews/).
+
+One headline number, with its scope: a single blank request against a local mock server, on macOS arm64 under Seatbelt containment, took a median of 55 ms cold and 89 ms warm. A minimal Python client took 178 ms and 171 ms; a minimal stock-agent baseline took about 1.8 s. This measures runtime overhead only, not task performance. ([results](bench/phase1/results/2026-12-20-m1c-macos-r2/))
+
+## Documents
+
+| | |
 |---|---|
-| `AGENTS.md` | Model-agnostic engineering rules, document precedence, invariants vs preferences, complexity controls, and institutional knowledge duties. |
-| `README.md` | Project purpose, scope, non-goals, and document map. |
-| `PRD.md` | Consolidated product requirements (binding invariants, measurable targets, kernel vs product capabilities, optional integrations, failure conditions). |
-| `ARCHITECTURE.md` | Accepted 4-layer runtime, two-binary workspace (`honk` + `honk-node`), 5-axis decoupled distributed architecture, and rejected alternatives. |
-| `ADR/` | Architecture Decision Records (see `ADR/README.md` for all accepted decisions) capturing key choices, evidence, and explicit owner corrections. |
-| `RESEARCH.md` | Cross-harness survey (8 systems), cumulative cross-harness lessons register (§3.1), Hermes Zero floor, prior Honk campaign evidence, and verified vs unverified ledger. |
-| `BENCHMARK.md` | Phase 0 methodology, arms (with Hermes Zero as control), 10 metrics, budget caps, and acceptance gates. |
-| `HANDOFF.md` | Current repository state, HEAD lineage reconciliation, verified stage summaries, and explicit stop gates. |
-| `bench/phase0/` | Executable Phase 0 harness (offline S0 + live S1 proxy/breaker) and sanitized empirical results (`results/`). |
-| `reviews/` | Preserved independent architecture and specification reviews (`gpt-6.3-astra`), sanitized execution traces, and explicit owner dispositions. |
+| [`PRD.md`](PRD.md) | What honk is for and its binding invariants |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | The four-layer runtime and rejected alternatives |
+| [`ADR/`](ADR/) | Architecture decisions, with dated amendments |
+| [`BENCHMARK.md`](BENCHMARK.md) | Measurement methodology and acceptance gates |
+| [`RESEARCH.md`](RESEARCH.md) | Survey of eight agent harnesses and lessons learned |
+| [`HANDOFF.md`](HANDOFF.md) | Current state and stop gates |
+| [`AGENTS.md`](AGENTS.md) | Operating rules for agents working in this repository |
 
-## Relationship to Stock Hermes
+## Relationship to Hermes Agent
 
-Stock upstream Hermes remains unmodified and continues running existing production workflows. `honk-core` will be validated in strict read-only/isolated phases (starting with a zero-cost Stage S0 local stub benchmark against Hermes Zero) before any shadow runs or owner-approved specialist migration.
+honk is independent of [Hermes Agent](https://github.com/NousResearch/hermes-agent) and does not modify it. A minimal Hermes configuration served as the experimental control in Phase 0.
+
+## License
+
+Apache-2.0.
