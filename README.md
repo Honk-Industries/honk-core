@@ -1,14 +1,32 @@
 # honk-core
 
-A small native agent runtime that accounts for every request.
+A small, auditable execution runtime for language model agents.
 
-`honk` sends requests to language models and runs bounded agent loops under three rules:
+`honk-core` is not an assistant. It is the foundation an assistant could be built on, without inheriting the operational complexity of one. It mediates between four parties:
+
+- the human, who provides intent and authority
+- the model, which provides reasoning
+- the host, which provides execution capabilities
+- the ledger, which records what actually happened
+
+Models and interfaces are interchangeable; the runtime is the trusted intermediary. Its job is to make probabilistic intelligence operate within deterministic boundaries.
+
+The intended experience is almost boring. You give it a task. It does the work within its authority, asks when it must, tells you what happened and what it cost, and stops.
+
+## In practice
 
 - **Every cost is billed or unknown.** Each request records what the provider actually charged, or is marked unknown. Costs are never estimated from a price catalog, and never written down as $0.00 by default.
 - **Nothing runs that you didn't ask for.** No background calls, no auto-generated titles, no cache warmers, no silent fallback to another model or provider.
 - **What it can't verify, it refuses.** Unknown config keys, unpinned routes and unsupported sandboxes stop the run instead of degrading quietly.
+- **Effectiveness is measured, not assumed.** Work counts only when it is verified correct. Cost, energy and time are reported separately, never folded into one score.
 
 Written in Rust for macOS (arm64) and FreeBSD (amd64). Linux is planned but unverified.
+
+## What honk-core will not become
+
+A personal assistant platform, an orchestration framework, a messaging gateway, a vector database or a plugin marketplace. It will not use a model to decide which model to call, or a background request to decide whether a background request is needed. It will not add features because other harnesses have them.
+
+A capability gets in when evidence shows it is worth its permanent cost. How far that minimalism can go without hurting task effectiveness is still an open question; answering it is the purpose of Experiment B in [`BENCHMARK.md`](BENCHMARK.md).
 
 ## Status
 
