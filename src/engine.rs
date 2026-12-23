@@ -403,7 +403,9 @@ fn call_model(
         errors = vec![format!("upstream HTTP {http}: {}", errors.join("; "))];
     }
     if let Err(e) = j.append(receipt(&reply)) {
+        // Without a durable receipt the outcome is unknown, so any reservation stays held.
         errors.push(format!("failed to persist receipt: {e}"));
+        return Err(errors.join("; "));
     }
     if crash_step == CrashStep::AfterReceiptBeforeSettle {
         trigger_sigkill();
@@ -495,12 +497,21 @@ fn run_read(
     (ToolResult { ran: true, error: None, content }, Some(summary))
 }
 
-/// Run a thread until it needs the operator. `prompt` is the operator's next message; without
-/// one, an interrupted thread continues from its last record.
+/// How the operator moves a thread forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Go<'a> {
+    Say(&'a str),
+    /// Continue from the last record. Refuses if that could send a model call twice.
+    Continue,
+    /// Continue, sending an unanswered model call again.
+    Resend,
+}
+
+/// Run a thread until it needs the operator.
 pub fn execute_run(
     cfg: &HonkConfig,
     op_id: &str,
-    prompt: Option<&str>,
+    go: Go,
     thread_dir: Option<&Path>,
     crash_step: CrashStep,
     cancel_at: CancelBoundary,
@@ -526,15 +537,21 @@ pub fn execute_run(
     let api_key = resolve_api_key(cfg)?;
 
     let mut j = match thread_dir {
-        Some(dir) if prompt.is_none() => Journal::open_existing(dir)?,
+        Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir)?,
         Some(dir) => Journal::open(dir)?,
         None => Journal::in_memory()?,
     };
     if j.thread().has_effect(&model_id(1)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
-    if let Some(text) = prompt {
-        j.append(Record::Say { text: text.to_string() })?;
+    match go {
+        Go::Say(text) => j.append(Record::Say { text: text.to_string() })?,
+        Go::Continue if j.thread().last_call_unanswered() => {
+            return Err("the last model call gave no usable reply and may have been billed: \
+                        use --resend to send it again, or --prompt to say something else"
+                .to_string())
+        }
+        Go::Continue | Go::Resend => {}
     }
 
     let mut requests: u32 = 0;

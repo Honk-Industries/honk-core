@@ -9,7 +9,7 @@ use honk::durability::snapshot_dir_tree;
 use honk::http_client::parse_usage_and_billing;
 use honk::ledger::{self, OpLedgerState};
 use honk::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
-use honk::engine::{CancelBoundary, RunOutcome};
+use honk::engine::{CancelBoundary, Go, RunOutcome};
 use honk::frame::Tail;
 use honk::http_client::ReplyStatus;
 use honk::journal::{self, Effect, Journal, Outcome, Record};
@@ -350,7 +350,7 @@ fn execute_run(
     thread: Option<&Path>,
     crash: honk::engine::CrashStep,
 ) -> Result<RunOutcome, String> {
-    honk::engine::execute_run(cfg, op_id, Some(prompt), thread, crash, CancelBoundary::None)
+    honk::engine::execute_run(cfg, op_id, Go::Say(prompt), thread, crash, CancelBoundary::None)
 }
 
 fn copy_dir_tree(src: &Path, dst: &Path) {

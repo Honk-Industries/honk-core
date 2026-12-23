@@ -2,7 +2,7 @@
 //!
 //! They can be inspected and exported (`I-15`). They cannot be continued.
 
-use crate::durability::verify_blob_readonly;
+use crate::durability::{hex_encode, verify_blob_readonly};
 use crate::frame::{self, Layout, Tail};
 use serde_json::{json, Value};
 use std::fs;
@@ -55,10 +55,10 @@ pub fn read(dir: &Path) -> Result<(Vec<Value>, Tail), String> {
                 .map_err(|e| format!("refused_dangling_blob (seq={}): {e}", f.seq))?
         };
         // Messages are plain text; every other kind is a JSON object.
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        let payload = match f.meta[1] {
-            "user_message" | "assistant_message" => Value::String(text),
-            _ => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        let payload = match String::from_utf8(bytes) {
+            Err(e) => json!({"not_utf8_hex": hex_encode(e.as_bytes())}),
+            Ok(text) if f.meta[1].ends_with("_message") => Value::String(text),
+            Ok(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
         };
         events.push(json!({
             "seq": f.seq,

@@ -424,6 +424,9 @@ fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, St
         .ok_or_else(|| "invalid tool_calls: expected array".to_string())?;
     let mut out = Vec::with_capacity(arr.len());
     for entry in arr {
+        if arr.iter().filter(|other| other["id"] == entry["id"]).count() > 1 {
+            return Err("invalid tool_calls: duplicate id, so answers could not be told apart".into());
+        }
         let obj = entry
             .as_object()
             .ok_or_else(|| "invalid tool_calls entry: expected object".to_string())?;

@@ -607,6 +607,52 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
     );
 }
 
+#[test]
+fn p1_receipt_write_failure_keeps_the_reservation_held() {
+    let dir = TestDir::new("receipt-write-failure");
+    let srv = MockServer::start(|_, _| MockAction::Json(200, final_text_resp("ok", "0.00005")));
+    let run = |name: &str, limit: Option<u64>| {
+        let ledger_dir = dir.join(&format!("ledger-{name}"));
+        let cfg = write_cfg(
+            &dir,
+            &format!("{name}.json"),
+            json!({
+                "route": {"base_url": srv.base_url(), "model": "mock", "max_tokens": 64,
+                    "pricing_bound": {"input_usd_per_1m": "1.00", "output_usd_per_1m": "2.00",
+                        "prompt_transform_overhead_bps": 0}},
+                "budget": {"cap_usd": "0.10", "ledger_dir": ledger_dir}
+            }),
+        );
+        let mut cmd = Command::new(honk_bin());
+        cmd.args(["run", "--prompt", "short", "--op-id", "op", "--config"]).arg(cfg);
+        cmd.arg("--thread").arg(dir.join(&format!("thread-{name}")));
+        if let Some(n) = limit {
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                    let rl = libc::rlimit { rlim_cur: n, rlim_max: n };
+                    match libc::setrlimit(libc::RLIMIT_FSIZE, &rl) {
+                        0 => Ok(()),
+                        _ => Err(std::io::Error::last_os_error()),
+                    }
+                });
+            }
+        }
+        (cmd.output().unwrap(), ledger::inspect_readonly(&ledger_dir).unwrap())
+    };
+    let (ok, _) = run("whole", None);
+    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    let log = fs::read(dir.join("thread-whole").join("journal.hlog")).unwrap();
+    let receipt_at = log.windows(8).position(|w| w == b"HJNL2 4 ").unwrap() as u64;
+
+    let (failed, sum) = run("short", Some(receipt_at + 20));
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8_lossy(&failed.stderr).into_owned();
+    assert!(stderr.contains("failed to persist receipt"), "{stderr}");
+    assert_eq!(sum.ops["op"].state, OpLedgerState::InFlightReserved);
+    assert_eq!(sum.settled_picos.as_picos(), 0);
+}
+
 // ---------------------------------------------------------------------------
 // 2. Phase 2A End-to-End Confined Read-Only Tool Round Trip & Accounting
 // ---------------------------------------------------------------------------

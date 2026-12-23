@@ -14,7 +14,7 @@
 //! - Read-only `inspect_readonly`: strictly `O_RDONLY`, zero lockfile or filesystem mutation.
 
 use crate::durability::ExclusiveLock;
-use crate::frame::{self, Layout, Log, Tail};
+use crate::frame::{self, Frame, Layout, Log, Tail};
 use crate::money::{BillingOutcome, PicoUsd};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -120,6 +120,16 @@ fn append(log: &mut Log, entry: &LedgerEntry) -> Result<(), String> {
     log.append(&payload).map(|_| ()).map_err(|e| format!("ledger: {e}"))
 }
 
+fn decode(frames: &[Frame]) -> Result<Vec<LedgerEntry>, String> {
+    frames
+        .iter()
+        .map(|f| {
+            serde_json::from_slice(f.payload)
+                .map_err(|e| format!("ledger_corrupt: entry {}: {e}", f.seq))
+        })
+        .collect()
+}
+
 /// All entries, and the last frame. Refuses a torn or corrupt ledger.
 #[allow(clippy::type_complexity)]
 fn load(path: &Path) -> Result<(Vec<LedgerEntry>, Option<(u64, String)>), String> {
@@ -132,14 +142,7 @@ fn load(path: &Path) -> Result<(Vec<LedgerEntry>, Option<(u64, String)>), String
         }
         Tail::Corrupt { detail, .. } => return Err(format!("ledger_corrupt: {detail}")),
     }
-    let entries = frames
-        .iter()
-        .map(|f| {
-            serde_json::from_slice(f.payload)
-                .map_err(|e| format!("ledger_corrupt: entry {}: {e}", f.seq))
-        })
-        .collect::<Result<_, _>>()?;
-    Ok((entries, frames.last().map(|f| (f.seq, f.sha.to_string()))))
+    Ok((decode(&frames)?, frames.last().map(|f| (f.seq, f.sha.to_string()))))
 }
 
 fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
@@ -583,5 +586,8 @@ pub fn recover_ledger(ledger_dir: &Path) -> Result<u64, String> {
     if !lp.exists() {
         return Ok(0);
     }
+    // Every earlier entry must be sound before anything is removed.
+    let raw = fs::read(&lp).map_err(|e| format!("read ledger.hlog failed: {e}"))?;
+    fold_entries(&decode(&frame::parse(&LAYOUT, &raw).0)?)?;
     frame::repair_torn_tail(&lp, &LAYOUT).map_err(|e| format!("ledger: {e}"))
 }

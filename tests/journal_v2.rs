@@ -3,7 +3,7 @@
 
 use honk::config::HonkConfig;
 use honk::durability::{sha256_hex, snapshot_dir_tree};
-use honk::engine::{execute_run, CancelBoundary, CrashStep};
+use honk::engine::{execute_run, CancelBoundary, CrashStep, Go};
 use honk::frame::Tail;
 use honk::http_client::ReplyStatus;
 use honk::journal::{self, Effect, Journal, Next, Outcome, Record};
@@ -106,9 +106,13 @@ fn config(url: &str, ws: &Path) -> HonkConfig {
     HonkConfig::parse_strict_json(&config_json(url, ws)).unwrap()
 }
 
-fn run(cfg: &HonkConfig, op: &str, prompt: Option<&str>, thread: &Path) -> Result<String, String> {
-    execute_run(cfg, op, prompt, Some(thread), CrashStep::None, CancelBoundary::None)
+fn go(cfg: &HonkConfig, op: &str, go: Go, thread: &Path) -> Result<String, String> {
+    execute_run(cfg, op, go, Some(thread), CrashStep::None, CancelBoundary::None)
         .map(|o| o.assistant_text)
+}
+
+fn run(cfg: &HonkConfig, op: &str, prompt: &str, thread: &Path) -> Result<String, String> {
+    go(cfg, op, Go::Say(prompt), thread)
 }
 
 /// Byte offsets at which each record starts, plus the end.
@@ -161,7 +165,7 @@ fn recorded(dir: &Dir) -> (PathBuf, HonkConfig, Arc<Mutex<Vec<Value>>>) {
     ]);
     let cfg = config(&url, &ws);
     let thread = dir.0.join("thread");
-    run(&cfg, "a", Some("hi"), &thread).unwrap();
+    run(&cfg, "a", "hi", &thread).unwrap();
     if cfg!(target_os = "macos") {
         // The confined reader is the honk binary itself, so a permitted read needs the real one.
         let file = dir.0.join("cfg.json");
@@ -188,16 +192,25 @@ fn cut_after_any_record_the_thread_goes_on() {
     for (n, end) in offsets.iter().enumerate().skip(1) {
         let cut = thread_from(&dir.0.join("cut"), &log[..*end], &thread.join("blobs"));
         let before = seen.lock().unwrap().len();
-        // Without a message: either it continues by itself, or it says it is waiting for one.
-        let waiting = journal::read(&cut).unwrap().0.next() == Next::Wait;
+        // Without a message it either continues, or stops and says why, having sent nothing.
+        let (t, _) = journal::read(&cut).unwrap();
+        let unanswered = matches!(t.records.last(),
+            Some(Record::Intent { effect: Effect::Model(_), .. }));
+        assert_eq!(t.last_call_unanswered(), unanswered, "cut after record {n}");
+        let stops = unanswered || t.next() == Next::Wait;
         fs::write(cut.join("writer.lock"), "").unwrap();
-        let resumed = run(&cfg, "resume", None, &cut);
-        assert_eq!(resumed.is_err(), waiting, "cut after record {n}: {resumed:?}");
-        if waiting {
-            assert_eq!(seen.lock().unwrap().len(), before, "waiting sends nothing");
+        let resumed = go(&cfg, "resume", Go::Continue, &cut);
+        assert_eq!(resumed.is_err(), stops, "cut after record {n}: {resumed:?}");
+        if stops {
+            assert_eq!(seen.lock().unwrap().len(), before, "stopping sends nothing");
+        }
+        if unanswered {
+            assert!(resumed.unwrap_err().contains("--resend"));
+            go(&cfg, "resend", Go::Resend, &cut).unwrap();
+            assert!(seen.lock().unwrap().len() > before);
         }
         // With a message: always.
-        run(&cfg, "next", Some("go on"), &cut).unwrap_or_else(|e| panic!("cut after {n}: {e}"));
+        run(&cfg, "next", "go on", &cut).unwrap_or_else(|e| panic!("cut after {n}: {e}"));
         assert!(fs::read(cut.join("journal.hlog")).unwrap().starts_with(&log[..*end]));
         assert_rebuilds(&cut);
         // Every tool call the model is shown has exactly one answer, right after it.
@@ -273,14 +286,18 @@ fn a_useless_reply_keeps_its_cost_and_the_thread_goes_on() {
     let empty = json!({"model": "mock", "choices": [{"message": {"content": null}}],
                        "usage": {"prompt_tokens": 9, "completion_tokens": 0, "cost": "0.0001"}});
     let error = json!({"error": {"message": "overloaded"}, "usage": {"cost": "0.0001"}});
-    for (reply, known) in
-        [(empty.to_string(), true), (error.to_string(), true), ("<html>oops</html>".into(), false)]
-    {
+    let twins = calls(&[("same", "read", "{}"), ("same", "read", "{}")]);
+    for (reply, known) in [
+        (empty.to_string(), true),
+        (error.to_string(), true),
+        (twins, true),
+        ("<html>oops</html>".into(), false),
+    ] {
         let dir = Dir::new();
         let (url, _) = serve(vec![reply.clone(), says("fine now")]);
         let cfg = config(&url, &dir.0);
         let thread = dir.0.join("thread");
-        assert!(run(&cfg, "a", Some("hi"), &thread).is_err());
+        assert!(run(&cfg, "a", "hi", &thread).is_err());
         let (t, _) = journal::read(&thread).unwrap();
         let Some(Record::Receipt { outcome: Outcome::Model(m), .. }) = t.records.last() else {
             panic!("no receipt for {reply}")
@@ -288,7 +305,8 @@ fn a_useless_reply_keeps_its_cost_and_the_thread_goes_on() {
         assert_eq!(m.status, ReplyStatus::Failed);
         assert_eq!(m.raw, reply, "the reply is kept as received");
         assert_eq!(matches!(m.billing, BillingOutcome::Settled { .. }), known, "{:?}", m.billing);
-        assert_eq!(run(&cfg, "b", Some("again"), &thread).unwrap(), "fine now");
+        assert!(go(&cfg, "c", Go::Continue, &thread).unwrap_err().contains("--resend"));
+        assert_eq!(run(&cfg, "b", "again", &thread).unwrap(), "fine now");
     }
 }
 
@@ -337,7 +355,7 @@ fn one_writer_and_reading_changes_nothing() {
     journal::export(&thread).unwrap();
     assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
     let _writer = Journal::open(&thread).unwrap();
-    assert!(run(&cfg, "x", Some("hi"), &thread).unwrap_err().contains("writer_locked"));
+    assert!(run(&cfg, "x", "hi", &thread).unwrap_err().contains("writer_locked"));
 }
 
 #[test]
@@ -358,7 +376,7 @@ fn a_record_that_does_not_fit_is_refused_unwritten() {
 
 /// Written by the last release before v2, with a tool turn and a message stored as a blob.
 #[test]
-fn old_threads_and_ledgers_stay_readable_and_are_never_written() {
+fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
     let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v1");
     let dir = Dir::new();
     let thread = dir.0.join("thread");
@@ -389,6 +407,33 @@ fn old_threads_and_ledgers_stay_readable_and_are_never_written() {
     assert_eq!(events.len(), 11);
     assert!(matches!(tail, Tail::Torn { .. }));
 
+    // So does one torn inside the next header, whatever kind of record was being written.
+    for torn in ["HLOG1 13 x:error dispatch_er", "HLOG1 13 x:intent tool_intent x - 0", "HLOG1 13 x:receipt tool_rec"] {
+        fs::write(thread.join("thread.hlog"), [&raw[..], torn.as_bytes()].concat()).unwrap();
+        let (events, tail) = v1::read(&thread).unwrap();
+        assert_eq!(events.len(), 12, "{torn}");
+        assert!(matches!(tail, Tail::Torn { .. }), "{torn}: {tail:?}");
+    }
+
+    // The ledger format did not change, so an existing cap keeps counting.
     let sum = ledger::inspect_readonly(&old.join("ledger")).unwrap();
     assert_eq!((sum.ops.len(), sum.settled_picos.as_picos()), (3, 300_000_000));
+}
+
+/// A valid hash proves the bytes, not the meaning. Repair must not touch such a log.
+#[test]
+fn repair_refuses_when_an_earlier_record_is_unusable() {
+    let dir = Dir::new();
+    let garbage = |magic: &str| {
+        let zeros = "0".repeat(64);
+        let payload = "{not-json";
+        let sha = sha256_hex(format!("{magic}|1|{zeros}|{payload}").as_bytes());
+        format!("{magic} 1 {} {zeros} {sha}\n{payload}\nEND {sha}\n{magic} 2 ", payload.len())
+    };
+    fs::write(dir.0.join("ledger.hlog"), garbage("HLED1")).unwrap();
+    fs::write(dir.0.join("journal.hlog"), garbage("HJNL2")).unwrap();
+    assert!(ledger::recover_ledger(&dir.0).is_err());
+    assert!(journal::recover(&dir.0).is_err());
+    assert_eq!(fs::read_to_string(dir.0.join("ledger.hlog")).unwrap(), garbage("HLED1"));
+    assert_eq!(fs::read_to_string(dir.0.join("journal.hlog")).unwrap(), garbage("HJNL2"));
 }

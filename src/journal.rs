@@ -150,6 +150,22 @@ impl Thread {
             .collect()
     }
 
+    /// Whether the latest model call was sent, or may have been, without giving a usable reply.
+    /// Sending it again could cost twice, so that is the operator's decision.
+    pub fn last_call_unanswered(&self) -> bool {
+        for r in self.records.iter().rev() {
+            match r {
+                Record::Say { .. } => return false,
+                Record::Intent { effect: Effect::Model(_), .. } => return true,
+                Record::Receipt { outcome: Outcome::Model(m), .. } => {
+                    return !matches!(m.status, ReplyStatus::Completed | ReplyStatus::NotSent)
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     pub fn next(&self) -> Next {
         for (i, r) in self.records.iter().enumerate().rev() {
             match r {
@@ -384,6 +400,8 @@ pub fn recover(dir: &Path) -> Result<u64, String> {
         return Err(format!("no {FILE} in {}", dir.display()));
     }
     let _held = lock(dir)?;
+    // Every earlier record must be sound before anything is removed.
+    read(dir)?;
     frame::repair_torn_tail(&dir.join(FILE), &LAYOUT)
 }
 

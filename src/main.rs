@@ -4,8 +4,9 @@
 //! duplicate, or conflicting flags.
 //!
 //! Subcommands:
-//!   honk run --config <path> [--prompt <text>] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
-//!       Without --prompt, an interrupted thread continues from its last record.
+//!   honk run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
+//!       Without --prompt, an interrupted thread continues from its last record. If that would
+//!       repeat a model call that may have been billed, it stops; --resend allows it.
 //!   honk inspect --thread <dir>
 //!   honk export --thread <dir>
 //!   honk recover --thread <dir> [--ledger <dir>]
@@ -15,7 +16,7 @@
 
 use honk::config::HonkConfig;
 use honk::engine::{
-    execute_run, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep,
+    execute_run, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Go,
 };
 use honk::frame::Tail;
 use honk::journal::{self, Next};
@@ -128,7 +129,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             "--crash-step",
             "--cancel-at",
         ],
-        &["--no-store"],
+        &["--no-store", "--resend"],
     )?;
     if bools.contains("--no-store") && vals.contains_key("--thread") {
         return Err("conflicting flags: --no-store cannot be combined with --thread".to_string());
@@ -136,7 +137,12 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     let cfg_path = vals
         .get("--config")
         .ok_or_else(|| "missing required --config <path>".to_string())?;
-    let prompt = vals.get("--prompt").map(String::as_str);
+    let go = match (vals.get("--prompt"), bools.contains("--resend")) {
+        (Some(_), true) => return Err("conflicting flags: --prompt and --resend".to_string()),
+        (Some(text), false) => Go::Say(text),
+        (None, true) => Go::Resend,
+        (None, false) => Go::Continue,
+    };
     let op_id = vals.get("--op-id").cloned().unwrap_or_else(default_op_id);
     let crash_step = match vals.get("--crash-step") {
         Some(s) => CrashStep::parse(s)?,
@@ -147,7 +153,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         None => CancelBoundary::None,
     };
     let thread_dir = vals.get("--thread").map(Path::new);
-    if prompt.is_none() && thread_dir.is_none() {
+    if !matches!(go, Go::Say(_)) && thread_dir.is_none() {
         return Err("missing required --prompt <text>".to_string());
     }
 
@@ -157,7 +163,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     } else if cancel_boundary != CancelBoundary::None {
         return Err("invalid_flag: --cancel-at is only valid when tools are enabled".to_string());
     }
-    let outcome = execute_run(&cfg, &op_id, prompt, thread_dir, crash_step, cancel_boundary)?;
+    let outcome = execute_run(&cfg, &op_id, go, thread_dir, crash_step, cancel_boundary)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())?
@@ -202,6 +208,9 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     refuse_damaged(tail, t.records.len())?;
     let next = match t.next() {
         Next::Wait => "your message".to_string(),
+        Next::CallModel if t.last_call_unanswered() => {
+            "your message, or --resend: the last model call gave no usable reply".to_string()
+        }
         Next::CallModel => "a model call".to_string(),
         Next::RunTools(calls) => format!("{} tool call(s)", calls.len()),
     };
