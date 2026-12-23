@@ -135,19 +135,40 @@ fn decode(frames: &[Frame]) -> Result<Vec<LedgerEntry>, String> {
 fn load(path: &Path) -> Result<(Vec<LedgerEntry>, Option<(u64, String)>), String> {
     let raw = fs::read(path).map_err(|e| format!("read ledger.hlog failed: {e}"))?;
     let (frames, tail) = frame::parse(&LAYOUT, &raw);
+    let entries = decode(&frames)?;
     match tail {
         Tail::Clean => {}
         Tail::Torn { detail, .. } => {
+            // Suggest recovery only where it can work.
+            fold_entries(&entries)?;
             return Err(format!("ledger_truncated_tail (run `honk recover`): {detail}"))
         }
         Tail::Corrupt { detail, .. } => return Err(format!("ledger_corrupt: {detail}")),
     }
-    Ok((decode(&frames)?, frames.last().map(|f| (f.seq, f.sha.to_string()))))
+    Ok((entries, frames.last().map(|f| (f.seq, f.sha.to_string()))))
 }
 
 fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
     let mut ops: BTreeMap<String, OpLedgerRecord> = BTreeMap::new();
     for entry in entries {
+        // Nothing may follow a final state, or a later entry could rewrite a settled cost.
+        if let LedgerEntry::Settle { op_id, .. }
+        | LedgerEntry::Unsettled { op_id, .. }
+        | LedgerEntry::WriteOff { op_id, .. }
+        | LedgerEntry::SettleOverrun { op_id, .. } = entry
+        {
+            if let Some(rec) = ops.get(op_id) {
+                if !matches!(
+                    rec.state,
+                    OpLedgerState::InFlightReserved | OpLedgerState::UnsettledLiability
+                ) {
+                    return Err(format!(
+                        "corrupt ledger: op_id {op_id} changes after its final state {:?}",
+                        rec.state
+                    ));
+                }
+            }
+        }
         match entry {
             LedgerEntry::Reserve {
                 op_id,
@@ -223,11 +244,6 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                 let rec = ops.get_mut(op_id).ok_or_else(|| {
                     format!("corrupt ledger: SettleOverrun for unknown op_id {op_id}")
                 })?;
-                if rec.state == OpLedgerState::WrittenOffLiability {
-                    return Err(format!(
-                        "corrupt ledger: SettleOverrun for written-off op_id {op_id}"
-                    ));
-                }
                 rec.state = OpLedgerState::AccountingBreach;
                 rec.settled_picos = match billing {
                     BillingOutcome::Settled { cost_picos } => Some(*cost_picos),

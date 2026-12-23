@@ -7,7 +7,8 @@ use honk::engine::{execute_run, CancelBoundary, CrashStep, Go};
 use honk::frame::Tail;
 use honk::http_client::ReplyStatus;
 use honk::journal::{self, Effect, Journal, Next, Outcome, Record};
-use honk::money::BillingOutcome;
+use honk::ledger::LedgerEntry;
+use honk::money::{BillingOutcome, PicoUsd};
 use honk::{ledger, v1};
 use serde_json::{json, Value};
 use std::fs;
@@ -408,7 +409,14 @@ fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
     assert!(matches!(tail, Tail::Torn { .. }));
 
     // So does one torn inside the next header, whatever kind of record was being written.
-    for torn in ["HLOG1 13 x:error dispatch_er", "HLOG1 13 x:intent tool_intent x - 0", "HLOG1 13 x:receipt tool_rec"] {
+    for torn in [
+        "HLOG1 13 x:error dispatch_er",
+        "HLOG1 13 x:error dispatch_error x - 0",
+        "HLOG1 13 x:intent tool_int",
+        "HLOG1 13 x:intent tool_intent x - 0",
+        "HLOG1 13 x:receipt tool_rec",
+        "HLOG1 13 x:receipt tool_receipt x - 0",
+    ] {
         fs::write(thread.join("thread.hlog"), [&raw[..], torn.as_bytes()].concat()).unwrap();
         let (events, tail) = v1::read(&thread).unwrap();
         assert_eq!(events.len(), 12, "{torn}");
@@ -420,20 +428,51 @@ fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
     assert_eq!((sum.ops.len(), sum.settled_picos.as_picos()), (3, 300_000_000));
 }
 
-/// A valid hash proves the bytes, not the meaning. Repair must not touch such a log.
+/// A valid hash proves the bytes, not the meaning. Repair must not touch such a log, and
+/// inspecting it must not suggest a repair that cannot work.
 #[test]
 fn repair_refuses_when_an_earlier_record_is_unusable() {
-    let dir = Dir::new();
-    let garbage = |magic: &str| {
-        let zeros = "0".repeat(64);
-        let payload = "{not-json";
-        let sha = sha256_hex(format!("{magic}|1|{zeros}|{payload}").as_bytes());
-        format!("{magic} 1 {} {zeros} {sha}\n{payload}\nEND {sha}\n{magic} 2 ", payload.len())
+    let log = |magic: &str, payloads: &[String]| {
+        let (mut out, mut prev) = (String::new(), "0".repeat(64));
+        for (i, p) in payloads.iter().enumerate() {
+            let sha = sha256_hex(format!("{magic}|{}|{prev}|{p}", i + 1).as_bytes());
+            out += &format!("{magic} {} {} {prev} {sha}\n{p}\nEND {sha}\n", i + 1, p.len());
+            prev = sha;
+        }
+        out + &format!("{magic} {} ", payloads.len() + 1)
     };
-    fs::write(dir.0.join("ledger.hlog"), garbage("HLED1")).unwrap();
-    fs::write(dir.0.join("journal.hlog"), garbage("HJNL2")).unwrap();
-    assert!(ledger::recover_ledger(&dir.0).is_err());
+    let reserve = LedgerEntry::Reserve {
+        op_id: "x".into(),
+        thread_ref: "t".into(),
+        candidate_max_picos: PicoUsd::from_picos(50).unwrap(),
+        cap_picos_at_reserve: PicoUsd::from_picos(100).unwrap(),
+    };
+    let settle = |n| LedgerEntry::Settle {
+        op_id: "x".into(),
+        billing: BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(n).unwrap() },
+    };
+    let json = |e: &LedgerEntry| serde_json::to_string(e).unwrap();
+    let garbage = vec!["{not-json".to_string()];
+    let settled_twice = vec![json(&reserve), json(&settle(10)), json(&settle(20))];
+
+    let dir = Dir::new();
+    let ledger_log = dir.0.join("ledger.hlog");
+    for payloads in [&garbage, &settled_twice] {
+        let bytes = log("HLED1", payloads);
+        fs::write(&ledger_log, &bytes).unwrap();
+        let seen = ledger::inspect_readonly(&dir.0).unwrap_err();
+        assert!(seen.contains("corrupt") && !seen.contains("honk recover"), "{seen}");
+        assert!(ledger::recover_ledger(&dir.0).unwrap_err().contains("corrupt"));
+        assert_eq!(fs::read_to_string(&ledger_log).unwrap(), bytes);
+    }
+    // Control: the same history without the second settlement is repaired.
+    fs::write(&ledger_log, log("HLED1", &settled_twice[..2])).unwrap();
+    assert!(ledger::inspect_readonly(&dir.0).unwrap_err().contains("honk recover"));
+    ledger::recover_ledger(&dir.0).unwrap();
+    assert_eq!(ledger::inspect_readonly(&dir.0).unwrap().settled_picos.as_picos(), 10);
+
+    let bytes = log("HJNL2", &garbage);
+    fs::write(dir.0.join("journal.hlog"), &bytes).unwrap();
     assert!(journal::recover(&dir.0).is_err());
-    assert_eq!(fs::read_to_string(dir.0.join("ledger.hlog")).unwrap(), garbage("HLED1"));
-    assert_eq!(fs::read_to_string(dir.0.join("journal.hlog")).unwrap(), garbage("HJNL2"));
+    assert_eq!(fs::read_to_string(dir.0.join("journal.hlog")).unwrap(), bytes);
 }

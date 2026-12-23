@@ -11,6 +11,7 @@ use crate::config::RouteConfig;
 use crate::money::{BillingOutcome, PicoUsd};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
@@ -423,10 +424,8 @@ fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, St
         .as_array()
         .ok_or_else(|| "invalid tool_calls: expected array".to_string())?;
     let mut out = Vec::with_capacity(arr.len());
+    let mut ids = HashSet::new();
     for entry in arr {
-        if arr.iter().filter(|other| other["id"] == entry["id"]).count() > 1 {
-            return Err("invalid tool_calls: duplicate id, so answers could not be told apart".into());
-        }
         let obj = entry
             .as_object()
             .ok_or_else(|| "invalid tool_calls entry: expected object".to_string())?;
@@ -435,6 +434,9 @@ fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, St
             .and_then(|s| s.as_str())
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| "invalid tool_calls entry: missing non-empty id".to_string())?;
+        if !ids.insert(id) {
+            return Err(format!("invalid tool_calls: id {id:?} is used twice"));
+        }
         let kind = obj
             .get("type")
             .and_then(|s| s.as_str())

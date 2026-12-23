@@ -7,6 +7,7 @@
 //!   honk run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
 //!       Without --prompt, an interrupted thread continues from its last record. If that would
 //!       repeat a model call that may have been billed, it stops; --resend allows it.
+//!       An --op-id can be used once; leave it out to get a fresh one.
 //!   honk inspect --thread <dir>
 //!   honk export --thread <dir>
 //!   honk recover --thread <dir> [--ledger <dir>]
