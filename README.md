@@ -12,7 +12,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 - **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
-- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. One known defect limits this today: `skein run` does not notice an old or second copy of a thread, and such a copy can send the same request again. `skein ask` refuses copies made on the same machine.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
 These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
@@ -25,7 +25,7 @@ Early, and paused at a stopping point on 2026-12-23. The foundation works. The f
 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
-- Questions about a folder, with `skein ask`. Follow-ups, interruptions and copies are handled.
+- Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused.
 - Hard spending caps on local routes, and a stop line by estimate on paid ones.
 - A model on your ChatGPT plan, signed in through your browser.
 - Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.

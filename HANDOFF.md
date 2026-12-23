@@ -5,6 +5,7 @@
 
 - **Where it stopped:** everything M1 needs is built, reviewed and on `main`. **M1 is not complete**, because no real question has gone through `skein ask` on a live route. Last code change: `38967f6`. Gate there: 96 Rust tests, 13 sign-in tests, 7,657 core lines, 5 direct dependencies, all on macOS arm64.
 - **`skein ask` review:** independent, four rounds, ended in PASS. It found, among others, that two copies of a thread could both send a request; that is fixed and tested. Two minor points were left: the advice for a thread of another role is vague, and a refused fork can leave an empty private folder.
+- **Open correctness defect: `skein run` accepts copied threads (`I-10`).** Reproduced at `d0c238f` against a local mock. A copy cut back to just after the operator's message sent the identical request again, without `--resend`. A full copy and its original both went on, with the same thread id and identical requests. Cause: `run` starts the engine without an anchor folder; only `skein ask` passes one. **Owner decision (2026-12-23):** this does not block the read-only M1 test through `skein ask`. It blocks any broader claim that Skein prevents duplicate requests, until it is fixed with a regression test for both cases and reviewed.
 - **To resume M1, the owner needs to:** (1) allow more Luna requests, about 30, since all five for the live check are used; (2) create `routes/luna.json` and `roles/look.json` in `~/.config/skein` from the README, or allow it; (3) choose the second task, from outside Skein.
 - **Then:** ask one real question about this repository and check every reference; kill a run and resume it; do the second task. M2 needs separate approval.
 
@@ -131,7 +132,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    | Invariant | Gap | Closed by |
    |---|---|---|
    | `I-7` | A strict cap on loopback resets if its ledger is deleted, restored or resolved from another directory | Removal of the ledger as an authority |
-   | `I-10` | Only `skein ask` keeps an anchor. A restored copy of a `skein run` thread can still act | An anchor for every stored thread; not scheduled |
+   | `I-10` | **Correctness defect.** Only `skein ask` keeps an anchor. A copy of a `skein run` thread can send a request again | An anchor for every stored thread. Required before any general claim about duplicate requests |
    | `I-13` | A command can read the environment and arguments of the operator's other programs (`L-17`). Skein's key is never there, which `tests/view.rs` checks, but other secrets may be | No sandbox rule prevents it. Keep secrets out of environments |
    | `I-14` | Delegation does not exist yet | M3 |
    | `I-16` | No release process | Not scheduled |

@@ -76,7 +76,7 @@ Unsupported confinement refuses to run (`I-4`). Apple Container stays an optiona
 
 ## 3. Boundaries that stay
 
-- **At-most-once execution** (`ADR-0003`). Skein never claims exactly-once external effects.
+- **At-most-once execution** (`ADR-0003`). Skein never claims exactly-once external effects. Known defect: `skein run` does not yet keep this promise across copies of a thread (`HANDOFF.md`, `I-10`).
 - **Storage** (`ADR-0007`). The log format, durability tiers, blob ordering, garbage-collection safety and read hygiene are unchanged. Deduplication stays inside one thread (`ADR-0008` section 8). Power-loss durability is not claimed (`I-12`).
 - **Delegation** (`I-14`). A child runs with the intersection of its parent's view and its role, a share of the limit, and its own journal.
 - **Integrations stay outside the core** (`ADR-0005`). MCP servers and domain tools are ordinary programs called through `exec`.
