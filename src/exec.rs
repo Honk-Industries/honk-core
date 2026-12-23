@@ -117,7 +117,8 @@ impl View {
                 "description": format!(
                     "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. Nothing there can be \
                      changed and there is no network. $TMPDIR is writable and deleted afterwards. \
-                     Output beyond {} bytes loses its middle, so ask for what you need.",
+                     Output beyond {} bytes loses its middle, and omitted_bytes says how much. You have not \
+                     seen that part: read it in smaller pieces before you say what it holds or lacks.",
                     self.folders[0], self.folders.join(", "), self.max_output
                 ),
                 "parameters": {

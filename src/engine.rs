@@ -453,6 +453,9 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
         Err(e) => return refuse(true, format!("exec_failed: {e}")),
     };
     let mut content = json!({"output": done.output.text()});
+    if done.output.omitted() > 0 {
+        content["omitted_bytes"] = json!(done.output.omitted());
+    }
     let error = match done.end {
         End::Exited(code) => {
             content["exit_code"] = json!(code);

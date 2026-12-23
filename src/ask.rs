@@ -185,13 +185,17 @@ fn describe(call: &ToolCall, result: &ToolResult) -> String {
         "exec" => format!("$ {}", argument("command")),
         name => format!("> {} {}", line(name), argument("path")),
     };
-    let exit = serde_json::from_str::<Value>(&result.content).ok();
-    let end = match (&result.error, exit.and_then(|v| v["exit_code"].as_i64())) {
+    let content = serde_json::from_str::<Value>(&result.content).unwrap_or_default();
+    let end = match (&result.error, content["exit_code"].as_i64()) {
         (Some(e), _) => line(e),
         (None, Some(code)) => format!("exit {code}"),
         (None, None) => "ok".to_string(),
     };
-    format!("{what}\n    {end}")
+    let cut = match content["omitted_bytes"].as_u64() {
+        Some(n) => format!(", output cut for the model: {n} bytes left out"),
+        None => String::new(),
+    };
+    format!("{what}\n    {end}{cut}")
 }
 
 fn header(role: &str, cfg: &SkeinConfig) -> String {

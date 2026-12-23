@@ -225,6 +225,33 @@ fn what_a_tool_was_asked_stays_on_its_line_too() {
     assert!(!err.contains(['\u{2028}', '\u{2029}']) && !err.lines().any(|l| l.starts_with("warning")), "{err}");
 }
 
+/// A model once said it had read every line of a file when part of it had been cut.
+#[test]
+#[cfg(target_os = "macos")]
+fn output_the_model_did_not_see_is_counted_for_both() {
+    let runs = |command: &str| {
+        json!({"model": "mock", "choices": [{"message": {"content": "", "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "exec", "arguments": json!({"command": command}).to_string()}}]}}]})
+    };
+    let (url, seen) = serve(vec![runs("seq 1 20000"), says("ok"), runs("echo '[5 bytes omitted]'"), says("ok")]);
+    let home = Home::new(&url);
+    home.write("roles/look.json", &json!({"routes": ["mock"], "view": {"read": ["."]}}));
+    let (long, short) = (home.skein(&["ask", "?"]), home.skein(&["ask", "?"]));
+    assert!(long.status.success() && short.status.success(), "{long:?} {short:?}");
+
+    let seen = seen.lock().unwrap();
+    let result = |n: usize| -> Value {
+        let message = seen[n]["messages"].as_array().unwrap().last().unwrap().clone();
+        serde_json::from_str(message["content"].as_str().unwrap()).unwrap()
+    };
+    let missing = result(1)["omitted_bytes"].as_u64().expect("the model is told");
+    let notes = text(&long.stderr);
+    assert!(notes.contains(&format!("exit 0, output cut for the model: {missing} bytes left out")), "{notes}");
+    // A command cannot make it up.
+    assert_eq!(result(3)["omitted_bytes"], Value::Null);
+    assert!(!text(&short.stderr).contains("output cut"), "{short:?}");
+}
+
 /// Two folders with one thread, before anything was started in either.
 #[test]
 fn the_first_folder_owns_a_thread() {
