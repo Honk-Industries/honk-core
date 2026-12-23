@@ -129,6 +129,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
 7. **Evidence correction owed:** `s0_native_validation.json` and its manifest were edited in both `c9b6f9a` and `6e46e48`; section 2 describes one amendment. Restore the original bytes from `950aa2b` and record corrections in a separate file.
 8. **Owner decision, 2026-12-23:** the $5 experimental budget is cumulative across all metered experiments and enforced by a dedicated provider-limited key, which does not exist yet. Subscription usage is accounted for separately.
 9. **Research ideas without a home yet** (none blocks M1 or reopens a decision): rewinding files and conversation together, with a short note on what failed (`RESEARCH.md` §5.1 item 5; consider with M2); simulated power loss over short storage sequences (item 4); structured task envelopes (item 10; consider with M3).
+   **Optimization pillars:** still binding (`PRD.md` section 1), with two gaps. No milestone requires an energy measurement, and receipts record none. M4's exit test counts prompt tokens, a proxy; it should also report dollars, joules and seconds, each on its own. Experiment B has never been run, so no result yet shows Skein completing work for less.
 10. **Open owner decisions:** the second task, from outside Skein; the FreeBSD account before M5; the point at which to stop and adopt another agent.
 
 ---
