@@ -100,11 +100,11 @@ fn one_line(text: &str) -> String {
 
 /// The first line of something, short enough to read.
 fn line(text: &str) -> String {
-    let mut lines = text.trim().lines();
-    let first = lines.next().unwrap_or("");
-    let short: String = first.chars().take(100).collect();
-    let cut = short.len() < first.len() || lines.next().is_some();
-    clean(&short).replace('\t', " ") + if cut { " …" } else { "" }
+    let text = text.trim();
+    let first = text.lines().next().unwrap_or("");
+    let short: String = one_line(first).chars().take(100).collect();
+    let cut = short.len() < one_line(text).len();
+    short + if cut { " …" } else { "" }
 }
 
 /// A sum over replies that may not all report it.
@@ -234,12 +234,20 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
     if error.contains("skein fork") {
         return format!("skein fork{role} --thread {name}");
     }
+    if error.contains("--accept-unknown-cost") {
+        return format!("{ask} --accept-unknown-cost   (after checking the provider's record)");
+    }
+    if error.contains("belongs to ") {
+        return "use the role named above".to_string();
+    }
     if error.contains("stop line") {
         return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
     }
     match journal::read(dir) {
-        Err(_) => format!("the thread is damaged; look at it with: skein export --thread {}", dir.display()),
-        Ok((_, tail)) if tail != Tail::Clean => format!("skein recover --thread {}", dir.display()),
+        Ok((_, Tail::Torn { .. })) => format!("skein recover --thread {}", dir.display()),
+        Err(_) | Ok((_, Tail::Corrupt { .. })) => {
+            format!("the thread is damaged; see what is left: skein export --thread {}", dir.display())
+        }
         Ok((t, _)) if t.last_call_unanswered() => {
             format!("{ask} --resend   (repeats the request, which may already count)\n   or: {ask} \"...\"")
         }
@@ -331,8 +339,14 @@ pub fn ask(args: &[String]) -> Result<(), String> {
 
 pub fn fork(args: &[String]) -> Result<(), String> {
     let (vals, _) = super::parse_flags(args, &["--thread", "--role"], &[])?;
-    let places = Places::of(vals.get("--role").map_or("look", String::as_str))?;
+    let role = vals.get("--role").map_or("look", String::as_str);
+    let places = Places::of(role)?;
     let from = places.thread(vals.get("--thread").ok_or(USAGE)?)?;
+    // Checked first: a copy in the folder of another role would only make a fork nobody can use.
+    let (t, _) = journal::read(&from)?;
+    if t.role() != Some(role) {
+        return Err(format!("this thread belongs to role {:?}; fork it there", t.role().unwrap_or("none")));
+    }
     let (name, to) = places.new_thread()?;
     Journal::fork(&from, &to)?;
     println!("{name}");

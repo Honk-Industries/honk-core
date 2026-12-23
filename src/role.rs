@@ -5,7 +5,7 @@
 //! Whatever a command can read, the route may see, so a role only works with the routes it names.
 
 use crate::config::{
-    AuthorityConfig, Billing, RouteConfig, RunLimitsConfig, SkeinConfig, StopConfig, ViewConfig,
+    AuthorityConfig, RouteConfig, RunLimitsConfig, SkeinConfig, StopConfig, ViewConfig,
     validate_no_duplicate_json_keys,
 };
 use serde::de::DeserializeOwned;
@@ -70,9 +70,8 @@ pub fn settings(
     for f in view.iter_mut().flat_map(|v| &mut v.read).filter(|f| *f == ".") {
         *f = here.to_str().ok_or("this folder's path is not plain text")?.to_string();
     }
-    let cfg = SkeinConfig {
-        // One role may have paid and unpaid routes. The line matters only where money is spent.
-        stop: file.stop.filter(|_| route.billing == Billing::Metered),
+    let mut cfg = SkeinConfig {
+        stop: file.stop,
         route,
         system_prompt: file.system_prompt,
         budget: None,
@@ -83,6 +82,10 @@ pub fn settings(
         execution: None,
         limits: file.limits,
     };
+    // One role may have paid and unpaid routes. The line matters only where money is spent.
+    if !cfg.spends_money() {
+        cfg.stop = None;
+    }
     cfg.validate()?;
     Ok(cfg)
 }

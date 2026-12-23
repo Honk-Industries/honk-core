@@ -353,6 +353,9 @@ pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
         t.admit(serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?).map_err(bad)?;
         t.shas.push(f.sha.to_string());
     }
+    if !t.records.is_empty() && t.id().is_empty() {
+        return Err("refused_corruption: a stored thread has no id".to_string());
+    }
     Ok((t, tail))
 }
 
@@ -463,8 +466,16 @@ impl Journal {
         let own = fs::canonicalize(dir).map_err(|e| format!("thread folder: {e}"))?;
         let own = own.to_str().ok_or("the thread folder's path is not plain text")?.to_string();
         let file = anchors.join(self.thread.id());
-        match fs::read_to_string(&file) {
-            Ok(last) => {
+        let last = self.thread.shas.last().map_or("", |s| s);
+        // The first folder to come here owns the thread, even before anything is started in it.
+        let mine = fs::OpenOptions::new().write(true).create_new(true).open(&file);
+        match mine {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, format!("{last}\n{own}").as_bytes())
+                    .map_err(|e| format!("write anchor: {e}"))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let last = fs::read_to_string(&file).map_err(|e| format!("read anchor: {e}"))?;
                 let (sha, folder) = last.split_once('\n').unwrap_or((&last, ""));
                 if folder != own || !self.thread.shas.iter().any(|s| s == sha) {
                     return Err("this is a copy of the thread, or an old state of it: something was \
@@ -472,8 +483,7 @@ impl Journal {
                         .to_string());
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("read anchor: {e}")),
+            Err(e) => return Err(format!("write anchor: {e}")),
         }
         self.anchor = Some((file, own));
         Ok(())

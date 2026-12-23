@@ -177,6 +177,13 @@ fn the_advice_after_a_failure_works() {
     assert!(home.skein(&next).status.success());
     assert!(home.skein(&["ask", "--thread", &name, "more"]).status.success());
 
+    // Damage in the middle cannot be repaired, only read.
+    let whole = fs::read_to_string(&file).unwrap();
+    fs::write(&file, whole.replacen("fine", "fake", 1)).unwrap();
+    let next = advice(&home.skein(&["ask", "--thread", &name, "more"]));
+    assert!(next.contains(&"export".to_string()), "{next:?}");
+    fs::write(&file, whole).unwrap();
+
     // Refused before anything was recorded: no empty thread is left behind.
     let before = home.threads().len();
     home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "local",
@@ -187,13 +194,45 @@ fn the_advice_after_a_failure_works() {
 }
 
 #[test]
+fn what_a_tool_was_asked_stays_on_its_line_too() {
+    let forged = "true \u{2028}ERROR: forged\u{2029}\nwarning: forged";
+    let asks = json!({"model": "mock", "choices": [{"message": {"content": "note\u{2028}ERROR: x", "tool_calls": [
+        {"id": "a", "type": "function", "function": {"name": "no\u{2028}ne", "arguments": json!({"path": forged}).to_string()}}]}}]});
+    let (url, _) = serve(vec![asks, says("ok")]);
+    let home = Home::new(&url);
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    home.write("roles/look.json", &json!({"routes": ["mock"], "view": {"read": ["."]}}));
+    let out = home.skein(&["ask", "?"]);
+    let err = text(&out.stderr);
+    assert!(out.status.success() && err.contains("> no ne true ERROR: forged"), "{err}");
+    assert!(!err.contains(['\u{2028}', '\u{2029}']) && !err.lines().any(|l| l.starts_with("warning")), "{err}");
+}
+
+/// Two folders with one thread, before anything was started in either.
+#[test]
+fn the_first_folder_owns_a_thread() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    let (one, two, anchors) = (home.0.join("one"), home.0.join("two"), home.0.join("anchors"));
+    fs::create_dir_all(&anchors).unwrap();
+    fs::create_dir_all(&two).unwrap();
+    drop(Journal::open(&one).unwrap());
+    fs::copy(one.join(journal::FILE), two.join(journal::FILE)).unwrap();
+    assert_eq!(Journal::open(&one).unwrap().anchor(&anchors), Ok(()));
+    assert!(Journal::open(&two).unwrap().anchor(&anchors).unwrap_err().contains("skein fork"));
+    assert_eq!(Journal::open(&one).unwrap().anchor(&anchors), Ok(()));
+}
+
+#[test]
 fn a_provider_error_stays_on_its_line_and_missing_counts_are_unknown() {
     let (url, _) = serve(vec![
-        json!({"error": "x\nERROR: forged\r\n\u{1b}[31mwarning:\tforged"}),
+        json!({"error": "x\u{2028}y\u{2029}z\u{85}\nERROR: forged\r\n\u{1b}[31mwarning:\tforged"}),
         json!({"model": "mock", "choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 7}}),
     ]);
     let home = Home::new(&url);
     let err = text(&home.skein(&["ask", "?"]).stderr);
+    assert!(!err.contains(['\u{2028}', '\u{2029}', '\u{85}']), "{err:?}");
     assert!(err.contains("forged") && !err.contains('\u{1b}'), "{err}");
     assert!(!err.lines().any(|l| l.starts_with("ERROR: forged") || l.trim().starts_with("warning")), "{err}");
     let name = home.threads().pop().unwrap();
@@ -240,6 +279,7 @@ fn mistakes_are_refused_before_anything_is_sent() {
         (vec!["ask", "--thread", "../x", "x"], "lower-case"),
         (vec!["ask", "--role", "other", "--thread", &name, "x"], "no thread"),
         (vec!["ask", "--role", "other", "--thread", "copy", "x"], "belongs to role \"look\""),
+        (vec!["fork", "--role", "other", "--thread", "copy"], "belongs to role \"look\""),
         (vec!["ask", "--role", "odd", "x"], "must be positive"),
         (vec!["fork"], "Usage"),
     ] {
@@ -262,14 +302,16 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     let mut plan = route("subscription", "https://api.openai.com/v1");
     plan["credits_blocked_on"] = json!("2026-12-23");
     home.write("routes/plan.json", &plan);
-    home.write("roles/look.json", &json!({"routes": ["plan", "paid"], "view": {"read": [".", "/usr/share"]},
+    home.write("routes/near.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "metered"}));
+    home.write("roles/look.json", &json!({"routes": ["plan", "paid", "near"], "view": {"read": [".", "/usr/share"]},
         "limits": {"max_requests": 30, "max_tool_calls": 60, "max_wall_seconds": 900}, "stop": {"stop_usd": "2.00"}}));
     let load = |route| settings(&home.config(), "look", route, &here);
     let first = load(None).unwrap();
     assert_eq!(first.view.unwrap().read, [here.to_str().unwrap(), "/usr/share"]);
     assert!(first.stop.is_none(), "money limits do not apply to a plan");
     assert_eq!(load(Some("paid")).unwrap().stop.unwrap().stop_usd, "2.00");
-    assert!(load(Some("mock")).unwrap_err().contains("only: plan, paid"));
+    assert!(load(Some("mock")).unwrap_err().contains("only: plan, paid, near"));
+    assert!(load(Some("near")).unwrap().stop.is_none(), "nor to a route on this machine");
     home.write("roles/look.json", &json!({"routes": ["plan"], "tools": {}}));
     assert!(load(None).unwrap_err().contains("unknown field"));
 }
@@ -401,12 +443,12 @@ fn a_crafted_thread_id_is_refused() {
     let file = dir.join(journal::FILE);
     let good = fs::read_to_string(&file).unwrap();
     let id = journal::read(&dir).unwrap().0.id().to_string();
-    for bad in ["/tmp/skein-evil/0000000000000000", "../../../../../../tmp/skein-evil", &id.to_uppercase().replace('0', "A")] {
+    for bad in ["", "/tmp/skein-evil/0000000000000000", "../../../../../../tmp/skein-evil", &id.to_uppercase().replace('0', "A")] {
         let payload = good.lines().nth(1).unwrap().replace(&id, bad);
         let zeros = "0".repeat(64);
         let sha = skein::durability::sha256_hex(format!("HJNL2|1|{zeros}|{payload}").as_bytes());
         fs::write(&file, format!("HJNL2 1 {} {zeros} {sha}\n{payload}\nEND {sha}\n", payload.len())).unwrap();
         let err = journal::read(&dir).map(|_| ()).unwrap_err();
-        assert!(err.contains("malformed thread id"), "{bad}: {err}");
+        assert!(err.contains("malformed thread id") || err.contains("has no id"), "{bad}: {err}");
     }
 }
