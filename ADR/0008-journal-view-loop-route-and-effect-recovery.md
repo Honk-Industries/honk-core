@@ -1,12 +1,12 @@
 # ADR-0008: Journal, View, Loop and Route; Recovery by Effect; and Spending Limits That Can Be Enforced
 
-- Status: accepted (tentative)
+- Status: accepted
 - Date: 2026-12-23
 - Deciders: Sein
 - Supersedes: in part, `ADR-0001` (four-layer structure), `ADR-0002` (the five axes as binding structure, kept as vocabulary; the capability router), `ADR-0005` (rule 7, for FreeBSD confinement of arbitrary commands only), `ADR-0006` (decision 4 for live routes; the shared `ExecutionBackend` contract in decision 5, whose Apple Container constraints remain; the separate front-end repository in decision 6), `ADR-0007` (blocking on every uncertain effect; the ledger as a second authority for cost)
 - Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only)
 
-"Tentative" means the owner accepted the direction and expects to revise it from use. It binds new work. It does not authorize implementation, live spending or new dependencies; those gates stay in `HANDOFF.md`.
+The owner formally approved this design on 2026-12-23, together with the M1 to M5 roadmap (`ARCHITECTURE.md` section 5). It is Honk's authoritative design. It changes only through later evidence and documented decisions. Authorization to start work is tracked in `HANDOFF.md`.
 
 ## Context and problem
 
@@ -141,7 +141,7 @@ The journal now stores tool output and raw replies, so the deduplication rule of
 
 ## Verification status
 
-`design accepted tentatively; nothing in this ADR is implemented. Probe results are from one macOS host. Linux and FreeBSD confinement are untested.`
+`design accepted; nothing in this ADR is implemented. Probe results are from one macOS host. Linux and FreeBSD confinement are untested.`
 
 ## Revisit this decision if
 

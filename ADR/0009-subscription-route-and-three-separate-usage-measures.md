@@ -6,7 +6,7 @@
 - Supersedes: in part, `ADR-0003` amendment D-1 (exactly three billing outcomes, and the statement that nothing in Honk can produce subscription usage) and `ADR-0008` section 5 (the stop line and its per-thread defaults cover metered routes only)
 - Superseded by: none
 
-Acceptance covers the design. It does not authorize implementation or new dependencies. The owner separately authorized one live experiment (see "Live experiment").
+Acceptance covers the design. It does not authorize implementation or new dependencies. One authorized live experiment is complete (see "Live experiment").
 
 ## Context and problem
 
@@ -111,7 +111,10 @@ On screen: `plan · 41k in, 2k out · quota share unknown · API-equivalent est.
 
 ### 5. The wire contract
 
-- The system prompt is sent as `instructions`. Each request carries the full history in `input`.
+- The system prompt is the first `developer` message in `input`. OpenAI recommends this for reusable instructions, because newer models do not cache `instructions` [16]. Each request carries the full history in `input`.
+- Tools are grouped in one namespace.
+- The request id is read from `x-oai-request-id`. `x-request-id` was absent.
+- Each thread sends a stable random `session-id` header. The owner approved it as an **optional optimization**, because OpenAI does not document it. Nothing else may depend on it: if it stops working or is refused, it is removed and Honk loses only caching.
 - A route setting this API does not accept is a configuration error. It is never dropped silently.
 - Only `response.completed` settles a request as successful. `response.failed`, `response.incomplete` and an explicit error settle it as failed, with any partial text kept and marked partial. A stream that ends without one of these has an unknown outcome (`I-9`).
 - Offline tests cover each ending, a limit error after partial text, a tool call and its result, and a refused redirect.
@@ -154,18 +157,28 @@ A later comparison reports correctness, time and tokens for both, money for Deep
 
 ## Live experiment
 
-Authorized by the owner on 2026-12-23: at most ten small requests, after he signs in and confirms the credit settings. No metered fallback and no implicit retries. The script is disposable and stays outside this repository; only its findings come back. It must establish:
+Run on 2026-12-23 with the owner's authorization, after he signed in and confirmed the credit settings. Ten small requests, the agreed maximum. No retry, no fallback, no metered request. Nine completed; the tenth was a deliberate wrong-model test. The script is disposable and is not in this repository.
 
-1. The account is eligible, grants the plan scope, and lists `gpt-6-luna` in the authenticated catalog, before any inference.
-2. The exact model name returned in the response, for the `I-5` check.
-3. The usage fields returned, including cached and reasoning tokens.
-4. Whether any response header or event reports quota.
-5. A tool call and its result, over a stream.
-6. The error returned for a wrong model.
+| Question | Result |
+|---|---|
+| Is Luna available? | Yes. `gpt-6-luna` was in the authenticated catalog before any inference |
+| Which model answers? | The response names exactly `gpt-6-luna`, so the `I-5` check can be exact |
+| What usage is reported? | Input, cached, cache-write, output and reasoning tokens. Cache writes were always 0 |
+| Is quota reported? | No. No response header or usage field did so |
+| Do tool calls work over a stream? | Yes, one call and its result, with the tool in a namespace |
+| What does a wrong model return? | HTTP 400, code `model_not_found`. No substitute model |
+| How fast? | 0.9 to 1.5 seconds in total for answers of 5 to 18 tokens |
+| API-equivalent estimate | $0.0015 for 16,708 input and 67 output tokens |
+
+**Caching needs a header that OpenAI does not document.** Without it, a repeated 2,749-token prompt was never cached. With a stable `session-id` request header, the next turn read 2,746 of 2,766 tokens from the cache. The same turn without the header read none. Each case ran once. Other developers report the same dependence, and occasional misses even with the header [17].
+
+This matters because each request resends the whole history. Without caching, a long thread sends all of it as ordinary input every turn. How cached tokens count against the plan is not documented.
+
+**Not tested:** reasoning items (none were produced at low effort), long answers, a usage-limit error, an interrupted stream, token renewal, and whether Luna is good enough for real work.
 
 ## Verification status
 
-`accepted; nothing implemented. Provider behavior is from OpenAI documentation and two public GitHub issues read on 2026-12-23, not from live requests. Prices are from public listings on that date.`
+`accepted; nothing implemented. Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
 
 ## Revisit this decision if
 
@@ -191,6 +204,7 @@ Authorized by the owner on 2026-12-23: at most ten small requests, after he sign
 14. [GPT-6 Luna model and pricing](https://developers.openai.com/api/docs/models/gpt-6-luna)
 15. [OpenRouter endpoints for DeepSeek V4.1 Flash](https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1214/endpoints)
 16. [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+17. [Development kit issue 9, caching reports](https://github.com/openai/sign-in-with-chatgpt-devkit/issues/9)
 
 ## Related decisions
 

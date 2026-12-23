@@ -49,7 +49,7 @@ The next design has four parts:
 
 The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. honk will ask only when a command needs to reach further than you already allowed.
 
-It is accepted tentatively and not built. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+It is approved and being built. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Try it
 

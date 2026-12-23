@@ -1,6 +1,6 @@
 # honk-core Architecture
 
-The accepted architecture as of `ADR-0008` (2026-12-23, tentative). It describes the target. **The code still has the Phase 2A structure;** the table in section 2 shows what changes, and `HANDOFF.md` tracks progress.
+The accepted architecture as of `ADR-0008` (2026-12-23). It describes the target. **The code still has the Phase 2A structure;** the table in section 2 shows what changes, and `HANDOFF.md` tracks progress.
 
 See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
 

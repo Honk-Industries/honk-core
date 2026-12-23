@@ -1,6 +1,6 @@
 # honk-core Product Requirements Document (PRD)
 
-**Status:** Accepted product & architecture baseline (2026-12-19; updated with 2026-12-20 owner amendments and `ADR-0008`, 2026-12-23, tentative). Live implementation status and stop gates live in `HANDOFF.md`.
+**Status:** Accepted product & architecture baseline (2026-12-19; updated with 2026-12-20 owner amendments and `ADR-0008`, 2026-12-23). Live implementation status and stop gates live in `HANDOFF.md`.
 **Reconciled with:** `INVARIANTS.md` (`I-1`–`I-19`), `ADR-0001` through `ADR-0008`, `ARCHITECTURE.md`, `RESEARCH.md`, `BENCHMARK.md`.
 
 ---
