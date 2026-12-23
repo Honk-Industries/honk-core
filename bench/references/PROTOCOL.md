@@ -35,4 +35,17 @@ Written on 2026-12-23, before the first run. Approved by the owner as an offline
 
 **Expected to fail, and to be reported as such:** a passage copied together with its surroundings, whose original is then edited. The text alone cannot tell the copy from the original.
 
+## Round two, written after round one and before its own first run
+
+Round one: "text and neighbours" put no real reference in a wrong place, but failed the mark of test 3. After reading, 131 of 65,210 were wrong, 2.0 in 1,000. Of these, 86 were bare braces or blank lines, 45 had words. Two causes: a line that names nothing, and one agreeing neighbour against several that do not.
+
+**Fourth rule, "most neighbours".** As before, but a reference without a single word in it gives "cannot tell", and more than half of the neighbours that were shown must agree.
+
+It was made from the mistakes of round one, so those numbers do not test it. It is tested on:
+
+1. This repository, from other starting commits (2, 7, 12 and so on, instead of 0, 5, 10).
+2. The Go files of `idursun/jjui` at `ecab8ae`, which neither the rule nor its author has been fitted to.
+
+The marks stay as they are. There is no round three: if it fails, that is the result.
+
 **What it cannot show:** that a line supports the claim made about it; how other models cite; how other commands print; other languages than Rust and Markdown.

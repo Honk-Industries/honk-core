@@ -2,6 +2,7 @@
 """Can a source reference be followed by what the model was shown, instead of by its number?
 
 usage: replay.py --exports DIR --files DIR [--repo DIR] [--json FILE]
+       replay.py --any REPO REVISION FOLDER ENDING FIRST [--json FILE]    test 3 alone, from commit FIRST
 
   --exports  threads as `skein export` prints them, one .json each
   --files    the files outside the repository that the threads read
@@ -162,7 +163,15 @@ def by_text(ref, now):
     return ("here", min(at, key=abs)) if at else ("changed",)
 
 
-def by_text_and_neighbours(ref, now):
+def by_most_neighbours(ref, now):
+    """Round two: the cited text must name something, and most neighbours must agree."""
+    _, a, b, seen = ref
+    if places(ref, now) and not any(re.search(r"\w", seen.get(n, "")) for n in range(a, b + 1)):
+        return ("unsure",)
+    return by_text_and_neighbours(ref, now, most=True)
+
+
+def by_text_and_neighbours(ref, now, most=False):
     """One place only, vouched for by lines around it. Otherwise it does not say."""
     _, a, b, seen = ref
     at = places(ref, now)
@@ -177,10 +186,12 @@ def by_text_and_neighbours(ref, now):
     own = sum(substantial(seen.get(n, "")) for n in range(a, b + 1))
     if len(best) > 1 and best[1][0] == score or near and not score or own + score < 2:
         return ("unsure",)
+    if most and 2 * score <= len(near) and near:
+        return ("unsure",)
     return ("here", d)
 
 
-RULES = {"number": by_number, "text": by_text, "text and neighbours": by_text_and_neighbours}
+RULES = {"number": by_number, "text": by_text, "text and neighbours": by_text_and_neighbours, "most neighbours": by_most_neighbours}
 
 
 # ---- What is true ----
@@ -206,10 +217,10 @@ def git(repo, *a):
 
 
 class History:
-    def __init__(self, repo):
+    def __init__(self, repo, tip="c1a4574"):
         self.repo, self.files, self.steps = repo, {}, {}
-        self.commits = git(repo, "rev-list", "--first-parent", "--reverse", "c1a4574").split()
-        self.seen = next(i for i, c in enumerate(self.commits) if c.startswith(SEEN_AT))
+        self.commits = git(repo, "rev-list", "--first-parent", "--reverse", tip).split()
+        self.seen = next((i for i, c in enumerate(self.commits) if c.startswith(SEEN_AT)), None)
 
     def file(self, i, f):
         if (i, f) not in self.files:
@@ -286,7 +297,42 @@ def changes(ref, lines, rng):
     yield "copied with its surroundings, then the original edited", copy(wide) + touched
 
 
+def any_lines(h, gap, folder, ending, first, every, disagree):
+    """Test 3: any lines at all, as if the whole file had been shown."""
+    tallies = {(r, n): collections.Counter() for r in RULES for n in (1, 3, 8)}
+    for i in range(first, len(h.commits) - gap, every):
+        for f in git(h.repo, "ls-tree", "-r", "--name-only", h.commits[i], folder).split("\n"):
+            old = h.file(i, f) if f.endswith(ending) else None
+            if old is None or any(h.file(k, f) is None for k in range(i, i + gap + 1)) or h.file(i + gap, f) == old:
+                continue
+            seen, where = dict(enumerate(old, 1)), h.where(i, i + gap, f)
+            for n in (1, 3, 8):
+                for a in range(1, len(old) - n + 2, n):
+                    ref = (f, a, a + n - 1, seen)
+                    true = truth(ref, where)
+                    for name, rule in RULES.items():
+                        said = rule(ref, h.file(i + gap, f))
+                        v = judge(said, true)
+                        tallies[name, n][v] += 1
+                        if "neighbours" in name and v == "WRONG PLACE":
+                            disagree.append((f"any lines, {gap} later", name, f"{h.commits[i][:7]}..{h.commits[i + gap][:7]}", f, a, a + n - 1, said, true))
+    return tallies
+
+
 def main():
+    if sys.argv[1:2] == ["--any"]:
+        repo, tip, folder, ending, first = sys.argv[2:7]
+        h, disagree, tables = History(repo, tip), [], {}
+        every = 5 if len(h.commits) < 200 else len(h.commits) // 40
+        print(f"{len(h.commits)} commits, one start in every {every}")
+        for gap in (1, 10):
+            tables[gap] = {str(k): dict(v) for k, v in any_lines(h, gap, folder, ending, int(first), every, disagree).items()}
+            print(f"\nany lines of changed files, {gap} commits later")
+            for k, v in tables[gap].items():
+                print(f"  {k}: " + ", ".join(f"{a} {b}" for a, b in sorted(v.items())))
+        if sys.argv[7:8] == ["--json"]:
+            json.dump({"tables": tables, "disagree": disagree}, open(sys.argv[8], "w"), indent=1)
+        return
     p = argparse.ArgumentParser()
     p.add_argument("--exports", required=True)
     p.add_argument("--files", required=True)
@@ -365,28 +411,9 @@ def main():
     for name in RULES:
         table(f"changes made on purpose, by {name}", by[name])
 
-    # 3. Any lines at all, as if the whole file had been shown: many more chances to be wrong.
+    # 3. Any lines at all: many more chances to be wrong.
     for gap in (1, 10):
-        tallies = {(r, n): collections.Counter() for r in RULES for n in (1, 3, 8)}
-        for i in range(0, len(h.commits) - gap, 5):
-            for f in git(o.repo, "ls-tree", "-r", "--name-only", h.commits[i], "src").split():
-                old = h.file(i, f)
-                if not f.endswith(".rs") or any(h.file(k, f) is None for k in range(i, i + gap + 1)):
-                    continue
-                if h.file(i + gap, f) == old:
-                    continue
-                seen, where = dict(enumerate(old, 1)), h.where(i, i + gap, f)
-                for n in (1, 3, 8):
-                    for a in range(1, len(old) - n + 2, n):
-                        ref = (f, a, a + n - 1, seen)
-                        true = truth(ref, where)
-                        for name, rule in RULES.items():
-                            said = rule(ref, h.file(i + gap, f))
-                            v = judge(said, true)
-                            tallies[name, n][v] += 1
-                            if name == "text and neighbours" and v == "WRONG PLACE":
-                                disagree.append((f"any lines, {gap} later", name, f"{h.commits[i][:7]}..{h.commits[i + gap][:7]}", f, a, a + n - 1, said, true))
-        table(f"any lines of changed files, {gap} commits later", tallies)
+        table(f"any lines of changed files, {gap} commits later", any_lines(h, gap, "src", ".rs", 0, 5, disagree))
 
     print(f"\n{len(disagree)} places where a rule and Git disagree, to be read by a person")
     if o.json:
