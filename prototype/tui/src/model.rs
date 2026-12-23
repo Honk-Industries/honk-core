@@ -373,10 +373,10 @@ impl Model {
             Ev::Reply { id, cost, tin, cached, tout } => {
                 a.partial = None;
                 for s in [&mut a.spend, &mut a.turn_spend] {
-                    if let Some(i) = s.holds.iter().position(|h| h.0 == *id) {
-                        s.open -= 1;
-                        s.held -= s.holds.remove(i).1;
-                    }
+                    // A request is counted once, whatever else arrives for it.
+                    let Some(i) = s.holds.iter().position(|h| h.0 == *id) else { continue };
+                    s.open -= 1;
+                    s.held -= s.holds.remove(i).1;
                     s.tin += tin;
                     s.cached += cached;
                     s.tout += tout;

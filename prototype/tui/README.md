@@ -49,7 +49,20 @@ In this order (owner, 2026-12-23): correctness, security, honest accounting and 
 
 `python3 check.py [EXPORT...]` drives it in a private tmux server. For real threads it plays them live and requires that the scrollback ends as they read, and that no line changes once printed. `python3 measure.py` reads the system's counters.
 
-Cost of running: not yet measured on this build.
+Measured on the development Mac (arm64), over 20 s each, while some checks ran beside it:
+
+| | Of one core | Wakeups per second | Memory |
+|---|---|---|---|
+| A conversation in which nothing happens | 0.000 % | 0.0 | 8.3 MB |
+| Opening screen, Gossamer awake | 0.010 % | 0.5 | 7.2 MB |
+| The same, she, Frank and Wayne asleep | 0.000 % | 0.0 | 7.0 MB |
+| An answer being written without a break | 0.081 % | 5.9 | 6.4 MB |
+| Watching a swarm of 32 | 0.122 % | 1.2 | 7.5 MB |
+| Watching a swarm of 400 | 1.694 % | 3.9 | 15.8 MB |
+
+A key takes 0.25 ms of processor time with 32 workers and 0.78 ms with 400. `status` takes 11.6 ms from start to exit.
+
+An independent reviewer read the code for authority, honest accounting and terminal safety. It failed five rounds and passed the sixth. Two of its points were declined: `stop` in the shell acts at once, because stopping is the safe direction, and the dogs may visit the opening screen while something waits, because nothing can be decided there.
 
 **Not checked:** Terminal.app, Ghostty and phone clients by eye; FreeBSD and Linux (there is code for both, never compiled there); screen readers beyond the plain `watch` and `status`; energy.
 

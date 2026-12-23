@@ -3,7 +3,7 @@
 
 usage: check.py [EXPORT.json ...]     exports of real threads, from `skein export --thread DIR`
 """
-import json, os, random, re, shutil, subprocess, sys, tempfile, time
+import json, os, random, re, shutil, subprocess, sys, tempfile, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.path.join(HERE, "target/release/skein-proto")
@@ -200,6 +200,20 @@ def deciding():
     t.close()
 
 
+def finding():
+    t = T(100, 30, "desk")
+    t.type("/find zebracrossing")
+    before = t.screen()
+    t.cli("tell", "exec-limit", "zebracrossing please")
+    t.key("Enter", wait=0.5)
+    ok("Enter never opens a result that was not on the screen", "Nothing by those words" in before and "/find zebracrossing" in t.screen(), t.screen())
+    t.key("Down", wait=0.3)
+    ok("once shown, it is named", "Enter opens exec-limit" in t.screen(), t.screen())
+    t.key("Enter", wait=0.5)
+    ok("and opens", "/find" not in t.screen() and "zebracrossing" in t.screen(), t.screen())
+    t.close()
+
+
 def refusing():
     t = T(90, 40, "open release-notes")
     t.type("/cost")
@@ -254,6 +268,25 @@ def hostile():
     ok("a hostile thread cannot steer the terminal", code == 0 and not re.search(r"[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e\u061c]", out), repr(out)[:600])
     ok("nor speak in Skein's place", not re.search(r"(?m)^\? forged", out), out)
     ok("a change of model in a thread is shown", "model-b" in out and "model-a" in out, out)
+    # A wide end of a command on a narrow screen: the terminal itself never has to break a line.
+    wide = [{**tool[0], "id": "w"}, {**tool[1], "id": "w", "outcome": {"outcome": "tool", "ran": True, "error": "? forged " * 7, "content": "{}"}}]
+    json.dump({**doc, "records": doc["records"] + wide}, open(f, "w"))
+    n = T(16, 24, f"real {f}")
+    n.key("Enter", wait=0.5)
+    joined = n.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", "t").split("\n")
+    joined = [l.rstrip() for l in joined]
+    ok("16 columns: no line is broken by the terminal, none starts with a forged mark", "forged" in "".join(joined) and max(map(len, joined)) <= 16 and not any(l.startswith("? f") for l in joined), "\n".join(joined))
+    n.close()
+    odd = " ".join(["e\u0301" * 30, "\u4e2d" * 20, "\U0001f986" * 20, "\u2713\u0301" * 30, "a\u202e" * 30])
+    json.dump({**doc, "records": doc["records"] + say("m", odd)}, open(f, "w"))
+    cols = lambda l: sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l)
+    for ascii in ("", "1"):
+        out = subprocess.run([BIN, "read", f], env={**t.env, "COLUMNS": "24", "SKEIN_ASCII": ascii}, capture_output=True, text=True).stdout
+        ok(f"wide, joined and replaced characters stay within 24 columns{' in ASCII' if ascii else ''}", len(out) > 200 and max(map(cols, out.split("\n"))) <= 24, out)
+    for what, extra in [("a second receipt", say("m", "b")[1:]), ("a receipt for nothing", [{**say("m", "z")[1]}]), ("a second request", say("m", "b")[:1])]:
+        json.dump({**doc, "records": doc["records"] + extra}, open(f, "w"))
+        code, out = t.cli("read", f)
+        ok(f"{what} in an export is refused, not counted", code == 2 and "$" not in out, out)
     json.dump({**doc, "records": []}, open(f, "w"))
     code, out = t.cli("read", f)
     ok("an empty thread is an error, not a crash", code == 2 and "no records" in out, out)
@@ -495,8 +528,13 @@ def real(files):
                 if not live and len(h) > 5:
                     break
                 time.sleep(0.05)
-            time.sleep(0.4)
-            got = body(t.history())
+            # The end has come when nothing changes for a second, on a busy machine too.
+            got, still = [], time.time()
+            while time.time() - still < 1 and time.time() < end + 20:
+                now = body(t.history())
+                if now != got:
+                    got, still = now, time.time()
+                time.sleep(0.05)
             # What the shell and the desk left above is not ours; the head has the clock in it.
             strip = lambda ls: [l for l in ls if l and not l.startswith("── ")]
             got, want = strip(got), strip(want)
@@ -513,7 +551,7 @@ def real(files):
 
 
 if __name__ == "__main__":
-    for part in (reading, talking, leaving, deciding, refusing, hostile, goose, typing, sizes, looks, terminal, swarm):
+    for part in (reading, talking, leaving, deciding, finding, refusing, hostile, goose, typing, sizes, looks, terminal, swarm):
         part()
     real(sys.argv[1:])
     print(f"\n{len(failed)} failed" if failed else "\nall passed")

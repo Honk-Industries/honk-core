@@ -122,33 +122,44 @@ impl Look {
     }
 }
 
-/// Every mark the interface draws has an ASCII form of the same width.
+/// The same in ASCII, in exactly as many columns: rows are measured before this.
 fn ascii(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '─' | '━' | '–' | '−' => '-',
+    let mut out = String::with_capacity(text.len());
+    for (g, w) in clusters(text) {
+        let mut chars = g.chars();
+        let c = chars.next().unwrap_or(' ');
+        // Content in other scripts is kept: it is the owner's text, not our drawing.
+        if g.is_ascii() || c.is_alphabetic() {
+            out += g;
+            continue;
+        }
+        let mark = match c {
+            '─' | '━' | '–' | '−' | '╵' => '-',
             '┄' | '·' => '.',
             '│' | '┃' | '╷' => '|',
             '╴' => '/',
-            '╵' => '-',
             '╶' => '\\',
-            '←' => '<',
+            '←' | '≤' => '<',
             '●' => '*',
             '○' => 'o',
             '×' => 'x',
-            '✓' => 'v',
-            '›' | '→' => '>',
+            '✓' | '↓' => 'v',
+            '›' | '→' | '≥' => '>',
             '↑' => '^',
-            '↓' => 'v',
             '…' => '~',
-            '≥' => '>',
-            '≤' => '<',
-            c if c.is_ascii() => c,
-            // Content in other scripts is kept: it is the owner's text, not our drawing.
-            c if c.is_alphabetic() => c,
             _ => '?',
-        })
-        .collect()
+        };
+        out.extend(std::iter::repeat_n(mark, w));
+    }
+    out
+}
+
+/// Made harmless before it is measured, since a replacement can be wider than what it replaces.
+fn harmless(mut row: Row) -> Row {
+    for (_, t) in row.iter_mut().filter(|x| x.1.chars().any(harmful)) {
+        *t = one_line(t);
+    }
+    row
 }
 
 /// Characters that move the cursor, change colours, hide themselves or reorder a line.
@@ -214,15 +225,31 @@ pub fn cut(text: &str, max: usize) -> String {
 }
 
 /// The last guard before the screen: a row that is too long would push everything below it down.
+/// A row that is wider than the screen, as rows that are not. The terminal must never break one by
+/// itself: what follows would begin in column 1, where only Skein's own marks stand, and would take
+/// rows nobody counted.
+pub fn within(row: Row, max: usize) -> Vec<Row> {
+    let row = harmless(row);
+    if row_width(&row) <= max {
+        return vec![row];
+    }
+    let mut out = wrap_row(&row, max.saturating_sub(2));
+    for r in out.iter_mut().skip(1) {
+        r.insert(0, (S::Plain, "  ".into()));
+    }
+    out
+}
+
 pub fn fit(row: &Row, max: usize) -> Row {
-    if row_width(row) <= max {
-        return row.clone();
+    let row = harmless(row.clone());
+    if row_width(&row) <= max {
+        return row;
     }
     let (mut out, mut left) = (Row::new(), max);
     for (s, t) in row {
-        let c = cut(t, left);
+        let c = cut(&t, left);
         left -= width(&c);
-        out.push((*s, c));
+        out.push((s, c));
         if left == 0 {
             break;
         }

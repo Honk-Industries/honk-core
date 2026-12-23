@@ -13,4 +13,9 @@ Good and bad. Each `.png` was drawn from a captured terminal screen by `render.p
 | `4-goose-02`, `-03` | Coming in, with a letter, honking, asleep, saying goodbye; at work |
 | `5-dogs-01` | Frank and Wayne, first attempt, from a short description |
 | `5-dogs-02` | Frank and Wayne with ears that say what they think |
-| `5-dogs-03` | Drawn again from three photographs; the sprites made from the larger set are in the code, not pictured yet |
+| `5-dogs-03` | Drawn again from three photographs |
+| `5-dogs-04` | Drawn from all 26: the ears, the grin when you come back |
+| `6-01` | This version: opening, conversation, stepping into the last answer, and into the one before |
+| `6-02` | A question, the same with a number typed, and a swarm of 32 on a dark and a light terminal |
+| `6-03` | The desk, and finding while typing |
+| `6-04` | Phone width, 44 columns. The hint breaks between "?" and "help" |

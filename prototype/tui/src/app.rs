@@ -1263,12 +1263,9 @@ impl App {
         crate::script::ROUTES.iter().copied().filter(|r| r.contains(part.trim())).collect()
     }
 
-    /// The first, until he marks another. If that one is gone, none.
+    /// Only what was painted as marked. `paint` marks the first; if the marked one is gone, none is.
     fn chosen(&self, found: &[(Row, Target)]) -> Option<usize> {
-        match &self.picked {
-            Some(p) => found.iter().position(|(_, t)| t == p),
-            None => (!found.is_empty()).then_some(0),
-        }
+        found.iter().position(|(_, t)| Some(t) == self.picked.as_ref())
     }
 
     fn found(&self, query: &str) -> Vec<(Row, Target)> {
@@ -1392,6 +1389,10 @@ impl App {
 
     fn paint(&mut self) {
         self.settle_selection();
+        // What is marked at first is as much a choice as what he marks himself.
+        if let (None, Some(q)) = (&self.picked, self.line().strip_prefix("/find ").filter(|q| !q.trim().is_empty())) {
+            self.picked = self.found(q).into_iter().next().map(|x| x.1);
+        }
         self.settle_hint();
         self.goose.next = None;
         if self.term.w < 16 || self.term.h < 6 {
@@ -1598,11 +1599,15 @@ impl App {
         }
         let Some(a) = self.m.get(&who) else { return };
         live.extend(view::now_rows(&self.m, a, w, look.map(|l| l.rows)));
-        let mut printed = lines.len();
-        if let Some((q, top)) = asks {
+        // Counted as they will stand on the screen.
+        let after = lines.split_off(asks.as_ref().map_or(0, |a| a.1));
+        let within = |rows: Vec<Row>| rows.into_iter().flat_map(|r| crate::text::within(r, w)).collect::<Vec<Row>>();
+        let (mut lines, after) = (within(lines), within(after));
+        if let Some((q, _)) = asks {
             self.stands = Some((q, 0));
-            printed -= top;
         }
+        let printed = after.len();
+        lines.extend(after);
         let above = live.len();
         self.rises(printed, above);
         self.settle_hint();

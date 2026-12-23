@@ -111,7 +111,8 @@ fn width_given() -> usize {
 fn show(rows: impl IntoIterator<Item = Row>) {
     let look = Look::detect(std::io::stdout().is_terminal());
     let mut out = String::new();
-    for r in rows {
+    let w = columns();
+    for r in rows.into_iter().flat_map(|r| text::within(r, w)) {
         out += look.paint(&r).trim_end();
         out.push('\n');
     }

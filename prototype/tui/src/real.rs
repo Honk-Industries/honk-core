@@ -7,7 +7,7 @@ use crate::model::Model;
 use crate::text::{Row, S};
 use crate::view;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `play`: begin now instead of when it happened, this many times faster, and write replies out
 /// at the pace their length and duration give.
@@ -20,6 +20,7 @@ pub fn events(text: &str, name: &str, play: Option<(u64, u64)>) -> Result<(Vec<E
     let mut out: Vec<Event> = Vec::new();
     let (mut at, mut calls, mut n) = (0, HashMap::new(), 0);
     let mut push = |at: u64, ev: Ev| out.push(Event { at, who: name.into(), ev });
+    let (mut asked, mut answered) = (HashSet::new(), HashSet::new());
     let speed = play.map_or(1, |p| p.1.max(1));
     let (mut opened, mut busy) = (false, false);
     let mut route = String::from("route not recorded yet");
@@ -62,6 +63,8 @@ pub fn events(text: &str, name: &str, play: Option<(u64, u64)>) -> Result<(Vec<E
                 }
                 (opened, busy) = (true, true);
             }
+            Some("intent") if !asked.insert(id.clone()) => return Err(format!("the export asks twice under the same number: {}", crate::text::one_line(&id))),
+            Some("receipt") if !asked.contains(&id) || !answered.insert(id.clone()) => return Err(format!("the export has a receipt for nothing that was asked, or a second one: {}", crate::text::one_line(&id))),
             Some("intent") if r["effect"]["effect"] == "tool" => {
                 let f = &r["effect"]["function"];
                 let args: Value = serde_json::from_str(f["arguments"].as_str().unwrap_or("")).unwrap_or_default();
