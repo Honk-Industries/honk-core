@@ -12,14 +12,14 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 - **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
-- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. An old or second copy of a thread is refused too, as long as both are run with the same home folder. Skein does not notice a copy that is run under another `HOME`, by another account or on another computer.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. An old or second copy of a thread is refused too, as long as both are run with the same home folder and Skein's note of who owns the thread is still in it. Don't count on Skein to notice a copy that is run under another `HOME`, by another account or on another computer.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
 These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
 
 ## Where it is today
 
-Early, and paused at a stopping point on 2026-12-23. The foundation works. The first agent on top of it, `skein ask`, is built and tested against a mock server, but it has not yet answered a real question.
+Early. The foundation works, and the first agent on top of it, `skein ask`, has now answered real questions on a live model. The first answer was right, down to every line it cited. A later one said it had read every line of a file when it had not. Skein now tells you, and the model, when output was cut. Check the answers anyway.
 
 **Works**
 

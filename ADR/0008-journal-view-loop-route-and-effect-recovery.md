@@ -4,7 +4,7 @@
 - Date: 2026-12-23
 - Deciders: Sein
 - Supersedes: in part, `ADR-0001` (four-layer structure), `ADR-0002` (the five axes as binding structure, kept as vocabulary; the capability router), `ADR-0005` (rule 7, for FreeBSD confinement of arbitrary commands only), `ADR-0006` (decision 4 for live routes; the shared `ExecutionBackend` contract in decision 5, whose Apple Container constraints remain; the separate front-end repository in decision 6), `ADR-0007` (blocking on every uncertain effect; the ledger as a second authority for cost)
-- Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only)
+- Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only); `ADR-0010` in part (section 4: stale copies are detected within one ownership registry, not on the whole machine)
 
 The owner formally approved this design on 2026-12-23, together with the M1 to M5 roadmap (`ARCHITECTURE.md` section 5). It is Skein's authoritative design. It changes only through later evidence and documented decisions. Authorization to start work is tracked in `HANDOFF.md`.
 
@@ -141,7 +141,7 @@ The journal now stores tool output and raw replies, so the deduplication rule of
 
 ## Verification status
 
-`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` for every stored thread, within one home folder. Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. M1 is not complete: no real question has been answered yet. Current state: `HANDOFF.md`.
+`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` for every stored thread, within one home folder. Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. M1's exit test was run on 2026-12-23. Its result and the current state are in `HANDOFF.md`.
 
 ## Revisit this decision if
 

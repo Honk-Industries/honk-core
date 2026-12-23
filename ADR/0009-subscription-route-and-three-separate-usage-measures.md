@@ -203,7 +203,7 @@ Run on 2026-12-23 with Skein itself at `5c4884f`, one account, after a new sign-
 
 `accepted; the route, the sign-in and the renewal are built and checked live. Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
 
-Luna has made two tool calls through Skein and has not yet answered a real question, so whether it is good enough for M1 is still open. All five requests allowed for the live check are used.
+**M1's exit test, 2026-12-23:** the owner allowed 30 more requests; 23 were used, 22 recorded as `not metered` and one, killed on purpose, left unknown. Luna answered a real question about this repository with references that all hold, and finished a run that was killed during a request. On a task from outside Skein its first answers were wrong in one part, and it claimed to have read lines it was never shown (`RESEARCH.md` L-24). After a fix in Skein, one fresh run got that part right and made a smaller error. Luna is usable for M1; its answers need checking.
 
 ## Revisit this decision if
 

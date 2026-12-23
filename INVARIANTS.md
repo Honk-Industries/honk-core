@@ -2,7 +2,7 @@
 
 Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
 
-`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
+`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. `ADR-0010` narrowed `I-10` the same day. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
 
 ## EXECUTION
 
@@ -28,7 +28,7 @@ Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant
 
 **I-9 External effects:** Persist intent before dispatch and receipt afterward. A missing receipt means the outcome is unknown; it is reported as unknown and never automatically retried. An external effect with an unknown outcome blocks other external effects until the operator answers. Any held reservation stays held, and authority is rechecked on resume.
 
-**I-10 Backups are not execution authority:** Restored copies can be independently inspected and exported, but cannot spend or act without reconciliation and exclusive ownership, or an explicitly authorized new epoch and budget. This covers stale thread copies on one machine; restoring the whole machine is not detectable and not claimed.
+**I-10 Backups are not execution authority:** Restored copies can be independently inspected and exported, but cannot spend or act without reconciliation and exclusive ownership, or an explicitly authorized new epoch and budget. This covers threads that have an anchor in one ownership registry, the anchors folder in the operator's home folder. Copies run against another registry (normally: another `HOME`, account or computer), restores that take the registry back together with the thread, and copies of a thread without an anchor are not covered and not claimed (`ADR-0010`).
 
 **I-11 Reading changes nothing:** Inspection performs no writes, lock-file creation, migrations, inference, network requests, ownership acquisition or external effects.
 
