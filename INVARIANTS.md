@@ -18,9 +18,9 @@ Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invar
 
 ## MONEY
 
-**I-6 Honest billing:** Recorded cost is provider-settled, verified zero with a reason, or unknown. Estimates are never actual expenditure; missing cost is never zero.
+**I-6 Honest billing:** Recorded cost is provider-settled, verified zero with a reason, not metered (subscription routes only), or unknown. Estimates are never actual expenditure; missing cost is never zero. Subscription quota is never expressed as money, and quota the provider does not report is unknown.
 
-**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. It is never called a cap, and it does not guarantee a bounded overshoot; Honk says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
+**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Honk says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
 
 ## STATE AND RECOVERY
 

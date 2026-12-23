@@ -13,7 +13,7 @@
 - **TUI design spec (2026-12-20, design only):** Golden terminal transcripts and a mock viewer in `honk-tui-golden/` (`48141e1`) define the first-party TUI's appearance and are intended as its future snapshot tests. No TUI code exists; starting the TUI remains an owner decision after Phase 2A. Design lessons recorded as `RESEARCH.md` L-15.
 - **Phase 2A (Confined Read-Only Tool Round Trip):** **COMPLETE & `@oracle` PASS (0 blocking findings)** merged into `main` from `phase2/m2a-readonly-tool`, frozen corrective commit `e2364f349f20ac5ad9fdec672977886a261aa71f` (preserving reviewed historical evidence `459b3ba` / `f29bc01`; base `main` `950aa2b`; `$0.00` offline spend, zero new dependencies). macOS `arm64`/APFS `34/34` tests PASS; FreeBSD 15.2 `amd64`/ZFS (Lando2) `29/29` portable tests PASS (all unsupported/disabled confinement backends fail closed); `ADR-0005` PASS on both hosts (`6,627 / 10,000` core LOC; `src/ledger.rs` `961`, `src/store.rs` `947`, `src/sandbox.rs` `870`).
 - **Architecture (`ADR-0008`, 2026-12-23):** Accepted tentatively by the owner. It replaces the Phase 2B to 4 plan with milestones M1 to M5 (`ARCHITECTURE.md` §5). **Documentation only; nothing in it is implemented.**
-- **Next Gate:** Owner permission to start Journal v2. The test gate is built (section 3, item 5). Live inference (route and total limit), new dependencies and later milestones remain unauthorized.
+- **Next Gate:** Owner permission to start Journal v2. The test gate is built (section 3, item 5). One live experiment on the subscription route is authorized (section 3, item 5). All other live inference, new dependencies and later milestones remain unauthorized.
 
 ---
 
@@ -109,7 +109,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    2. **Agree the `Effect` and `Receipt` types** in one small commit.
    3. **Journal v2:** `src/frame.rs` for framing, `src/journal.rs` for the records `open`, `say`, `intent` and `receipt`. Errors return to the model. Tool output and raw replies are stored. Old threads and ledgers stay readable and exportable. Blobs stay inside their thread. No live tools, no `exec`, no new dependency.
    4. **Beside it:** route repairs, and the read-only `exec` view with escape probes as tests.
-   5. **M1:** `honk ask` on a live route.
+   5. **M1:** `honk ask` on a live route. The owner prefers GPT-6 Luna on his ChatGPT subscription, with DeepSeek through Cloudflare as the metered reference for later comparison. No metered fallback without his authorization. Design: `ADR-0009`. Authorized so far: one disposable live experiment of at most ten small requests, after the owner signs in and confirms that credits are blocked.
 6. **Known gaps between the code and the amended invariants:**
 
    | Invariant | Gap | Closed by |
@@ -128,7 +128,8 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
 7. **Evidence correction owed:** `s0_native_validation.json` and its manifest were edited in both `c9b6f9a` and `6e46e48`; section 2 describes one amendment. Restore the original bytes from `950aa2b` and record corrections in a separate file.
-8. **Open owner decisions:** the live route and total limit for M1; the second task, from outside Honk; the FreeBSD account before M5; the point at which to stop and adopt another agent.
+8. **Owner decision, 2026-12-23:** the $5 experimental budget is cumulative across all metered experiments and enforced by a dedicated provider-limited key, which does not exist yet. Subscription usage is accounted for separately.
+9. **Open owner decisions:** the second task, from outside Honk; the FreeBSD account before M5; the point at which to stop and adopt another agent.
 
 ---
 

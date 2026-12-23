@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0009` in part (amendment D-1: a fourth billing outcome, `not metered`, for subscription routes)
 
 ## Context and problem
 

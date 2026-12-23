@@ -47,7 +47,7 @@ The parts named here are defined in `ARCHITECTURE.md` and decided in `ADR-0008`.
 - **Journal:** every request can be rebuilt exactly. Resume, fork from a stale copy, undo of local changes, and export (`I-8`–`I-10`, `I-15`, `I-19`).
 - **Context:** explicit includes only; no automatic discovery or compaction. When requested or configured, old tool output may be replaced between turns by a stub that can be read back. The journal and everything a later step depends on stay available.
 - **Checks:** commands chosen by the operator and run by Honk. "Checked" is shown only with a receipt for the current files.
-- **Limits:** warn and stop lines on estimated exposure for live routes, which cannot guarantee a bounded overshoot; strict caps on loopback. Settled cost, open liability and estimated exposure are always shown separately (`I-6`, `I-7`).
+- **Limits:** warn and stop lines on estimated exposure for metered live routes, which cannot guarantee a bounded overshoot; request and time limits on subscription routes, never a monetary one (`ADR-0009`); strict caps on loopback. Settled cost, open liability and estimated exposure are always shown separately (`I-6`, `I-7`).
 - **Front end:** `honk chat`, a keyboard-driven inline terminal program in this repository, using the same versioned, replayable event/RPC protocol as any other client (`ADR-0008` section 7). Its appearance is specified in `honk-tui-golden/`.
 - **Event/RPC protocol:** versioned, replayable from a journal position, with acknowledged requests whose ids cannot take effect twice.
 - **Stored content:** kept and deduplicated within one thread only (`ADR-0008` section 8).

@@ -46,7 +46,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Tools | `read`, loopback routes only | `read`, `edit`, `exec`, inside the view |
 | Permission | Path globs in `src/policy.rs` | The view. Asking happens only to widen it |
 | Credentials | Environment variable | File with mode `0600`, denied by every view |
-| Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for live routes, with no guaranteed bound; settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
+| Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription quota kept apart from money (`ADR-0009`); settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
 | Stale copies | Checked only with a budget | Anchor outside the thread (`I-10`) |
 | Recovery | Uncertain threads stay blocked | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
 | Front end | JSON output only | `honk chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
@@ -57,7 +57,8 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Effect | Outcome unknown after an interruption |
 |---|---|
 | Read-only command | The model is told and may run it again |
-| Model call | Cost is recorded as unknown, an open liability. The operator may send again |
+| Model call, metered route | Cost is recorded as unknown, an open liability. The operator may send again |
+| Model call, subscription route | The outcome is unknown and billing stays `not metered`: no liability (`ADR-0009`). The operator may send again |
 | Command limited to snapshotted folders | The model is told; the operator sees the difference and can undo |
 | Command with network access | The operator is asked. Other external effects wait |
 
