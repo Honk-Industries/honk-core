@@ -474,12 +474,16 @@ pub fn dispatch(
 }
 
 /// Providers can repeat a key, usually in an error message. No record may hold it.
-/// Looks at the parsed parts, where chunks are joined, and at the body with escapes decoded.
+/// Looks at the parsed parts, where chunks are joined, and at the body or each event of a stream
+/// with escapes decoded.
 /// A key has no characters that JSON escapes, so plain searches are enough.
 fn repeats_key(reply: &ModelReply, key: &str) -> bool {
     let holds = |v: serde_json::Result<String>| v.map_or(true, |s| s.contains(key));
+    let decoded_holds =
+        |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| holds(serde_json::to_string(&v)));
     holds(serde_json::to_string(reply))
-        || serde_json::from_str::<Value>(&reply.raw).is_ok_and(|v| holds(serde_json::to_string(&v)))
+        || decoded_holds(&reply.raw)
+        || reply.raw.lines().filter_map(|l| l.trim().strip_prefix("data:")).any(decoded_holds)
 }
 
 /// Read a reply to its end, or to `[DONE]` for a stream. Keeps what arrived before an error.

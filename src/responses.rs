@@ -66,8 +66,9 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
     out
 }
 
-/// Read a whole stream. Only `response.completed` is success; a stream without an ending leaves
-/// the outcome unknown (`I-9`).
+/// Read a whole stream. Only `response.completed` is success, and a later event may not contradict
+/// it. A stream without an ending leaves the outcome unknown (`I-9`). A connection that breaks
+/// after a complete ending changes nothing.
 pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
     let mut reply = ModelReply::without_reply(
         ReplyStatus::Incomplete,
@@ -79,15 +80,16 @@ pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
         if data == "[DONE]" {
             break;
         }
-        match event(data, &mut reply, &mut partial, &mut items) {
-            Ok(false) => continue,
-            Ok(true) => {}
-            Err(e) => {
-                reply.status = ReplyStatus::Failed;
-                reply.error = Some(e);
-            }
+        let taken = match reply_object(data) {
+            Err(_) if reply.status == ReplyStatus::Completed => continue,
+            Err(e) => Err(e),
+            Ok(ev) => event(&ev, &mut reply, &mut partial, &mut items),
+        };
+        if let Err(e) = taken {
+            reply.status = ReplyStatus::Failed;
+            reply.error = Some(e);
+            break;
         }
-        break;
     }
     if reply.status != ReplyStatus::Completed {
         // Kept for the record. The model never sees it again.
@@ -98,14 +100,12 @@ pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
     reply
 }
 
-/// Take one event. Returns whether it ended the stream well.
 fn event(
-    data: &str,
+    ev: &Value,
     reply: &mut ModelReply,
     partial: &mut String,
     items: &mut Vec<Value>,
-) -> Result<bool, String> {
-    let ev = reply_object(data)?;
+) -> Result<(), String> {
     let response = &ev["response"];
     keep_first(&mut reply.response_model, &response["model"], "model")?;
     keep_first(&mut reply.response_id, &response["id"], "response id")?;
@@ -128,20 +128,27 @@ fn event(
             return Err(format!("reply was cut short: {why}"));
         }
         Some("error") => {
-            return Err(explain(if ev["error"].is_object() { &ev["error"] } else { &ev }))
+            return Err(explain(if ev["error"].is_object() { &ev["error"] } else { ev }))
         }
         Some("response.completed") => {
-            let output = match response["output"].as_array() {
-                Some(all) if !all.is_empty() => all.clone(),
-                _ => std::mem::take(items),
-            };
-            take_output(reply, output)?;
-            return Ok(true);
+            if reply.status == ReplyStatus::Completed {
+                return Err("invalid reply: it ended twice".to_string());
+            }
+            // The items come twice, as events and in the ending. Both must be sound.
+            take_output(reply, std::mem::take(items))?;
+            if let Some(all) = response["output"].as_array().filter(|a| !a.is_empty()) {
+                take_output(reply, all.clone())?;
+            }
+            if reply.text.is_empty() && reply.tool_calls.is_empty() {
+                return Err("reply has no content".to_string());
+            }
+            reply.status = ReplyStatus::Completed;
+            reply.error = None;
         }
         Some(_) => {}
         None => return Err("invalid reply: an event has no type".to_string()),
     }
-    Ok(false)
+    Ok(())
 }
 
 fn take_output(reply: &mut ModelReply, output: Vec<Value>) -> Result<(), String> {
@@ -172,12 +179,7 @@ fn take_output(reply: &mut ModelReply, output: Vec<Value>) -> Result<(), String>
     }
     reply.tool_calls = parse_tool_calls_value(Some(&Value::Array(calls)))?;
     reply.text = texts.join("\n\n");
-    if reply.text.is_empty() && reply.tool_calls.is_empty() {
-        return Err("reply has no content".to_string());
-    }
     reply.items = output;
-    reply.status = ReplyStatus::Completed;
-    reply.error = None;
     Ok(())
 }
 

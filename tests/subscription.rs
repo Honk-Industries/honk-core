@@ -316,6 +316,7 @@ fn only_a_completed_reply_is_an_answer() {
         all.push(e);
         sse(&all)
     };
+    let late = |e: Value| sse(&[created("luna"), completed(json!([said("x")])), e]);
     for (n, (body, status, why)) in [
         (sse(&start()), ReplyStatus::Incomplete, "without an ending"),
         ((200, String::new()), ReplyStatus::Incomplete, "without an ending"),
@@ -328,8 +329,15 @@ fn only_a_completed_reply_is_an_answer() {
             ReplyStatus::Failed, "server_error: oops"),
         (then(completed(json!([]))), ReplyStatus::Failed, "no content"),
         (then(completed(json!([said("x"), custom]))), ReplyStatus::Failed, "unsupported output item"),
-        (then(completed(json!([foreign]))), ReplyStatus::Failed, "unknown namespace"),
+        (then(completed(json!([foreign.clone()]))), ReplyStatus::Failed, "unknown namespace"),
         (then(json!({"no": "type"})), ReplyStatus::Failed, "no type"),
+        // Nothing may contradict a completed ending.
+        (late(ended("response.failed", json!({"error": limit}))), ReplyStatus::Failed, "settings/usage"),
+        (late(completed(json!([said("x")]))), ReplyStatus::Failed, "ended twice"),
+        (late(created("sol")), ReplyStatus::Failed, "model changed part way"),
+        // An unsound item counts even if the ending leaves it out.
+        (sse(&[created("luna"), json!({"type": "response.output_item.done", "item": foreign}),
+            completed(json!([said("x")]))]), ReplyStatus::Failed, "unknown namespace"),
         ((200, "data: {broken\n\n".into()), ReplyStatus::Failed, "invalid provider JSON"),
     ]
     .into_iter()
@@ -357,6 +365,41 @@ fn only_a_completed_reply_is_an_answer() {
     torn.1 += "data: {\"type\": \"resp";
     let (url, _) = serve(vec![torn]);
     assert_eq!(ask(&config(&url, &sign_in), "a", &dir.0.join("torn")).unwrap().assistant_text, "done");
+}
+
+#[test]
+fn a_failure_after_a_tool_call_runs_nothing() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let dir = Dir::new();
+    let call = json!({"type": "function_call", "call_id": "c", "name": "read", "arguments": "{}"});
+    let (url, seen) = serve(vec![sse(&[
+        created("luna"),
+        completed(json!([call])),
+        ended("response.failed", json!({"error": {"code": "server_error", "message": "late"}})),
+    ])]);
+    let mut cfg = config(&url, &dir.sign_in());
+    cfg["tools"] = json!({"read": {"enabled": true}});
+    cfg["policy"] = json!({"read_allow": [dir.0]});
+    cfg["execution"] = json!({"backend": "seatbelt"});
+    let thread = dir.0.join("thread");
+    assert!(ask(&cfg, "a", &thread).unwrap_err().contains("late"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let (t, _) = journal::read(&thread).unwrap();
+    assert!(!t.records.iter().any(|r| matches!(r, Record::Intent { effect: Effect::Tool(_), .. })));
+}
+
+#[test]
+fn a_token_hidden_in_a_stream_is_not_recorded() {
+    let dir = Dir::new();
+    let mut hidden = sse(&[created("luna"), delta(TOKEN), completed(json!([said("safe")]))]);
+    hidden.1 = hidden.1.replace(TOKEN, &TOKEN.replace("eyJ", "\\u0065yJ"));
+    let (url, _) = serve(vec![hidden]);
+    let thread = dir.0.join("thread");
+    let err = ask(&config(&url, &dir.sign_in()), "a", &thread).unwrap_err();
+    assert!(err.contains("discarded"), "{err}");
+    assert_eq!(last_reply(&thread).raw, "");
 }
 
 #[test]
