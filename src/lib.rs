@@ -8,5 +8,6 @@ pub mod journal;
 pub mod ledger;
 pub mod money;
 pub mod policy;
+pub mod responses;
 pub mod sandbox;
 pub mod v1;

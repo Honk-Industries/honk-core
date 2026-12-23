@@ -5,13 +5,12 @@
 //! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
 
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLimitsConfig};
-use crate::credential::{is_credential, read_key};
+use crate::credential::{is_credential, read_key, read_plan_token};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
-    dispatch, read_tool_wire_schema, request_body, request_params, ChatMessage, ModelReply,
-    ReplyStatus, ToolCall,
+    dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
 };
-use crate::journal::{render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult};
+use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult};
 use crate::ledger::{self, OpLedgerState, SettleResult};
 use crate::money::{compute_candidate_max_picos, BillingOutcome, PicoUsd};
 use crate::policy::{evaluate_read_policy, PolicyDecision};
@@ -221,13 +220,13 @@ struct Bound {
     completion_tokens: Option<u64>,
 }
 
-fn strict_cap_bound(cfg: &SkeinConfig, messages: &[ChatMessage]) -> Result<Bound, String> {
+fn strict_cap_bound(cfg: &SkeinConfig, records: &[Record]) -> Result<Bound, String> {
     if cfg.budget.is_none() || cfg.route.billing == Billing::Local {
         return Ok(Bound::default());
     }
     let pb = cfg.validated_pricing_bound()?.ok_or("missing pricing_bound under strict cap")?;
     let prompt = apply_prompt_transform_overhead(
-        conservative_prompt_tokens_upper(messages),
+        conservative_prompt_tokens_upper(&render(cfg.system_prompt.as_deref(), records)),
         pb.prompt_transform_overhead_bps,
     )?;
     if prompt > pb.max_prompt_tokens {
@@ -293,11 +292,12 @@ fn call_model(
     crash_step: CrashStep,
     timeout: Duration,
 ) -> Result<Step, String> {
-    let messages = render(cfg.system_prompt.as_deref(), &j.thread().records);
-    let params = request_params(&cfg.route, tools);
-    let body = request_body(&params, &messages)?;
+    let api = Api::of(&cfg.route);
+    let params = api.params(&cfg.route, tools);
+    let records = &j.thread().records;
+    let body = journal::request(api, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
-    let bound = strict_cap_bound(cfg, &messages)?;
+    let bound = strict_cap_bound(cfg, records)?;
     let budget = match (&cfg.budget, cfg.validated_cap_picos()?) {
         (Some(b), Some(cap)) => Some((Path::new(&b.ledger_dir), cap)),
         _ => None,
@@ -308,6 +308,7 @@ fn call_model(
     }
 
     let request = ModelRequest {
+        api,
         base_url: cfg.route.base_url.clone(),
         system: cfg.system_prompt.clone(),
         params,
@@ -356,7 +357,7 @@ fn call_model(
     } else {
         PicoUsd::from_picos(bound.max.as_picos().saturating_mul(10)).ok()
     };
-    let mut reply = dispatch(&cfg.route, api_key, &body, sane, timeout);
+    let mut reply = dispatch(&cfg.route, api_key, j.thread().id(), &body, sane, timeout);
     if crash_step == CrashStep::AfterDispatchBeforeReceipt {
         trigger_sigkill();
     }
@@ -531,7 +532,11 @@ pub fn execute_run(
     };
     let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
-    let api_key = cfg.route.credential_file.as_deref().map(read_key).transpose()?;
+    let api_key = match (cfg.route.credential_file.as_deref(), cfg.route.billing) {
+        (None, _) => None,
+        (Some(file), Billing::Subscription) => Some(read_plan_token(file, max_wall)?),
+        (Some(file), _) => Some(read_key(file)?),
+    };
 
     let mut j = match thread_dir {
         Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir)?,
@@ -544,7 +549,7 @@ pub fn execute_run(
     match go {
         Go::Say(text) => j.append(Record::Say { text: text.to_string() })?,
         Go::Continue if j.thread().last_call_unanswered() => {
-            return Err("the last model call gave no usable reply and may have been billed: \
+            return Err("the last model call gave no usable reply and may have been paid for: \
                         use --resend to send it again, or --prompt to say something else"
                 .to_string())
         }

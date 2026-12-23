@@ -237,6 +237,8 @@ impl fmt::Display for PicoUsd {
 pub enum BillingOutcome {
     /// Explicitly verified $0.00 (e.g., local inference, verified free tier, or 100% free cache hit).
     VerifiedZero { reason: String },
+    /// The route bills no money per request (`ADR-0009`). Not a cost of zero.
+    NotMetered,
     /// Provider-reported settled non-zero `usage.cost`.
     Settled { cost_picos: PicoUsd },
     /// Missing, malformed, negative, or ambiguous billing — NEVER substituted with 0.0!
@@ -255,6 +257,7 @@ impl BillingOutcome {
         match self {
             BillingOutcome::VerifiedZero { .. } => Some(PicoUsd::ZERO),
             BillingOutcome::Settled { cost_picos } => Some(*cost_picos),
+            BillingOutcome::NotMetered => None,
             BillingOutcome::Unknown {
                 reported_cost_picos,
                 ..

@@ -156,12 +156,17 @@ fn default_max_wall_seconds() -> u64 {
     30
 }
 
+/// The only address a ChatGPT plan token may be sent to.
+const PLAN_BASE_URL: &str = "https://api.openai.com/v1";
+
 /// How a route is paid for (`I-6`). It is always stated, never guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Billing {
     /// A request can cost money.
     Metered,
+    /// Each request uses a ChatGPT plan's allowance (`ADR-0009`).
+    Subscription,
     /// No provider is paid. Loopback only.
     Local,
 }
@@ -186,6 +191,13 @@ pub struct RouteConfig {
     /// Absolute path of a file that holds only the key and that only its owner can read.
     #[serde(default)]
     pub credential_file: Option<String>,
+    /// The day the owner confirmed that ChatGPT credits cannot pay for this app's requests
+    /// (`YYYY-MM-DD`). Required on a subscription route, because Skein cannot check it.
+    #[serde(default)]
+    pub credits_blocked_on: Option<String>,
+    /// How much the model should reason. Subscription routes only.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     /// Optional explicit max_tokens ceiling sent on the wire (required for bounded strict-cap routes).
     #[serde(default)]
     pub max_tokens: Option<u64>,
@@ -347,6 +359,12 @@ impl RouteConfig {
         if !self.base_url.bytes().all(plain) || self.base_url.split('/').any(|p| p == "..") {
             return Err("route.base_url may hold only a host, a port and a plain path".to_string());
         }
+        if self.billing == Billing::Subscription {
+            return self.validate_subscription();
+        }
+        if self.credits_blocked_on.is_some() || self.reasoning_effort.is_some() {
+            return Err("credits_blocked_on and reasoning_effort are for subscription routes".into());
+        }
         if is_loopback_base_url(&self.base_url) {
             return Ok(());
         }
@@ -374,6 +392,49 @@ impl RouteConfig {
             return Err("an OpenRouter route needs route.provider_only and \
                         route.expected_response_provider, or it could be served by anyone"
                 .to_string());
+        }
+        Ok(())
+    }
+
+    /// Settings this API does not accept are refused, never dropped silently.
+    fn validate_subscription(&self) -> Result<(), String> {
+        if self.base_url.trim_end_matches('/') != PLAN_BASE_URL && !is_loopback_base_url(&self.base_url)
+        {
+            return Err(format!("a subscription route must use {PLAN_BASE_URL}"));
+        }
+        if self.credential_file.is_none() {
+            return Err("a subscription route needs route.credential_file".to_string());
+        }
+        let is_date = |d: &str| {
+            d.len() == 10
+                && d.bytes().enumerate().all(|(i, b)| match i {
+                    4 | 7 => b == b'-',
+                    _ => b.is_ascii_digit(),
+                })
+        };
+        if !self.credits_blocked_on.as_deref().is_some_and(is_date) {
+            return Err("a subscription route needs route.credits_blocked_on: the date (YYYY-MM-DD) \
+                        you confirmed in ChatGPT that apps may not use credits, that this app's \
+                        limit is below 100%, and that automatic credit purchases are off"
+                .to_string());
+        }
+        let effort = self.reasoning_effort.as_deref();
+        if effort.is_some_and(|e| e.is_empty() || !e.bytes().all(|b| b.is_ascii_lowercase())) {
+            return Err("route.reasoning_effort must be a plain word such as \"low\"".to_string());
+        }
+        for (set, name) in [
+            (self.max_tokens.is_some(), "max_tokens"),
+            (self.pricing_bound.is_some(), "pricing_bound"),
+            (self.disable_provider_cache, "disable_provider_cache"),
+            (!self.provider_only.is_empty(), "provider_only"),
+            (self.expected_response_provider.is_some(), "expected_response_provider"),
+        ] {
+            if set {
+                return Err(format!("route.{name} does not apply to a subscription route"));
+            }
+        }
+        if !self.stream {
+            return Err("a subscription route needs route.stream: true".to_string());
         }
         Ok(())
     }
@@ -415,6 +476,11 @@ impl SkeinConfig {
                 "route.timeout_seconds out of bounds (1..=600): {}",
                 self.route.timeout_seconds
             ));
+        }
+        if self.route.billing == Billing::Subscription && self.budget.is_some() {
+            return Err("a subscription route spends no money per request, so a budget would \
+                        protect nothing; use limits.max_requests"
+                .to_string());
         }
         if let Some(ref b) = self.budget {
             if !is_loopback_base_url(&self.route.base_url) {
@@ -505,7 +571,11 @@ impl SkeinConfig {
         }
 
         if self.read_tool_enabled() {
-            if !is_loopback_base_url(&self.route.base_url) {
+            // Plan routes are limited by requests and time. A stop line for money comes first
+            // on metered ones.
+            if !is_loopback_base_url(&self.route.base_url)
+                && self.route.billing != Billing::Subscription
+            {
                 return Err(
                     "phase2a_tools_require_loopback_route: Phase 2A tools permit local loopback inference only"
                         .to_string(),

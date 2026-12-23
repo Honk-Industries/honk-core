@@ -9,6 +9,7 @@
 
 use crate::config::{Billing, RouteConfig};
 use crate::money::{BillingOutcome, PicoUsd};
+use crate::responses;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -97,6 +98,32 @@ impl ChatMessage {
     }
 }
 
+/// The wire format of a request. It follows from how the route is paid for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Api {
+    #[default]
+    Chat,
+    Responses,
+}
+
+impl Api {
+    pub fn of(route: &RouteConfig) -> Self {
+        match route.billing {
+            Billing::Subscription => Self::Responses,
+            Billing::Metered | Billing::Local => Self::Chat,
+        }
+    }
+
+    /// The request body without its messages. The same input always gives the same bytes.
+    pub fn params(self, route: &RouteConfig, tools: &[Value]) -> Value {
+        match self {
+            Self::Chat => request_params(route, tools),
+            Self::Responses => responses::params(route, tools),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplyStatus {
@@ -125,11 +152,19 @@ pub struct ModelReply {
     pub response_id: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
     pub billing: BillingOutcome,
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
+    /// The reply's own output items, for the Responses API only. They go back to the same model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Value>,
+    /// The provider's id for the request, for support questions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
     /// The reply as received. Empty if there was none, or if it was discarded.
     pub raw: String,
     pub error: Option<String>,
@@ -145,11 +180,14 @@ impl ModelReply {
             response_id: None,
             prompt_tokens: None,
             cached_tokens: None,
+            cache_write_tokens: None,
             completion_tokens: None,
             reasoning_tokens: None,
             billing,
             text: String::new(),
             tool_calls: Vec::new(),
+            items: Vec::new(),
+            request_id: None,
             raw: String::new(),
             error: Some(error),
         }
@@ -200,9 +238,9 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     p
 }
 
-pub fn request_body(params: &Value, messages: &[ChatMessage]) -> Result<Vec<u8>, String> {
+pub fn request_body(params: &Value, key: &str, history: Value) -> Result<Vec<u8>, String> {
     let mut body = params.as_object().ok_or("request parameters are not an object")?.clone();
-    body.insert("messages".to_string(), json!(messages));
+    body.insert(key.to_string(), history);
     serde_json::to_vec(&Value::Object(body)).map_err(|e| format!("encode request: {e}"))
 }
 
@@ -343,6 +381,7 @@ pub fn parse_usage_and_billing(
 pub fn dispatch(
     route: &RouteConfig,
     api_key: Option<&str>,
+    session: &str,
     body: &[u8],
     max_sane_picos: Option<PicoUsd>,
     timeout: Duration,
@@ -352,9 +391,14 @@ pub fn dispatch(
         .try_proxy_from_env(false)
         .timeout(timeout)
         .build();
+    let api = Api::of(route);
+    let path = match api {
+        Api::Chat => "chat/completions",
+        Api::Responses => "responses",
+    };
     let accept = if route.stream { "text/event-stream" } else { "application/json" };
     let mut req = agent
-        .post(&format!("{}/chat/completions", route.base_url.trim_end_matches('/')))
+        .post(&format!("{}/{path}", route.base_url.trim_end_matches('/')))
         .set("Content-Type", "application/json")
         .set("Accept", accept)
         .set("User-Agent", "skein/0.1.0");
@@ -364,25 +408,50 @@ pub fn dispatch(
     if route.disable_provider_cache {
         req = req.set("X-OpenRouter-Cache", "false");
     }
+    if api == Api::Responses && !session.is_empty() {
+        // Undocumented. It only improves caching, and nothing may depend on it (`ADR-0009`).
+        req = req.set("session-id", session);
+    }
 
-    let unknown = |reason: String| BillingOutcome::Unknown { reason, reported_cost_picos: None };
-    let reply = match req.send_bytes(body) {
+    let unknown = |reason: String| match api {
+        Api::Chat => BillingOutcome::Unknown { reason, reported_cost_picos: None },
+        Api::Responses => BillingOutcome::NotMetered,
+    };
+    let request_id = |resp: &ureq::Response| resp.header("x-oai-request-id").map(str::to_string);
+    // The client reports an unfollowed redirect as success. Only 2xx can carry an answer.
+    let sent = match req.send_bytes(body) {
+        Ok(r) if !(200..300).contains(&r.status()) => Err(ureq::Error::Status(r.status(), r)),
+        sent => sent,
+    };
+    let reply = match sent {
         Ok(resp) => {
             let status = resp.status();
+            let id = request_id(&resp);
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             let (raw, cut) = read_reply(resp.into_reader(), sse);
-            let mut reply = parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos);
+            let mut reply = match api {
+                Api::Chat => {
+                    parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos)
+                }
+                Api::Responses => responses::parse(&raw, cut),
+            };
+            reply.request_id = id;
             reply.http_status = Some(status);
             reply.raw = raw;
             reply
         }
         Err(ureq::Error::Status(status, resp)) => {
+            let id = request_id(&resp);
             let (raw, _) = read_reply(resp.into_reader(), false);
-            let error = raw.chars().take(400).collect();
+            let error = match api {
+                Api::Chat => raw.chars().take(400).collect(),
+                Api::Responses => responses::explain_http(status, &raw),
+            };
             let billing = unknown(format!("http_error_{status}"));
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
             reply.http_status = Some(status);
+            reply.request_id = id;
             reply.raw = raw;
             reply
         }
@@ -432,7 +501,7 @@ fn read_reply(reader: impl Read, sse: bool) -> (String, Option<String>) {
     (String::from_utf8_lossy(&raw).into_owned(), cut)
 }
 
-fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, String> {
+pub(crate) fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, String> {
     let Some(v) = raw_calls else {
         return Ok(Vec::new());
     };
@@ -494,7 +563,7 @@ fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, St
 
 // Preserve the decimal token on the wire: a Value round-trip through f64
 // can turn a sub-pico remainder into an apparently exact settled amount.
-fn reply_object(raw: &str) -> Result<Value, String> {
+pub(crate) fn reply_object(raw: &str) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct Envelope<'a> {
         #[serde(borrow)]
@@ -532,7 +601,7 @@ struct Parts {
 }
 
 /// A string that may be absent. Anything else is malformed, never ignored.
-fn optional_str<'a>(v: &'a Value, what: &str) -> Result<&'a str, String> {
+pub(crate) fn optional_str<'a>(v: &'a Value, what: &str) -> Result<&'a str, String> {
     match v {
         Value::Null => Ok(""),
         Value::String(s) => Ok(s),
@@ -541,7 +610,7 @@ fn optional_str<'a>(v: &'a Value, what: &str) -> Result<&'a str, String> {
 }
 
 /// Later chunks may repeat a value but not change it.
-fn keep_first(slot: &mut Option<String>, v: &Value, what: &str) -> Result<(), String> {
+pub(crate) fn keep_first(slot: &mut Option<String>, v: &Value, what: &str) -> Result<(), String> {
     let new = optional_str(v, what)?;
     if !new.is_empty() && slot.get_or_insert_with(|| new.to_string()) != new {
         return Err(format!("invalid reply: {what} changed part way"));
@@ -697,11 +766,14 @@ fn parse_reply(
         response_id: p.id,
         prompt_tokens,
         cached_tokens,
+        cache_write_tokens: None,
         completion_tokens,
         reasoning_tokens,
         billing,
         text: p.text.unwrap_or_default(),
         tool_calls: p.tool_calls,
+        items: Vec::new(),
+        request_id: None,
         raw: String::new(),
         error,
     }

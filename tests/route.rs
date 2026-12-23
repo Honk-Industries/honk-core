@@ -320,6 +320,17 @@ fn a_reply_from_another_model_is_refused_and_its_cost_kept() {
 }
 
 #[test]
+fn a_redirect_is_never_an_answer() {
+    let dir = Dir::new();
+    let (url, seen) = serve_status(302, vec![reply("mock", "looks fine")]);
+    let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}});
+    let thread = dir.0.join("thread");
+    assert!(ask(&cfg, "a", &thread).unwrap_err().contains("HTTP 302"));
+    assert_eq!(last_reply(&thread).status, ReplyStatus::Refused);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
 fn tool_calls_arrive_whole_over_a_stream() {
     if !cfg!(target_os = "macos") {
         return;

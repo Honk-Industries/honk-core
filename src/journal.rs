@@ -6,8 +6,9 @@
 
 use crate::durability::{publish_blob, sha256_hex, verify_blob_readonly, ExclusiveLock};
 use crate::frame::{self, Layout, Log, Tail};
-use crate::http_client::{request_body, ChatMessage, ModelReply, ReplyStatus, ToolCall};
+use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
+use crate::responses;
 use crate::v1;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,6 +48,8 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelRequest {
+    #[serde(default)]
+    pub api: Api,
     pub base_url: String,
     pub system: Option<String>,
     /// The request body without its messages.
@@ -228,28 +231,24 @@ fn tool_answer(after: &[Record], call_id: &str) -> String {
         })
 }
 
-/// The messages the model sees. The same records always give the same bytes.
-pub fn render(system: Option<&str>, records: &[Record]) -> Vec<ChatMessage> {
+/// One step of the conversation as the model sees it, in no particular wire format.
+pub enum Turn<'a> {
+    User(&'a str),
+    Reply(&'a ModelReply),
+    Answer(&'a ToolCall, String),
+}
+
+fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let mut out = Vec::new();
-    if let Some(s) = system.filter(|s| !s.is_empty()) {
-        out.push(ChatMessage::text("system", s));
-    }
     for (i, r) in records.iter().enumerate() {
         match r {
-            Record::Say { text } => out.push(ChatMessage::text("user", text)),
+            Record::Say { text } => out.push(Turn::User(text)),
             Record::Receipt { outcome: Outcome::Model(m), .. }
                 if m.status == ReplyStatus::Completed =>
             {
-                if m.tool_calls.is_empty() {
-                    out.push(ChatMessage::text("assistant", &m.text));
-                    continue;
-                }
-                let text = (!m.text.is_empty()).then(|| m.text.clone());
-                out.push(ChatMessage::assistant_tool_calls(text, m.tool_calls.clone()));
-                for c in &m.tool_calls {
-                    let answer = tool_answer(&records[i + 1..], &c.id);
-                    out.push(ChatMessage::tool_result(&c.id, &c.function.name, answer));
-                }
+                out.push(Turn::Reply(m));
+                let answers = m.tool_calls.iter();
+                out.extend(answers.map(|c| Turn::Answer(c, tool_answer(&records[i + 1..], &c.id))));
             }
             _ => {}
         }
@@ -257,11 +256,42 @@ pub fn render(system: Option<&str>, records: &[Record]) -> Vec<ChatMessage> {
     out
 }
 
+/// The history as chat messages. The same records always give the same bytes.
+pub fn render(system: Option<&str>, records: &[Record]) -> Vec<ChatMessage> {
+    let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
+    let turns = turns(records).into_iter().map(|turn| match turn {
+        Turn::User(text) => ChatMessage::text("user", text),
+        Turn::Reply(m) if m.tool_calls.is_empty() => ChatMessage::text("assistant", &m.text),
+        Turn::Reply(m) => {
+            let text = (!m.text.is_empty()).then(|| m.text.clone());
+            ChatMessage::assistant_tool_calls(text, m.tool_calls.clone())
+        }
+        Turn::Answer(c, content) => ChatMessage::tool_result(&c.id, &c.function.name, content),
+    });
+    system.into_iter().chain(turns).collect()
+}
+
+/// The exact request body for a history. The only place that builds one.
+pub fn request(
+    api: Api,
+    system: Option<&str>,
+    params: &Value,
+    records: &[Record],
+) -> Result<Vec<u8>, String> {
+    match api {
+        Api::Chat => request_body(params, "messages", json!(render(system, records))),
+        Api::Responses => {
+            let input = responses::input(system, &params["model"], &turns(records));
+            request_body(params, "input", Value::Array(input))
+        }
+    }
+}
+
 /// Rebuild the exact request body behind the model intent at `index`.
 pub fn rebuild_request(records: &[Record], index: usize) -> Result<Vec<u8>, String> {
     match records.get(index) {
         Some(Record::Intent { effect: Effect::Model(m), .. }) => {
-            request_body(&m.params, &render(m.system.as_deref(), &records[..index]))
+            request(m.api, m.system.as_deref(), &m.params, &records[..index])
         }
         _ => Err(format!("record {index} is not a model intent")),
     }

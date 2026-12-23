@@ -200,6 +200,9 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
                     .get_mut(op_id)
                     .ok_or_else(|| format!("corrupt ledger: Settle for unknown op_id {op_id}"))?;
                 match billing {
+                    BillingOutcome::NotMetered => {
+                        return Err(format!("corrupt ledger: op_id {op_id} is not metered"))
+                    }
                     BillingOutcome::VerifiedZero { reason } => {
                         rec.state = OpLedgerState::Settled;
                         rec.settled_picos = Some(PicoUsd::ZERO);
@@ -451,6 +454,9 @@ pub fn settle_idempotent_with_breach(
     billing: &BillingOutcome,
     breach_reason: Option<&str>,
 ) -> Result<SettleResult, String> {
+    if *billing == BillingOutcome::NotMetered {
+        return Err(format!("op_id {op_id} is not metered and has no place in a ledger"));
+    }
     with_locked_ledger(ledger_dir, |log, summary| {
         let rec = summary
             .ops
@@ -517,7 +523,9 @@ pub fn settle_idempotent_with_breach(
         append(log, &entry)?;
 
         match billing {
-            BillingOutcome::Unknown { .. } => Ok(SettleResult::MarkedUnsettledUnknown),
+            BillingOutcome::Unknown { .. } | BillingOutcome::NotMetered => {
+                Ok(SettleResult::MarkedUnsettledUnknown)
+            }
             BillingOutcome::VerifiedZero { .. } | BillingOutcome::Settled { .. } => {
                 Ok(SettleResult::SettledNow)
             }
