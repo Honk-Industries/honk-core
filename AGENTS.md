@@ -1,10 +1,10 @@
-# AGENTS.md: honk-core Operating Rules
+# AGENTS.md: Skein Operating Rules
 
 Model-agnostic rules. Verify live files first, cite authoritative docs instead of duplicating them, and challenge unnecessary process or indefinite research loops.
 
 ## 1. Vision, Boundaries & Precedence
 
-- **Vision (`PRD.md`, `ADR/README.md`):** Minimal, native agent harness (`honk-core`) for macOS, FreeBSD, and Linux. Optimize **correctly completed work** across three **independent** metrics: **USD**, **energy (J)**, and **elapsed time (s)**. Correctness is a hard constraint; never collapse metrics into one score.
+- **Vision (`PRD.md`, `ADR/README.md`):** Minimal, native agent harness (`skein`) for macOS, FreeBSD, and Linux. Optimize **correctly completed work** across three **independent** metrics: **USD**, **energy (J)**, and **elapsed time (s)**. Correctness is a hard constraint; never collapse metrics into one score.
 - **Boundary (`ARCHITECTURE.md`, `ADR/README.md`):** Minimal core built from a journal, a view, a loop and a route (`ADR-0008`). The engine runs one turn and exits. The terminal front end is a separate program in this repository; other UIs, adapters, deterministic utilities, and isolated integrations stay external.
 - **Precedence:** All accepted ADRs in `ADR/` (`ADR/README.md`; supersede, never silently rewrite; owner holds final authority over product direction) and `INVARIANTS.md` (`I-1`–`I-19`) > `PRD.md` > `ARCHITECTURE.md` > `BENCHMARK.md` > `RESEARCH.md` > `HANDOFF.md` (volatile state and stop gates live here only).
 
@@ -25,7 +25,7 @@ Distinguish binding decisions/invariants from preferences and implementation hyp
 
 - **Integrity (`BENCHMARK.md`, `ADR/0004`):** Claim only what instrumentation validates; label exclusions and deferred metrics; never extrapolate bursts to sustained power or infer energy from latency; never translate protocols to force comparability; preserve failed/invalidated runs intact with status and SHA-256 manifests.
 - **Containment & spend:** Run arms credential-free in OS containment with loopback allowlists and protected-target checks. Never read ambient creds, bypass breakers, or run live paid calls without explicit owner authorization and an offline-validated breaker.
-- **Institutional knowledge (mandatory):** Maintain `RESEARCH.md` §3.1 so future agents inherit prior findings without repeating exploration. Record transferable techniques independently of rankings, rejected patterns, measured trade-offs, evidence, `honk-core` applicability, and smallest falsifiable experiments. Promote only justified decisions into ADRs; stop researching once actionable or blocked on an experiment.
+- **Institutional knowledge (mandatory):** Maintain `RESEARCH.md` §3.1 so future agents inherit prior findings without repeating exploration. Record transferable techniques independently of rankings, rejected patterns, measured trade-offs, evidence, `skein` applicability, and smallest falsifiable experiments. Promote only justified decisions into ADRs; stop researching once actionable or blocked on an experiment.
 
 ## 5. Delegation, Review, Context & Git Hygiene
 

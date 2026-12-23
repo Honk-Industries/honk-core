@@ -1,15 +1,15 @@
 //! Journal v2 acceptance: no interruption strands a thread, no record is ever invented, every
 //! request can be rebuilt, and threads written before v2 stay readable. Offline.
 
-use honk::config::HonkConfig;
-use honk::durability::{sha256_hex, snapshot_dir_tree};
-use honk::engine::{execute_run, CancelBoundary, CrashStep, Go};
-use honk::frame::Tail;
-use honk::http_client::ReplyStatus;
-use honk::journal::{self, Effect, Journal, Next, Outcome, Record};
-use honk::ledger::LedgerEntry;
-use honk::money::{BillingOutcome, PicoUsd};
-use honk::{ledger, v1};
+use skein::config::SkeinConfig;
+use skein::durability::{sha256_hex, snapshot_dir_tree};
+use skein::engine::{execute_run, CancelBoundary, CrashStep, Go};
+use skein::frame::Tail;
+use skein::http_client::ReplyStatus;
+use skein::journal::{self, Effect, Journal, Next, Outcome, Record};
+use skein::ledger::LedgerEntry;
+use skein::money::{BillingOutcome, PicoUsd};
+use skein::{ledger, v1};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -25,7 +25,7 @@ impl Dir {
     fn new() -> Self {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let p = std::env::temp_dir().join(format!("honk-j2-{}-{n}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("skein-j2-{}-{n}", std::process::id()));
         fs::create_dir_all(&p).unwrap();
         Self(p)
     }
@@ -103,16 +103,16 @@ fn config_json(url: &str, ws: &Path) -> String {
     v.to_string()
 }
 
-fn config(url: &str, ws: &Path) -> HonkConfig {
-    HonkConfig::parse_strict_json(&config_json(url, ws)).unwrap()
+fn config(url: &str, ws: &Path) -> SkeinConfig {
+    SkeinConfig::parse_strict_json(&config_json(url, ws)).unwrap()
 }
 
-fn go(cfg: &HonkConfig, op: &str, go: Go, thread: &Path) -> Result<String, String> {
+fn go(cfg: &SkeinConfig, op: &str, go: Go, thread: &Path) -> Result<String, String> {
     execute_run(cfg, op, go, Some(thread), CrashStep::None, CancelBoundary::None)
         .map(|o| o.assistant_text)
 }
 
-fn run(cfg: &HonkConfig, op: &str, prompt: &str, thread: &Path) -> Result<String, String> {
+fn run(cfg: &SkeinConfig, op: &str, prompt: &str, thread: &Path) -> Result<String, String> {
     go(cfg, op, Go::Say(prompt), thread)
 }
 
@@ -153,7 +153,7 @@ fn assert_rebuilds(dir: &Path) -> usize {
 }
 
 /// A thread with a tool turn that has two calls, a large message stored as a blob, and a reply.
-fn recorded(dir: &Dir) -> (PathBuf, HonkConfig, Arc<Mutex<Vec<Value>>>) {
+fn recorded(dir: &Dir) -> (PathBuf, SkeinConfig, Arc<Mutex<Vec<Value>>>) {
     let ws = dir.0.join("ws");
     fs::create_dir_all(&ws).unwrap();
     fs::write(ws.join("notes.txt"), "the notes").unwrap();
@@ -168,10 +168,10 @@ fn recorded(dir: &Dir) -> (PathBuf, HonkConfig, Arc<Mutex<Vec<Value>>>) {
     let thread = dir.0.join("thread");
     run(&cfg, "a", "hi", &thread).unwrap();
     if cfg!(target_os = "macos") {
-        // The confined reader is the honk binary itself, so a permitted read needs the real one.
+        // The confined reader is the skein binary itself, so a permitted read needs the real one.
         let file = dir.0.join("cfg.json");
         fs::write(&file, config_json(&url, &ws)).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_honk"))
+        let out = Command::new(env!("CARGO_BIN_EXE_skein"))
             .args(["run", "--op-id", "b", "--prompt", &"long ".repeat(9000), "--config"])
             .arg(&file)
             .arg("--thread")
@@ -327,13 +327,13 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
     };
     write_cfg(&format!("http://{}/v1", stuck.local_addr().unwrap()));
     let thread = dir.0.join("thread");
-    let honk = |prompt: &str| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_honk"));
+    let skein = |prompt: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
         c.args(["run", "--config", file.to_str().unwrap(), "--prompt", prompt, "--thread"]);
         c.arg(&thread);
         c
     };
-    let mut child = honk("hello").spawn().unwrap();
+    let mut child = skein("hello").spawn().unwrap();
     let _held = stuck.accept().unwrap(); // the request is in flight and will never be answered
     for _ in 0..2 {
         unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
@@ -344,7 +344,7 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
 
     let (url, _) = serve(vec![says("back")]);
     write_cfg(&url);
-    assert!(honk("still there?").output().unwrap().status.success());
+    assert!(skein("still there?").output().unwrap().status.success());
 }
 
 #[test]
@@ -398,7 +398,7 @@ fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
     assert_eq!(records[1]["payload"]["billing"]["kind"], records[5]["payload"]["billing"]["kind"]);
 
     let refused = Journal::open(&thread).err().unwrap();
-    assert!(refused.contains("honk export"), "{refused}");
+    assert!(refused.contains("skein export"), "{refused}");
     assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
 
     // A torn old thread still gives up everything before the damage.
@@ -461,13 +461,13 @@ fn repair_refuses_when_an_earlier_record_is_unusable() {
         let bytes = log("HLED1", payloads);
         fs::write(&ledger_log, &bytes).unwrap();
         let seen = ledger::inspect_readonly(&dir.0).unwrap_err();
-        assert!(seen.contains("corrupt") && !seen.contains("honk recover"), "{seen}");
+        assert!(seen.contains("corrupt") && !seen.contains("skein recover"), "{seen}");
         assert!(ledger::recover_ledger(&dir.0).unwrap_err().contains("corrupt"));
         assert_eq!(fs::read_to_string(&ledger_log).unwrap(), bytes);
     }
     // Control: the same history without the second settlement is repaired.
     fs::write(&ledger_log, log("HLED1", &settled_twice[..2])).unwrap();
-    assert!(ledger::inspect_readonly(&dir.0).unwrap_err().contains("honk recover"));
+    assert!(ledger::inspect_readonly(&dir.0).unwrap_err().contains("skein recover"));
     ledger::recover_ledger(&dir.0).unwrap();
     assert_eq!(ledger::inspect_readonly(&dir.0).unwrap().settled_picos.as_picos(), 10);
 

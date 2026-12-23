@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The honk-core gate: every Rust test plus the ADR-0005 checks (Python 3 stdlib only).
+"""The skein gate: every Rust test plus the ADR-0005 checks (Python 3 stdlib only).
 
 Checks:
 1. Handwritten core runtime LOC (<10,000 total, <1,000 per file review threshold)
@@ -418,7 +418,7 @@ def run_all_tests(repo_root: Path) -> dict[str, Any]:
         "tests_not_ok": not_ok,
         "output_tail": (proc.stdout + proc.stderr)[-8000:] if violations else "",
         "ephemeral_cli_idle_note": (
-            "honk is an ephemeral single-process CLI with zero background daemon; "
+            "skein is an ephemeral single-process CLI with zero background daemon; "
             "the idle/unsolicited inference invariant verifies 1 invoke = 1 HTTP request "
             "with zero hidden auxiliary/catalog requests and no delayed egress."
         ),
@@ -429,7 +429,7 @@ def run_all_tests(repo_root: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="honk-core gate: every test plus ADR-0005 size and dependency checks")
+    ap = argparse.ArgumentParser(description="skein gate: every test plus ADR-0005 size and dependency checks")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report path")
     args = ap.parse_args(argv)
 
@@ -437,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     deps = check_dependencies_and_spdx(REPO_ROOT)
     invs = run_all_tests(REPO_ROOT)
 
-    bin_path = REPO_ROOT / "target" / "release" / "honk"
+    bin_path = REPO_ROOT / "target" / "release" / "skein"
     bin_bytes = bin_path.stat().st_size if bin_path.exists() else None
 
     report = {

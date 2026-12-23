@@ -6,7 +6,7 @@
 - Supersedes: in part, `ADR-0001` (four-layer structure), `ADR-0002` (the five axes as binding structure, kept as vocabulary; the capability router), `ADR-0005` (rule 7, for FreeBSD confinement of arbitrary commands only), `ADR-0006` (decision 4 for live routes; the shared `ExecutionBackend` contract in decision 5, whose Apple Container constraints remain; the separate front-end repository in decision 6), `ADR-0007` (blocking on every uncertain effect; the ledger as a second authority for cost)
 - Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only)
 
-The owner formally approved this design on 2026-12-23, together with the M1 to M5 roadmap (`ARCHITECTURE.md` section 5). It is Honk's authoritative design. It changes only through later evidence and documented decisions. Authorization to start work is tracked in `HANDOFF.md`.
+The owner formally approved this design on 2026-12-23, together with the M1 to M5 roadmap (`ARCHITECTURE.md` section 5). It is Skein's authoritative design. It changes only through later evidence and documented decisions. Authorization to start work is tracked in `HANDOFF.md`.
 
 ## Context and problem
 
@@ -27,8 +27,8 @@ Phase 1 and Phase 2A produced a sound dispatch, accounting and storage kernel th
 
 | Alternative | Why it was weighed | Why it lost |
 |---|---|---|
-| Finish the planned layers in order (policy, hooks, three backends, MCP client, `honk-node`) | Already specified | Useful work arrives last, and most parts have no user yet |
-| Wrap an existing agent and keep only accounting and confinement | Fastest route to daily use | Gives up the loop, context and recovery, and conflicts with the independence requirement (`ADR-0001`). It remains the fallback if Honk does not earn daily use |
+| Finish the planned layers in order (policy, hooks, three backends, MCP client, `skein-node`) | Already specified | Useful work arrives last, and most parts have no user yet |
+| Wrap an existing agent and keep only accounting and confinement | Fastest route to daily use | Gives up the loop, context and recovery, and conflicts with the independence requirement (`ADR-0001`). It remains the fallback if Skein does not earn daily use |
 | A resident workflow engine | Strongest for many clients and long jobs | Always-on processes and operations for one operator |
 | Code as the only action, in a persistent interpreter | Fewest model calls in principle | Interpreter state is lost on a crash and hard to inspect. `exec` keeps the main benefit |
 | Build automatic settlement of unknown outcomes first (completion records, provider lookup, comparison) | Fewer questions for the operator | Unknown outcomes are rare in real use. Deferred until a case needs it |
@@ -42,7 +42,7 @@ Phase 1 and Phase 2A produced a sound dispatch, accounting and storage kernel th
 - **Loop:** a pure function from the journal to the next effect.
 - **Route:** one pinned way to reach one model.
 
-An **effect** is any action whose outcome Honk must learn: a model call, a command, an edit or a child agent.
+An **effect** is any action whose outcome Skein must learn: a model call, a command, an edit or a child agent.
 
 A **role** is a file naming a prompt, a view, the allowed routes, spending limits and checks. It replaces the capability router. The five axes of `ADR-0002` remain as vocabulary.
 
@@ -60,14 +60,14 @@ The engine runs one turn and exits. It holds the key and never runs model-writte
 ### 3. Recovery follows from what the effect could touch
 
 - Ordinary errors, denials and timeouts return to the model as results.
-- A missing receipt is reported as "outcome unknown". Honk never repeats the action itself.
+- A missing receipt is reported as "outcome unknown". Skein never repeats the action itself.
 - Only an **external** effect with an unknown outcome blocks, and it blocks only other external effects, until the operator answers. Network access makes a command external.
-- Before resuming, Honk confirms that no process from the interrupted command survives.
+- Before resuming, Skein confirms that no process from the interrupted command survives.
 - Every stop has a way forward that keeps history (`I-19`).
 
 ### 4. Authority does not depend on accounting
 
-A small **anchor** outside the thread directory holds the last known position and head hash. If the thread is behind its anchor, dispatch is refused and `honk fork` starts a new thread from that point. This detects stale thread copies on one machine. It does not detect a restore of the whole machine, and `I-10` says so.
+A small **anchor** outside the thread directory holds the last known position and head hash. If the thread is behind its anchor, dispatch is refused and `skein fork` starts a new thread from that point. This detects stale thread copies on one machine. It does not detect a restore of the whole machine, and `I-10` says so.
 
 ### 5. Limits are named for what they enforce
 
@@ -81,7 +81,7 @@ Three amounts are kept apart, in records and on screen:
 
 - **Live routes use a stop line on estimated exposure.** No new request starts once exposure reaches it. It is never called a cap.
 - **The placeholder** for an unknown cost is the largest settled cost in the thread. If there is none, the next request needs the operator's consent.
-- **This cannot guarantee a bounded overshoot.** While every earlier cost is settled, overshoot is limited to what the requests already in flight turn out to cost, and that amount has no guaranteed maximum. Once any cost is unknown, the real total may exceed the placeholder by any amount. Honk states this whenever a liability is open.
+- **This cannot guarantee a bounded overshoot.** While every earlier cost is settled, overshoot is limited to what the requests already in flight turn out to cost, and that amount has no guaranteed maximum. Once any cost is unknown, the real total may exceed the placeholder by any amount. Skein states this whenever a liability is open.
 - **Display** never merges the amounts: settled total, number of open liabilities, then estimated exposure, labelled as an estimate.
 - **Defaults:** warn at $1 and stop at $5 per thread, including children. A role may change them.
 - A provider-side key limit is the only hard stop on a live route, and is recommended for every live key.
@@ -90,15 +90,15 @@ Three amounts are kept apart, in records and on screen:
 
 ### 6. Remote work moves commands, not the agent
 
-`ssh host honk hand` runs one confined command and exits. The journal, the key and all model calls stay on the operator's machine. `honk-node` stays deferred until this approach demonstrably fails. On FreeBSD, `exec` uses a dedicated low-privilege account, not Capsicum, which ordinary programs cannot run under unmodified.
+`ssh host skein hand` runs one confined command and exits. The journal, the key and all model calls stay on the operator's machine. `skein-node` stays deferred until this approach demonstrably fails. On FreeBSD, `exec` uses a dedicated low-privilege account, not Capsicum, which ordinary programs cannot run under unmodified.
 
 ### 7. The front end lives in this repository and speaks a versioned protocol
 
-`honk chat` is a separate program. This replaces the separate repository in `ADR-0006` decision 6. The replayable event/RPC protocol of `ADR-0005` rule 1 and `ADR-0006` stays binding, and `honk chat` gets no private shortcut around it: it shares the protocol definition and no other code, and never reads journal files directly.
+`skein chat` is a separate program. This replaces the separate repository in `ADR-0006` decision 6. The replayable event/RPC protocol of `ADR-0005` rule 1 and `ADR-0006` stays binding, and `skein chat` gets no private shortcut around it: it shares the protocol definition and no other code, and never reads journal files directly.
 
 - **Events** carry the protocol version, thread id and journal sequence number. A client that reconnects names the last sequence it saw and receives everything after it, in order.
 - **Partial output** that is not yet in the journal is marked as such. It may be lost on reconnect and is never replayed as fact.
-- **Requests** from a client (send a message, interrupt, answer a view request, answer an unknown outcome) carry an id. Honk acknowledges each one, and a repeated id has no second effect.
+- **Requests** from a client (send a message, interrupt, answer a view request, answer an unknown outcome) carry an id. Skein acknowledges each one, and a repeated id has no second effect.
 - **Unknown versions, events and requests are refused,** not guessed at (`I-4`).
 - **Authority stays in the engine.** An answer is checked against the thread's current state, so a late or duplicate approval grants nothing.
 - **Transport** is a pipe, including through ssh. HTTP with server-sent events may be added later without changing the messages.
@@ -146,7 +146,7 @@ The journal now stores tool output and raw replies, so the deduplication rule of
 ## Revisit this decision if
 
 - After M3, most eligible work still goes to another tool for reasons not on the roadmap.
-- After twenty tasks, more than half of Honk's use is still about Honk.
+- After twenty tasks, more than half of Skein's use is still about Skein.
 - Typical tasks need more than three view requests in the role meant for them.
 - Any command escapes its view in normal use.
 

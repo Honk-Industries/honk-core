@@ -1,6 +1,6 @@
-# honk TUI golden transcripts
+# skein TUI golden transcripts
 
-The expected appearance of honk's terminal interface, scene by scene. Today they are the design spec. When the TUI exists, they become its snapshot tests: the renderer, fed the matching events, must produce these bytes exactly.
+The expected appearance of skein's terminal interface, scene by scene. Today they are the design spec. When the TUI exists, they become its snapshot tests: the renderer, fed the matching events, must produce these bytes exactly.
 
 Each scene comes in two files:
 
@@ -24,7 +24,7 @@ View a styled scene with `cat 01-normal-turn.ansi`, or `less -R`.
 
 **Layout**
 - Content is capped at 72 columns, whatever the terminal width. Right-aligned numbers end at column 72.
-- **Column 1 belongs to honk.** Only honk's own symbols (`% # $ < > ? ~ @ ¤ ! ×`) and rules start at column 1. Model prose and tool output are always indented at least two columns, and are stripped of control and escape characters before rendering, so untrusted text can never forge an approval, a denial or a total line.
+- **Column 1 belongs to skein.** Only skein's own symbols (`% # $ < > ? ~ @ ¤ ! ×`) and rules start at column 1. Model prose and tool output are always indented at least two columns, and are stripped of control and escape characters before rendering, so untrusted text can never forge an approval, a denial or a total line.
 - Durations follow `time(1)`: `48.2s`, `1m42s`. Money keeps a space before its unit: `~1.95 m$`.
 - Times older than today show as a relative age (`2h ago`). Fixtures pin the clock so goldens stay reproducible.
 
@@ -60,8 +60,8 @@ Like `hermes-tmux-workspace`'s `DESIGN.md`, the renderer may show only facts the
 
 *Milestone names in this table predate `ADR-0008`; see `ARCHITECTURE.md` section 5 for the current ones.*
 
-Do not build a watcher or multi-agent overview before `honk` runs concurrent work worth watching (`ADR-0005`). These transcripts are the whole interface surface until Phase 2A and delegation exist.
+Do not build a watcher or multi-agent overview before `skein` runs concurrent work worth watching (`ADR-0005`). These transcripts are the whole interface surface until Phase 2A and delegation exist.
 
 ## Changing them
 
-A change to a golden file is a design decision. Make it deliberately, in its own commit, and regenerate both files from `honk-mock.sh` (or later, from the TUI's own fixture runner). All figures are illustrative example data.
+A change to a golden file is a design decision. Make it deliberately, in its own commit, and regenerate both files from `skein-mock.sh` (or later, from the TUI's own fixture runner). All figures are illustrative example data.

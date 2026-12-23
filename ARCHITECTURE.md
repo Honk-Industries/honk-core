@@ -1,4 +1,4 @@
-# honk-core Architecture
+# Skein Architecture
 
 The accepted architecture as of `ADR-0008` (2026-12-23). It describes the target. **The code still has the Phase 2A structure;** the table in section 2 shows what changes, and `HANDOFF.md` tracks progress.
 
@@ -11,7 +11,7 @@ See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product
 One engine process runs one turn and exits. It reads the thread's **journal**, uses the **loop** to choose the next **effect**, records the intent, and performs it through a **route** or inside a **view**.
 
 ```text
- front ends          honk ask    honk chat    scripts, ssh        no key, no authority
+ front ends          skein ask    skein chat    scripts, ssh        no key, no authority
                          |           |             |
                          +-----------+-------------+
                                      | events out, control in
@@ -49,8 +49,8 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription quota kept apart from money (`ADR-0009`); settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
 | Stale copies | Checked only with a budget | Anchor outside the thread (`I-10`) |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
-| Front end | JSON output only | `honk chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
-| Remote hosts | None | `honk hand` over ssh |
+| Front end | JSON output only | `skein chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
+| Remote hosts | None | `skein hand` over ssh |
 
 ### Recovery
 
@@ -76,19 +76,19 @@ Unsupported confinement refuses to run (`I-4`). Apple Container stays an optiona
 
 ## 3. Boundaries that stay
 
-- **At-most-once execution** (`ADR-0003`). Honk never claims exactly-once external effects.
+- **At-most-once execution** (`ADR-0003`). Skein never claims exactly-once external effects.
 - **Storage** (`ADR-0007`). The log format, durability tiers, blob ordering, garbage-collection safety and read hygiene are unchanged. Deduplication stays inside one thread (`ADR-0008` section 8). Power-loss durability is not claimed (`I-12`).
 - **Delegation** (`I-14`). A child runs with the intersection of its parent's view and its role, a share of the limit, and its own journal.
 - **Integrations stay outside the core** (`ADR-0005`). MCP servers and domain tools are ordinary programs called through `exec`.
 - **Shared stateful resources** (`ADR-0003`). Prefer a private process per run. Anything truly shared needs a coordinator-enforced lease, stale-owner fencing, and brokered sockets and credentials on every access path, including `exec`.
 - **Context changes** (`ADR-0005` rule 8) happen only when requested or configured, and only between turns. They never rewrite the journal, never call a model unless asked (`I-3`), and keep everything a later step depends on readable.
-- **`honk-node`,** if ever built, keeps its compile-time ban on LLM crates and provider credentials.
+- **`skein-node`,** if ever built, keeps its compile-time ban on LLM crates and provider credentials.
 
 ### Proven Patterns Borrowed (and Anti-Patterns Rejected)
 
 Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and the `POST /runs` server are no longer planned.
 
-| Source System | Pattern Adopted in `honk-core` | Anti-Pattern Explicitly Rejected |
+| Source System | Pattern Adopted in `skein` | Anti-Pattern Explicitly Rejected |
 |---|---|---|
 | **Pi** (`pi-mono`) | Strict layered core (`wire -> loop -> cli`), 4 minimal default tools (`read/write/edit/exec`), tree-structured session model (informing our mechanism-agnostic `ADR-0007` invariants), zero hidden background inference. | Static catalog `calculateCost()` billing, Node/`jiti` runtime dependency tree, lack of OS sandbox, unlocked un-fsynced JSONL writes and in-place v1/v2 migration on open. |
 | **Codex** (`openai/codex`) | OS kernel sandboxing (`Seatbelt`/`Landlock`+`seccomp`+`bwrap`), destination-checked egress proxy, typed JSON-RPC server protocol, orthogonal `approval` x `sandbox`. | OpenAI-specific encrypted compaction items (#45401), `is_openai()` feature gates (#42313), hidden composer predictions. |
@@ -112,7 +112,7 @@ Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and 
 | **Adopt T3 Code as harness** | Category mismatch (`ADR-0001`) | Control plane wrapping external CLIs, not an inference runtime; retained as a potential external UI over ACP/RPC. |
 | **Persistent agent daemons per specialist** | Rejected (`ADR-0002`) | Conflates durable thread history with resident processes; drives RSS/fd bloat and idle timer leakage. |
 | **Distributed actor framework / workflow broker** | Rejected (`ADR-0002`) | Disproportionate operational complexity for a 3-host personal/research tailnet; a durable inbox + static client-side DAG runner covers actual workloads. |
-| **Resident `honk-node` daemon** | Deferred (`ADR-0008`) | Confined commands over ssh cover the known need without a listener, an inbox or a provider key on the far host. |
+| **Resident `skein-node` daemon** | Deferred (`ADR-0008`) | Confined commands over ssh cover the known need without a listener, an inbox or a provider key on the far host. |
 | **Capsicum for arbitrary commands** | Rejected (`ADR-0008`) | It removes global namespaces that ordinary programs need even to fork and exec. A dedicated account is used instead. |
 | **Command-pattern approval** | Rejected (`ADR-0008`) | Flags carry almost no information about shell scripts, and approvals become automatic. |
 | **Strict caps on live routes** | Rejected (`ADR-0008`) | No provider offers an enforceable complete bound, and worst-case reservations exceed real spend by orders of magnitude. |
@@ -126,10 +126,10 @@ Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and 
 | Milestone | Delivers | Done when |
 |---|---|---|
 | **Gate** | One command that runs every test and the dependency check; the flaky mock server fixed | Repeated full runs pass |
-| **M1 Ask** | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Honk |
-| **M2 Change** | `edit`, network, read-only macOS tools, snapshots, undo, checks. Roles `dev`, `research`, `host` | Three reviewed changes merged, one outside Honk |
-| **M3 Live in it** | `honk chat`, interrupt, resume, child agents, model choice per task | Ten sessions with no manual state repair. **The owner decides whether to continue** |
+| **M1 Ask** | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Skein |
+| **M2 Change** | `edit`, network, read-only macOS tools, snapshots, undo, checks. Roles `dev`, `research`, `host` | Three reviewed changes merged, one outside Skein |
+| **M3 Live in it** | `skein chat`, interrupt, resume, child agents, model choice per task | Ten sessions with no manual state repair. **The owner decides whether to continue** |
 | **M4 Long haul** | Context stubs, explicit handoff to a fresh thread | Prompt tokens per completed task fall with no loss in pass rate |
-| **M5 Reach** | `honk hand` over ssh to Mini, then Lando2, then Linux | A real FreeBSD diagnosis finishes with no provider key on that host |
+| **M5 Reach** | `skein hand` over ssh to Mini, then Lando2, then Linux | A real FreeBSD diagnosis finishes with no provider key on that host |
 
 M5's first step may come before M4. The journal is the critical path; the route and the view can proceed beside it once `Effect` and `Receipt` are agreed.

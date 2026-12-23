@@ -696,7 +696,7 @@ pub fn spawn_confined_seatbelt(
     Err("unsupported_confinement_backend: seatbelt requires macOS".to_string())
 }
 
-/// Execute the Phase 2A confined read tool in a fresh OS-confined `honk __confined-read` worker.
+/// Execute the Phase 2A confined read tool in a fresh OS-confined `skein __confined-read` worker.
 pub fn execute_confined_read(
     exec_cfg: &ExecutionConfig,
     read_cfg: &ReadToolConfig,
@@ -705,7 +705,7 @@ pub fn execute_confined_read(
 ) -> Result<ConfinedReadResult, String> {
     ensure_backend_supported(exec_cfg.backend)?;
     let exe: PathBuf = std::env::current_exe()
-        .map_err(|e| format!("resolve current honk executable failed: {e}"))?;
+        .map_err(|e| format!("resolve current skein executable failed: {e}"))?;
     let target_str = canonical_path
         .to_str()
         .ok_or_else(|| "non-UTF-8 canonical target path".to_string())?;
@@ -779,7 +779,7 @@ pub fn execute_confined_read(
     Ok(parsed)
 }
 
-/// Entry point executed inside the OS-confined child (`honk __confined-read`).
+/// Entry point executed inside the OS-confined child (`skein __confined-read`).
 /// Opens target with O_RDONLY | O_NOFOLLOW | O_NONBLOCK, checks fstat S_IFREG and size bound.
 pub fn run_confined_read_worker(
     path: &Path,

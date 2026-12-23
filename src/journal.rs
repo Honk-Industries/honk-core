@@ -35,7 +35,7 @@ pub enum Record {
     Receipt { id: String, duration_ms: u64, outcome: Outcome },
 }
 
-/// An action whose outcome Honk must learn.
+/// An action whose outcome Skein must learn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "effect", rename_all = "snake_case")]
 pub enum Effect {
@@ -65,7 +65,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolResult {
-    /// False when Honk refused the call before running anything.
+    /// False when Skein refused the call before running anything.
     pub ran: bool,
     pub error: Option<String>,
     /// Exactly what the model is shown.
@@ -320,7 +320,7 @@ impl Journal {
     /// Open a thread for writing, creating it if it does not exist.
     pub fn open(dir: &Path) -> Result<Self, String> {
         if v1::exists(dir) {
-            return Err("this thread uses the old read-only format: `honk export` still reads it; \
+            return Err("this thread uses the old read-only format: `skein export` still reads it; \
                         start a new thread to continue"
                 .to_string());
         }
@@ -336,7 +336,7 @@ impl Journal {
             match tail {
                 Tail::Clean => t,
                 Tail::Torn { detail, .. } => {
-                    return Err(format!("unfinished last record (run `honk recover`): {detail}"))
+                    return Err(format!("unfinished last record (run `skein recover`): {detail}"))
                 }
                 Tail::Corrupt { detail, .. } => return Err(format!("refused_corruption: {detail}")),
             }
@@ -394,7 +394,7 @@ impl Journal {
 /// Remove an unfinished last record. Returns the number of bytes removed.
 pub fn recover(dir: &Path) -> Result<u64, String> {
     if v1::exists(dir) {
-        return Err("old-format threads are read-only: `honk export` reads up to the damage".into());
+        return Err("old-format threads are read-only: `skein export` reads up to the damage".into());
     }
     if !dir.join(FILE).is_file() {
         return Err(format!("no {FILE} in {}", dir.display()));
@@ -419,5 +419,5 @@ pub fn export(dir: &Path) -> Result<Value, String> {
         Tail::Torn { detail, .. } => format!("torn: {detail}"),
         Tail::Corrupt { detail, .. } => format!("corrupt: {detail}"),
     };
-    Ok(json!({"honk_export": 1, "format": format, "tail": tail, "records": records}))
+    Ok(json!({"skein_export": 1, "format": format, "tail": tail, "records": records}))
 }

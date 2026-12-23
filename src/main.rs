@@ -1,30 +1,30 @@
-//! Minimal native `honk` CLI (Phase 1 Milestone 1B — Layer 1-2).
+//! Minimal native `skein` CLI (Phase 1 Milestone 1B — Layer 1-2).
 //!
 //! Strict manual argument parser (zero clap/proc-macro bloat): fails closed on unknown,
 //! duplicate, or conflicting flags.
 //!
 //! Subcommands:
-//!   honk run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
+//!   skein run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
 //!       Without --prompt, an interrupted thread continues from its last record. If that would
 //!       repeat a model call that may have been billed, it stops; --resend allows it.
 //!       An --op-id can be used once; leave it out to get a fresh one.
-//!   honk inspect --thread <dir>
-//!   honk export --thread <dir>
-//!   honk recover --thread <dir> [--ledger <dir>]
-//!   honk ledger status --ledger <dir> [--cap-usd <dec>]
-//!   honk ledger reconcile --config <path> --thread <dir>
-//!   honk ledger writeoff --config <path> --op-id <id> --reason <text>
+//!   skein inspect --thread <dir>
+//!   skein export --thread <dir>
+//!   skein recover --thread <dir> [--ledger <dir>]
+//!   skein ledger status --ledger <dir> [--cap-usd <dec>]
+//!   skein ledger reconcile --config <path> --thread <dir>
+//!   skein ledger writeoff --config <path> --op-id <id> --reason <text>
 
-use honk::config::HonkConfig;
-use honk::engine::{
+use skein::config::SkeinConfig;
+use skein::engine::{
     execute_run, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Go,
 };
-use honk::frame::Tail;
-use honk::journal::{self, Next};
-use honk::ledger;
-use honk::money::PicoUsd;
-use honk::sandbox::run_confined_read_worker;
-use honk::v1;
+use skein::frame::Tail;
+use skein::journal::{self, Next};
+use skein::ledger;
+use skein::money::PicoUsd;
+use skein::sandbox::run_confined_read_worker;
+use skein::v1;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -73,7 +73,7 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: honk <run|inspect|export|recover|ledger> [options]");
+        eprintln!("Usage: skein <run|inspect|export|recover|ledger> [options]");
         std::process::exit(2);
     }
     let res = match args[1].as_str() {
@@ -158,7 +158,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         return Err("missing required --prompt <text>".to_string());
     }
 
-    let cfg = HonkConfig::load_from_path(Path::new(cfg_path))?;
+    let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
     if cfg.read_tool_enabled() {
         install_signal_handlers();
     } else if cancel_boundary != CancelBoundary::None {
@@ -262,7 +262,7 @@ fn cmd_recover(args: &[String]) -> Result<(), String> {
 
 fn cmd_ledger(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
-        return Err("Usage: honk ledger <status|reconcile|writeoff> [options]".to_string());
+        return Err("Usage: skein ledger <status|reconcile|writeoff> [options]".to_string());
     }
     match args[0].as_str() {
         "status" => {
@@ -304,7 +304,7 @@ fn cmd_ledger(args: &[String]) -> Result<(), String> {
             let td = vals
                 .get("--thread")
                 .ok_or_else(|| "missing required --thread <dir>".to_string())?;
-            let cfg = HonkConfig::load_from_path(Path::new(cfg_path))?;
+            let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
             let rep = reconcile_thread_to_ledger(&cfg, Path::new(td))?;
             println!(
                 "{}",
@@ -323,7 +323,7 @@ fn cmd_ledger(args: &[String]) -> Result<(), String> {
             let reason = vals
                 .get("--reason")
                 .ok_or_else(|| "missing required --reason <text>".to_string())?;
-            let cfg = HonkConfig::load_from_path(Path::new(cfg_path))?;
+            let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
             let ld = cfg
                 .budget
                 .as_ref()

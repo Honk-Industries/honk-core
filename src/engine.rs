@@ -1,10 +1,10 @@
 //! The run loop. It asks the journal what happens next, does it, and records it.
 //!
 //! Every model call follows the same steps: journal the intent, reserve under a strict cap,
-//! send once, journal the receipt, settle. Nothing is ever sent or run twice by Honk itself.
+//! send once, journal the receipt, settle. Nothing is ever sent or run twice by Skein itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
 
-use crate::config::{validate_no_duplicate_json_keys, HonkConfig, RunLimitsConfig};
+use crate::config::{validate_no_duplicate_json_keys, SkeinConfig, RunLimitsConfig};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, request_body, request_params, ChatMessage, ModelReply,
@@ -205,7 +205,7 @@ fn apply_prompt_transform_overhead(
     u64::try_from(ceiled).map_err(|_| "prompt transformation bound overflow".to_string())
 }
 
-fn resolve_api_key(cfg: &HonkConfig) -> Result<Option<String>, String> {
+fn resolve_api_key(cfg: &SkeinConfig) -> Result<Option<String>, String> {
     match cfg.route.api_key_env {
         Some(ref env_name) => {
             let val = std::env::var(env_name).map_err(|_| {
@@ -235,7 +235,7 @@ struct Bound {
     completion_tokens: Option<u64>,
 }
 
-fn strict_cap_bound(cfg: &HonkConfig, messages: &[ChatMessage]) -> Result<Bound, String> {
+fn strict_cap_bound(cfg: &SkeinConfig, messages: &[ChatMessage]) -> Result<Bound, String> {
     if cfg.budget.is_none() || cfg.route.verified_free_or_local {
         return Ok(Bound::default());
     }
@@ -297,9 +297,9 @@ fn ledger_lineage(j: &Journal) -> (String, HashSet<String>) {
     (format!("thread:{}", t.id()), present)
 }
 
-/// One model call, from intent to settled receipt. The only way Honk sends inference.
+/// One model call, from intent to settled receipt. The only way Skein sends inference.
 fn call_model(
-    cfg: &HonkConfig,
+    cfg: &SkeinConfig,
     api_key: Option<&str>,
     id: &str,
     tools: &[Value],
@@ -431,7 +431,7 @@ fn call_model(
 
 /// Run one tool call the model asked for. Whatever goes wrong becomes a result it can read.
 fn run_read(
-    cfg: &HonkConfig,
+    cfg: &SkeinConfig,
     id: &str,
     call: &ToolCall,
     wall: Duration,
@@ -509,7 +509,7 @@ pub enum Go<'a> {
 
 /// Run a thread until it needs the operator.
 pub fn execute_run(
-    cfg: &HonkConfig,
+    cfg: &SkeinConfig,
     op_id: &str,
     go: Go,
     thread_dir: Option<&Path>,
@@ -653,7 +653,7 @@ pub fn execute_run(
 /// Settle ledger reservations from journal receipts, after a run died between the two.
 /// Sends nothing, and changes nothing when repeated.
 pub fn reconcile_thread_to_ledger(
-    cfg: &HonkConfig,
+    cfg: &SkeinConfig,
     thread_dir: &Path,
 ) -> Result<ReconcileReport, String> {
     if !cfg.authority.allow_reconcile {

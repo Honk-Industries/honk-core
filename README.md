@@ -1,8 +1,10 @@
-# honk-core
+# Skein
 
 A small agent runtime that tells you the truth about what it did.
 
-Language models guess for a living. That is fine. The software around them should not. honk-core sits between you, a model and your computer, and its job is to be the boring one: it writes down what it is about to do, does it once, records what happened, and stops.
+*Skein: a length of thread, or a flock of geese in flight. From Honk Industries, naturally. It was called honk-core until December 2026.*
+
+Language models guess for a living. That is fine. The software around them should not. Skein sits between you, a model and your computer, and its job is to be the boring one: it writes down what it is about to do, does it once, records what happened, and stops.
 
 When it doesn't know something, it says so. That turns out to be the unusual part.
 
@@ -10,7 +12,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 - **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact. (One known hole: a setting that marks a route as free is believed even for a remote address. It is on the list to fix.)
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
-- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, honk says the outcome is unknown. It does not try again and hope.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
 These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
@@ -29,8 +31,8 @@ Early. The foundation works. The agent on top of it mostly does not exist.
 **Does not work yet**
 
 - Tools on live providers, editing files, or running commands.
-- Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so honk refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
-- An interactive interface. What exists is [a set of drawings](honk-tui-golden/) with strong opinions.
+- Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so skein refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
+- An interactive interface. What exists is [a set of drawings](skein-tui-golden/) with strong opinions.
 - Linux.
 
 If you want an agent for this afternoon, use a different one. There are several good ones, and [`RESEARCH.md`](RESEARCH.md) compares eight.
@@ -46,7 +48,7 @@ The next design has four parts:
 | **Loop** | Reads the journal and picks the next step |
 | **Route** | Reaches one model, the one you chose |
 
-The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. honk will ask only when a command needs to reach further than you already allowed.
+The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. skein will ask only when a command needs to reach further than you already allowed.
 
 It is approved and being built. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -76,26 +78,26 @@ Settings live in one JSON file. The key is read only from the environment variab
 
 ```sh
 # one request, nothing saved
-honk run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store
+skein run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store
 
 # a thread that remembers
-honk run --config route.json --prompt "..." --thread ./threads/demo
-honk inspect --thread ./threads/demo
+skein run --config route.json --prompt "..." --thread ./threads/demo
+skein inspect --thread ./threads/demo
 
 # after an interruption: go on from where it stopped
-honk run --config route.json --thread ./threads/demo
+skein run --config route.json --thread ./threads/demo
 
 # if the crash cut a record in half, remove that half first
-honk recover --thread ./threads/demo
+skein recover --thread ./threads/demo
 
 # everything in a thread, as JSON
-honk export --thread ./threads/demo
+skein export --thread ./threads/demo
 
 # what a local budget has spent
-honk ledger status --ledger ./ledger
+skein ledger status --ledger ./ledger
 ```
 
-`honk run` prints JSON, including whether the cost was settled, verified as zero, or unknown.
+`skein run` prints JSON, including whether the cost was settled, verified as zero, or unknown.
 
 ## Numbers
 
@@ -103,11 +105,11 @@ One blank request to a local mock server, median, on an arm64 Mac:
 
 | | Cold | Warm |
 |---|---:|---:|
-| honk | 55 ms | 89 ms |
+| skein | 55 ms | 89 ms |
 | A minimal Python client | 178 ms | 171 ms |
 | A stripped-down full agent (Hermes) | 1,815 ms | 1,823 ms |
 
-Honk ran in a separate session, hours after the others, which is probably why its warm result is slower than its cold one. This measures overhead, not usefulness. **Nothing here shows that honk completes real work better or cheaper than anything else.** That has not been tested. When it is, the result goes here either way. ([honk's results](bench/phase1/results/2026-12-20-m1c-macos-r2/), [the others](bench/phase0/results/2026-12-20-s0-native-time-supplement/))
+Skein ran in a separate session, hours after the others, which is probably why its warm result is slower than its cold one. This measures overhead, not usefulness. **Nothing here shows that skein completes real work better or cheaper than anything else.** That has not been tested. When it is, the result goes here either way. ([skein's results](bench/phase1/results/2026-12-20-m1c-macos-r2/), [the others](bench/phase0/results/2026-12-20-s0-native-time-supplement/))
 
 ## What it will not become
 
@@ -129,6 +131,6 @@ A personal assistant platform, a chat gateway, a plugin marketplace or a vector 
 
 Much of this repository was written by language models, supervised by one person. That is a large part of why it keeps so many receipts.
 
-honk is independent of [Hermes Agent](https://github.com/NousResearch/hermes-agent), which served as the comparison baseline.
+skein is independent of [Hermes Agent](https://github.com/NousResearch/hermes-agent), which served as the comparison baseline.
 
 Apache-2.0.

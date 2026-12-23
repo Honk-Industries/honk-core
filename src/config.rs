@@ -16,7 +16,7 @@ use std::path::{Component, Path};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HonkConfig {
+pub struct SkeinConfig {
     pub route: RouteConfig,
     #[serde(default)]
     pub system_prompt: Option<String>,
@@ -324,7 +324,7 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
     host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
 }
 
-impl HonkConfig {
+impl SkeinConfig {
     /// Load and strictly validate a JSON config file, rejecting duplicate keys and unknown fields.
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path)
@@ -336,7 +336,7 @@ impl HonkConfig {
         // Pass 1: fail-closed duplicate-key structural check across the entire JSON tree
         validate_no_duplicate_json_keys(raw)?;
         // Pass 2: deserialize with #[serde(deny_unknown_fields)]
-        let cfg: HonkConfig =
+        let cfg: SkeinConfig =
             serde_json::from_str(raw).map_err(|e| format!("invalid config schema: {e}"))?;
         cfg.validate()?;
         Ok(cfg)

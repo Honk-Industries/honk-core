@@ -1,18 +1,18 @@
 #!/bin/sh
-# honk-mock.sh: prints static scenes of the honk terminal interface so the
+# skein-mock.sh: prints static scenes of the skein terminal interface so the
 # design can be judged in a real terminal and font. Design artifact only:
 # no network, no files written, nothing executed beyond printf.
 #
-# Usage:  sh honk-mock.sh                     step through scenes (Enter = next, q = quit)
-#         sh honk-mock.sh 3                   show one scene
-#         sh honk-mock.sh | less -R           page through everything at once
-#         HONK_ACCENT=256|truecolor|ansi sh honk-mock.sh
-#         HONK_BELL=0 sh honk-mock.sh         (silence the one bell)
+# Usage:  sh skein-mock.sh                     step through scenes (Enter = next, q = quit)
+#         sh skein-mock.sh 3                   show one scene
+#         sh skein-mock.sh | less -R           page through everything at once
+#         SKEIN_ACCENT=256|truecolor|ansi sh skein-mock.sh
+#         SKEIN_BELL=0 sh skein-mock.sh         (silence the one bell)
 
 E=$(printf '\033')
 N="${E}[0m"; D="${E}[2m"; B="${E}[1m"; V="${E}[7m"; S="${E}[9m"
 G="${E}[32m"; R="${E}[31m"
-case "${HONK_ACCENT:-256}" in
+case "${SKEIN_ACCENT:-256}" in
   truecolor) O="${E}[38;2;255;140;0m" ;;
   ansi)      O="${E}[33m" ;;
   *)         O="${E}[38;5;208m" ;;
@@ -58,7 +58,7 @@ EOF
 
 scene2() {
 hdr "2 · an approval, and a hard deny"
-if [ "${HONK_BELL:-1}" = 1 ]; then printf '\a'; fi
+if [ "${SKEIN_BELL:-1}" = 1 ]; then printf '\a'; fi
 cat <<EOF
 ${O}!${N} \$ cargo clean -p ledger                             ${D}@dev 3f9c1e2 · ask${N}
     ${O}wants  write ./target/**${N}        ${D}has  read ./**  write ./crates/**${N}
@@ -92,7 +92,7 @@ EOF
 }
 
 scene5() {
-hdr "5 · honk on Lando2 today: no sandbox"
+hdr "5 · skein on Lando2 today: no sandbox"
 cat <<EOF
 ${B}#${N} @infra is the zfs scrub finished?█
   ${D}→ @infra 3f9c1e2 ·${N} ${V}NO SANDBOX${N} ${D}· net open · 2 tools${N}

@@ -15,7 +15,7 @@ Independently validated git-history and primary-record forensics of stock Hermes
 - **Causal evidence that one-time cleanup did not prevent subsequent additive regrowth:** Whole-codebase refactor `d3630f8532` (2026-09-04, `#102117`) cut Python prod LOC **-34.4%** (`1,061,937 -> 696,500`) and durably split god files (`gateway/run.py` `34,847 -> 5,512 -> 4,878`), after which Python prod LOC regrew **+92.0%** (`696,500 -> 1,337,215`) in 3.5 months through subsequent identifiable additions (including Unified Gateway Runtime PR `#106742` `eb75627faf`, `+184,316 / -48,158` all-file diff across 1,968 files including tests/TS/docs, net `+136,158` all-file lines; accidental `v0.22.1` release exposure; `227` tracker-attributed open post-merge items on `#143547` as of Nov 23). Note: the refactor did not *cause* the regrowth; it demonstrates that one-time cleanup without ongoing admission gates does not contain subsequent growth.
 - **Causal supply-chain & compat-shim evidence:** Named PyPI incidents (`litellm` quarantine `18cbd18fa9`; Mini Shai-Hulud worm on `mistralai 2.4.6` `c1eb2dcda7`) forced exact pinning (`40/48` core deps) and a core scope rule; `a5bd246865` retired **328 `PLUGIN-COMPAT` shim blocks + 3 stub modules**; `cli-config.yaml.example` carries `98` leaf keys (`127` nested mapping keys) at `_config_version = 60`.
 
-In modern software engineering where **generating code is cheap while permanent ownership is expensive**, relying on periodic refactors or informal discipline fails. Without binding admission rules and mechanical CI/test gates, `honk-core` will drift toward the same complexity failure mode regardless of its initial architecture (`ADR-0001`, `ADR-0002`).
+In modern software engineering where **generating code is cheap while permanent ownership is expensive**, relying on periodic refactors or informal discipline fails. Without binding admission rules and mechanical CI/test gates, `skein` will drift toward the same complexity failure mode regardless of its initial architecture (`ADR-0001`, `ADR-0002`).
 
 ## Constraints and requirements
 
@@ -35,20 +35,20 @@ In modern software engineering where **generating code is cheap while permanent 
 
 ## Decision
 
-Adopt ten binding structural complexity controls and core admission rules for `honk-core`:
+Adopt ten binding structural complexity controls and core admission rules for `skein`:
 
-1. **External-first feature admission:** Default answer for any proposed capability is **outside `honk-core`**. Enforce strict **repository, process, protocol, and dependency boundaries**: frontends, chat bridges, schedulers, domain tools, and third-party harness wrappers live outside core crates and communicate only over versioned CLI, JSON-RPC, HTTP/SSE, or ACP contracts.
+1. **External-first feature admission:** Default answer for any proposed capability is **outside `skein`**. Enforce strict **repository, process, protocol, and dependency boundaries**: frontends, chat bridges, schedulers, domain tools, and third-party harness wrappers live outside core crates and communicate only over versioned CLI, JSON-RPC, HTTP/SSE, or ACP contracts.
 2. **Mechanical complexity controls alongside whole-system maintenance metrics (no metric gaming):**
-   - CI-enforced ceiling targeting **`<10,000` handwritten LOC** for core runtime crates (Layers 1-3: wire, loop, policy/sandbox/session; `honk-node` separately bounded to `<2,000` LOC target if built; tests, docs, and benchmark harnesses excluded so verification is never penalized), treated as a hard mechanical review/admission control calibrated empirically after Phase 1 rather than a vanity proxy.
+   - CI-enforced ceiling targeting **`<10,000` handwritten LOC** for core runtime crates (Layers 1-3: wire, loop, policy/sandbox/session; `skein-node` separately bounded to `<2,000` LOC target if built; tests, docs, and benchmark harnesses excluded so verification is never penalized), treated as a hard mechanical review/admission control calibrated empirically after Phase 1 rather than a vanity proxy.
    - **`1,000` LOC/file review threshold** triggering mandatory decomposition or architectural review.
    - Explicit language-neutral **dependency allowlist** and **transitive dependency auditing** in CI (rejecting kitchen-sink meta-SDKs and unaudited transitive pulls; `ADR-0007`).
    - **Whole-system maintenance tracking (reconciled from independent review):** Because relocating mandatory logic outside core crates does not eliminate total ownership cost, CI and release reviews MUST track whole-system maintenance metrics alongside core LOC: total transitive dependency surface, external contract/protocol count, operational components/daemons, privileged OS interfaces, and supported platform x configuration test-matrix size.
    - **Anti-gaming rule:** Artificial file splitting, dense one-liners, macro hiding, codegen obfuscation, or pushing mandatory execution-path logic into hidden workspace crates to bypass LOC thresholds is a policy violation. Review evaluates mandatory hot-path and whole-system complexity, not vanity metrics.
 3. **Fail-closed semantics everywhere:** Prohibit silent fallback ladders, inferred model/host routing, external credential borrowing (e.g., adopting Codex/Claude Code OAuth pools), unknown or phantom config keys (strict schema rejection at startup), and hidden/unrequested inference calls.
 4. **One canonical implementation per concern:** Never keep parallel engines (e.g., dual compressors, triple transport gateways, or deprecated config aliases) in the runtime. Superseding a mechanism requires **deleting the replaced path in the same change**. One-off **offline migration utilities** are permitted to upgrade persisted artifacts out-of-band without carrying legacy code on the runtime path.
-5. **Ephemeral workers and compile-time + credential isolation in `honk-node`:** Specialist execution defaults to ephemeral sandboxed processes (`ADR-0002`). The persistent `honk-node` binary is **prohibited from holding any direct or transitive dependency on LLM wire/client crates** and **prohibited from holding ambient provider API credentials** in its process environment or config; credentials are injected strictly into authorized worker invocations or isolated broker boundaries.
+5. **Ephemeral workers and compile-time + credential isolation in `skein-node`:** Specialist execution defaults to ephemeral sandboxed processes (`ADR-0002`). The persistent `skein-node` binary is **prohibited from holding any direct or transitive dependency on LLM wire/client crates** and **prohibited from holding ambient provider API credentials** in its process environment or config; credentials are injected strictly into authorized worker invocations or isolated broker boundaries.
 6. **Four mandatory PR/change admission gates:**
-   - **Inclusion gate:** Document why the capability cannot live outside `honk-core` as a script, tool, or adapter.
+   - **Inclusion gate:** Document why the capability cannot live outside `skein` as a script, tool, or adapter.
    - **Maintenance-cost gate:** State ongoing ownership cost (platform matrix, schema impact, failure modes) under the premise that code generation is cheap and ownership is expensive.
    - **Deletion gate:** Identify deprecated/superseded code removed, or justify net complexity increase.
    - **Benchmark regression gate:** Compare against measured baselines (cold start, peak/idle RSS, wire bytes, binary size, idle egress). Thresholds are **derived strictly from measured Phase 0-1 baselines**, never invented guesses.
@@ -66,13 +66,13 @@ Adopt ten binding structural complexity controls and core admission rules for `h
 
 | Category | Items | Current Status |
 |---|---|---|
-| **Enforceable invariants (binding design contracts)** | External-first boundaries; fail-closed config/routing/policy; single canonical path + delete on supersession; zero direct/transitive LLM deps and zero ambient provider creds in `honk-node`; explicit safe-boundary context transforms preserving authoritative state and explicit context dependencies; 5 zero-tolerance test suites; owner-approved ADR to relax. | **Accepted policy** (`2026-12-19`); binding on all Phase 1+ code. |
-| **Proposed enforcement mechanisms (not yet built)** | CI handwritten-LOC counter & 1K/file checker; `cargo-deny` + `cargo-tree` allowlist and transitive dep check (asserting `honk-node` dependency graph has zero `honk-wire` edge); strict-deny serde/config deserialization (`deny_unknown_fields`); automated PR template for the 4 gates; CI execution of the 5 invariant test suites; OS-level credential scoping between `honk-node` and workers. | **Proposed / unimplemented** (Phase 1-3 deliverables). |
-| **Unmeasured targets** | `<10K` core LOC split across Layers 1-3, `<2K` LOC `honk-node`, exact regression thresholds for startup ms, binary size, peak/idle RSS, and wire overhead. | **Unmeasured**; performance thresholds will be derived empirically from Phase 0 / Stage S0-S1 and Phase 1 baseline runs (`BENCHMARK.md`). |
+| **Enforceable invariants (binding design contracts)** | External-first boundaries; fail-closed config/routing/policy; single canonical path + delete on supersession; zero direct/transitive LLM deps and zero ambient provider creds in `skein-node`; explicit safe-boundary context transforms preserving authoritative state and explicit context dependencies; 5 zero-tolerance test suites; owner-approved ADR to relax. | **Accepted policy** (`2026-12-19`); binding on all Phase 1+ code. |
+| **Proposed enforcement mechanisms (not yet built)** | CI handwritten-LOC counter & 1K/file checker; `cargo-deny` + `cargo-tree` allowlist and transitive dep check (asserting `skein-node` dependency graph has zero `skein-wire` edge); strict-deny serde/config deserialization (`deny_unknown_fields`); automated PR template for the 4 gates; CI execution of the 5 invariant test suites; OS-level credential scoping between `skein-node` and workers. | **Proposed / unimplemented** (Phase 1-3 deliverables). |
+| **Unmeasured targets** | `<10K` core LOC split across Layers 1-3, `<2K` LOC `skein-node`, exact regression thresholds for startup ms, binary size, peak/idle RSS, and wire overhead. | **Unmeasured**; performance thresholds will be derived empirically from Phase 0 / Stage S0-S1 and Phase 1 baseline runs (`BENCHMARK.md`). |
 
 ## Rationale
 
-Code generation collapses the cost of adding features while leaving debugging, security auditing, cross-OS maintenance (macOS arm64 + FreeBSD 15.2), and incident response permanently expensive. Encoding Hermes's observed failure modes directly into compile-time boundaries, strict config parsing, dependency audits, and mechanical invariant tests keeps `honk-core` small by construction instead of relying on willpower.
+Code generation collapses the cost of adding features while leaving debugging, security auditing, cross-OS maintenance (macOS arm64 + FreeBSD 15.2), and incident response permanently expensive. Encoding Hermes's observed failure modes directly into compile-time boundaries, strict config parsing, dependency audits, and mechanical invariant tests keeps `skein` small by construction instead of relying on willpower.
 
 ## Tradeoffs and consequences
 
@@ -81,7 +81,7 @@ Code generation collapses the cost of adding features while leaving debugging, s
 - **Foreclosed / escape hatch:** Core cannot silently absorb UI, chat-platform, or heuristic helper bloat. Escape hatch is explicit: external repos/processes communicating over stable wire contracts, or an owner-approved superseding ADR with measured evidence.
 - **Unresolved enforcement gaps (explicitly tracked):**
   1. CI LOC checks cannot mechanically detect all semantic metric gaming (macro obfuscation, logic stuffed into build scripts/external helper crates); human/adversarial review remains required.
-  2. Compile-time crate separation blocks `honk-node` from calling LLM client code, but preventing `honk-node` from accessing provider credentials also requires OS/runtime credential scoping (separate env/broker injection) designed in Phase 3.
+  2. Compile-time crate separation blocks `skein-node` from calling LLM client code, but preventing `skein-node` from accessing provider credentials also requires OS/runtime credential scoping (separate env/broker injection) designed in Phase 3.
   3. Benchmark regression gates cannot set concrete numeric pass/fail thresholds until Phase 0 (S0-S1) and Phase 1 establish measured baselines.
   4. Final Phase 1 language confirmation (Rust primary vs Go fallback) determines exact dependency/workspace enforcement tooling (`cargo-deny`/`cargo-tree` vs Go module graph checks).
 
@@ -102,8 +102,8 @@ Code generation collapses the cost of adding features while leaving debugging, s
 ## Related decisions
 
 - `ADR-0001`: establishes the `<10K` LOC original 4-layer core that this ADR protects against drift.
-- `ADR-0002`: establishes ephemeral workers, thin `honk-node`, and external harness adapters constrained here.
+- `ADR-0002`: establishes ephemeral workers, thin `skein-node`, and external harness adapters constrained here.
 - `ADR-0003`: defines the accounting, idle-inference, lease, and interrupted-recovery invariants that Section 9 requires testing mechanically.
 - `ADR-0004`: defines the Phase 0 benchmark methodology that will supply measured baselines for Section 6 regression thresholds.
-- `ADR-0006`: preserves Section 5's compile-time zero-LLM-dep rule via a two-binary workspace (`honk` + `honk-node`), rejects legacy runtime compatibility tax, and separates execution environment from tool permissions.
+- `ADR-0006`: preserves Section 5's compile-time zero-LLM-dep rule via a two-binary workspace (`skein` + `skein-node`), rejects legacy runtime compatibility tax, and separates execution environment from tool permissions.
 - `ADR-0007`: generalizes dependency governance into language-neutral policy with advisory removal conditions, prohibits in-binary self-updaters, mandates real-storage crash tests, and sequences Phase 1 storage benchmarking (Round A: Cand 1 vs 4; Round B: Cand 2 & 3).

@@ -39,13 +39,13 @@ Decouple specialist execution across five orthogonal axes (**binding conceptual 
 
 1. **Identity (binding):** Immutable declarative manifests (`profile.toml` in git) specifying prompt, tool allowlist, permission policy, required host capabilities, and required resource leases.
 2. **State (binding):** Separate durable thread history (single authoritative store per `ADR-0007`, mechanism selected empirically in Phase 1) from stateful external resources. Prefer **private per-run MCP processes** whenever semantics and resource cost permit; isolate genuinely shared stateful external resources behind explicit turn-scoped **Resource Leases** with stale-owner fencing (`ADR-0003`).
-3. **Execution (binding):** **Ephemeral OS-sandboxed workers** (`honk`) spawned per task/turn and exiting on completion.
+3. **Execution (binding):** **Ephemeral OS-sandboxed workers** (`skein`) spawned per task/turn and exiting on completion.
 4. **Model (binding):** Explicit per-call or profile-default **Route Pin** `(provider, model, upstream_only, allow_fallbacks=false, max_usd)`, fail-closed.
-5. **Physical Host & Persistent Node (conditional mechanism):** Support local execution first and native FreeBSD 15.2 execution in Phase 1. Keep the persistent Tailscale executor binary (`honk-node`, `POST /runs` + replayable SSE, coordinator lease broker, external harness adapters) and deterministic capability router/static DAG runner as **conditional Phase 3 mechanisms**, built only when Experiment C demonstrates operational needs (disconnect-safe jobs, reattachment, or shared exclusive resource brokerage) that simpler one-shot local/remote execution and private per-run helpers cannot satisfy.
+5. **Physical Host & Persistent Node (conditional mechanism):** Support local execution first and native FreeBSD 15.2 execution in Phase 1. Keep the persistent Tailscale executor binary (`skein-node`, `POST /runs` + replayable SSE, coordinator lease broker, external harness adapters) and deterministic capability router/static DAG runner as **conditional Phase 3 mechanisms**, built only when Experiment C demonstrates operational needs (disconnect-safe jobs, reattachment, or shared exclusive resource brokerage) that simpler one-shot local/remote execution and private per-run helpers cannot satisfy.
 
 ### Independent Critique & Owner Disposition (2026-12-19)
 - Independent adversarial review (`reviews/2026-12-19-independent-reviews-gpt-6.3-astra.md`) noted preserved fleet evidence (9 profiles already multiplexed on 1 gateway, abstention on every organic message in prefix routing, intentional UI edits vs accidental drift, Lando2 on-demand workload) weakened the case for a mandatory persistent distributed daemon.
-- **Owner disposition:** Preserved declarative specialists and 5-axis decoupling as binding product architecture, while making the persistent `honk-node` daemon, capability router, and DAG runner explicitly conditional on Exp C evidence and preferring private per-run MCP processes before shared brokers.
+- **Owner disposition:** Preserved declarative specialists and 5-axis decoupling as binding product architecture, while making the persistent `skein-node` daemon, capability router, and DAG runner explicitly conditional on Exp C evidence and preferring private per-run MCP processes before shared brokers.
 
 ## Rationale
 
@@ -56,7 +56,7 @@ Separating identity, state, execution, model, and host eliminates per-specialist
 - **Makes easy:** Portable declarative specialists, concurrent stateless runs, native FreeBSD execution on Lando2, incremental migration via external harness adapters, and reproducible per-run sandboxing.
 - **Makes harder:** Cold process startup per turn and cold lazy-spawn latency on first leased MCP call; no live mid-turn cross-host state migration.
 - **Operational constraints:** See `ADR-0003` for mandatory boundaries on coordinator-enforced leases, at-most-once delivery semantics, non-zero idle node RAM/transport traffic, and unmeasured resource targets.
-- **Costs:** Maintaining a thin `honk-node` binary (~2,000 LOC target) across macOS and FreeBSD.
+- **Costs:** Maintaining a thin `skein-node` binary (~2,000 LOC target) across macOS and FreeBSD.
 
 ## Supporting evidence
 
@@ -65,14 +65,14 @@ Separating identity, state, execution, model, and host eliminates per-specialist
 
 ## Verification status
 
-`unverified: architecture accepted at design level on 2026-12-19; no honk-node or ephemeral worker code implemented or profiled yet.`
+`unverified: architecture accepted at design level on 2026-12-19; no skein-node or ephemeral worker code implemented or profiled yet.`
 
 ## Related decisions
 
-- `ADR-0001`: defines the 4-layer `honk-core` runtime executed by ephemeral workers.
+- `ADR-0001`: defines the 4-layer `skein` runtime executed by ephemeral workers.
 - `ADR-0003`: records mandatory owner corrections constraining leases, delivery guarantees, and idle resource accounting in this architecture.
-- `ADR-0005`: prohibits direct/transitive LLM client dependencies and provider credential access in `honk-node` and enforces external-first feature admission.
-- `ADR-0006`: formalizes the two-binary workspace (`honk` + `honk-node`), Phase 1 FreeBSD 15.2 compatibility, and orthogonal `ExecutionBackend` boundary.
+- `ADR-0005`: prohibits direct/transitive LLM client dependencies and provider credential access in `skein-node` and enforces external-first feature admission.
+- `ADR-0006`: formalizes the two-binary workspace (`skein` + `skein-node`), Phase 1 FreeBSD 15.2 compatibility, and orthogonal `ExecutionBackend` boundary.
 - `ADR-0007`: preserves single-writer and independent recovery invariants without prematurely selecting CAS, SQLite, or resident coordination.
 
 ### Scoped Amendment — Storage Selection & Implemented Route-Pin Fields (2026-12-20)

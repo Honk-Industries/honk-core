@@ -1,6 +1,6 @@
-# HONK-CORE INVARIANTS
+# SKEIN INVARIANTS
 
-Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
+Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
 
 `I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
 
@@ -20,7 +20,7 @@ Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invar
 
 **I-6 Honest billing:** Recorded cost is provider-settled, verified zero with a reason, not metered (subscription routes only), or unknown. Estimates are never actual expenditure; missing cost is never zero. Subscription quota is never expressed as money, and quota the provider does not report is unknown.
 
-**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Honk says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
+**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Skein says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
 
 ## STATE AND RECOVERY
 
