@@ -168,6 +168,43 @@ Living register preserving **reusable techniques**, **measured trade-offs**, and
 5. **Durable pre-dispatch spending reservations with retained unresolved liability** (`L-04` -> `ADR-0006`, `ADR-0007`).
 6. **Note on unpromoted observations:** `L-06` (instruction framing vs reasoning token expenditure) and `L-08` (Responses API vs Chat Completions) remain recorded as empirical register entries pending targeted experiments; **no new ADR promoted prematurely**.
 
+### 3.3 Local Resource Stewardship on macOS (research, 2026-12-23)
+
+**Status:** accepted by the owner as research direction. Nothing here is implemented, authorized or a decision. It is input for a later design discussion.
+
+**Principle (owner):** resource stewardship through native cooperation, restraint and sensible defaults, not architectural cleverness. The concern is what Skein and the work it starts cost the local machine, wherever the model runs. The operator sets the boundaries once and is not interrupted without need.
+
+**Findings**
+
+| Topic | Finding | Evidence |
+|---|---|---|
+| Core types | The M5 Pro has 5 "Super" and 10 "Performance" cores and no efficiency cores. Published energy savings from efficiency cores do not transfer to it | **VERIFIED:** `sysctl`; XNU `xnu-12377.121.6`, `osfmk/arm/machine_routines_common.c` |
+| Priority of child processes | `posix_spawnattr_set_qos_class_np` accepts only utility and background. In the XNU release read, utility may use every core; background may be confined to fewer and slows network traffic | **VERIFIED (source):** SDK `pthread/spawn.h`; XNU `sched_clutch.c`, `thread_policy.c`. That release is older than macOS 27.3 |
+| Disk flushes | Median for one 2 KB record on the owner's Mac, 40 each: write `0.04 ms`, `fsync` `0.10`, `F_BARRIERFSYNC` `0.64`, `F_FULLFSYNC` `3.50`. Skein uses the last for every record. Apple warns that it "can cause very long system-wide IO stalls". One outside test measured `0.8 s` beside heavy writing | **VERIFIED:** local probe; `setiopolicy_np(3)`. Outside test: wickkit.cc, 2026-10-13, M6 Mac mini, not repeated here |
+| What one full flush covers | It also makes durable everything already synced with `fsync` on the same device | **VERIFIED (documentation):** `fcntl(2)` |
+| Sleep | Skein never asks the system to stay awake. An app can prevent idle sleep but not sleep from a closed lid. Rust's `Instant` does not count time asleep on macOS, so a request's timeout stands still during sleep | **VERIFIED (source, documentation):** `IOPMLib.h`; Rust `std` `sys/time/unix.rs`. **HYPOTHESIS:** after waking, a dead connection can hold a run for the rest of its timeout |
+| Terminal drawing | An animation can cost the window system far more than the program that draws it: `0-7%` to `36-53%` CPU in one report (M1, 144 Hz display) | User report, not repeated here: Claude Code issue 25575 |
+| Reusing connections | `ureq` 2.12.1 retries a POST on a stale pooled connection only before the body is sent. A failure after that would be one more unknown outcome. The saving is about two network round trips | **VERIFIED (source):** `ureq` `src/unit.rs`. No case for a change |
+| Energy counters | `proc_pid_rusage` reports CPU energy per process without root. It excludes GPU, radio and display, and children are separate. No independent check of its accuracy on Apple silicon was found | **VERIFIED (source):** XNU `doc/observability/recount.md`, `sys/resource.h` |
+| Other systems | Intentions carry over, mechanisms do not. FreeBSD's idle priority normally needs root, and UFS `fsync` is reported not to flush the drive's cache. Linux offers cgroups through `systemd --user` | **VERIFIED (documentation):** `rtprio(2)`; FreeBSD review D36371; Linux cgroup v2 |
+
+**Owner direction, 2026-12-23**
+
+- **Concurrency:** bounded and aware of the workload, not one command at a time. Light investigations may run together. Builds and other expensive work are held back. Three things are kept apart: what a command may access, how much it costs the machine, and whether it conflicts with another operation. Reading is not always cheap and writing is not always expensive, so a view does not decide this. No guessing from command text and no elaborate classification.
+- **Terminal interface:** clocks, spinners and animations are allowed, and its design stays the owner's. The limits are needless redraws, wakeups and resource use (`I-18`).
+- **Durability:** today's guarantees stay until a proposed change has a defensible failure model.
+- **Sleep:** respected by default, with an explicit keep-awake policy that lasts only as long as its task.
+- **Priority:** utility for unattended work. Core placement and frequency are left to Darwin.
+- **Resending a model request:** supported if the operator allows it beforehand, for requests that were interrupted, including by sleep. Initial preference: three resends per assignment and at most one per request, configurable and explicitly authorized. The original stays recorded as unknown. Each resend is its own request with its own accounting and counts against the existing request and spending limits. It never extends to repeating a tool's external effects. This needs an ADR, because `I-9` forbids automatic retries today and `I-5` requires explicit authorization.
+
+**Open questions**
+
+1. Who says that work is expensive or conflicts with other work, if not the command text or the view? **HYPOTHESIS:** one small limit on commands running at once, shared with child agents, plus a way for whoever starts a command to ask for a turn of its own, may be enough.
+2. For each kind of journal record, what is lost after a process crash, a kernel panic and a power cut under each kind of flush? **Candidate to test, not adopted:** one full flush before each model request and each irreversible action, and barriers between them.
+3. How often does sleep really break a request, and how does Skein notice quickly after waking?
+4. Which interruptions qualify for a resend?
+5. Does utility priority save energy on this chip, or only keep the machine responsive? No measurement was found.
+
 ---
 
 ## 4. Exploratory Storage, Concurrency & Recovery Candidates (Preserved for Phase 1)
