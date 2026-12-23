@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0008` in part (rule 7, for FreeBSD confinement of arbitrary commands only)
 
 ## Context and problem
 

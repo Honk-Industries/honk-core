@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0008` in part (the four-layer structure)
 
 ## Context and problem
 

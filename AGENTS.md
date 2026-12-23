@@ -5,14 +5,14 @@ Model-agnostic rules. Verify live files first, cite authoritative docs instead o
 ## 1. Vision, Boundaries & Precedence
 
 - **Vision (`PRD.md`, `ADR/README.md`):** Minimal, native agent harness (`honk-core`) for macOS, FreeBSD, and Linux. Optimize **correctly completed work** across three **independent** metrics: **USD**, **energy (J)**, and **elapsed time (s)**. Correctness is a hard constraint; never collapse metrics into one score.
-- **Boundary (`ARCHITECTURE.md`, `ADR/README.md`):** Minimal 4-layer core (`honk` ephemeral worker + conditional thin `honk-node` with zero compile-time LLM deps and zero ambient provider creds). UIs, adapters, deterministic utilities, and isolated integrations stay external.
-- **Precedence:** All accepted ADRs in `ADR/` (`ADR/README.md`; supersede, never silently rewrite; owner holds final authority over product direction) and `INVARIANTS.md` (`I-1`–`I-18`) > `PRD.md` > `ARCHITECTURE.md` > `BENCHMARK.md` > `RESEARCH.md` > `HANDOFF.md` (volatile state and stop gates live here only).
+- **Boundary (`ARCHITECTURE.md`, `ADR/README.md`):** Minimal core built from a journal, a view, a loop and a route (`ADR-0008`). The engine runs one turn and exits. The terminal front end is a separate program in this repository; other UIs, adapters, deterministic utilities, and isolated integrations stay external.
+- **Precedence:** All accepted ADRs in `ADR/` (`ADR/README.md`; supersede, never silently rewrite; owner holds final authority over product direction) and `INVARIANTS.md` (`I-1`–`I-19`) > `PRD.md` > `ARCHITECTURE.md` > `BENCHMARK.md` > `RESEARCH.md` > `HANDOFF.md` (volatile state and stop gates live here only).
 
 ## 2. Binding Decisions vs Preferences vs Hypotheses
 
 Distinguish binding decisions/invariants from preferences and implementation hypotheses explicitly in code, reviews, and docs:
 
-- **Binding invariants:** Defined canonically in [`INVARIANTS.md`](INVARIANTS.md) (`I-1`–`I-18`); cite by ID rather than restating.
+- **Binding invariants:** Defined canonically in [`INVARIANTS.md`](INVARIANTS.md) (`I-1`–`I-19`); cite by ID rather than restating.
 - **Preferences (evidence-based trade-offs):** Runtime backwards compatibility (no legacy shims; keep data portable per `I-15` and `ADR/0006`), language, external UI.
 - **Implementation hypotheses (qualify as unmeasured until verified):** Projected LOC, latency, RSS, energy, write amp, and unvalidated mechanisms or optimizations.
 

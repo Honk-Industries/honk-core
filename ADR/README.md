@@ -7,6 +7,7 @@ Supersede rather than silently rewriting accepted decisions.
 <!-- adr-index:start -->
 | ID | Status | Date | Decision |
 |---|---|---|---|
+| 0008 | accepted (tentative) | 2026-12-23 | [Journal, View, Loop and Route; Recovery by Effect; and Spending Limits That Can Be Enforced](0008-journal-view-loop-route-and-effect-recovery.md) |
 | 0007 | accepted | 2026-12-19 | [Storage, Recovery, Side-Effect Hygiene, Artifact Integrity, and Language-Neutral Dependency Governance Invariants](0007-storage-recovery-read-only-hygiene-and-provenance-invariants.md) |
 | 0006 | accepted | 2026-12-19 | [Native Platform Primitives, No Legacy Compatibility Tax, Two-Binary Workspace, Budget Reservations, and Orthogonal Execution Backends](0006-native-platform-primitives-no-legacy-compat-tax-and-execution-boundary.md) |
 | 0005 | accepted | 2026-12-19 | [Structural Complexity Controls and Core Admission Policy](0005-structural-complexity-controls-and-core-admission-policy.md) |

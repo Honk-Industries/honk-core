@@ -58,6 +58,8 @@ Like `hermes-tmux-workspace`'s `DESIGN.md`, the renderer may show only facts the
 | `DispatchReceipt.error_detail` for cap rejection, provider escape, breach, non-2xx HTTP (`src/engine.rs:320-349,457-466`) | `policy_digest`, `wants`/`has` capability delta, `hard_deny`, approval counts (`02-approval-and-deny`) (Phase 2 policy engine) |
 | Pre-intent refusals stay stderr-only and side-effect-free (record from dispatch onward) | Streaming partial token count after drop (`03-dropped-stream`), human-asserted vs machine-verified uncertain-effect resolution (`04-uncertain-effect`), `ExecutionBackend` / `NO SANDBOX` (`05-no-sandbox`), delegation lineage, remote host/lease fencing (Phase 2–3) |
 
+*Milestone names in this table predate `ADR-0008`; see `ARCHITECTURE.md` section 5 for the current ones.*
+
 Do not build a watcher or multi-agent overview before `honk` runs concurrent work worth watching (`ADR-0005`). These transcripts are the whole interface surface until Phase 2A and delegation exist.
 
 ## Changing them

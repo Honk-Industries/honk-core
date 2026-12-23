@@ -1,78 +1,91 @@
 # honk-core Architecture
 
-This document defines the accepted architecture for `honk-core`, reconciled with all investigation findings and owner corrections as of 2026-12-19. Every claim distinguishes **verified findings**, **design targets (unmeasured)**, and **untested assumptions**.
+The accepted architecture as of `ADR-0008` (2026-12-23, tentative). It describes the target. **The code still has the Phase 2A structure;** the table in section 2 shows what changes, and `HANDOFF.md` tracks progress.
 
-See `INVARIANTS.md` (`I-1`–`I-18`) for binding contracts, `PRD.md` for product requirements, `ADR/` for formal decision records (`ADR-0001` through `ADR-0007`), and `RESEARCH.md` for source citations.
-
----
-
-## 1. Architectural Decision Summary
-
-1. **Build an original minimal harness (`honk-core`)** instead of reimplementing Hermes, forking Hermes, or adopting any existing harness wholesale (`ADR-0001`).
-2. **Decouple the 5 axes coupled inside Hermes profiles**: Identity, State, Execution, Model, and Physical Host (`ADR-0002`).
-3. **Adopt a 4-layer runtime in a two-binary workspace (`C1`, `ADR-0006`):** Prototyped first in zero-dependency Python 3 stdlib (Phase 0 wire proof and benchmark), then built as **two sibling native binaries** from one Rust workspace: **`honk`** (ephemeral CLI/worker, Layers 1-3) and **`honk-node`** (optional persistent thin daemon with zero direct or transitive LLM wire crate dependency and zero ambient provider credentials). Establish native **FreeBSD 15.2** build and execution compatibility in **Phase 1** alongside macOS 27.3 `arm64` and Linux (Go remains the sole fallback if build/onboarding simplicity outweighs Rust).
-4. **Enforce realistic operational boundaries** (`ADR-0003`):
-   - Resource leases are **coordinator-enforced**, not automatically kernel-enforced; all access paths must honor them or be isolated behind the broker.
-   - Persistent host nodes still consume some **unmeasured idle RAM and control-plane/OS network traffic**; `I-18` requires zero idle inference and zero unsolicited provider/catalog API traffic, not literal zero bytes on the wire.
-   - Durable messaging and idempotency keys prevent duplicate coordinator acceptance (**at-most-once** automatic replay, `I-9`), **not** true exactly-once external side effects.
-   - All projected `honk-core` resource numbers remain **design targets (unmeasured)** until profiled on target hosts.
-5. **Bind structural complexity and admission controls** (`ADR-0005`, `I-4`, `I-17`):
-   - Optimize **mandatory execution-path complexity**, not aggregate repo LOC; treat code generation as cheap and permanent ownership as expensive.
-   - CI-enforced `<10K` handwritten core LOC (Layers 1-3), `1K` LOC/file review threshold, dependency allowlist + transitive auditing, no metric gaming (`I-17`).
-   - Prohibit direct/transitive LLM client dependencies and provider credential access in `honk-node`.
-   - Explicit context transformations only at safe execution boundaries, preserving authoritative append-only DAG/billing state (`I-8`); mechanically test all six zero-tolerance invariant suites (`BENCHMARK.md:95-101`, `ADR-0005` D-2 amendment, 2026-12-20); require owner-approved superseding ADRs to relax constraints.
-6. **Native platform primitives, no legacy compatibility tax, pre-dispatch reservations, and orthogonal execution backends** (`ADR-0006`):
-   - Backwards compatibility is a preference, not an invariant; prefer native OS primitives under consistent behavioral contracts over lowest-common-denominator shims; separate runtime compatibility from offline data portability (`I-15`).
-   - Permit isolated, measurable, reversible optimization experiments independently of demonstrated production benefit, requiring empirical justification before adopting as defaults.
-   - Enforce `I-7` strict-cap reservations (`C2`, covering all billable components) independently of ordinary `I-6` usage accounting.
-   - Enforce `I-13` via `ExecutionBackend` (established in Phase 2, with **Apple Container** as a planned optional backend deferred until justified); zero implicit container startup or silent fallback to host execution (`I-4`).
-   - Client sequencing (`C4`): CLI + thin external TUI first; evaluate `hermes-native` reuse vs The-Lounge-style self-hosted web client afterward.
+See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
 
 ---
 
-## 2. Four-Layer Core Runtime
+## 1. Shape
+
+One engine process runs one turn and exits. It reads the thread's **journal**, uses the **loop** to choose the next **effect**, records the intent, and performs it through a **route** or inside a **view**.
 
 ```text
-Layer 4: Surfaces, Adapters & Optional Host Node (interchangeable, zero core coupling)
-  - CLI (`honk run`, `honk chat`), JSONL/RPC stdio, ACP adapter
-  - Lightweight client-side static DAG runner (deterministic scripts + bounded LLM runs)
-  - Thin External Harness Adapters (wrap stock Hermes, Codex, Pi, etc. during migration)
-  - Optional thin Tailscale host executor (`honk-node`: POST /runs + replayable SSE)
-------------------------------------------------------------------------------
-Layer 3: Session, Policy, Hooks & Execution Sandbox
-  - Authoritative per-thread store + optional reconstructible indexes (`I-8`–`I-12`;
-    blob publication ordering, privacy-scoped dedup; Candidate 1 canonical on
-    tested macOS APFS and FreeBSD 15.2/ZFS, no Round B authorized; `ADR-0007`)
-  - Declarative fail-closed policy engine (`allow | ask | deny` + path/command globs;
-    non-overridable `deny`; `I-4`, `I-13`)
-  - Deterministic hook runner (`PreToolUse`, `PostToolUse`, `PreCompact`; exit 2 vetoes)
-  - OS Sandbox wrapper per tool subprocess (macOS Seatbelt `sandbox-exec`,
-    FreeBSD `Capsicum`/unprivileged sandbox, Linux `Landlock`/`seccomp`/`bwrap`;
-    network denied by default; `I-13`)
-  - Optional hidden-Git-ref workspace checkpoints (no user branch pollution)
-------------------------------------------------------------------------------
-Layer 2: Pure Deterministic Agent Loop (in-memory state machine)
-  - Explicit inputs: `(system_prompt, messages, tools, route_pin, budgets)`
-  - Zero ambient globals, zero auto-discovered skills/plugins, event-driven (`I-2`, `I-18`)
-  - Hard per-run caps: `max_calls`, `max_usd` (on provider-billed cost),
-    `max_wall_seconds`, `max_retries=0` default (`I-5`, `I-7`)
-  - Explicit opt-in transforms only (compaction off by default; `I-2`, `I-3`)
-------------------------------------------------------------------------------
-Layer 1: Pure Single-Call Wire & Accounting Engine
-  - Strict single-call wire discipline (`I-1`, `I-3`, `I-18`)
-  - Explicit route pin (`I-5`, `src/config.rs:31-66,108-113`): `(base_url, model,
-    provider_only -> provider.only, allow_fallbacks: false,
-    expected_response_provider)` plus optional wire/bound fields; budget cap
-    lives separately in `budget.cap_usd` (`data_collection` and
-    `reasoning_effort` are not implemented in `src/config.rs`)
-  - Ground-truth billing (`I-6`): captures inline provider `usage.cost`,
-    `usage.cost_details.upstream_inference_cost`, `response.provider`, `response.id`,
-    cache status header (`Settled`, `VerifiedZero` with reason, nullable `Unknown`;
-    `ADR-0003` D-1 amendment, 2026-12-20); optional out-of-band generation backfill
-  - Zero startup catalog fetches (`models.dev` / `/api/v1/models` never on hot path)
+ front ends          honk ask    honk chat    scripts, ssh        no key, no authority
+                         |           |             |
+                         +-----------+-------------+
+                                     | events out, control in
+ engine              +---------------v------------------+
+ one turn, holds     |  loop <-> journal                |-----> model
+ the key, never      |   |           |                  | route
+ runs model-written  |  view      anchor, spend index   |
+ code                +---+------------------------------+
+                         | command + view
+ hands               +---v------------------+
+ confined child,     |  read   edit   exec  |-----> workspace
+ no key              +----------------------+
 ```
 
+- **Journal:** append-only and hash-chained, the only authority for what happened and what it cost (`I-6`, `I-8`, `I-9`).
+- **View:** folders, writable paths, network, macOS tools and host. Enforced by the operating system (`I-13`).
+- **Loop:** a pure function from journal state to the next effect. No I/O and no hidden state.
+- **Route:** one pinned model and provider, one request, exact usage (`I-1`, `I-5`, `I-6`).
+- **Effect:** a model call, a command, an edit or a child agent.
+- **Role:** a file naming a prompt, a view, allowed routes, spending limits and checks.
+
+---
+
+## 2. Responsibilities
+
+| Area | Today | Target |
+|---|---|---|
+| Framing | Two near-identical parsers in `src/store.rs` and `src/ledger.rs` | One `src/frame.rs` |
+| Journal | Thread log without tool content | Records `open`, `say`, `intent`, `receipt`; later `mark` and `resolve`. Tool output and raw replies stored, so every request can be rebuilt byte for byte |
+| Loop | `src/tool_loop.rs` ends the run on a denial or tool error | Errors return to the model as results |
+| Route | New HTTP agent per request; response id discarded | One agent per turn; model and provider both checked; id kept |
+| Tools | `read`, loopback routes only | `read`, `edit`, `exec`, inside the view |
+| Permission | Path globs in `src/policy.rs` | The view. Asking happens only to widen it |
+| Credentials | Environment variable | File with mode `0600`, denied by every view |
+| Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for live routes, with no guaranteed bound; settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
+| Stale copies | Checked only with a budget | Anchor outside the thread (`I-10`) |
+| Recovery | Uncertain threads stay blocked | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
+| Front end | JSON output only | `honk chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
+| Remote hosts | None | `honk hand` over ssh |
+
+### Recovery
+
+| Effect | Outcome unknown after an interruption |
+|---|---|
+| Read-only command | The model is told and may run it again |
+| Model call | Cost is recorded as unknown, an open liability. The operator may send again |
+| Command limited to snapshotted folders | The model is told; the operator sees the difference and can undo |
+| Command with network access | The operator is asked. Other external effects wait |
+
+### Confinement by platform
+
+| Platform | Mechanism | State |
+|---|---|---|
+| macOS | Seatbelt through `sandbox-exec` | One-file read implemented; `exec` view next |
+| Linux | `bwrap` as an external program | Not implemented; refuses |
+| FreeBSD | Dedicated low-privilege account over ssh | Not implemented; refuses |
+
+Unsupported confinement refuses to run (`I-4`). Apple Container stays an optional later host for Linux-only or untrusted work, under the constraints in `ADR-0006` decision 5.
+
+---
+
+## 3. Boundaries that stay
+
+- **At-most-once execution** (`ADR-0003`). Honk never claims exactly-once external effects.
+- **Storage** (`ADR-0007`). The log format, durability tiers, blob ordering, garbage-collection safety and read hygiene are unchanged. Deduplication stays inside one thread (`ADR-0008` section 8). Power-loss durability is not claimed (`I-12`).
+- **Delegation** (`I-14`). A child runs with the intersection of its parent's view and its role, a share of the limit, and its own journal.
+- **Integrations stay outside the core** (`ADR-0005`). MCP servers and domain tools are ordinary programs called through `exec`.
+- **Shared stateful resources** (`ADR-0003`). Prefer a private process per run. Anything truly shared needs a coordinator-enforced lease, stale-owner fencing, and brokered sockets and credentials on every access path, including `exec`.
+- **Context changes** (`ADR-0005` rule 8) happen only when requested or configured, and only between turns. They never rewrite the journal, never call a model unless asked (`I-3`), and keep everything a later step depends on readable.
+- **`honk-node`,** if ever built, keeps its compile-time ban on LLM crates and provider credentials.
+
 ### Proven Patterns Borrowed (and Anti-Patterns Rejected)
+
+Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and the `POST /runs` server are no longer planned.
 
 | Source System | Pattern Adopted in `honk-core` | Anti-Pattern Explicitly Rejected |
 |---|---|---|
@@ -87,53 +100,6 @@ Layer 1: Pure Single-Call Wire & Accounting Engine
 
 ---
 
-## 3. Five-Axis Decoupled Distributed Architecture
-
-Instead of running one resident application/profile directory per specialist, `honk-core` separates five orthogonal concerns:
-
-| Axis | Artifact / Mechanism | Ownership & Lifecycle |
-|---|---|---|
-| **1. Identity** | Immutable declarative manifest (`profile.toml` in git): system prompt ref, tool allowlist, permission policy, required host capabilities, required resource leases. | Version-controlled data. Portable across all hosts with zero per-host config drift. |
-| **2. State** | **(a) Thread State:** Single authoritative per-thread durable store + optional reconstructible indexes (`I-8`, `ADR-0007`: Candidate 1 canonical on tested macOS APFS and FreeBSD 15.2/ZFS; no Round B authorized) addressed by `thread_id`. **(b) Stateful Resource State:** Prefer private per-run MCP processes where feasible; isolate genuinely shared external sessions behind an explicit **Resource Lease** with stale-owner fencing (`ADR-0003`). | Thread state is durable on disk independent of process lifetime (`I-10`). Stateful helpers lazy-spawn and idle-reap cleanly. |
-| **3. Execution** | Ephemeral OS-sandboxed `honk` subprocess spawned per task/turn, exiting on completion. | Zero idle worker RAM, zero fd accumulation, per-run budget and sandbox isolation (with published per-backend capability matrices, `I-13`). |
-| **4. Model** | Explicit **Route Pin** (`I-4`, `I-5`, `src/config.rs:31-66,108-113`): `route.{base_url, model, provider_only, allow_fallbacks: false, expected_response_provider}`; optional budget cap in `budget.cap_usd` (not on `RouteConfig`). | Evaluated per call (`I-4`, `I-5`). |
-| **5. Physical Host (conditional `honk-node`)** | Local-first execution + Phase 1 native FreeBSD 15.2 execution; optional thin Tailscale executor binary (`honk-node`, conditional on Exp C evidence) across Honk (macOS arm64), Mini (macOS arm64, always-on), and Lando2 (FreeBSD 15.2 amd64). | Persistent host daemon, durable inbox/outbox, and shared broker leases are implemented only when Exp C demonstrates operational needs beyond one-shot execution and private per-run helpers. |
-
-```text
-Caller (CLI / Static DAG Runner / External UI)
-  |  explicit target, capability tag, or explicit planner escalation
-  v
-Deterministic Capability Router (pure library, zero inference)
-  |  resolves: profile.toml + route_pin + target_host + required_leases
-  |  mandatory idempotency_key + authenticated transport identity
-  v  HTTPS over Tailscale (POST /runs + replayable SSE GET /runs/{id}/events)
-+---------------------------+---------------------------+---------------------------+
-| honk-node @ Honk (macOS)  | honk-node @ Mini (macOS)  | honk-node @ Lando2 (FBSD) |
-| caps: arm64, darwin, wii, | caps: always_on, wol,     | caps: freebsd15, zfs,     |
-|       rea_tools, local_ml |       infra, relay        |       amd64, network      |
-+---------------------------+---------------------------+---------------------------+
-| Inside each honk-node (idle: zero LLM calls; non-zero unmeasured RAM/OS traffic): |
-|  1. Durable Inbox/Outbox (keyed by idempotency_key; states: queued | leased |     |
-|     running | awaiting_approval | completed | failed | interrupted)               |
-|  2. Coordinator Lease Manager (per-resource exclusive FIFO lock + TTL/crash reap; |
-|     enforced only across paths routed through the broker / isolated credentials)  |
-|  3. Ephemeral Executor: spawns OS-sandboxed `honk-core run` or Harness Adapter    |
-|  4. Standardized `usage_event` emitter (provider-settled cost, nullable unknowns) |
-+-----------------------------------------------------------------------------------+
-```
-
-### Operational Reality & Boundary Invariants (Post-Correction)
-1. **Coordinator-enforced leases, stale-owner fencing & private-process preference (`ADR-0003`):** Prefer private per-run MCP processes wherever feasible. For genuinely shared stateful resources, leases are coordinator-enforced (not automatically kernel-enforced), identified independently of receiving host, require brokered socket/credential isolation across all access paths, and enforce **stale-owner fencing** (monotonic generation token or verified prior-owner termination) before reassignment.
-2. **Delivery semantics (`ADR-0003`):** Mandatory `idempotency_key` deduplicates coordinator dispatch and crash recovery marks in-flight runs `interrupted` without automatic retry (at-most-once execution). External side effects (sending mail, remote mutations) cannot be guaranteed exactly-once unless the downstream API itself supports idempotency.
-3. **Idle footprint & conditional two-binary `honk-node` isolation (`ADR-0002`, `ADR-0003`, `ADR-0005`, `ADR-0006`):** `honk` and conditional `honk-node` compile as two sibling binaries from one workspace; `honk-node` (built only if Exp C justifies a persistent daemon) is prohibited at compile time from importing any direct or transitive LLM client crate and prohibited at runtime from holding ambient provider credentials. Any persistent node consumes unmeasured resident memory and Tailscale/OS/heartbeat transport traffic, both of which must be empirically measured rather than assumed zero.
-4. **Fail-closed capability routing (`I-4`, `ADR-0002`, `ADR-0005`):** Explicit targets (`@infra`, capability tags, DAG steps) dispatch deterministically with zero LLM hop; ambiguous natural-language inputs fail closed and escalate to an explicit planner run.
-5. **Safe-boundary execution control & context transforms (`I-8`, `I-9`, `ADR-0005`, `ADR-0006`):** Compaction/pruning, cooperative `pause`/`resume`, and mid-turn `steer` occur strictly at safe execution boundaries, preserving authoritative records and explicit context dependencies; pending instructions are acknowledged, ordered, and never silently discarded. Local rewind reverts local controlled state only, never external effects.
-6. **Execution backend capability matrices (`I-4`, `I-13`, `ADR-0006`):** `ExecutionBackend` covers native OS sandboxes (`Seatbelt`, `Capsicum`, `Landlock`+`seccomp`+`bwrap`), Git worktrees, and the deferred optional Apple Container micro-VM. Backends are not interchangeable; each publishes a capability matrix, with zero implicit container startup, silent posture rewrites, or host fallback.
-7. **Strict-cap reservations vs ordinary accounting (`I-6`, `I-7`, `ADR-0006`, `ADR-0007`):** Strict-cap reservations cover all billable components durably and atomically; writing off an unresolved loss never silently restores spendable capacity under an unchanged cap. Ordinary usage accounting remains independent of strict-cap enforcement.
-8. **Storage & operational caveats (`I-8`–`I-12`, `I-16`, `I-17`, `ADR-0007`):** Candidate 1 is canonical on tested macOS APFS and FreeBSD 15.2/ZFS (no Round B authorized). Publish external blobs strictly before referencing events with GC race protection and privacy-scoped deduplication. Scoped read-only inspection permits explicit caller-designated export paths while leaving protected targets untouched. Atomic `rename(2)` (namespace publication, not a durability barrier) and lossless divergence do not guarantee safe concurrent execution or universal filesystem semantics; causal latency profiling stays distinct from direct energy measurement.
-
----
-
 ## 4. Rejected Alternatives
 
 | Alternative | Status | Primary Evidence for Rejection |
@@ -145,17 +111,24 @@ Deterministic Capability Router (pure library, zero inference)
 | **Adopt T3 Code as harness** | Category mismatch (`ADR-0001`) | Control plane wrapping external CLIs, not an inference runtime; retained as a potential external UI over ACP/RPC. |
 | **Persistent agent daemons per specialist** | Rejected (`ADR-0002`) | Conflates durable thread history with resident processes; drives RSS/fd bloat and idle timer leakage. |
 | **Distributed actor framework / workflow broker** | Rejected (`ADR-0002`) | Disproportionate operational complexity for a 3-host personal/research tailnet; a durable inbox + static client-side DAG runner covers actual workloads. |
+| **Resident `honk-node` daemon** | Deferred (`ADR-0008`) | Confined commands over ssh cover the known need without a listener, an inbox or a provider key on the far host. |
+| **Capsicum for arbitrary commands** | Rejected (`ADR-0008`) | It removes global namespaces that ordinary programs need even to fork and exec. A dedicated account is used instead. |
+| **Command-pattern approval** | Rejected (`ADR-0008`) | Flags carry almost no information about shell scripts, and approvals become automatic. |
+| **Strict caps on live routes** | Rejected (`ADR-0008`) | No provider offers an enforceable complete bound, and worst-case reservations exceed real spend by orders of magnitude. |
 
 ---
 
-## 5. Phased Implementation Roadmap
+## 5. Roadmap
 
-*(Live milestone status and stop gates live in `HANDOFF.md`; Phase 0 and Phase 1 are complete on macOS and FreeBSD 15.2.)*
+*(Live status and stop gates are in `HANDOFF.md`. Phases 0, 1 and 2A are complete. This table replaces Phases 2B to 4.)*
 
-| Phase | Scope | Stack & Complexity Target | Exit Gate |
-|---|---|---|---|
-| **Phase 0: Control & Wire Proof** | Build offline loopback `mock_server.py` (enforced loopback-only OS network) + Clean-Room Tier 0 stateless runner; run Stage S0 (`$0.00`, >=35m idle) first, then add S1 live forwarder + hard USD breaker for approved Stage S1 against **Hermes Zero** (control), Stock Hermes, Optimized Production, and locally installed Pi/OpenCode/Codex. | Zero-dep Python 3 stdlib (~500 LOC total) | Empirical measurements replace all unmeasured assumptions and seed `ADR-0005` baseline regression thresholds. |
-| **Phase 1: `honk-core` Layers 1-2 (`honk` binary + FreeBSD compat + Storage Spike)** | Native `honk` binary (blank single-call baseline, atomic pre-dispatch reservations + independent billing ledger, durable intent/receipts; `cancel`/`pause`/`resume`/`steer` explicitly deferred to Phase 2 per `HANDOFF.md:8,43,95`) + Round A storage spike (Candidate 1 admitted canonical on tested macOS APFS and FreeBSD 15.2/ZFS; Candidate 4 frozen; no Round B authorized per `ADR-0007` 2026-12-20 amendment) + `ADR-0005`/`ADR-0007` CI checks + native FreeBSD 15.2 build/smoke execution. | Rust primary / Go fallback (~3,000 LOC target, unmeasured) | Wire conservation, disabled-component init, idle-inference, real-storage `SIGKILL`/concurrency/backup-recovery tests pass on Honk (macOS arm64) and Lando2 (FreeBSD 15.2); Candidate 1 admitted via ADR amendment; beats Hermes Zero on measured non-inference metrics. |
-| **Phase 2: Layer 3 (Execution Boundary, Sandbox, Policy, 4 Tools, Hooks)** | Clean `ExecutionBackend` contract (preserving native execution, read-only research, Git worktrees, isolated computation, artifact-only workflows; Apple Container interface boundary defined, backend deferred), `cancel`/`pause`/`resume`/`steer` contract (deferred from Phase 1 per `HANDOFF.md:8,43,95`), `read/write/edit/exec` tools, declarative fail-closed policy engine, exit-2 veto hooks, OS sandboxes (Seatbelt / Capsicum / Landlock+bwrap), thin external TUI prototype (start is an owner decision after Phase 2A; design spec and golden transcripts in `honk-tui-golden/`). | Rust (~3,500 LOC target) | Adversarial policy/sandbox fail-closed suite (`BENCHMARK.md:95-101`, `ADR-0005` D-2 amendment) passes (credential-path blocks, sandboxed network deny, malformed policy/unknown-key startup abort, zero silent host fallback). |
-| **Phase 3: Selective Layer 4 Capabilities (`honk-node` sibling binary)** | Lazy per-run MCP attachment, deterministic Tree-sitter RepoMap helper, optional opt-in cache markers (zero warming), sibling `honk-node` binary (POST+SSE+leases+artifact retrieval+harness adapters, compile-time zero LLM deps, zero ambient provider creds), lightweight static DAG runner; optional Apple Container backend only if empirically justified; evaluate `hermes-native` reuse vs The-Lounge web client. | Rust (~3,000-5,000 LOC target; Layers 1-3 `<10K` LOC, `honk-node` `<2K` LOC) | Benchmarks prove lazy MCP + RepoMap reduce total task cost; interrupted-mutation recovery + `honk-node` zero-LLM-dep checks pass; `honk-node` idle RAM/network measured on Honk, Mini, and Lando2. |
-| **Phase 4: Shadow Specialist Migration** | Shadow-run one stateless specialist alongside stock Hermes on paired workloads; verify correctness, billing, and rollback before any owner-approved cutover. | Routing/config only; stock Hermes intact | Zero invariant/correctness regressions, measured improvement with 95% bootstrap CI, verified rollback, explicit owner sign-off. |
+| Milestone | Delivers | Done when |
+|---|---|---|
+| **Gate** | One command that runs every test and the dependency check; the flaky mock server fixed | Repeated full runs pass |
+| **M1 Ask** | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Honk |
+| **M2 Change** | `edit`, network, read-only macOS tools, snapshots, undo, checks. Roles `dev`, `research`, `host` | Three reviewed changes merged, one outside Honk |
+| **M3 Live in it** | `honk chat`, interrupt, resume, child agents, model choice per task | Ten sessions with no manual state repair. **The owner decides whether to continue** |
+| **M4 Long haul** | Context stubs, explicit handoff to a fresh thread | Prompt tokens per completed task fall with no loss in pass rate |
+| **M5 Reach** | `honk hand` over ssh to Mini, then Lando2, then Linux | A real FreeBSD diagnosis finishes with no provider key on that host |
+
+M5's first step may come before M4. The journal is the critical path; the route and the view can proceed beside it once `Effect` and `Receipt` are agreed.

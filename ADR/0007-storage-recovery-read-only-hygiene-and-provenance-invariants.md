@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0008` in part (blocking on every uncertain effect, and the ledger as a second authority for cost)
 
 ## Context and problem
 

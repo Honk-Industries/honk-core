@@ -1,62 +1,66 @@
 # honk-core
 
-A small, auditable execution runtime for language model agents.
+A small agent runtime that tells you the truth about what it did.
 
-`honk-core` is not an assistant. It is the foundation an assistant could be built on, without inheriting the operational complexity of one. It mediates between four parties:
+Language models guess for a living. That is fine. The software around them should not. honk-core sits between you, a model and your computer, and its job is to be the boring one: it writes down what it is about to do, does it once, records what happened, and stops.
 
-- the human, who provides intent and authority
-- the model, which provides reasoning
-- the host, which provides execution capabilities
-- the ledger, which records what actually happened
+When it doesn't know something, it says so. That turns out to be the unusual part.
 
-Models and interfaces are interchangeable; the runtime is the trusted intermediary. Its job is to make probabilistic intelligence operate within deterministic boundaries.
+## What it promises
 
-The intended experience is almost boring. You give it a task. It does the work within its authority, asks when it must, tells you what happened and what it cost, and stops.
+- **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact. (One known hole: a setting that marks a route as free is believed even for a remote address. It is on the list to fix.)
+- **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, honk says the outcome is unknown. It does not try again and hope.
+- **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
-## In practice
+These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
 
-- **Every cost is billed or unknown.** Each request records what the provider actually charged, or is marked unknown. Costs are never estimated from a price catalog, and never written down as $0.00 by default (`I-6`).
-- **Nothing runs that you didn't ask for.** No background calls, no auto-generated titles, no cache warmers, no silent fallback to another model or provider (`I-2`, `I-3`, `I-5`, `I-18`).
-- **What it can't verify, it refuses.** Unknown config keys, unpinned routes and unsupported sandboxes stop the run instead of degrading quietly (`I-4`, `I-13`).
-- **Effectiveness is measured, not assumed.** Work counts only when it is verified correct. Cost, energy and time are reported separately, never folded into one score.
+## Where it is today
 
-All 18 binding invariants live in [`INVARIANTS.md`](INVARIANTS.md).
+Early. The foundation works. The agent on top of it mostly does not exist.
 
-Written in Rust for macOS (arm64) and FreeBSD (amd64). Linux is planned but unverified.
+**Works**
 
-## What honk-core will not become
+- Single requests and multi-turn threads, with attributable cost.
+- A thread log and a spending ledger that survive being killed mid-write.
+- Hard spending caps on local routes.
+- One confined tool: reading a file, on macOS, with a local model.
 
-A personal assistant platform, an orchestration framework, a messaging gateway, a vector database or a plugin marketplace. It will not use a model to decide which model to call, or a background request to decide whether a background request is needed. It will not add features because other harnesses have them.
+**Does not work yet**
 
-A capability gets in when evidence shows it is worth its permanent cost. How far that minimalism can go without hurting task effectiveness is still an open question; answering it is the purpose of Experiment B in [`BENCHMARK.md`](BENCHMARK.md).
+- Tools on live providers, editing files, or running commands.
+- Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so honk refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
+- Continuing some interrupted threads. A timeout or a denied read can leave one stuck. This is the next thing to fix.
+- An interactive interface. What exists is [a set of drawings](honk-tui-golden/) with strong opinions.
+- Linux.
 
-## Status
+If you want an agent for this afternoon, use a different one. There are several good ones, and [`RESEARCH.md`](RESEARCH.md) compares eight.
 
-Early. Phase 1 is complete: the single-request client, multi-turn threads, crash-safe storage and the spending ledger. Phase 2A (one confined read-only tool round trip) is complete and merged; Phase 2B requires explicit owner start. Current state and the next gate are in [`HANDOFF.md`](HANDOFF.md), the only document that tracks live status.
+## Where it is going
 
-**Works today**
+The next design has four parts:
 
-- `honk run`: one request, one response, attributable cost. Threads are stored optionally.
-- A crash-safe thread log and spending ledger, with inspect, recover and reconcile commands.
-- Strict spending caps on local and loopback routes.
+| Part | Job |
+|---|---|
+| **Journal** | Remembers everything that was intended and everything that happened |
+| **View** | Says what a command can touch. The operating system enforces it |
+| **Loop** | Reads the journal and picks the next step |
+| **Route** | Reaches one model, the one you chose |
 
-**Not yet**
+The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. honk will ask only when a command needs to reach further than you already allowed.
 
-- Write/edit/exec tools, sandboxed execution beyond the bounded read-only round trip, an interactive TUI (its design is specified in [`honk-tui-golden/`](honk-tui-golden/)), Linux support.
-- Strict caps on live provider routes. These are refused by design until a provider offers an enforceable upper bound on cost.
+It is accepted tentatively and not built. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-## Build
+## Try it
+
+Written in Rust, with five direct dependencies. Tested with Rust 1.98.1 on macOS (arm64) and FreeBSD (amd64).
 
 ```sh
 cargo build --release --locked
 cargo test --offline --locked
 ```
 
-Five direct dependencies. Tested with Rust 1.98.1. The core's size and dependency limits are checked by [`scripts/check_adr0005.py`](scripts/check_adr0005.py).
-
-## Use
-
-Configuration is a single JSON file. Unknown or duplicate keys are rejected, and the API key is read only from the environment variable the config names:
+Settings live in one JSON file. The key is read only from the environment variable you name:
 
 ```json
 {
@@ -72,39 +76,54 @@ Configuration is a single JSON file. Unknown or duplicate keys are rejected, and
 ```
 
 ```sh
+# one request, nothing saved
 honk run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store
+
+# a thread that remembers
 honk run --config route.json --prompt "..." --thread ./threads/demo
 honk inspect --thread ./threads/demo
+
+# after a crash
 honk recover --thread ./threads/demo
+
+# what a local budget has spent
 honk ledger status --ledger ./ledger
 ```
 
-`honk run` prints a JSON outcome that includes the billing state: settled, verified zero, or unknown.
+`honk run` prints JSON, including whether the cost was settled, verified as zero, or unknown.
 
-## Evidence
+## Numbers
 
-Claims in this repository are tagged as verified, unmeasured or hypothesis. Evidence lives in [`bench/`](bench/), and independent reviews live in [`reviews/`](reviews/).
+One blank request to a local mock server, median, on an arm64 Mac:
 
-One headline number, with its scope: a single blank request against a local mock server, on macOS arm64 under Seatbelt containment, took a median of 55 ms cold and 89 ms warm. A minimal Python client took 178 ms and 171 ms; a minimal stock-agent baseline took about 1.8 s. This measures runtime overhead only, not task performance. ([results](bench/phase1/results/2026-12-20-m1c-macos-r2/))
+| | Cold | Warm |
+|---|---:|---:|
+| honk | 55 ms | 89 ms |
+| A minimal Python client | 178 ms | 171 ms |
+| A stripped-down full agent (Hermes) | 1,815 ms | 1,823 ms |
 
-## Documents
+Honk ran in a separate session, hours after the others, which is probably why its warm result is slower than its cold one. This measures overhead, not usefulness. **Nothing here shows that honk completes real work better or cheaper than anything else.** That has not been tested. When it is, the result goes here either way. ([honk's results](bench/phase1/results/2026-12-20-m1c-macos-r2/), [the others](bench/phase0/results/2026-12-20-s0-native-time-supplement/))
 
-| | |
+## What it will not become
+
+A personal assistant platform, a chat gateway, a plugin marketplace or a vector database. It will not ask one model which model to ask. It will not gain a feature because another agent has it.
+
+## Finding your way around
+
+| Read this | For |
 |---|---|
-| [`INVARIANTS.md`](INVARIANTS.md) | The 18 binding invariants (`I-1`–`I-18`) |
-| [`PRD.md`](PRD.md) | What honk is for, capabilities, targets, and non-goals |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | The four-layer runtime and rejected alternatives |
-| [`ADR/`](ADR/) | Architecture decisions, with dated amendments |
-| [`BENCHMARK.md`](BENCHMARK.md) | Measurement methodology and acceptance gates |
-| [`RESEARCH.md`](RESEARCH.md) | Survey of eight agent harnesses and lessons learned |
-| [`HANDOFF.md`](HANDOFF.md) | Current state and stop gates |
-| [`AGENTS.md`](AGENTS.md) | Operating rules for agents working in this repository |
-| [`honk-tui-golden/`](honk-tui-golden/) | The terminal interface's design, as golden transcripts |
+| [`INVARIANTS.md`](INVARIANTS.md) | The rules, and the only file worth memorizing |
+| [`HANDOFF.md`](HANDOFF.md) | What is true right now, including what is broken |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | The design and the roadmap |
+| [`ADR/`](ADR/) | Why each decision was made, and what lost |
+| [`PRD.md`](PRD.md) | What it is for |
+| [`BENCHMARK.md`](BENCHMARK.md) | How claims get tested |
+| [`RESEARCH.md`](RESEARCH.md) | What other agents taught us |
+| [`reviews/`](reviews/) | Independent reviews, including the unflattering ones |
+| [`AGENTS.md`](AGENTS.md) | House rules for the models that work here |
 
-## Relationship to Hermes Agent
+Much of this repository was written by language models, supervised by one person. That is a large part of why it keeps so many receipts.
 
-honk is independent of [Hermes Agent](https://github.com/NousResearch/hermes-agent) and does not modify it. A minimal Hermes configuration served as the experimental control in Phase 0.
-
-## License
+honk is independent of [Hermes Agent](https://github.com/NousResearch/hermes-agent), which served as the comparison baseline.
 
 Apache-2.0.

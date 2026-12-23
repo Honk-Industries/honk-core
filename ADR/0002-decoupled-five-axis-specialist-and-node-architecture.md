@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0008` in part (the five axes as binding structure, kept as vocabulary; the capability router)
 
 ## Context and problem
 
@@ -44,7 +44,7 @@ Decouple specialist execution across five orthogonal axes (**binding conceptual 
 5. **Physical Host & Persistent Node (conditional mechanism):** Support local execution first and native FreeBSD 15.2 execution in Phase 1. Keep the persistent Tailscale executor binary (`honk-node`, `POST /runs` + replayable SSE, coordinator lease broker, external harness adapters) and deterministic capability router/static DAG runner as **conditional Phase 3 mechanisms**, built only when Experiment C demonstrates operational needs (disconnect-safe jobs, reattachment, or shared exclusive resource brokerage) that simpler one-shot local/remote execution and private per-run helpers cannot satisfy.
 
 ### Independent Critique & Owner Disposition (2026-12-19)
-- Independent adversarial review (`reviews/2026-12-19-independent-reviews-gpt-6.3-astra.md`) noted preserved fleet evidence (9 profiles already multiplexed on 1 gateway, `529/529` abstentions on organic prefix routing, intentional UI edits vs accidental drift, Lando2 on-demand workload) weakened the case for a mandatory persistent distributed daemon.
+- Independent adversarial review (`reviews/2026-12-19-independent-reviews-gpt-6.3-astra.md`) noted preserved fleet evidence (9 profiles already multiplexed on 1 gateway, abstention on every organic message in prefix routing, intentional UI edits vs accidental drift, Lando2 on-demand workload) weakened the case for a mandatory persistent distributed daemon.
 - **Owner disposition:** Preserved declarative specialists and 5-axis decoupling as binding product architecture, while making the persistent `honk-node` daemon, capability router, and DAG runner explicitly conditional on Exp C evidence and preferring private per-run MCP processes before shared brokers.
 
 ## Rationale

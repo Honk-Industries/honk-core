@@ -4,6 +4,8 @@ This record preserves both independent senior reviews conducted on `Honk-Industr
 
 *(Sanitization note: local workstation home prefixes, account usernames, and em dashes were normalized for repository hygiene; all technical findings, citations, severity rankings, and ADR verdicts are preserved intact. Private model reasoning traces are omitted.)*
 
+*(Redaction note, 2026-12-23: private usage totals were removed from this record at the owner's request and are marked `[redacted]`. No finding or verdict changed.)*
+
 ## Owner Executive Disposition (2026-12-19)
 
 1. **Product vision upheld as an explicit owner requirement (not a hypothesis dependent on Hermes performing poorly):** Building an independent native Honk Industries agent harness (`honk-core`) is an explicit owner requirement, adopted incrementally rather than via permanent dependence on Hermes. The minimal inference utility (`CR-0`) is an experimental foundation, not the intended final product. Preserved core product requirements: bounded multi-tool execution, declarative specialists, durable conversations, inspectable context, explicit accounting, native macOS/FreeBSD/Linux integration, first-class CLI/TUI, and optional richer clients.
@@ -249,7 +251,7 @@ The strongest counterevidence to the proposed architecture is in the preserved l
 | Preserved evidence | Implication |
 |---|---|
 | `fleet-optimization-2026-12-18/reports/FINAL-SUMMARY.md:11–15,35–47` | Configuration-only suppression and direct specialist routing have already been deployed. Existing optimized production is a serious competing solution. |
-| Same report, lines 15 and 40 | The explicit-prefix offline router abstained on **529/529** retained ordinary user messages. Deterministic routing is useful when deliberately invoked, but organic interception benefits are unestablished. |
+| Same report, lines 15 and 40 | The explicit-prefix offline router abstained on **all** `[redacted]` retained ordinary user messages. Deterministic routing is useful when deliberately invoked, but organic interception benefits are unestablished. |
 | `delegations/gepa-experimental-design.md:11–15` | The high orchestrator-cost share came from one fully measured routing example, not a representative distribution of workflows. |
 | `delegations/honk-local-characterization.md:5–14` | Nine profiles were multiplexed through one gateway. The observed eager REA child was a separable resource problem, not evidence of nine independent resident gateways. |
 | `REA-PROFILE-CONFIG-DRIFT-20261218.md:3,47–51` | The investigated configuration changes were intentional owner UI edits. This is not evidence of uncontrolled automatic configuration drift. |
@@ -371,7 +373,7 @@ Other corrections:
 
 - The preserved accounting handoff reports **NULL or zero** actual charges, not necessarily literal `0.0` on every row as asserted in `RESEARCH.md:43`.
 - It distinguishes **187 unpriced `:floor` calls**, including 167 explicitly unknown and 20 NULL-status auxiliary calls. The former alone is incomplete accounting evidence.
-- The older saved baseline and later reported fleet totals are snapshots from different times. The later `$49.76` and `12,353` figures were not independently reproduced from the preserved baseline reviewed here.
+- The older saved baseline and later reported fleet totals are snapshots from different times. The later spend and call-count figures (`[redacted]`) were not independently reproduced from the preserved baseline reviewed here.
 - The 2,269-byte prompt measurement is configuration-dependent. The same ledger records materially different one-character identity results. Do not describe that number as a universal immutable lower bound.
 - The preserved UI-change investigation does not establish accidental configuration drift.
 - The repeated assertion that peer failures “prove” a broad architecture is wrong should generally be narrowed to the particular failure mode observed.

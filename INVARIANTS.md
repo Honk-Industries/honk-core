@@ -2,6 +2,8 @@
 
 Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
 
+`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
+
 ## EXECUTION
 
 **I-1 Blank by default:** A blank invocation makes exactly one inference request. No system prompt, tools, memory, persistence or daemon is mandatory.
@@ -18,15 +20,15 @@ Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invar
 
 **I-6 Honest billing:** Recorded cost is provider-settled, verified zero with a reason, or unknown. Estimates are never actual expenditure; missing cost is never zero.
 
-**I-7 Strict caps:** Reserve a reliable worst-case bound before dispatch or refuse. Unresolved reservations remain held until reconciled; overrides explicitly raise the cap, never erase liability; breaches retain the actual reported cost.
+**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. It is never called a cap, and it does not guarantee a bounded overshoot; Honk says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
 
 ## STATE AND RECOVERY
 
-**I-8 One truth per thread:** Each thread has one authoritative, append-only, sequenced, single-writer store. Derived indexes and caches are disposable and rebuildable.
+**I-8 One truth per thread:** Each thread has one authoritative, append-only, sequenced, single-writer store. Derived indexes and caches are disposable and rebuildable. The thread's receipts are authoritative for its cost; spend totals are such an index, except for reservations under a strict cap. Stored content is never shared between threads.
 
-**I-9 External effects:** Persist intent before dispatch and receipt afterward. Unresolved intent remains uncertain, is never automatically retried, any held reservation stays held, and authority is rechecked on resume.
+**I-9 External effects:** Persist intent before dispatch and receipt afterward. A missing receipt means the outcome is unknown; it is reported as unknown and never automatically retried. An external effect with an unknown outcome blocks other external effects until the operator answers. Any held reservation stays held, and authority is rechecked on resume.
 
-**I-10 Backups are not execution authority:** Restored copies can be independently inspected and exported, but cannot spend or act without reconciliation and exclusive ownership, or an explicitly authorized new epoch and budget.
+**I-10 Backups are not execution authority:** Restored copies can be independently inspected and exported, but cannot spend or act without reconciliation and exclusive ownership, or an explicitly authorized new epoch and budget. This covers stale thread copies on one machine; restoring the whole machine is not detectable and not claimed.
 
 **I-11 Reading changes nothing:** Inspection performs no writes, lock-file creation, migrations, inference, network requests, ownership acquisition or external effects.
 
@@ -34,7 +36,7 @@ Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invar
 
 ## AUTHORITY
 
-**I-13 Where versus what:** Confinement determines where execution can operate; permissions determine what it may do. Neither substitutes for or silently changes the other. Unsupported confinement fails closed.
+**I-13 Where versus what:** Confinement determines where execution can operate; permissions determine what it may do. Neither silently changes the other, and neither substitutes for the other, with one exception: for shell commands the confinement is the permission, because command text cannot be judged reliably. Widening it requires explicit approval. Unsupported confinement fails closed.
 
 **I-14 Delegation cannot amplify authority:** Children inherit the intersection of their parent's effective permissions and their own, within bounded depth and budget. Approval requests reach the root; parent cancellation propagates through the tree.
 
@@ -47,3 +49,5 @@ Binding zero-tolerance engineering contracts for `honk-core`. Relaxing any invar
 **I-17 Earned complexity:** External first, one authoritative mechanism per responsibility, remove what is replaced. Core line budgets and dependency allowlists are machine-enforced.
 
 **I-18 Idle means idle:** No inference, unsolicited network activity, polling, cache warming, periodic timers or idle redraws. Waiting for work is event-driven.
+
+**I-19 Every stop has a way forward:** Every refused, failed, interrupted or unknown state can be left by a documented action that keeps history and recorded liability.

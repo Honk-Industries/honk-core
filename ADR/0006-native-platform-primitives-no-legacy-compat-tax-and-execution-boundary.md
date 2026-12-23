@@ -4,7 +4,7 @@
 - Date: 2026-12-19
 - Deciders: Sein
 - Supersedes: none
-- Superseded by: none
+- Superseded by: `ADR-0008` in part (see its header for the parts of decisions 4, 5 and 6)
 
 ## Context and problem
 
