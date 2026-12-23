@@ -1,0 +1,331 @@
+//! Where requests may go, which key they carry, and which replies are accepted.
+//! Offline: every request goes to a mock on this machine.
+
+use honk::config::HonkConfig;
+use honk::credential::read_key;
+use honk::engine::{execute_run, CancelBoundary, CrashStep, Go, RunOutcome};
+use honk::http_client::ReplyStatus;
+use honk::journal::{self, Outcome, Record};
+use honk::money::BillingOutcome;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        let p = std::env::temp_dir().join(format!("honk-route-{}-{n}", std::process::id()));
+        fs::create_dir_all(&p).unwrap();
+        Self(p.canonicalize().unwrap())
+    }
+    fn file(&self, name: &str, mode: u32, content: &str) -> PathBuf {
+        let p = self.0.join(name);
+        fs::write(&p, content).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+        p
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Answers each request with the next (content type, body), repeating the last.
+/// Records each request whole, headers included.
+fn serve(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut s = stream.unwrap();
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+            loop {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf);
+                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok()
+                    })
+                    .unwrap_or(0usize);
+                if body.len() >= len {
+                    break;
+                }
+            }
+            let mut log = log.lock().unwrap();
+            let (kind, body) = replies.get(log.len()).or(replies.last()).unwrap();
+            log.push(String::from_utf8(buf).unwrap());
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (url, seen)
+}
+
+fn body_of(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+fn reply(model: &str, text: &str) -> (&'static str, String) {
+    let v = json!({"model": model,
+        "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
+    ("application/json", v.to_string())
+}
+
+/// A stream of these chunks, then usage, then the end marker.
+fn stream(chunks: &[Value]) -> (&'static str, String) {
+    let usage = json!({"model": "mock", "choices": [],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
+    let mut out = String::new();
+    for c in chunks.iter().chain([&usage]) {
+        out += &format!("data: {c}\n\n");
+    }
+    ("text/event-stream", out + "data: [DONE]\n\n")
+}
+
+fn delta(delta: Value, finish: Value) -> Value {
+    json!({"model": "mock", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+}
+
+fn with_read(mut cfg: Value, allow: &Path) -> Value {
+    cfg["tools"] = json!({"read": {"enabled": true}});
+    cfg["policy"] = json!({"read_allow": [allow]});
+    cfg["execution"] = json!({"backend": "seatbelt"});
+    cfg["limits"] = json!({"max_requests": 4, "max_tool_calls": 4});
+    cfg
+}
+
+fn ask(cfg: &Value, op: &str, thread: &Path) -> Result<RunOutcome, String> {
+    let cfg = HonkConfig::parse_strict_json(&cfg.to_string())?;
+    execute_run(&cfg, op, Go::Say("hi"), Some(thread), CrashStep::None, CancelBoundary::None)
+}
+
+fn last_reply(thread: &Path) -> honk::http_client::ModelReply {
+    let (t, _) = journal::read(thread).unwrap();
+    match t.records.last() {
+        Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => m.clone(),
+        other => panic!("not a model receipt: {other:?}"),
+    }
+}
+
+#[test]
+fn a_route_says_where_it_goes_and_how_it_is_paid() {
+    let key = "/keys/provider";
+    let pinned = json!({"base_url": "https://openrouter.ai/api/v1", "model": "m",
+        "billing": "metered", "credential_file": key,
+        "provider_only": ["cloudflare"], "expected_response_provider": "Cloudflare"});
+    let change = |pairs: &[(&str, Value)]| {
+        let mut r = pinned.clone();
+        for (k, v) in pairs {
+            match v {
+                Value::Null => drop(r.as_object_mut().unwrap().remove(*k)),
+                v => r[*k] = v.clone(),
+            }
+        }
+        HonkConfig::parse_strict_json(&json!({"route": r}).to_string()).map(|_| ())
+    };
+    let other = |url: &str| ("base_url", json!(url));
+    assert_eq!(change(&[]), Ok(()));
+    assert_eq!(change(&[other("https://provider.example/v1"), ("provider_only", Value::Null)]), Ok(()));
+    let local = [other("http://127.0.0.1:9/v1"), ("billing", json!("local"))];
+    assert_eq!(change(&local), Ok(()));
+
+    for (pairs, why) in [
+        (vec![("billing", Value::Null)], "missing field `billing`"),
+        (vec![("billing", json!("free"))], "unknown variant"),
+        (vec![("billing", json!("local"))], "only for loopback"),
+        (vec![other("http://provider.example/v1")], "https"),
+        (vec![other("https://user@provider.example/v1")], "user information"),
+        (vec![other("https:///v1")], "name a host"),
+        (vec![("credential_file", Value::Null)], "credential_file"),
+        (vec![("credential_file", json!("keys/provider"))], "absolute"),
+        (vec![("provider_only", Value::Null)], "provider_only"),
+        (vec![("expected_response_provider", Value::Null)], "expected_response_provider"),
+        (vec![other("https://OpenRouter.ai:443/v1"), ("provider_only", Value::Null)], "provider_only"),
+        (vec![other("https://openrouter.ai./v1"), ("provider_only", Value::Null)], "provider_only"),
+        (vec![("api_key_env", json!("KEY"))], "unknown field"),
+        (vec![("allow_fallbacks", json!(false))], "unknown field"),
+        (vec![("verified_free_or_local", json!(true))], "unknown field"),
+    ] {
+        let err = change(&pairs).expect_err(why);
+        assert!(err.contains(why), "{pairs:?}: {err}");
+    }
+}
+
+#[test]
+fn a_key_file_is_private_and_holds_one_key() {
+    let dir = Dir::new();
+    let good = dir.file("good", 0o600, "sk-secret\n");
+    assert_eq!(read_key(good.to_str().unwrap()).unwrap(), "sk-secret");
+
+    symlink(&good, dir.0.join("link")).unwrap();
+    let pipe = std::ffi::CString::new(dir.0.join("pipe").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    dir.file("group", 0o640, "sk-secret");
+    dir.file("world", 0o604, "sk-secret");
+    dir.file("empty", 0o600, " \n");
+    dir.file("two", 0o600, "sk-secret\nsk-other");
+    dir.file("huge", 0o600, &"k".repeat(70_000));
+    for name in ["link", "pipe", "group", "world", "empty", "two", "huge", "missing", "."] {
+        let err = read_key(dir.0.join(name).to_str().unwrap()).expect_err(name);
+        assert!(!err.contains("sk-"), "{name}: {err}");
+    }
+}
+
+#[test]
+fn the_key_is_sent_and_kept_nowhere_else() {
+    let dir = Dir::new();
+    let key = dir.file("key.txt", 0o600, "sk-secret\n");
+    let read_it = json!({"model": "mock", "choices": [{"message": {"content": null, "tool_calls": [
+        {"id": "a", "type": "function", "function": {"name": "read",
+            "arguments": json!({"path": key}).to_string()}}]}}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
+    let (url, seen) =
+        serve(vec![("application/json", read_it.to_string()), reply("mock", "done")]);
+    let route = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
+        "credential_file": key}});
+    let thread = dir.0.join("thread");
+    // The model asks for the key file itself, inside a folder it may read.
+    let cfg = if cfg!(target_os = "macos") { with_read(route, &dir.0) } else { route };
+    let result = ask(&cfg, "a", &thread);
+
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].contains("Authorization: Bearer sk-secret\r\n"), "{}", seen[0]);
+    if cfg!(target_os = "macos") {
+        assert_eq!(result.unwrap().assistant_text, "done");
+        let second = body_of(&seen[1]).to_string();
+        assert!(second.contains("credential_file"), "{second}");
+    }
+    for request in seen.iter() {
+        assert!(!body_of(request).to_string().contains("sk-secret"));
+    }
+    let log = fs::read_to_string(thread.join(journal::FILE)).unwrap();
+    assert!(!log.contains("sk-secret"));
+}
+
+#[test]
+fn a_reply_from_another_model_is_refused_and_its_cost_kept() {
+    let dir = Dir::new();
+    let nameless = json!({"choices": [{"message": {"content": "x"}}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
+    for (n, bad) in
+        [reply("mock-mini", "no"), reply("Mock", "no"), ("application/json", nameless.to_string())]
+            .into_iter()
+            .enumerate()
+    {
+        let (url, seen) = serve(vec![bad, reply("mock", "yes")]);
+        let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}});
+        let thread = dir.0.join(format!("t{n}"));
+        assert!(ask(&cfg, "a", &thread).unwrap_err().contains("model_mismatch"));
+        let kept = last_reply(&thread);
+        assert_eq!(kept.status, ReplyStatus::Failed);
+        assert!(matches!(kept.billing, BillingOutcome::Settled { .. }), "{:?}", kept.billing);
+        assert_eq!(ask(&cfg, "b", &thread).unwrap().assistant_text, "yes");
+        let sent = body_of(&seen.lock().unwrap()[1])["messages"].clone();
+        assert_eq!(sent.as_array().unwrap().len(), 2, "the refused reply is not shown again");
+    }
+    // A provider that reports a longer name can be pinned to it.
+    let (url, _) = serve(vec![reply("mock-2026-12", "yes")]);
+    let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
+        "expected_response_model": "mock-2026-12"}});
+    assert_eq!(ask(&cfg, "a", &dir.0.join("alias")).unwrap().assistant_text, "yes");
+}
+
+#[test]
+fn tool_calls_arrive_whole_over_a_stream() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let dir = Dir::new();
+    let one = json!({"path": dir.file("one.txt", 0o600, "FIRST")}).to_string();
+    let two = json!({"path": dir.file("two.txt", 0o600, "SECOND")}).to_string();
+    let piece = |i: u64, id: Value, name: Value, args: &str| {
+        delta(
+            json!({"tool_calls": [{"index": i, "id": id, "type": "function",
+                "function": {"name": name, "arguments": args}}]}),
+            Value::Null,
+        )
+    };
+    let calls = stream(&[
+        piece(0, json!("a"), json!("read"), ""),
+        piece(1, json!("b"), json!("read"), &two[..5]),
+        piece(0, Value::Null, Value::Null, &one[..9]),
+        piece(1, Value::Null, Value::Null, &two[5..]),
+        piece(0, Value::Null, Value::Null, &one[9..]),
+        delta(json!({}), json!("tool_calls")),
+    ]);
+    let answer = stream(&[
+        delta(json!({"content": "do"}), Value::Null),
+        delta(json!({"content": "ne"}), json!("stop")),
+    ]);
+    let (url, seen) = serve(vec![calls, answer]);
+    let cfg = with_read(
+        json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}}),
+        &dir.0,
+    );
+    // The confined reader is the honk program itself, so this has to run the real one.
+    let file = dir.file("cfg.json", 0o600, &cfg.to_string());
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_honk"))
+        .args(["run", "--no-store", "--prompt", "hi", "--config"])
+        .arg(file)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && shown.contains("done"), "{shown}{out:?}");
+    let messages = body_of(&seen.lock().unwrap()[1])["messages"].clone();
+    for (id, content) in [("a", "FIRST"), ("b", "SECOND")] {
+        let m = messages.as_array().unwrap().iter().find(|m| m["tool_call_id"] == id).unwrap();
+        assert!(m["content"].as_str().unwrap().contains(content), "{m}");
+    }
+}
+
+#[test]
+fn a_reply_cut_short_or_malformed_is_not_an_answer() {
+    let dir = Dir::new();
+    let call = |index: Value, id: &str| {
+        delta(
+            json!({"tool_calls": [{"index": index, "id": id,
+                "function": {"name": "read", "arguments": "{}"}}]}),
+            Value::Null,
+        )
+    };
+    let cut = json!({"model": "mock", "choices": [{"message": {"content": "half"},
+        "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
+    for (n, (bad, why)) in [
+        (("application/json", cut.to_string()), "cut short: length"),
+        (stream(&[delta(json!({"content": "half"}), json!("length"))]), "cut short: length"),
+        (stream(&[call(json!(0), "a"), call(json!(0), "b")]), "changed its id"),
+        (stream(&[call(json!(0), "a"), call(json!(1), "a")]), "used twice"),
+        (stream(&[call(Value::Null, "a")]), "missing index"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let is_stream = bad.0 == "text/event-stream";
+        let (url, _) = serve(vec![bad]);
+        let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
+            "stream": is_stream}});
+        let thread = dir.0.join(format!("t{n}"));
+        let err = ask(&cfg, "a", &thread).unwrap_err();
+        assert!(err.contains(why), "{why}: {err}");
+        assert_eq!(last_reply(&thread).status, ReplyStatus::Failed, "{why}");
+    }
+}

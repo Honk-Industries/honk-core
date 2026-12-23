@@ -269,7 +269,7 @@ fn capped_config(
         "route": {
             "base_url": base_url,
             "model": "mock-model",
-            "allow_fallbacks": false,
+            "billing": "metered",
             "timeout_seconds": 10,
             "max_tokens": 100,
             "pricing_bound": {
@@ -483,7 +483,7 @@ fn exit_ambiguous_wire_cost_must_not_settle() {
         MockResponse {
         status: 200,
         content_type: "application/json".into(),
-        body: br#"{"choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#.to_vec(),
+        body: br#"{"model":"mock-model","choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#.to_vec(),
     }
     });
     let dir = TestDir::new("wire-cost");
@@ -760,7 +760,7 @@ fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
         "route": {
             "base_url": mock.base_url(),
             "model": "mock-model",
-            "allow_fallbacks": false,
+            "billing": "metered",
             "timeout_seconds": 10,
             "max_tokens": 10,
             "pricing_bound": {
@@ -806,7 +806,7 @@ fn exit_excessive_reported_cost_preserves_actual_exposure() {
         "route": {
             "base_url": mock.base_url(),
             "model": "mock-model",
-            "allow_fallbacks": false,
+            "billing": "metered",
             "timeout_seconds": 10,
             "max_tokens": 10,
             "pricing_bound": {
@@ -841,7 +841,7 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
     let mut live = json!({
         "route": {
             "base_url": "https://openrouter.ai/api/v1",
-            "model": "m",
+            "model": "m", "billing": "metered",
             "max_tokens": 10,
             "pricing_bound": {
                 "input_usd_per_1m": "1.00",
@@ -880,7 +880,7 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
         "route": {
             "base_url": mock.base_url(),
             "model": "mock-model",
-            "allow_fallbacks": false,
+            "billing": "metered",
             "timeout_seconds": 10,
             "max_tokens": 10,
             "pricing_bound": {
@@ -1021,7 +1021,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let (_, _, _, _, billing) = parse_usage_and_billing(None, true, None);
     match billing {
         BillingOutcome::VerifiedZero { reason } => {
-            assert!(reason.contains("verified_free_or_local"));
+            assert!(reason.contains("local_route"));
         }
         other => panic!("expected VerifiedZero, got {other:?}"),
     }
@@ -1178,7 +1178,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     match billing {
         BillingOutcome::VerifiedZero { reason } => {
             assert!(
-                reason.contains("verified_free_or_local_zero_cost"),
+                reason.contains("local_route_zero_cost"),
                 "reason={reason}"
             );
         }
@@ -2030,8 +2030,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
                 "route": {
                     "base_url": mock.base_url(),
                     "model": "mock-model",
-                    "verified_free_or_local": true,
-                    "allow_fallbacks": false,
+                    "billing": "local",
                     "timeout_seconds": 10
                 }
             }),
@@ -2125,7 +2124,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
                     "base_url": mock.base_url(),
                     "model": "mock-model",
                     "stream": true,
-                    "allow_fallbacks": false,
+                    "billing": "metered",
                     "timeout_seconds": 10
                 }
             }),
@@ -2201,7 +2200,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
                     "base_url": mock.base_url(),
                     "model": "mock-model",
                     "expected_response_provider": "Fireworks",
-                    "allow_fallbacks": false,
+                    "billing": "metered",
                     "timeout_seconds": 10
                 }
             }),
@@ -2243,7 +2242,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
     // --- Strict config rejection (library + binary path) ---
     {
-        let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+        let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
 
         // Valid baseline parses cleanly.
         let baseline = format!(r#"{{"route":{route_ok}}}"#);
@@ -2258,7 +2257,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
 
         // Duplicate nested key.
-        let route_dup = r#"{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+        let route_dup = r#"{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
         let dup_nested = format!(r#"{{"route":{route_dup}}}"#);
         let err = HonkConfig::parse_strict_json(&dup_nested).unwrap_err();
         assert!(
@@ -2275,7 +2274,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
 
         // Unknown nested key.
-        let route_unknown = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","bogus":1}"#;
+        let route_unknown = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","bogus":1}"#;
         let unknown_nested = format!(r#"{{"route":{route_unknown}}}"#);
         let err = HonkConfig::parse_strict_json(&unknown_nested).unwrap_err();
         assert!(
@@ -2284,7 +2283,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
 
         // allow_fallbacks: true with pinned provider_only.
-        let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
+        let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
         let err = HonkConfig::parse_strict_json(pinned_fallbacks).unwrap_err();
         assert!(
             err.contains("allow_fallbacks"),
@@ -2302,7 +2301,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
 
         // Unbounded strict-cap route (pricing_bound present but max_tokens missing).
-        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00","prompt_transform_overhead_bps":0}}"#;
+        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00","prompt_transform_overhead_bps":0}}"#;
         let unbounded = format!(
             r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
         );
@@ -2344,8 +2343,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
                 "route": {
                     "base_url": "http://127.0.0.1:9/v1",
                     "model": "mock-model",
-                    "verified_free_or_local": true,
-                    "allow_fallbacks": false,
+                    "billing": "local",
                     "timeout_seconds": 10
                 }
             }),
@@ -2435,8 +2433,7 @@ fn test_zero_tolerance_idle_and_unsolicited_inference() {
             "route": {
                 "base_url": mock.base_url(),
                 "model": "mock-model",
-                "verified_free_or_local": true,
-                "allow_fallbacks": false,
+                "billing": "local",
                 "timeout_seconds": 10
             }
         }),
@@ -2478,8 +2475,7 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
             "route": {
                 "base_url": mock.base_url(),
                 "model": "mock-model",
-                "verified_free_or_local": true,
-                "allow_fallbacks": false,
+                "billing": "local",
                 "timeout_seconds": 10
             }
         }),
@@ -2516,15 +2512,15 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
 
 #[test]
 fn test_zero_tolerance_policy_enforcement_fail_closed() {
-    let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m"}"#;
+    let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
     let baseline = format!(r#"{{"route":{route_ok}}}"#);
     assert!(HonkConfig::parse_strict_json(&baseline).is_ok());
 
     let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
-    let dup_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m"}}"#;
+    let dup_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}}"#;
     let unknown_top = format!(r#"{{"route":{route_ok},"mystery":true}}"#);
-    let unknown_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","bogus":1}}"#;
-    let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
+    let unknown_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","bogus":1}}"#;
+    let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
     for (label, raw) in [
         ("duplicate_top", dup_top.as_str()),
         ("duplicate_nested", dup_nested),
@@ -2555,8 +2551,7 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
             "route": {
                 "base_url": "http://127.0.0.1:9/v1",
                 "model": "mock-model",
-                "verified_free_or_local": true,
-                "allow_fallbacks": false,
+                "billing": "local",
                 "timeout_seconds": 10
             },
             "authority": {"allow_dispatch": false, "allow_reconcile": true}

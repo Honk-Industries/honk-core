@@ -4,7 +4,8 @@
 //! send once, journal the receipt, settle. Nothing is ever sent or run twice by Honk itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
 
-use crate::config::{validate_no_duplicate_json_keys, HonkConfig, RunLimitsConfig};
+use crate::config::{validate_no_duplicate_json_keys, Billing, HonkConfig, RunLimitsConfig};
+use crate::credential::{is_credential, read_key};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, request_body, request_params, ChatMessage, ModelReply,
@@ -205,21 +206,6 @@ fn apply_prompt_transform_overhead(
     u64::try_from(ceiled).map_err(|_| "prompt transformation bound overflow".to_string())
 }
 
-fn resolve_api_key(cfg: &HonkConfig) -> Result<Option<String>, String> {
-    match cfg.route.api_key_env {
-        Some(ref env_name) => {
-            let val = std::env::var(env_name).map_err(|_| {
-                format!("missing required API key env var {env_name:?} (zero ambient fallback)")
-            })?;
-            if val.trim().is_empty() {
-                return Err(format!("API key env var {env_name:?} is empty"));
-            }
-            Ok(Some(val))
-        }
-        None => Ok(None),
-    }
-}
-
 struct Step {
     reply: ModelReply,
     reserved: PicoUsd,
@@ -236,7 +222,7 @@ struct Bound {
 }
 
 fn strict_cap_bound(cfg: &HonkConfig, messages: &[ChatMessage]) -> Result<Bound, String> {
-    if cfg.budget.is_none() || cfg.route.verified_free_or_local {
+    if cfg.budget.is_none() || cfg.route.billing == Billing::Local {
         return Ok(Bound::default());
     }
     let pb = cfg.validated_pricing_bound()?.ok_or("missing pricing_bound under strict cap")?;
@@ -385,6 +371,14 @@ fn call_model(
                 reply.error = Some(format!("provider_escape: expected {want:?}, got {got:?}"));
             }
         }
+        let want = cfg.route.expected_response_model.as_ref().unwrap_or(&cfg.route.model);
+        if reply.status == ReplyStatus::Completed && reply.response_model.as_ref() != Some(want) {
+            reply.status = ReplyStatus::Failed;
+            reply.error = Some(format!(
+                "model_mismatch: expected {want:?}, got {:?}",
+                reply.response_model
+            ));
+        }
         if tools.is_empty() && !reply.tool_calls.is_empty() && reply.error.is_none() {
             reply.status = ReplyStatus::Failed;
             reply.error = Some("reply asks for tools that were not offered".to_string());
@@ -468,6 +462,9 @@ fn run_read(
             return refuse(false, format!("policy_hard_denied: {reason}"))
         }
     };
+    if cfg.route.credential_file.as_deref().is_some_and(|c| is_credential(c, &path)) {
+        return refuse(false, "policy_hard_denied: credential_file".to_string());
+    }
     let out = match execute_confined_read(exec, read_cfg, &path, wall) {
         Ok(o) => o,
         Err(e) => return refuse(true, e),
@@ -534,7 +531,7 @@ pub fn execute_run(
     };
     let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
-    let api_key = resolve_api_key(cfg)?;
+    let api_key = cfg.route.credential_file.as_deref().map(read_key).transpose()?;
 
     let mut j = match thread_dir {
         Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir)?,

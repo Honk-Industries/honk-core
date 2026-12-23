@@ -1,0 +1,47 @@
+//! The provider key, read from one private file (`I-13`).
+//!
+//! It is never taken from an environment, because a confined child can read its parent's.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+/// Larger than any key or token.
+const MAX_BYTES: u64 = 64 * 1024;
+
+/// Errors name the problem and the path, never the content.
+pub fn read_key(path: &str) -> Result<String, String> {
+    let bad = |why: &str| format!("credential_file {path:?}: {why}");
+    // Without O_NONBLOCK, opening a pipe would hang before it could be refused.
+    let file: File = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| bad(&e.to_string()))?;
+    let meta = file.metadata().map_err(|e| bad(&e.to_string()))?;
+    if !meta.is_file() {
+        return Err(bad("not a regular file"));
+    }
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(bad("belongs to another user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(bad("others can access it; run chmod 600"));
+    }
+    let mut key = String::new();
+    file.take(MAX_BYTES + 1).read_to_string(&mut key).map_err(|e| bad(&e.to_string()))?;
+    let key = key.trim();
+    if key.is_empty() || key.len() as u64 > MAX_BYTES || !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(bad("must hold one key and nothing else"));
+    }
+    Ok(key.to_string())
+}
+
+/// Whether `path` is the credential file under any name. Says yes if it cannot tell.
+pub fn is_credential(credential_file: &str, path: &Path) -> bool {
+    match (fs::metadata(credential_file), fs::metadata(path)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => true,
+    }
+}

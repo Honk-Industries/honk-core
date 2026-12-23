@@ -308,7 +308,7 @@ fn base_p2a_config(base_url: &str, ws: &Path, ledger_dir: Option<&Path>) -> Valu
             "base_url": base_url,
             "model": "mock/local-2a",
             "expected_response_provider": "MockLocal",
-            "allow_fallbacks": false,
+            "billing": "metered",
             "max_tokens": 128,
             "pricing_bound": {
                 "input_usd_per_1m": "1.00",
@@ -369,7 +369,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         json!({
             "route": {
                 "base_url": "http://127.0.0.1:1/v1",
-                "model": "mock/local"
+                "model": "mock/local", "billing": "metered"
             },
             "authority": { "allow_dispatch": false }
         }),
@@ -400,7 +400,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         json!({
             "route": {
                 "base_url": srv.base_url(),
-                "model": "mock/local",
+                "model": "mock/local", "billing": "metered",
                 "max_tokens": 64,
                 "pricing_bound": {
                     "input_usd_per_1m": "1.00",
@@ -491,7 +491,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         json!({
             "route": {
                 "base_url": srv_ro.base_url(),
-                "model": "mock/local",
+                "model": "mock/local", "billing": "metered",
                 "max_tokens": 64,
                 "pricing_bound": {
                     "input_usd_per_1m": "1.00",
@@ -538,7 +538,7 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
         json!({
             "route": {
                 "base_url": "http://127.0.0.1:1/v1",
-                "model": "mock/local",
+                "model": "mock/local", "billing": "metered",
                 "max_tokens": 1000,
                 "pricing_bound": {
                     "input_usd_per_1m": "10.00",
@@ -617,7 +617,7 @@ fn p1_receipt_write_failure_keeps_the_reservation_held() {
             &dir,
             &format!("{name}.json"),
             json!({
-                "route": {"base_url": srv.base_url(), "model": "mock", "max_tokens": 64,
+                "route": {"base_url": srv.base_url(), "model": "mock/local-2a", "billing": "metered", "max_tokens": 64,
                     "pricing_bound": {"input_usd_per_1m": "1.00", "output_usd_per_1m": "2.00",
                         "prompt_transform_overhead_bps": 0}},
                 "budget": {"cap_usd": "0.10", "ledger_dir": ledger_dir}
@@ -848,7 +848,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
             "route": {
                 "base_url": srv.base_url(),
                 "model": "mock/local-2a",
-                "verified_free_or_local": true
+                "billing": "local"
             },
             "tools": {
                 "read": { "enabled": false }
@@ -870,13 +870,17 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
     let bad_configs: Vec<(&str, Value, &str)> = vec![
         (
             "non_loopback",
-            base_p2a_config("https://openrouter.ai/api/v1", &ws, None),
+            {
+                let mut v = base_p2a_config("https://provider.example/v1", &ws, None);
+                v["route"]["credential_file"] = json!("/nonexistent/key");
+                v
+            },
             "phase2a_tools_require_loopback_route",
         ),
         (
             "missing_policy",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "execution": { "backend": "seatbelt" }
             }),
@@ -885,7 +889,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "missing_execution",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": [ws.to_str().unwrap()] }
             }),
@@ -894,7 +898,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "disabled_confinement",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": [ws.to_str().unwrap()] },
                 "execution": { "backend": "disabled" }
@@ -904,7 +908,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "capsicum_unsupported",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": [ws.to_str().unwrap()] },
                 "execution": { "backend": "capsicum" }
@@ -914,7 +918,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "landlock_unsupported",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": [ws.to_str().unwrap()] },
                 "execution": { "backend": "landlock" }
@@ -924,7 +928,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "default_allow_rejected",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "default_action": "allow", "read_allow": [ws.to_str().unwrap()] },
                 "execution": { "backend": "seatbelt" }
@@ -934,7 +938,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "relative_allow_rejected",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": ["relative/dir"] },
                 "execution": { "backend": "seatbelt" }
@@ -944,20 +948,10 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         (
             "unknown_tool_exec_rejected",
             json!({
-                "route": { "base_url": srv.base_url(), "model": "m" },
+                "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },
                 "tools": { "exec": { "enabled": true } }
             }),
             "invalid config schema",
-        ),
-        (
-            "streaming_with_tools_rejected",
-            json!({
-                "route": { "base_url": srv.base_url(), "model": "m", "stream": true },
-                "tools": { "read": { "enabled": true } },
-                "policy": { "read_allow": [ws.to_str().unwrap()] },
-                "execution": { "backend": "seatbelt" }
-            }),
-            "phase2a_tools_disallow_streaming",
         ),
     ];
 
@@ -989,7 +983,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
                 "route": {
                     "base_url": srv.base_url(),
                     "model": "mock/local-2a",
-                    "verified_free_or_local": true
+                    "billing": "local"
                 },
                 "tools": { "read": { "enabled": true } },
                 "policy": { "read_allow": [ws.to_str().unwrap()] },

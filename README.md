@@ -59,7 +59,7 @@ cargo build --release --locked
 python3 scripts/check_adr0005.py   # the gate: every Rust test, plus size and dependency limits
 ```
 
-Settings live in one JSON file. The key is read only from the environment variable you name:
+Settings live in one JSON file. The key is read only from the file you name, which must be yours alone (`chmod 600`):
 
 ```json
 {
@@ -68,8 +68,8 @@ Settings live in one JSON file. The key is read only from the environment variab
     "model": "deepseek/deepseek-v4.1-flash-1214",
     "provider_only": ["fireworks/spot/flex"],
     "expected_response_provider": "Fireworks",
-    "allow_fallbacks": false,
-    "api_key_env": "OPENROUTER_API_KEY"
+    "billing": "metered",
+    "credential_file": "/absolute/path/to/key"
   }
 }
 ```
@@ -84,6 +84,9 @@ honk inspect --thread ./threads/demo
 
 # after an interruption: go on from where it stopped
 honk run --config route.json --thread ./threads/demo
+
+# if the last request may already have been billed, Honk stops; this sends it again
+honk run --config route.json --thread ./threads/demo --resend
 
 # if the crash cut a record in half, remove that half first
 honk recover --thread ./threads/demo

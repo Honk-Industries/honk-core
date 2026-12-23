@@ -3,8 +3,7 @@
 //! Single canonical config format (JSON):
 //! - Rejects duplicate keys at ANY nesting depth BEFORE lossy map conversion.
 //! - Rejects unknown keys fail-closed (`#[serde(deny_unknown_fields)]`).
-//! - Zero ambient credential harvesting: API key is sourced ONLY from an explicit
-//!   `api_key_env` var named in config (or empty when `is_free_or_local = true`).
+//! - The key comes only from the private file named in the config, never from the environment.
 
 use crate::money::PicoUsd;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -157,6 +156,16 @@ fn default_max_wall_seconds() -> u64 {
     30
 }
 
+/// How a route is paid for (`I-6`). It is always stated, never guessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Billing {
+    /// A request can cost money.
+    Metered,
+    /// No provider is paid. Loopback only.
+    Local,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteConfig {
@@ -164,21 +173,19 @@ pub struct RouteConfig {
     pub base_url: String,
     /// Exact pinned model identifier (never inferred).
     pub model: String,
+    pub billing: Billing,
+    /// The model name a reply must carry, if the provider reports it differently from `model`.
+    #[serde(default)]
+    pub expected_response_model: Option<String>,
     /// Optional explicit upstream provider allowlist (`provider.only`).
     #[serde(default)]
     pub provider_only: Vec<String>,
     /// Expected upstream `response.provider` value for post-response escape verification.
     #[serde(default)]
     pub expected_response_provider: Option<String>,
-    /// Must be false (fail closed if omitted or true when pinning!).
+    /// Absolute path of a file that holds only the key and that only its owner can read.
     #[serde(default)]
-    pub allow_fallbacks: bool,
-    /// Explicit environment variable name holding the bearer token (never read ambiently without naming).
-    #[serde(default)]
-    pub api_key_env: Option<String>,
-    /// Explicitly marks a verified zero-cost route (e.g., local loopback MLX/mock or verified free route).
-    #[serde(default)]
-    pub verified_free_or_local: bool,
+    pub credential_file: Option<String>,
     /// Optional explicit max_tokens ceiling sent on the wire (required for bounded strict-cap routes).
     #[serde(default)]
     pub max_tokens: Option<u64>,
@@ -324,6 +331,44 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
     host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
 }
 
+impl RouteConfig {
+    /// Where requests, and any key, may go.
+    fn validate_destination(&self) -> Result<(), String> {
+        if self.credential_file.as_deref().is_some_and(|p| !Path::new(p).is_absolute()) {
+            return Err("route.credential_file must be an absolute path".to_string());
+        }
+        if is_loopback_base_url(&self.base_url) {
+            return Ok(());
+        }
+        let authority = self
+            .base_url
+            .strip_prefix("https://")
+            .ok_or("route.base_url must use https:// unless it is a loopback address")?
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("");
+        if authority.is_empty() || authority.contains('@') {
+            return Err("route.base_url must name a host, without user information".to_string());
+        }
+        if self.billing == Billing::Local {
+            return Err("route.billing \"local\" is only for loopback addresses".to_string());
+        }
+        if self.credential_file.is_none() {
+            return Err("a metered route needs route.credential_file".to_string());
+        }
+        let host = authority.split(':').next().unwrap_or("").trim_end_matches('.');
+        let host = host.to_ascii_lowercase();
+        if (host == "openrouter.ai" || host.ends_with(".openrouter.ai"))
+            && (self.provider_only.is_empty() || self.expected_response_provider.is_none())
+        {
+            return Err("an OpenRouter route needs route.provider_only and \
+                        route.expected_response_provider, or it could be served by anyone"
+                .to_string());
+        }
+        Ok(())
+    }
+}
+
 impl HonkConfig {
     /// Load and strictly validate a JSON config file, rejecting duplicate keys and unknown fields.
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
@@ -355,12 +400,6 @@ impl HonkConfig {
         if self.route.model.trim().is_empty() {
             return Err("route.model must be non-empty".to_string());
         }
-        if !self.route.provider_only.is_empty() && self.route.allow_fallbacks {
-            return Err(
-                "route.allow_fallbacks must be false when route.provider_only is pinned"
-                    .to_string(),
-            );
-        }
         if self.route.timeout_seconds == 0 || self.route.timeout_seconds > 600 {
             return Err(format!(
                 "route.timeout_seconds out of bounds (1..=600): {}",
@@ -381,8 +420,8 @@ impl HonkConfig {
             if b.ledger_dir.trim().is_empty() {
                 return Err("budget.ledger_dir must be non-empty".to_string());
             }
-            // Strict cap requires bounded pricing AND bounded max_tokens unless route is verified free/local!
-            if !self.route.verified_free_or_local {
+            // Strict cap requires bounded pricing AND bounded max_tokens unless nobody is paid.
+            if self.route.billing != Billing::Local {
                 let pb = self.route.pricing_bound.as_ref().ok_or_else(|| {
                     "strict budget cap requires route.pricing_bound (fail closed on unpriced route)"
                         .to_string()
@@ -405,6 +444,7 @@ impl HonkConfig {
         } else if let Some(ref pb) = self.route.pricing_bound {
             let _ = parse_pricing_bound(pb)?;
         }
+        self.route.validate_destination()?;
 
         if let Some(ref tools) = self.tools {
             if let Some(ref r) = tools.read {
@@ -458,12 +498,6 @@ impl HonkConfig {
             if !is_loopback_base_url(&self.route.base_url) {
                 return Err(
                     "phase2a_tools_require_loopback_route: Phase 2A tools permit local loopback inference only"
-                        .to_string(),
-                );
-            }
-            if self.route.stream {
-                return Err(
-                    "phase2a_tools_disallow_streaming: route.stream=true is not supported with Phase 2A tools (fail closed)"
                         .to_string(),
                 );
             }

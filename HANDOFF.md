@@ -109,24 +109,26 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    2. **`Effect` and `Receipt` types: done,** in `src/journal.rs`.
    3. **Journal v2: built.** One framing parser (`src/frame.rs`), the journal (`src/journal.rs`), and one run loop (`src/engine.rs`) replace `src/store.rs` and `src/tool_loop.rs`. The core went from 6,627 to about 5,400 lines. `honk run` without `--prompt` continues an interrupted thread. If that would repeat a model call that may have been billed, it stops until you pass `--resend` or a new `--prompt`. `honk export` reads both formats. A second Ctrl-C ends a stuck call at once. Threads in the old format are read-only. `tests/journal_v2.rs` cuts a journal after every record and at every byte of the last one.
    4. **Beside it:** route repairs, and the read-only `exec` view with escape probes as tests.
+      - **Route repairs, built:** `billing` is required; the key comes from a private file and the environment-variable setting is gone; the reply's model must match exactly; OpenRouter routes must be pinned; tool calls work over streams; a reply cut short is not an answer. `tests/route.rs` covers these offline.
+      - **Certificates:** Honk now trusts the Mozilla roots compiled into it instead of loading the system's. That removes several dependencies and the load on every run. A certificate added to the Keychain is no longer trusted. No request over `https` has been made with this build.
+      - **Still to build:** the subscription route of `ADR-0009`. Until then `billing` accepts `metered` and `local`.
+      - `bench/phase1/certify_m1c.py` still writes the old settings. It belongs to the frozen M1C evidence and does not run against this build.
    5. **M1:** `honk ask` on a live route. The owner prefers GPT-6 Luna on his ChatGPT subscription, with DeepSeek through Cloudflare as the metered reference for later comparison. No metered fallback without his authorization. Design: `ADR-0009`. The live experiment is complete: the route works, and its findings are in that ADR. Its ten authorized requests are used, and its sign-in was revoked.
 6. **Known gaps between the code and the amended invariants:**
 
    | Invariant | Gap | Closed by |
    |---|---|---|
-   | `I-2` | System certificates are loaded even for plain `http` routes | Route repairs |
-   | `I-5` | Pinning is optional; the response model is not compared | Route repairs |
-   | `I-6` | `verified_free_or_local` is accepted on remote URLs | Route repairs |
    | `I-7` | No stop line on live routes; a strict cap resets if its ledger is deleted, restored or resolved from another directory | M1; removal of the ledger as an authority |
    | `I-10` | The stale-copy check runs only with a budget | M1 |
-   | `I-13` | A confined process can read the key from the parent's environment; harmless with the current one-file reader, a blocker for `exec` | Before `exec`: key file, removal of the environment-variable setting, and an escape probe kept as a test |
+   | `I-13` | A confined process can read the key from the parent's environment; harmless now that Honk no longer takes its key from there, but the operator's shell may still hold others | With `exec`: an escape probe kept as a test |
    | `I-14` | Delegation does not exist yet | M3 |
    | `I-16` | No release process | Not scheduled |
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
 7. **Evidence correction owed:** `s0_native_validation.json` and its manifest were edited in both `c9b6f9a` and `6e46e48`; section 2 describes one amendment. Restore the original bytes from `950aa2b` and record corrections in a separate file.
 8. **Owner decision, 2026-12-23:** the $5 experimental budget is cumulative across all metered experiments and enforced by a dedicated provider-limited key, which does not exist yet. Subscription usage is accounted for separately.
-9. **Open owner decisions:** the second task, from outside Honk; the FreeBSD account before M5; the point at which to stop and adopt another agent.
+9. **Research ideas without a home yet** (none blocks M1 or reopens a decision): rewinding files and conversation together, with a short note on what failed (`RESEARCH.md` §5.1 item 5; consider with M2); simulated power loss over short storage sequences (item 4); structured task envelopes (item 10; consider with M3).
+10. **Open owner decisions:** the second task, from outside Honk; the FreeBSD account before M5; the point at which to stop and adopt another agent.
 
 ---
 

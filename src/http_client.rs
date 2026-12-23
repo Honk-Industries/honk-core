@@ -7,11 +7,11 @@
 //! - Exact `BillingOutcome` extraction (`B5`): distinguishes verified `$0.00`, positive settled
 //!   `usage.cost`, and nullable `Unknown` (never substitutes `0.0` for missing/malformed cost).
 
-use crate::config::RouteConfig;
+use crate::config::{Billing, RouteConfig};
 use crate::money::{BillingOutcome, PicoUsd};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
@@ -195,8 +195,7 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
         p["max_tokens"] = json!(mt);
     }
     if !route.provider_only.is_empty() {
-        p["provider"] =
-            json!({"only": route.provider_only, "allow_fallbacks": route.allow_fallbacks});
+        p["provider"] = json!({"only": route.provider_only, "allow_fallbacks": false});
     }
     p
 }
@@ -210,7 +209,7 @@ pub fn request_body(params: &Value, messages: &[ChatMessage]) -> Result<Vec<u8>,
 /// Extract token counts and exact `BillingOutcome` from an OpenAI/OpenRouter `usage` object (`B5`).
 pub fn parse_usage_and_billing(
     usage: Option<&Value>,
-    verified_free_or_local: bool,
+    local: bool,
     max_sane_picos: Option<PicoUsd>,
 ) -> (
     Option<u64>,
@@ -220,9 +219,9 @@ pub fn parse_usage_and_billing(
     BillingOutcome,
 ) {
     let Some(u) = usage.and_then(|v| v.as_object()) else {
-        let billing = if verified_free_or_local {
+        let billing = if local {
             BillingOutcome::VerifiedZero {
-                reason: "verified_free_or_local_route_no_usage".to_string(),
+                reason: "local_route_no_usage".to_string(),
             }
         } else {
             BillingOutcome::Unknown {
@@ -246,9 +245,9 @@ pub fn parse_usage_and_billing(
 
     let billing = match u.get("cost") {
         None | Some(Value::Null) => {
-            if verified_free_or_local {
+            if local {
                 BillingOutcome::VerifiedZero {
-                    reason: "verified_free_or_local_route".to_string(),
+                    reason: "local_route".to_string(),
                 }
             } else {
                 BillingOutcome::Unknown {
@@ -281,9 +280,9 @@ pub fn parse_usage_and_billing(
                     }
                 }
                 if picos.is_zero() {
-                    if verified_free_or_local {
+                    if local {
                         BillingOutcome::VerifiedZero {
-                            reason: "verified_free_or_local_zero_cost".to_string(),
+                            reason: "local_route_zero_cost".to_string(),
                         }
                     } else {
                         // Absent optional breakdowns are allowed; malformed ones are not.
@@ -373,7 +372,7 @@ pub fn dispatch(
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             let (raw, cut) = read_reply(resp.into_reader(), sse);
-            let mut reply = parse_reply(&raw, sse, cut, route.verified_free_or_local, max_sane_picos);
+            let mut reply = parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos);
             reply.http_status = Some(status);
             reply.raw = raw;
             reply
@@ -509,6 +508,30 @@ struct Parts {
     usage: Option<Value>,
     text: Option<String>,
     tool_calls: Vec<ToolCall>,
+    finish: Option<String>,
+}
+
+/// One tool call of a stream, by its index: its id and name arrive once, its arguments in pieces.
+#[derive(Default)]
+struct CallPieces {
+    id: Option<String>,
+    name: Option<String>,
+    arguments: String,
+}
+
+impl CallPieces {
+    fn add(&mut self, piece: &Value) -> Result<(), String> {
+        for (slot, value) in
+            [(&mut self.id, &piece["id"]), (&mut self.name, &piece["function"]["name"])]
+        {
+            let Some(new) = value.as_str().filter(|s| !s.is_empty()) else { continue };
+            if slot.get_or_insert_with(|| new.to_string()) != new {
+                return Err("invalid tool_calls: a call changed its id or name".into());
+            }
+        }
+        self.arguments.push_str(piece["function"]["arguments"].as_str().unwrap_or(""));
+        Ok(())
+    }
 }
 
 impl Parts {
@@ -539,6 +562,7 @@ impl Parts {
         let val = reply_object(raw)?;
         self.absorb(&val)?;
         let msg = val.pointer("/choices/0/message").ok_or("missing assistant message")?;
+        self.finish = val.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(Into::into);
         self.tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
         self.text = match &msg["content"] {
             Value::String(s) => Some(s.clone()),
@@ -550,15 +574,32 @@ impl Parts {
 
     /// Returns whether the stream reached `[DONE]`.
     fn read_sse(&mut self, raw: &str) -> Result<bool, String> {
+        let mut calls: BTreeMap<u64, CallPieces> = BTreeMap::new();
         for line in raw.lines() {
             let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { continue };
             if data == "[DONE]" {
+                let calls: Vec<Value> = calls
+                    .into_values()
+                    .map(|c| {
+                        json!({"id": c.id, "type": "function",
+                            "function": {"name": c.name, "arguments": c.arguments}})
+                    })
+                    .collect();
+                self.tool_calls = parse_tool_calls_value(Some(&Value::Array(calls)))?;
                 return Ok(true);
             }
             let obj = reply_object(data)?;
             self.absorb(&obj)?;
             if let Some(d) = obj.pointer("/choices/0/delta/content").and_then(Value::as_str) {
                 self.text.get_or_insert_default().push_str(d);
+            }
+            let pieces = obj.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array);
+            for piece in pieces.into_iter().flatten() {
+                let index = piece["index"].as_u64().ok_or("invalid tool_calls: missing index")?;
+                calls.entry(index).or_default().add(piece)?;
+            }
+            if let Some(f) = obj.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
+                self.finish = Some(f.to_string());
             }
         }
         Ok(false)
@@ -569,7 +610,7 @@ fn parse_reply(
     raw: &str,
     sse: bool,
     cut: Option<String>,
-    verified_free_or_local: bool,
+    local: bool,
     max_sane_picos: Option<PicoUsd>,
 ) -> ModelReply {
     let mut p = Parts::default();
@@ -580,14 +621,18 @@ fn parse_reply(
         (Some(e), _) => (ReplyStatus::Incomplete, Some(e)),
         (None, Ok(false)) => (ReplyStatus::Incomplete, Some("incomplete SSE response".into())),
         (None, Err(e)) => (ReplyStatus::Failed, Some(e)),
+        // Cut short by a limit or a filter. The text stays in the record but is not an answer.
+        (None, Ok(true)) if matches!(p.finish.as_deref(), Some("length" | "content_filter" | "error")) => {
+            (ReplyStatus::Failed, Some(format!("reply was cut short: {}", p.finish.as_deref().unwrap_or(""))))
+        }
         (None, Ok(true)) if p.text.is_none() && p.tool_calls.is_empty() => {
             (ReplyStatus::Failed, Some("reply has no content".into()))
         }
         (None, Ok(true)) => (ReplyStatus::Completed, None),
     };
     let (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, mut billing) =
-        parse_usage_and_billing(p.usage.as_ref(), verified_free_or_local, max_sane_picos);
-    if !whole && !verified_free_or_local && billing.reported_cost_picos().is_some() {
+        parse_usage_and_billing(p.usage.as_ref(), local, max_sane_picos);
+    if !whole && !local && billing.reported_cost_picos().is_some() {
         billing = BillingOutcome::Unknown {
             reason: "incomplete_reply".into(),
             reported_cost_picos: billing.reported_cost_picos(),

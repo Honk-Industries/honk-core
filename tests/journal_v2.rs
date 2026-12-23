@@ -93,7 +93,7 @@ fn calls(calls: &[(&str, &str, &str)]) -> String {
 
 /// The policy checks and the refusals work on every platform. Only a permitted read needs macOS.
 fn config_json(url: &str, ws: &Path) -> String {
-    let mut v = json!({"route": {"base_url": url, "model": "mock"}, "system_prompt": "Be brief."});
+    let mut v = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}, "system_prompt": "Be brief."});
     if cfg!(target_os = "macos") {
         v["tools"] = json!({"read": {"enabled": true}});
         v["policy"] = json!({"read_allow": [ws]});
@@ -320,7 +320,7 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
     let stuck = TcpListener::bind("127.0.0.1:0").unwrap();
     let file = dir.0.join("cfg.json");
     let write_cfg = |url: &str| {
-        let v = json!({"route": {"base_url": url, "model": "mock"},
+        let v = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"},
             "tools": {"read": {"enabled": true}}, "policy": {"read_allow": [dir.0]},
             "execution": {"backend": "seatbelt"}});
         fs::write(&file, v.to_string()).unwrap();
