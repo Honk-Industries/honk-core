@@ -262,12 +262,13 @@ fn two_copies_at_once_cannot_both_go_on() {
                         let extras = Extras { anchors: Some(anchors), role: Some("look"), ..Extras::default() };
                         execute(cfg, "a", Go::Say("hi"), Some(dir), CrashStep::None, CancelBoundary::None, extras)
                     };
-                    unlocked(run).is_ok()
+                    unlocked(run).map(|o| o.assistant_text)
                 })
             });
             runs.map(|r| r.join().unwrap())
         });
-        assert_eq!(done.iter().filter(|ok| **ok).count(), 1, "{done:?}");
+        assert_eq!(done.iter().filter(|r| r.is_ok()).count(), 1, "{done:?}");
+        assert!(done.iter().any(|r| matches!(r, Err(e) if e.contains("skein fork"))), "{done:?}");
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(fs::read_dir(&anchors).unwrap().count(), 1, "nothing is left beside the anchor");
     }

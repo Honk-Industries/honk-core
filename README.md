@@ -110,7 +110,10 @@ cd some/project
 skein ask "Where are timeouts handled?"
 skein ask --thread 1f2e3d4c "And who calls that?"   # go on with a thread
 skein ask --thread 1f2e3d4c                         # finish one that was interrupted
+skein fork --thread 1f2e3d4c                        # continue a copy as a new thread
 ```
+
+If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed.
 
 The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees. On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
 
