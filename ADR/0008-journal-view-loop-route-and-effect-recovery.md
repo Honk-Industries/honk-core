@@ -67,7 +67,7 @@ The engine runs one turn and exits. It holds the key and never runs model-writte
 
 ### 4. Authority does not depend on accounting
 
-A small **anchor** outside the thread directory holds the last known position and head hash. If the thread is behind its anchor, dispatch is refused and `skein fork` starts a new thread from that point. This detects stale thread copies on one machine. It does not detect a restore of the whole machine, and `I-10` says so.
+A small **anchor** outside the thread directory holds the last known position and head hash. If the thread is behind its anchor, dispatch is refused and `skein fork` starts a new thread from that point. This detects stale thread copies on one machine (built so far for one home folder; see "Verification status"). It does not detect a restore of the whole machine, and `I-10` says so.
 
 ### 5. Limits are named for what they enforce
 

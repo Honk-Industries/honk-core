@@ -25,7 +25,7 @@ Early, and paused at a stopping point on 2026-12-23. The foundation works. The f
 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
-- Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused.
+- Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused within the same home folder.
 - Hard spending caps on local routes, and a stop line by estimate on paid ones.
 - A model on your ChatGPT plan, signed in through your browser.
 - Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
@@ -136,7 +136,7 @@ skein run --config route.json --thread ./threads/demo
 # if the last request may already have been billed, Skein stops; this sends it again
 skein run --config route.json --thread ./threads/demo --resend
 
-# a copied, restored or moved thread is refused; this continues it as a new one
+# a copied, restored or moved thread is refused (same home folder); this continues it as a new one
 skein fork --thread ./threads/demo --to ./threads/demo-2
 
 # if the crash cut a record in half, remove that half first
