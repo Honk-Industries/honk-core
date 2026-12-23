@@ -48,4 +48,10 @@ It was made from the mistakes of round one, so those numbers do not test it. It 
 
 The marks stay as they are. There is no round three: if it fails, that is the result.
 
+## Repairs after the independent review
+
+No rule and no mark was changed, so this is not a round three. The program was made to do what this page says: it stops when the evidence does not agree with the files, and a reference without a word always gives "cannot tell", also when its text is gone. File names are compared in one form, a command that changes the folder is not trusted, and a file may end without a line break. Everything was run again.
+
+"Right place" is judged by the lines that were shown. An edit in a line that was never shown goes unnoticed by every rule, and is counted in a row of its own.
+
 **What it cannot show:** that a line supports the claim made about it; how other models cite; how other commands print; other languages than Rust and Markdown.

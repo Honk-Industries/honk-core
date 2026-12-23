@@ -176,6 +176,7 @@ A personal assistant platform, a chat gateway, a plugin marketplace or a vector 
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | The design and the roadmap |
 | [`ADR/`](ADR/) | Why each decision was made, and what lost |
 | [`PRD.md`](PRD.md) | What it is for |
+| [`INTERFACE.md`](INTERFACE.md) | What its interface refuses to become |
 | [`BENCHMARK.md`](BENCHMARK.md) | How claims get tested |
 | [`RESEARCH.md`](RESEARCH.md) | What other agents taught us |
 | [`reviews/`](reviews/) | Independent reviews, including the unflattering ones |

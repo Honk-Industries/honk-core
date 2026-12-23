@@ -1,0 +1,1843 @@
+{
+ "about": "PROTOCOL.md. 'read' lists each place where the named rule and Git disagree: commits later, commits, file, first line, last line, shift by the rule, shift by Git (null: removed or changed), and the verdict after reading. Read by the agent that wrote the rules, not by a second reader. 'references' lists every reference of the four threads once per reply, with the number of its lines that were shown before.",
+ "evidence": {
+  "lines compared": 28643,
+  "lines that differ": 0
+ },
+ "references": [
+  {"thread": 1, "file": "private", "first": 5, "last": 5, "shown": 1},
+  {"thread": 1, "file": "private", "first": 25, "last": 25, "shown": 1},
+  {"thread": 1, "file": "private", "first": 93, "last": 110, "shown": 18},
+  {"thread": 1, "file": "private", "first": 118, "last": 140, "shown": 23},
+  {"thread": 1, "file": "private", "first": 170, "last": 183, "shown": 14},
+  {"thread": 1, "file": "private", "first": 189, "last": 201, "shown": 13},
+  {"thread": 1, "file": "private", "first": 213, "last": 214, "shown": 2},
+  {"thread": 1, "file": "private", "first": 300, "last": 315, "shown": 13},
+  {"thread": 1, "file": "private", "first": 330, "last": 339, "shown": 10},
+  {"thread": 1, "file": "private", "first": 341, "last": 355, "shown": 15},
+  {"thread": 1, "file": "private", "first": 93, "last": 108, "shown": 16},
+  {"thread": 1, "file": "private", "first": 118, "last": 118, "shown": 1},
+  {"thread": 1, "file": "private", "first": 132, "last": 136, "shown": 5},
+  {"thread": 1, "file": "private", "first": 123, "last": 123, "shown": 1},
+  {"thread": 1, "file": "private", "first": 129, "last": 140, "shown": 12},
+  {"thread": 1, "file": "private", "first": 300, "last": 303, "shown": 4},
+  {"thread": 1, "file": "private", "first": 308, "last": 308, "shown": 1},
+  {"thread": 1, "file": "private", "first": 304, "last": 315, "shown": 9},
+  {"thread": 1, "file": "private", "first": 330, "last": 334, "shown": 5},
+  {"thread": 1, "file": "private", "first": 338, "last": 355, "shown": 18},
+  {"thread": 1, "file": "private", "first": 199, "last": 206, "shown": 8},
+  {"thread": 1, "file": "private", "first": 3, "last": 9, "shown": 7},
+  {"thread": 1, "file": "private", "first": 27, "last": 52, "shown": 26},
+  {"thread": 1, "file": "private", "first": 90, "last": 114, "shown": 25},
+  {"thread": 1, "file": "private", "first": 203, "last": 203, "shown": 1},
+  {"thread": 1, "file": "private", "first": 210, "last": 211, "shown": 2},
+  {"thread": 1, "file": "private", "first": 287, "last": 290, "shown": 4},
+  {"thread": 1, "file": "private", "first": 24, "last": 30, "shown": 7},
+  {"thread": 1, "file": "private", "first": 25, "last": 25, "shown": 1},
+  {"thread": 1, "file": "private", "first": 93, "last": 108, "shown": 16},
+  {"thread": 1, "file": "private", "first": 118, "last": 140, "shown": 23},
+  {"thread": 1, "file": "private", "first": 170, "last": 183, "shown": 14},
+  {"thread": 1, "file": "private", "first": 189, "last": 201, "shown": 13},
+  {"thread": 1, "file": "private", "first": 213, "last": 214, "shown": 2},
+  {"thread": 1, "file": "private", "first": 291, "last": 294, "shown": 4},
+  {"thread": 1, "file": "private", "first": 300, "last": 308, "shown": 9},
+  {"thread": 1, "file": "private", "first": 330, "last": 339, "shown": 10},
+  {"thread": 1, "file": "private", "first": 341, "last": 355, "shown": 15},
+  {"thread": 1, "file": "private", "first": 93, "last": 110, "shown": 18},
+  {"thread": 1, "file": "private", "first": 300, "last": 305, "shown": 6},
+  {"thread": 1, "file": "private", "first": 306, "last": 308, "shown": 3},
+  {"thread": 1, "file": "private", "first": 199, "last": 201, "shown": 3},
+  {"thread": 1, "file": "private", "first": 330, "last": 334, "shown": 5},
+  {"thread": 1, "file": "private", "first": 3, "last": 9, "shown": 7},
+  {"thread": 1, "file": "private", "first": 27, "last": 52, "shown": 26},
+  {"thread": 1, "file": "private", "first": 90, "last": 114, "shown": 25},
+  {"thread": 1, "file": "private", "first": 203, "last": 211, "shown": 9},
+  {"thread": 1, "file": "private", "first": 287, "last": 290, "shown": 4},
+  {"thread": 1, "file": "private", "first": 304, "last": 316, "shown": 13},
+  {"thread": 1, "file": "private", "first": 24, "last": 30, "shown": 7},
+  {"thread": 1, "file": "private", "first": 307, "last": 307, "shown": 1},
+  {"thread": 1, "file": "private", "first": 170, "last": 201, "shown": 32},
+  {"thread": 2, "file": "src/config.rs", "first": 202, "last": 205, "shown": 4},
+  {"thread": 2, "file": "src/config.rs", "first": 224, "last": 226, "shown": 3},
+  {"thread": 2, "file": "src/engine.rs", "first": 710, "last": 713, "shown": 4},
+  {"thread": 2, "file": "src/config.rs", "first": 206, "last": 208, "shown": 3},
+  {"thread": 2, "file": "src/config.rs", "first": 228, "last": 230, "shown": 3},
+  {"thread": 2, "file": "src/engine.rs", "first": 744, "last": 750, "shown": 7},
+  {"thread": 2, "file": "src/config.rs", "first": 209, "last": 211, "shown": 3},
+  {"thread": 2, "file": "src/config.rs", "first": 232, "last": 234, "shown": 3},
+  {"thread": 2, "file": "src/engine.rs", "first": 174, "last": 183, "shown": 10},
+  {"thread": 2, "file": "src/engine.rs", "first": 715, "last": 716, "shown": 2},
+  {"thread": 2, "file": "ADR/0009-subscription-route-and-three-separate-usage-measures.md", "first": 103, "last": 106, "shown": 4},
+  {"thread": 2, "file": "src/responses.rs", "first": 212, "last": 215, "shown": 4},
+  {"thread": 2, "file": "src/engine.rs", "first": 621, "last": 621, "shown": 1},
+  {"thread": 2, "file": "src/engine.rs", "first": 622, "last": 626, "shown": 5},
+  {"thread": 3, "file": "src/engine.rs", "first": 313, "last": 321, "shown": 9},
+  {"thread": 3, "file": "src/engine.rs", "first": 363, "last": 365, "shown": 3},
+  {"thread": 3, "file": "src/engine.rs", "first": 399, "last": 406, "shown": 8},
+  {"thread": 3, "file": "src/journal.rs", "first": 33, "last": 76, "shown": 6},
+  {"thread": 3, "file": "src/engine.rs", "first": 333, "last": 356, "shown": 24},
+  {"thread": 3, "file": "src/journal.rs", "first": 195, "last": 207, "shown": 13},
+  {"thread": 3, "file": "src/ask.rs", "first": 291, "last": 299, "shown": 9},
+  {"thread": 3, "file": "src/engine.rs", "first": 654, "last": 661, "shown": 8},
+  {"thread": 3, "file": "src/ask.rs", "first": 291, "last": 295, "shown": 5},
+  {"thread": 3, "file": "src/engine.rs", "first": 699, "last": 720, "shown": 22},
+  {"thread": 3, "file": "src/ask.rs", "first": 260, "last": 262, "shown": 3},
+  {"thread": 3, "file": "src/engine.rs", "first": 654, "last": 656, "shown": 3},
+  {"thread": 3, "file": "src/journal.rs", "first": 407, "last": 413, "shown": 2},
+  {"thread": 3, "file": "src/ask.rs", "first": 255, "last": 258, "shown": 4},
+  {"thread": 4, "file": "private", "first": 170, "last": 200, "shown": 31},
+  {"thread": 4, "file": "private", "first": 213, "last": 217, "shown": 5},
+  {"thread": 4, "file": "private", "first": 232, "last": 235, "shown": 4},
+  {"thread": 4, "file": "private", "first": 300, "last": 308, "shown": 9},
+  {"thread": 4, "file": "private", "first": 190, "last": 206, "shown": 17},
+  {"thread": 4, "file": "private", "first": 329, "last": 335, "shown": 7},
+  {"thread": 4, "file": "private", "first": 5, "last": 5, "shown": 1},
+  {"thread": 4, "file": "private", "first": 25, "last": 25, "shown": 1},
+  {"thread": 4, "file": "private", "first": 93, "last": 111, "shown": 19},
+  {"thread": 4, "file": "private", "first": 115, "last": 140, "shown": 26},
+  {"thread": 4, "file": "private", "first": 170, "last": 185, "shown": 16},
+  {"thread": 4, "file": "private", "first": 187, "last": 201, "shown": 15},
+  {"thread": 4, "file": "private", "first": 300, "last": 312, "shown": 13},
+  {"thread": 4, "file": "private", "first": 330, "last": 339, "shown": 10},
+  {"thread": 4, "file": "private", "first": 341, "last": 355, "shown": 15},
+  {"thread": 4, "file": "private", "first": 170, "last": 201, "shown": 32},
+  {"thread": 4, "file": "private", "first": 330, "last": 355, "shown": 26},
+  {"thread": 4, "file": "private", "first": 92, "last": 92, "shown": 1},
+  {"thread": 4, "file": "private", "first": 161, "last": 169, "shown": 9},
+  {"thread": 4, "file": "private", "first": 242, "last": 242, "shown": 1},
+  {"thread": 4, "file": "private", "first": 9, "last": 9, "shown": 1},
+  {"thread": 4, "file": "private", "first": 232, "last": 236, "shown": 5},
+  {"thread": 4, "file": "private", "first": 203, "last": 203, "shown": 1},
+  {"thread": 4, "file": "private", "first": 211, "last": 211, "shown": 1},
+  {"thread": 4, "file": "private", "first": 224, "last": 227, "shown": 4},
+  {"thread": 4, "file": "private", "first": 305, "last": 326, "shown": 22}
+ ],
+ "round_one": {
+  "rule": "text and neighbours",
+  "tables": {
+   "history, today, 28 references": {
+    "number": {
+     "right place": 16,
+     "WRONG PLACE": 12
+    },
+    "text": {
+     "right place": 28
+    },
+    "text and neighbours": {
+     "right place": 28
+    }
+   },
+   "history, every later version, 28 references": {
+    "number": {
+     "right place": 160,
+     "WRONG PLACE": 120
+    },
+    "text": {
+     "right place": 280
+    },
+    "text and neighbours": {
+     "right place": 280
+    }
+   },
+   "history, every earlier version, 28 references": {
+    "number": {
+     "WRONG PLACE": 1029,
+     "right place": 217,
+     "did not say": 112
+    },
+    "text": {
+     "rightly changed": 690,
+     "right place": 668
+    },
+    "text and neighbours": {
+     "rightly changed": 690,
+     "right place": 668
+    }
+   },
+   "files that did not change": {
+    "number": {
+     "right place": 78
+    },
+    "text": {
+     "right place": 78
+    },
+    "text and neighbours": {
+     "right place": 78
+    }
+   },
+   "changes made on purpose, by number": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "WRONG PLACE": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 515,
+     "WRONG PLACE": 1550,
+     "did not say": 55
+    },
+    "both neighbours on each side rewritten": {
+     "right place": 2120
+    },
+    "one character changed in a cited line": {
+     "WRONG PLACE": 2120
+    },
+    "deleted": {
+     "WRONG PLACE": 1980,
+     "did not say": 140
+    },
+    "moved elsewhere alone": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, above": {
+     "WRONG PLACE": 2120
+    },
+    "copied alone, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "WRONG PLACE": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "changes made on purpose, by text": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "right place": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 2120
+    },
+    "both neighbours on each side rewritten": {
+     "right place": 2120
+    },
+    "one character changed in a cited line": {
+     "rightly changed": 2120
+    },
+    "deleted": {
+     "rightly changed": 2120
+    },
+    "moved elsewhere alone": {
+     "right place": 2120
+    },
+    "copied with its surroundings, above": {
+     "WRONG PLACE": 160,
+     "right place": 1960
+    },
+    "copied alone, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "rightly changed": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "changes made on purpose, by text and neighbours": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "right place": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 2120
+    },
+    "both neighbours on each side rewritten": {
+     "did not say": 1440,
+     "right place": 680
+    },
+    "one character changed in a cited line": {
+     "rightly changed": 2120
+    },
+    "deleted": {
+     "rightly changed": 2120
+    },
+    "moved elsewhere alone": {
+     "did not say": 2098,
+     "right place": 22
+    },
+    "copied with its surroundings, above": {
+     "did not say": 2120
+    },
+    "copied alone, then the original edited": {
+     "did not say": 2099,
+     "WRONG PLACE": 21
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "rightly changed": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "any lines of changed files, 1 commits later": {
+    "('number', 1)": {
+     "right place": 2206,
+     "WRONG PLACE": 6563
+    },
+    "('number', 3)": {
+     "right place": 725,
+     "WRONG PLACE": 2192
+    },
+    "('number', 8)": {
+     "right place": 262,
+     "WRONG PLACE": 828
+    },
+    "('text', 1)": {
+     "right place": 7892,
+     "WRONG PLACE": 796,
+     "rightly changed": 81
+    },
+    "('text', 3)": {
+     "right place": 2789,
+     "rightly changed": 93,
+     "WRONG PLACE": 35
+    },
+    "('text', 8)": {
+     "right place": 1000,
+     "rightly changed": 84,
+     "WRONG PLACE": 6
+    },
+    "('text and neighbours', 1)": {
+     "right place": 8613,
+     "did not say": 62,
+     "rightly changed": 81,
+     "WRONG PLACE": 13
+    },
+    "('text and neighbours', 3)": {
+     "right place": 2802,
+     "rightly changed": 93,
+     "WRONG PLACE": 10,
+     "did not say": 12
+    },
+    "('text and neighbours', 8)": {
+     "right place": 1000,
+     "rightly changed": 84,
+     "WRONG PLACE": 6
+    }
+   },
+   "any lines of changed files, 10 commits later": {
+    "('number', 1)": {
+     "right place": 8163,
+     "WRONG PLACE": 26739,
+     "did not say": 1090
+    },
+    "('number', 3)": {
+     "right place": 2660,
+     "WRONG PLACE": 8951,
+     "did not say": 365
+    },
+    "('number', 8)": {
+     "right place": 950,
+     "WRONG PLACE": 3380,
+     "did not say": 136
+    },
+    "('text', 1)": {
+     "right place": 27417,
+     "rightly changed": 3148,
+     "WRONG PLACE": 5427
+    },
+    "('text', 3)": {
+     "right place": 9953,
+     "rightly changed": 1761,
+     "WRONG PLACE": 262
+    },
+    "('text', 8)": {
+     "right place": 3474,
+     "rightly changed": 964,
+     "WRONG PLACE": 28
+    },
+    "('text and neighbours', 1)": {
+     "right place": 31303,
+     "rightly changed": 3148,
+     "did not say": 1360,
+     "WRONG PLACE": 181
+    },
+    "('text and neighbours', 3)": {
+     "right place": 10056,
+     "rightly changed": 1761,
+     "did not say": 84,
+     "WRONG PLACE": 75
+    },
+    "('text and neighbours', 8)": {
+     "right place": 3468,
+     "rightly changed": 964,
+     "did not say": 12,
+     "WRONG PLACE": 22
+    }
+   }
+  },
+  "read": [
+   ["1", "76f8a58..892a09a", "src/config.rs", 158, 158, 3, 0, "wrong"],
+   ["1", "76f8a58..892a09a", "src/config.rs", 508, 508, -22, null, "wrong"],
+   ["1", "76f8a58..892a09a", "src/config.rs", 349, 351, 18, null, "right"],
+   ["1", "76f8a58..892a09a", "src/config.rs", 379, 381, 61, null, "wrong"],
+   ["1", "76f8a58..892a09a", "src/config.rs", 418, 420, 66, null, "right"],
+   ["1", "76f8a58..892a09a", "src/config.rs", 377, 384, 61, null, "right"],
+   ["1", "76f8a58..892a09a", "src/credential.rs", 42, 42, 41, 18, "wrong"],
+   ["1", "76f8a58..892a09a", "src/credential.rs", 43, 43, 41, 18, "wrong"],
+   ["1", "76f8a58..892a09a", "src/credential.rs", 43, 45, 41, null, "right"],
+   ["1", "76f8a58..892a09a", "src/http_client.rs", 99, 99, 27, 1, "wrong"],
+   ["1", "76f8a58..892a09a", "src/http_client.rs", 699, 699, -327, 69, "wrong"],
+   ["1", "76f8a58..892a09a", "src/http_client.rs", 700, 700, -327, 70, "wrong"],
+   ["1", "76f8a58..892a09a", "src/http_client.rs", 97, 104, 27, null, "right"],
+   ["1", "76f8a58..892a09a", "src/journal.rs", 258, 258, 30, -1, "wrong"],
+   ["1", "76f8a58..892a09a", "src/journal.rs", 259, 259, 30, -1, "wrong"],
+   ["1", "76f8a58..892a09a", "src/journal.rs", 259, 261, 30, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/config.rs", 625, 625, 33, null, "wrong"],
+   ["1", "df762ad..6fd18cd", "src/config.rs", 625, 627, 33, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/config.rs", 640, 642, 38, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/config.rs", 625, 632, 33, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/config.rs", 641, 648, 38, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/engine.rs", 575, 575, 22, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 347, 347, 10, 7, "wrong"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 427, 427, 62, 56, "wrong"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 154, 156, 4, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 409, 411, 47, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 427, 429, 62, null, "wrong"],
+   ["1", "df762ad..6fd18cd", "src/journal.rs", 153, 160, 4, null, "right"],
+   ["1", "df762ad..6fd18cd", "src/main.rs", 17, 24, 3, null, "right"],
+   ["10", "752db27..e2364f3", "src/config.rs", 278, 278, 212, 205, "wrong"],
+   ["10", "752db27..e2364f3", "src/config.rs", 279, 279, 212, 205, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 132, 132, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 133, 133, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 134, 134, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 135, 135, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 136, 136, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 137, 137, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 138, 138, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 139, 139, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 141, 141, 469, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 142, 142, 469, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 143, 143, 469, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 144, 144, 469, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 145, 145, 469, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 146, 146, 469, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 149, 149, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 150, 150, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 151, 151, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 152, 152, 43, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 153, 153, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 154, 154, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 155, 155, 43, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 160, 160, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 161, 161, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 162, 162, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 163, 163, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 164, 164, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 165, 165, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 166, 166, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 167, 167, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 168, 168, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 169, 169, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 170, 170, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 171, 171, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 172, 172, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 173, 173, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 174, 174, 457, null, "wrong"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 175, 175, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 130, 132, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 133, 135, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 136, 138, 470, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 142, 144, 469, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 151, 153, 43, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 160, 162, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 163, 165, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 166, 168, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 169, 171, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 172, 174, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/engine.rs", 161, 168, 457, null, "right"],
+   ["10", "752db27..e2364f3", "src/http_client.rs", 16, 18, 14, null, "right"],
+   ["10", "752db27..e2364f3", "src/http_client.rs", 46, 48, 96, null, "right"],
+   ["10", "752db27..e2364f3", "src/http_client.rs", 283, 285, 182, null, "right"],
+   ["10", "752db27..e2364f3", "src/main.rs", 82, 84, 31, null, "right"],
+   ["10", "752db27..e2364f3", "src/main.rs", 81, 88, 31, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/config.rs", 278, 278, 212, 205, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/config.rs", 279, 279, 212, 205, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 132, 132, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 133, 133, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 134, 134, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 135, 135, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 136, 136, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 137, 137, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 138, 138, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 139, 139, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 141, 141, 469, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 142, 142, 469, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 143, 143, 469, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 144, 144, 469, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 145, 145, 469, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 146, 146, 469, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 149, 149, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 150, 150, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 151, 151, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 152, 152, 43, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 153, 153, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 154, 154, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 155, 155, 43, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 160, 160, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 161, 161, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 162, 162, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 163, 163, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 164, 164, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 165, 165, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 166, 166, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 167, 167, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 168, 168, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 169, 169, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 170, 170, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 171, 171, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 172, 172, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 173, 173, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 174, 174, 457, null, "wrong"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 175, 175, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 130, 132, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 133, 135, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 136, 138, 470, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 142, 144, 469, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 151, 153, 43, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 160, 162, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 163, 165, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 166, 168, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 169, 171, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 172, 174, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/engine.rs", 161, 168, 457, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/http_client.rs", 16, 18, 14, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/http_client.rs", 46, 48, 96, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/http_client.rs", 283, 285, 182, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/main.rs", 82, 84, 31, null, "right"],
+   ["10", "e3ff9a4..39e75da", "src/main.rs", 81, 88, 31, null, "right"],
+   ["10", "e2364f3..c461830", "src/engine.rs", 164, 164, -83, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/engine.rs", 165, 165, -83, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 119, 119, 45, 17, "wrong"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 325, 325, 22, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 337, 337, 7, null, "right"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 338, 338, 7, null, "right"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 409, 409, 4, -15, "wrong"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 410, 410, 4, -15, "wrong"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 409, 411, 4, null, "right"],
+   ["10", "e2364f3..c461830", "src/http_client.rs", 409, 416, 4, null, "right"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 627, 627, -313, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 628, 628, -313, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 676, 676, -327, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 724, 724, -337, null, "wrong"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 676, 678, -327, null, "right"],
+   ["10", "e2364f3..c461830", "src/ledger.rs", 724, 726, -337, null, "right"],
+   ["10", "39e75da..a360895", "src/config.rs", 180, 180, 7, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 363, 363, 49, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 465, 465, 50, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 467, 467, 44, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 468, 468, 44, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 469, 469, 44, null, "wrong"],
+   ["10", "39e75da..a360895", "src/config.rs", 469, 471, 44, null, "right"],
+   ["10", "39e75da..a360895", "src/engine.rs", 164, 164, -82, null, "wrong"],
+   ["10", "39e75da..a360895", "src/engine.rs", 165, 165, -82, null, "wrong"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 119, 119, 46, 18, "wrong"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 325, 325, 22, null, "wrong"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 337, 337, 7, null, "right"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 338, 338, 7, null, "right"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 409, 409, 24, -4, "wrong"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 410, 410, 24, -4, "wrong"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 409, 411, 24, null, "right"],
+   ["10", "39e75da..a360895", "src/http_client.rs", 409, 416, 24, null, "right"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 627, 627, -297, null, "wrong"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 628, 628, -297, null, "wrong"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 676, 676, -311, null, "wrong"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 724, 724, -321, null, "wrong"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 676, 678, -311, null, "right"],
+   ["10", "39e75da..a360895", "src/ledger.rs", 724, 726, -321, null, "right"],
+   ["10", "c461830..76f8a58", "src/config.rs", 180, 180, 7, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 363, 363, 49, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 465, 465, 50, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 467, 467, 44, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 468, 468, 44, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 469, 469, 44, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/config.rs", 469, 471, 44, null, "right"],
+   ["10", "c461830..76f8a58", "src/engine.rs", 221, 221, -14, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/engine.rs", 222, 222, -14, null, "wrong"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 381, 381, 0, null, "right"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 394, 394, 20, 11, "wrong"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 395, 395, 20, 11, "wrong"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 560, 560, 93, 79, "wrong"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 379, 381, 0, null, "right"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 394, 396, 20, null, "right"],
+   ["10", "c461830..76f8a58", "src/http_client.rs", 377, 384, 0, null, "right"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 158, 158, 3, 0, "wrong"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 508, 508, -22, null, "wrong"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 349, 351, 18, null, "right"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 379, 381, 61, null, "wrong"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 418, 420, 66, null, "right"],
+   ["10", "a360895..bdccf5e", "src/config.rs", 377, 384, 61, null, "right"],
+   ["10", "a360895..bdccf5e", "src/durability.rs", 84, 84, -35, null, "wrong"],
+   ["10", "a360895..bdccf5e", "src/durability.rs", 86, 86, -35, 14, "wrong"],
+   ["10", "a360895..bdccf5e", "src/durability.rs", 87, 87, -35, null, "wrong"],
+   ["10", "a360895..bdccf5e", "src/engine.rs", 8, 8, 0, null, "right"],
+   ["10", "a360895..bdccf5e", "src/engine.rs", 7, 9, 0, null, "right"],
+   ["10", "a360895..bdccf5e", "src/engine.rs", 496, 498, 26, null, "right"],
+   ["10", "a360895..bdccf5e", "src/engine.rs", 1, 8, 0, null, "right"],
+   ["10", "a360895..bdccf5e", "src/http_client.rs", 99, 99, 27, 1, "wrong"],
+   ["10", "a360895..bdccf5e", "src/http_client.rs", 699, 699, -327, 75, "wrong"],
+   ["10", "a360895..bdccf5e", "src/http_client.rs", 700, 700, -327, 76, "wrong"],
+   ["10", "a360895..bdccf5e", "src/http_client.rs", 340, 342, 43, null, "right"],
+   ["10", "a360895..bdccf5e", "src/http_client.rs", 97, 104, 27, null, "right"],
+   ["10", "a360895..bdccf5e", "src/journal.rs", 258, 258, 45, 14, "wrong"],
+   ["10", "a360895..bdccf5e", "src/journal.rs", 259, 259, 45, 14, "wrong"],
+   ["10", "a360895..bdccf5e", "src/journal.rs", 259, 261, 45, null, "right"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 158, 158, 41, 38, "wrong"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 507, 507, 119, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 508, 508, 16, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 88, 90, 38, null, "right"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 349, 351, 56, null, "right"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 379, 381, 99, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 418, 420, 104, null, "right"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 89, 96, 38, null, "right"],
+   ["10", "76f8a58..df762ad", "src/config.rs", 377, 384, 99, null, "right"],
+   ["10", "76f8a58..df762ad", "src/durability.rs", 84, 84, -35, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/durability.rs", 86, 86, -35, 14, "wrong"],
+   ["10", "76f8a58..df762ad", "src/durability.rs", 87, 87, -35, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/durability.rs", 118, 120, 18, null, "right"],
+   ["10", "76f8a58..df762ad", "src/engine.rs", 8, 8, 0, null, "right"],
+   ["10", "76f8a58..df762ad", "src/engine.rs", 424, 426, 44, null, "right"],
+   ["10", "76f8a58..df762ad", "src/engine.rs", 496, 498, 68, null, "right"],
+   ["10", "76f8a58..df762ad", "src/engine.rs", 425, 432, 44, null, "right"],
+   ["10", "76f8a58..df762ad", "src/http_client.rs", 99, 99, 27, 1, "wrong"],
+   ["10", "76f8a58..df762ad", "src/http_client.rs", 699, 699, -327, 75, "wrong"],
+   ["10", "76f8a58..df762ad", "src/http_client.rs", 700, 700, -327, 76, "wrong"],
+   ["10", "76f8a58..df762ad", "src/http_client.rs", 340, 342, 43, null, "right"],
+   ["10", "76f8a58..df762ad", "src/http_client.rs", 97, 104, 27, null, "right"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 258, 258, 44, 13, "wrong"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 259, 259, 44, 13, "wrong"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 298, 298, 36, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 299, 299, 36, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 259, 261, 44, null, "right"],
+   ["10", "76f8a58..df762ad", "src/journal.rs", 298, 300, 36, null, "right"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 357, 357, -84, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 358, 358, -84, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 386, 386, -113, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 387, 387, -113, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 441, 441, -108, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 442, 442, -108, null, "wrong"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 16, 18, 2, null, "right"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 442, 444, -108, null, "right"],
+   ["10", "76f8a58..df762ad", "src/sandbox.rs", 441, 448, -108, null, "right"],
+   ["10", "bdccf5e..643854b", "src/config.rs", 88, 90, 77, null, "right"],
+   ["10", "bdccf5e..643854b", "src/config.rs", 598, 600, 86, null, "right"],
+   ["10", "bdccf5e..643854b", "src/config.rs", 89, 96, 77, null, "right"],
+   ["10", "bdccf5e..643854b", "src/durability.rs", 127, 129, 9, null, "right"],
+   ["10", "bdccf5e..643854b", "src/engine.rs", 533, 533, 65, null, "right"],
+   ["10", "bdccf5e..643854b", "src/engine.rs", 427, 429, 43, null, "right"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 343, 343, 17, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 344, 344, 17, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 356, 356, 23, 20, "wrong"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 436, 436, 102, 96, "wrong"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 154, 156, 22, null, "right"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 343, 345, 17, null, "right"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 418, 420, 87, null, "right"],
+   ["10", "bdccf5e..643854b", "src/journal.rs", 436, 438, 102, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/main.rs", 17, 24, 3, null, "right"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 357, 357, -84, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 358, 358, -84, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 386, 386, -113, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 387, 387, -113, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 441, 441, -108, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 442, 442, -108, null, "wrong"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 16, 18, 2, null, "right"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 442, 444, -108, null, "right"],
+   ["10", "bdccf5e..643854b", "src/sandbox.rs", 441, 448, -108, null, "right"],
+   ["10", "df762ad..72e47c2", "src/config.rs", 625, 625, 33, null, "wrong"],
+   ["10", "df762ad..72e47c2", "src/config.rs", 625, 627, 33, null, "right"],
+   ["10", "df762ad..72e47c2", "src/config.rs", 640, 642, 38, null, "right"],
+   ["10", "df762ad..72e47c2", "src/config.rs", 625, 632, 33, null, "right"],
+   ["10", "df762ad..72e47c2", "src/config.rs", 641, 648, 38, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 575, 575, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 577, 577, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 578, 578, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 579, 579, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 580, 580, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 581, 581, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 582, 582, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 577, 579, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/engine.rs", 580, 582, 12, null, "right"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 347, 347, 32, 29, "wrong"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 427, 427, 116, 110, "wrong"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 154, 156, 23, null, "right"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 409, 411, 101, null, "right"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 427, 429, 116, null, "wrong"],
+   ["10", "df762ad..72e47c2", "src/journal.rs", 153, 160, 23, null, "right"],
+   ["10", "643854b..ec31128", "src/ask.rs", 33, 33, 11, 1, "wrong"],
+   ["10", "643854b..ec31128", "src/ask.rs", 33, 40, 11, null, "right"],
+   ["10", "643854b..ec31128", "src/engine.rs", 588, 588, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 589, 589, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 590, 590, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 591, 591, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 592, 592, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 593, 593, 4, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 596, 596, -8, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 597, 597, -8, null, "wrong"],
+   ["10", "643854b..ec31128", "src/engine.rs", 589, 591, 4, null, "wrong"]
+  ]
+ },
+ "round_two": {
+  "rule": "most neighbours",
+  "threads": {
+   "history, today, 28 references": {
+    "number": {
+     "right place": 16,
+     "WRONG PLACE": 12
+    },
+    "text": {
+     "right place": 28
+    },
+    "text and neighbours": {
+     "right place": 28
+    },
+    "most neighbours": {
+     "right place": 28
+    }
+   },
+   "history, every later version, 28 references": {
+    "number": {
+     "right place": 160,
+     "WRONG PLACE": 120
+    },
+    "text": {
+     "right place": 280
+    },
+    "text and neighbours": {
+     "right place": 280
+    },
+    "most neighbours": {
+     "right place": 280
+    }
+   },
+   "history, every earlier version, 28 references": {
+    "number": {
+     "WRONG PLACE": 1029,
+     "right place": 217,
+     "did not say": 112
+    },
+    "text": {
+     "rightly changed": 690,
+     "right place": 668
+    },
+    "text and neighbours": {
+     "rightly changed": 690,
+     "right place": 668
+    },
+    "most neighbours": {
+     "rightly changed": 690,
+     "right place": 569,
+     "did not say": 99
+    }
+   },
+   "files that did not change": {
+    "number": {
+     "right place": 78
+    },
+    "text": {
+     "right place": 78
+    },
+    "text and neighbours": {
+     "right place": 78
+    },
+    "most neighbours": {
+     "right place": 78
+    }
+   },
+   "changes made on purpose, by number": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "WRONG PLACE": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 515,
+     "WRONG PLACE": 1550,
+     "did not say": 55
+    },
+    "both neighbours on each side rewritten": {
+     "right place": 2120
+    },
+    "one character changed in a cited line": {
+     "WRONG PLACE": 2120
+    },
+    "deleted": {
+     "WRONG PLACE": 1980,
+     "did not say": 140
+    },
+    "moved elsewhere alone": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, above": {
+     "WRONG PLACE": 2120
+    },
+    "copied alone, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "WRONG PLACE": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "changes made on purpose, by text": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "right place": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 2120
+    },
+    "both neighbours on each side rewritten": {
+     "right place": 2120
+    },
+    "one character changed in a cited line": {
+     "rightly changed": 2120
+    },
+    "deleted": {
+     "rightly changed": 2120
+    },
+    "moved elsewhere alone": {
+     "right place": 2120
+    },
+    "copied with its surroundings, above": {
+     "WRONG PLACE": 160,
+     "right place": 1960
+    },
+    "copied alone, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "rightly changed": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "changes made on purpose, by text and neighbours": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "right place": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 2120
+    },
+    "both neighbours on each side rewritten": {
+     "did not say": 1440,
+     "right place": 680
+    },
+    "one character changed in a cited line": {
+     "rightly changed": 2120
+    },
+    "deleted": {
+     "rightly changed": 2120
+    },
+    "moved elsewhere alone": {
+     "did not say": 2098,
+     "right place": 22
+    },
+    "copied with its surroundings, above": {
+     "did not say": 2120
+    },
+    "copied alone, then the original edited": {
+     "did not say": 2099,
+     "WRONG PLACE": 21
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "rightly changed": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "changes made on purpose, by most neighbours": {
+    "untouched": {
+     "right place": 2120
+    },
+    "seven lines added on top": {
+     "right place": 2120
+    },
+    "ten edits elsewhere in the file": {
+     "right place": 2120
+    },
+    "both neighbours on each side rewritten": {
+     "did not say": 1940,
+     "right place": 180
+    },
+    "one character changed in a cited line": {
+     "rightly changed": 2120
+    },
+    "deleted": {
+     "rightly changed": 2120
+    },
+    "moved elsewhere alone": {
+     "did not say": 2100,
+     "right place": 20
+    },
+    "copied with its surroundings, above": {
+     "did not say": 2120
+    },
+    "copied alone, then the original edited": {
+     "did not say": 2100,
+     "WRONG PLACE": 20
+    },
+    "copied with its surroundings, then the original edited": {
+     "WRONG PLACE": 2120
+    },
+    "a line added inside": {
+     "rightly changed": 1800
+    },
+    "one character changed in a line never shown": {
+     "right place": 80
+    }
+   },
+   "any lines of changed files, 1 commits later": {
+    "('number', 1)": {
+     "right place": 2206,
+     "WRONG PLACE": 6563
+    },
+    "('number', 3)": {
+     "right place": 725,
+     "WRONG PLACE": 2192
+    },
+    "('number', 8)": {
+     "right place": 262,
+     "WRONG PLACE": 828
+    },
+    "('text', 1)": {
+     "right place": 7892,
+     "WRONG PLACE": 796,
+     "rightly changed": 81
+    },
+    "('text', 3)": {
+     "right place": 2789,
+     "rightly changed": 93,
+     "WRONG PLACE": 35
+    },
+    "('text', 8)": {
+     "right place": 1000,
+     "rightly changed": 84,
+     "WRONG PLACE": 6
+    },
+    "('text and neighbours', 1)": {
+     "right place": 8613,
+     "did not say": 62,
+     "rightly changed": 81,
+     "WRONG PLACE": 13
+    },
+    "('text and neighbours', 3)": {
+     "right place": 2802,
+     "rightly changed": 93,
+     "WRONG PLACE": 10,
+     "did not say": 12
+    },
+    "('text and neighbours', 8)": {
+     "right place": 1000,
+     "rightly changed": 84,
+     "WRONG PLACE": 6
+    },
+    "('most neighbours', 1)": {
+     "right place": 6284,
+     "did not say": 2403,
+     "rightly changed": 80,
+     "WRONG PLACE": 2
+    },
+    "('most neighbours', 3)": {
+     "right place": 2683,
+     "rightly changed": 93,
+     "did not say": 140,
+     "WRONG PLACE": 1
+    },
+    "('most neighbours', 8)": {
+     "right place": 987,
+     "rightly changed": 84,
+     "did not say": 19
+    }
+   },
+   "any lines of changed files, 10 commits later": {
+    "('number', 1)": {
+     "right place": 8163,
+     "WRONG PLACE": 26739,
+     "did not say": 1090
+    },
+    "('number', 3)": {
+     "right place": 2660,
+     "WRONG PLACE": 8951,
+     "did not say": 365
+    },
+    "('number', 8)": {
+     "right place": 950,
+     "WRONG PLACE": 3380,
+     "did not say": 136
+    },
+    "('text', 1)": {
+     "right place": 27417,
+     "rightly changed": 3148,
+     "WRONG PLACE": 5427
+    },
+    "('text', 3)": {
+     "right place": 9953,
+     "rightly changed": 1761,
+     "WRONG PLACE": 262
+    },
+    "('text', 8)": {
+     "right place": 3474,
+     "rightly changed": 964,
+     "WRONG PLACE": 28
+    },
+    "('text and neighbours', 1)": {
+     "right place": 31303,
+     "rightly changed": 3148,
+     "did not say": 1360,
+     "WRONG PLACE": 181
+    },
+    "('text and neighbours', 3)": {
+     "right place": 10056,
+     "rightly changed": 1761,
+     "did not say": 84,
+     "WRONG PLACE": 75
+    },
+    "('text and neighbours', 8)": {
+     "right place": 3468,
+     "rightly changed": 964,
+     "did not say": 12,
+     "WRONG PLACE": 22
+    },
+    "('most neighbours', 1)": {
+     "right place": 22534,
+     "did not say": 10422,
+     "rightly changed": 2981,
+     "WRONG PLACE": 55
+    },
+    "('most neighbours', 3)": {
+     "right place": 9394,
+     "rightly changed": 1729,
+     "did not say": 831,
+     "WRONG PLACE": 22
+    },
+    "('most neighbours', 8)": {
+     "right place": 3367,
+     "rightly changed": 962,
+     "did not say": 135,
+     "WRONG PLACE": 2
+    }
+   }
+  },
+  "skein_other_commits": {
+   "tables": {
+    "1": {
+     "('number', 1)": {
+      "right place": 3580,
+      "WRONG PLACE": 6922,
+      "did not say": 117
+     },
+     "('number', 3)": {
+      "right place": 1181,
+      "WRONG PLACE": 2312,
+      "did not say": 39
+     },
+     "('number', 8)": {
+      "WRONG PLACE": 872,
+      "right place": 434,
+      "did not say": 14
+     },
+     "('text', 1)": {
+      "right place": 9539,
+      "WRONG PLACE": 922,
+      "rightly changed": 158
+     },
+     "('text', 3)": {
+      "right place": 3379,
+      "rightly changed": 122,
+      "WRONG PLACE": 31
+     },
+     "('text', 8)": {
+      "rightly changed": 84,
+      "right place": 1231,
+      "WRONG PLACE": 5
+     },
+     "('text and neighbours', 1)": {
+      "right place": 10311,
+      "rightly changed": 158,
+      "did not say": 137,
+      "WRONG PLACE": 13
+     },
+     "('text and neighbours', 3)": {
+      "right place": 3390,
+      "rightly changed": 122,
+      "did not say": 11,
+      "WRONG PLACE": 9
+     },
+     "('text and neighbours', 8)": {
+      "rightly changed": 84,
+      "right place": 1230,
+      "WRONG PLACE": 5,
+      "did not say": 1
+     },
+     "('most neighbours', 1)": {
+      "right place": 7580,
+      "did not say": 2882,
+      "rightly changed": 157
+     },
+     "('most neighbours', 3)": {
+      "did not say": 175,
+      "rightly changed": 120,
+      "right place": 3235,
+      "WRONG PLACE": 2
+     },
+     "('most neighbours', 8)": {
+      "rightly changed": 84,
+      "right place": 1207,
+      "did not say": 27,
+      "WRONG PLACE": 2
+     }
+    },
+    "10": {
+     "('number', 1)": {
+      "right place": 10218,
+      "WRONG PLACE": 30287,
+      "did not say": 1086
+     },
+     "('number', 3)": {
+      "right place": 3338,
+      "WRONG PLACE": 10138,
+      "did not say": 363
+     },
+     "('number', 8)": {
+      "right place": 1199,
+      "WRONG PLACE": 3824,
+      "did not say": 136
+     },
+     "('text', 1)": {
+      "right place": 32083,
+      "WRONG PLACE": 6133,
+      "rightly changed": 3375
+     },
+     "('text', 3)": {
+      "right place": 11614,
+      "rightly changed": 1930,
+      "WRONG PLACE": 295
+     },
+     "('text', 8)": {
+      "right place": 4044,
+      "rightly changed": 1083,
+      "WRONG PLACE": 32
+     },
+     "('text and neighbours', 1)": {
+      "right place": 36481,
+      "did not say": 1535,
+      "WRONG PLACE": 200,
+      "rightly changed": 3375
+     },
+     "('text and neighbours', 3)": {
+      "right place": 11717,
+      "rightly changed": 1930,
+      "WRONG PLACE": 85,
+      "did not say": 107
+     },
+     "('text and neighbours', 8)": {
+      "right place": 4039,
+      "rightly changed": 1083,
+      "WRONG PLACE": 25,
+      "did not say": 12
+     },
+     "('most neighbours', 1)": {
+      "right place": 26144,
+      "did not say": 12183,
+      "rightly changed": 3210,
+      "WRONG PLACE": 54
+     },
+     "('most neighbours', 3)": {
+      "right place": 10913,
+      "did not say": 1005,
+      "rightly changed": 1898,
+      "WRONG PLACE": 23
+     },
+     "('most neighbours', 8)": {
+      "right place": 3917,
+      "rightly changed": 1081,
+      "did not say": 158,
+      "WRONG PLACE": 3
+     }
+    }
+   },
+   "read": [
+    ["1", "410033a..d648314", "src/ask.rs", 193, 195, 57, null, "right"],
+    ["1", "410033a..d648314", "src/ask.rs", 193, 200, 57, null, "right"],
+    ["1", "410033a..d648314", "src/journal.rs", 154, 156, 19, null, "right"],
+    ["1", "410033a..d648314", "src/journal.rs", 153, 160, 19, null, "right"],
+    ["10", "6027312..a2de52f", "src/engine.rs", 235, 235, -40, null, "wrong"],
+    ["10", "6609695..67767a9", "src/engine.rs", 133, 133, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 134, 134, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 135, 135, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 136, 136, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 137, 137, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 138, 138, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 142, 142, 469, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 143, 143, 469, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 150, 150, 43, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 151, 151, 43, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 153, 153, 43, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 162, 162, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 163, 163, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 164, 164, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 165, 165, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 166, 166, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 167, 167, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 170, 170, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 172, 172, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 133, 135, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 136, 138, 470, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 151, 153, 43, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 163, 165, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 166, 168, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 169, 171, 457, null, "right"],
+    ["10", "6609695..67767a9", "src/engine.rs", 172, 174, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 133, 133, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 134, 134, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 135, 135, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 136, 136, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 137, 137, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 138, 138, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 142, 142, 469, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 143, 143, 469, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 150, 150, 43, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 151, 151, 43, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 153, 153, 43, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 162, 162, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 163, 163, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 164, 164, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 165, 165, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 166, 166, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 167, 167, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 170, 170, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 172, 172, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 133, 135, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 136, 138, 470, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 151, 153, 43, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 163, 165, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 166, 168, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 169, 171, 457, null, "right"],
+    ["10", "a2de52f..c9b6f9a", "src/engine.rs", 172, 174, 457, null, "right"],
+    ["10", "c9b6f9a..f776c13", "src/config.rs", 467, 467, 34, null, "wrong"],
+    ["10", "c9b6f9a..f776c13", "src/config.rs", 469, 471, 34, null, "right"],
+    ["10", "db3a743..192ab8e", "src/config.rs", 467, 467, 44, null, "wrong"],
+    ["10", "db3a743..192ab8e", "src/config.rs", 469, 471, 44, null, "right"],
+    ["10", "f776c13..9d8d381", "src/http_client.rs", 648, 648, -276, 124, "wrong"],
+    ["10", "f776c13..9d8d381", "src/http_client.rs", 649, 649, -276, 125, "wrong"],
+    ["10", "f776c13..9d8d381", "src/journal.rs", 259, 261, 30, null, "right"],
+    ["10", "192ab8e..8f2c545", "src/engine.rs", 8, 8, 0, null, "right"],
+    ["10", "192ab8e..8f2c545", "src/engine.rs", 7, 9, 0, null, "right"],
+    ["10", "192ab8e..8f2c545", "src/engine.rs", 1, 8, 0, null, "right"],
+    ["10", "192ab8e..8f2c545", "src/http_client.rs", 699, 699, -327, 75, "wrong"],
+    ["10", "192ab8e..8f2c545", "src/http_client.rs", 700, 700, -327, 76, "wrong"],
+    ["10", "192ab8e..8f2c545", "src/journal.rs", 259, 261, 45, null, "right"],
+    ["10", "410033a..ef97e40", "src/ask.rs", 193, 195, 74, null, "right"],
+    ["10", "410033a..ef97e40", "src/ask.rs", 193, 200, 74, null, "right"],
+    ["10", "410033a..ef97e40", "src/engine.rs", 588, 588, 2, null, "wrong"],
+    ["10", "410033a..ef97e40", "src/engine.rs", 589, 589, 2, null, "wrong"],
+    ["10", "410033a..ef97e40", "src/engine.rs", 590, 590, 2, null, "wrong"],
+    ["10", "410033a..ef97e40", "src/engine.rs", 591, 591, 2, null, "wrong"],
+    ["10", "410033a..ef97e40", "src/engine.rs", 589, 591, 2, null, "wrong"],
+    ["10", "410033a..ef97e40", "src/journal.rs", 154, 156, 19, null, "right"],
+    ["10", "410033a..ef97e40", "src/journal.rs", 153, 160, 19, null, "right"],
+    ["10", "38967f6..18fd888", "src/engine.rs", 589, 589, 4, null, "wrong"],
+    ["10", "38967f6..18fd888", "src/engine.rs", 590, 590, 4, null, "wrong"],
+    ["10", "38967f6..18fd888", "src/engine.rs", 591, 591, 4, null, "wrong"],
+    ["10", "38967f6..18fd888", "src/engine.rs", 592, 592, 4, null, "wrong"],
+    ["10", "38967f6..18fd888", "src/engine.rs", 589, 591, 4, null, "wrong"]
+   ]
+  },
+  "jjui_ecab8ae": {
+   "tables": {
+    "1": {
+     "('number', 1)": {
+      "right place": 18728,
+      "WRONG PLACE": 14686,
+      "did not say": 126
+     },
+     "('number', 3)": {
+      "right place": 6175,
+      "WRONG PLACE": 4929,
+      "did not say": 43
+     },
+     "('number', 8)": {
+      "right place": 2255,
+      "WRONG PLACE": 1883,
+      "did not say": 17
+     },
+     "('text', 1)": {
+      "right place": 30643,
+      "rightly changed": 383,
+      "WRONG PLACE": 2514
+     },
+     "('text', 3)": {
+      "right place": 10769,
+      "rightly changed": 310,
+      "WRONG PLACE": 68
+     },
+     "('text', 8)": {
+      "right place": 3908,
+      "rightly changed": 241,
+      "WRONG PLACE": 6
+     },
+     "('text and neighbours', 1)": {
+      "right place": 32297,
+      "rightly changed": 383,
+      "did not say": 821,
+      "WRONG PLACE": 39
+     },
+     "('text and neighbours', 3)": {
+      "right place": 10709,
+      "rightly changed": 310,
+      "did not say": 112,
+      "WRONG PLACE": 16
+     },
+     "('text and neighbours', 8)": {
+      "right place": 3898,
+      "rightly changed": 241,
+      "WRONG PLACE": 4,
+      "did not say": 12
+     },
+     "('most neighbours', 1)": {
+      "right place": 23024,
+      "did not say": 10130,
+      "rightly changed": 381,
+      "WRONG PLACE": 5
+     },
+     "('most neighbours', 3)": {
+      "right place": 10370,
+      "did not say": 465,
+      "rightly changed": 309,
+      "WRONG PLACE": 3
+     },
+     "('most neighbours', 8)": {
+      "right place": 3839,
+      "rightly changed": 241,
+      "did not say": 73,
+      "WRONG PLACE": 2
+     }
+    },
+    "10": {
+     "('number', 1)": {
+      "right place": 83167,
+      "WRONG PLACE": 152019,
+      "did not say": 2845
+     },
+     "('number', 3)": {
+      "right place": 26985,
+      "WRONG PLACE": 51132,
+      "did not say": 940
+     },
+     "('number', 8)": {
+      "WRONG PLACE": 19506,
+      "right place": 9546,
+      "did not say": 356
+     },
+     "('text', 1)": {
+      "right place": 199343,
+      "WRONG PLACE": 30478,
+      "rightly changed": 8210
+     },
+     "('text', 3)": {
+      "right place": 71407,
+      "rightly changed": 5971,
+      "WRONG PLACE": 1679
+     },
+     "('text', 8)": {
+      "rightly changed": 4114,
+      "right place": 25132,
+      "WRONG PLACE": 162
+     },
+     "('text and neighbours', 1)": {
+      "did not say": 7925,
+      "right place": 221091,
+      "rightly changed": 8210,
+      "WRONG PLACE": 805
+     },
+     "('text and neighbours', 3)": {
+      "did not say": 945,
+      "rightly changed": 5971,
+      "right place": 71809,
+      "WRONG PLACE": 332
+     },
+     "('text and neighbours', 8)": {
+      "rightly changed": 4114,
+      "right place": 25094,
+      "did not say": 88,
+      "WRONG PLACE": 112
+     },
+     "('most neighbours', 1)": {
+      "did not say": 76825,
+      "right place": 152917,
+      "rightly changed": 8042,
+      "WRONG PLACE": 247
+     },
+     "('most neighbours', 3)": {
+      "did not say": 4591,
+      "rightly changed": 5951,
+      "right place": 68405,
+      "WRONG PLACE": 110
+     },
+     "('most neighbours', 8)": {
+      "rightly changed": 4114,
+      "did not say": 835,
+      "right place": 24408,
+      "WRONG PLACE": 51
+     }
+    }
+   },
+   "read": [
+    ["1", "b40b40e..419cb86", "internal/ui/revisions/revisions.go", 57, 57, 7, 0, "wrong"],
+    ["1", "b40b40e..419cb86", "internal/ui/revisions/revisions.go", 58, 60, 7, null, "wrong"],
+    ["1", "b40b40e..419cb86", "internal/ui/revisions/revisions.go", 57, 64, 7, null, "wrong"],
+    ["1", "b88f417..fd13518", "internal/parser/tracer.go", 20, 20, 41, null, "wrong"],
+    ["1", "b88f417..fd13518", "internal/parser/tracer.go", 21, 21, 41, null, "wrong"],
+    ["1", "b88f417..fd13518", "internal/parser/tracer.go", 22, 22, 41, null, "wrong"],
+    ["1", "af03f75..c53b9e1", "internal/ui/render/text_builder.go", 109, 109, 27, 24, "wrong"],
+    ["1", "af03f75..c53b9e1", "internal/ui/render/text_builder.go", 40, 42, 19, null, "right"],
+    ["1", "af03f75..c53b9e1", "internal/ui/render/text_builder.go", 109, 111, 27, null, "wrong"],
+    ["1", "af03f75..c53b9e1", "internal/ui/render/text_builder.go", 41, 48, 19, null, "right"],
+    ["10", "c1dee96..525c804", "internal/jj/jj.go", 180, 180, 6, 0, "wrong"],
+    ["10", "c1dee96..525c804", "internal/jj/jj.go", 181, 183, 6, null, "wrong"],
+    ["10", "e7f43ef..12674e7", "internal/ui/revisions/revisions.go", 5, 5, 10, null, "right"],
+    ["10", "e7f43ef..12674e7", "internal/ui/revisions/revisions.go", 314, 314, -16, null, "right"],
+    ["10", "e7f43ef..12674e7", "internal/ui/revisions/revisions.go", 315, 315, -16, null, "right"],
+    ["10", "e7f43ef..12674e7", "internal/ui/revisions/revisions.go", 316, 316, -16, null, "right"],
+    ["10", "0cd3794..bd245e5", "internal/ui/operations/details/details_test.go", 41, 41, 22, 2, "wrong"],
+    ["10", "0cd3794..bd245e5", "internal/ui/operations/details/details_test.go", 40, 42, 22, 2, "wrong"],
+    ["10", "b40b40e..f150e98", "internal/ui/revisions/revisions.go", 57, 57, 7, 0, "wrong"],
+    ["10", "b40b40e..f150e98", "internal/ui/revisions/revisions.go", 58, 60, 7, null, "wrong"],
+    ["10", "b40b40e..f150e98", "internal/ui/revisions/revisions.go", 57, 64, 7, null, "wrong"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 159, 159, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 160, 160, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 161, 161, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 162, 162, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 163, 163, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 164, 164, 37, null, "right"],
+    ["10", "39984ab..fb75d3a", "internal/config/keys.go", 160, 162, 37, null, "right"],
+    ["10", "e09b036..a2dbcc2", "internal/ui/ui.go", 76, 78, 5, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/graph/default_row_iterator.go", 143, 143, -18, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/graph/default_row_iterator.go", 144, 144, -18, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/graph/default_row_iterator.go", 145, 145, -18, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/graph/default_row_iterator.go", 146, 146, -18, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/graph/default_row_iterator.go", 145, 147, -18, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/leader/leader.go", 100, 102, 12, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 140, 140, 0, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 238, 238, -3, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 239, 239, -3, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 139, 141, 0, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 238, 240, -3, null, "right"],
+    ["10", "6c96da0..a0c1128", "internal/ui/operations/details/details.go", 137, 144, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 327, 327, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 328, 328, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 329, 329, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 330, 330, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 332, 332, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 325, 327, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 328, 330, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 331, 333, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 334, 336, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 321, 328, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/jj/commands.go", 329, 336, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 53, 53, 4, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 163, 163, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 164, 164, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 165, 165, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 166, 166, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 167, 167, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 168, 168, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 169, 169, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 52, 54, 4, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 163, 165, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 166, 168, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 169, 171, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 161, 168, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/revisions/revisions.go", 169, 176, 49, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 5, 5, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 50, 50, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 53, 53, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 228, 228, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 229, 229, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 230, 230, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 390, 390, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 391, 391, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 392, 392, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 393, 393, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 394, 394, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 397, 397, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 4, 6, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 49, 51, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 52, 54, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 226, 228, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 229, 231, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 388, 390, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 391, 393, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 394, 396, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 397, 399, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 1, 8, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 49, 56, 0, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 225, 232, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 385, 392, 2, null, "right"],
+    ["10", "d3f7f25..0f3e0bf", "internal/ui/ui.go", 393, 400, 2, null, "right"],
+    ["10", "434b594..ab793bf", "internal/ui/flash/flash.go", 19, 19, 17, null, "right"],
+    ["10", "434b594..ab793bf", "internal/ui/flash/flash.go", 20, 20, 17, null, "right"],
+    ["10", "434b594..ab793bf", "internal/ui/flash/flash.go", 21, 21, 17, null, "right"],
+    ["10", "d3a8f72..1d8437b", "internal/ui/leader/leader_test.go", 76, 76, 86, null, "wrong"],
+    ["10", "5d28abc..3257519", "internal/jj/commands.go", 151, 153, -2, null, "right"],
+    ["10", "5d28abc..3257519", "internal/ui/operations/details/details.go", 206, 206, 50, 5, "wrong"],
+    ["10", "5d28abc..3257519", "internal/ui/operations/details/details.go", 207, 207, 50, 8, "wrong"],
+    ["10", "5d28abc..3257519", "internal/ui/operations/details/details.go", 208, 208, 50, 8, "wrong"],
+    ["10", "5d28abc..3257519", "internal/ui/operations/details/details.go", 208, 210, 50, 8, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 24, 24, 310, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 25, 25, 310, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 71, 71, 263, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 72, 72, 263, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 109, 109, 225, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 110, 110, 225, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 147, 147, 186, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 148, 148, 186, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/scripting/config_test.go", 149, 149, 186, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/ui/git/git.go", 121, 123, 5, null, "right"],
+    ["10", "57c439e..e07315f", "internal/ui/git/git.go", 121, 128, 5, null, "right"],
+    ["10", "57c439e..e07315f", "internal/ui/helpkeys/builder_test.go", 40, 42, 15, null, "wrong"],
+    ["10", "57c439e..e07315f", "internal/ui/helpkeys/builder_test.go", 41, 48, 15, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/display_context.go", 217, 217, -17, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/display_context.go", 218, 218, -17, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/display_context.go", 219, 219, -17, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/display_context.go", 220, 220, -17, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/display_context.go", 217, 219, -17, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 30, 30, 0, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 31, 31, 0, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 32, 32, 0, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 34, 34, 0, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 70, 70, -40, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 71, 71, -40, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 72, 72, -40, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 74, 74, -40, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 90, 90, -60, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 91, 91, -60, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 92, 92, -60, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 94, 94, -60, null, "wrong"],
+    ["10", "31a4a56..91a5d76", "internal/ui/render/effect.go", 110, 110, -80, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/common/msgs.go", 109, 111, 7, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/confirmation/confirmation_test.go", 118, 120, 31, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 211, 211, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 212, 212, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 213, 213, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 214, 214, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 215, 215, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 216, 216, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 217, 217, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 218, 218, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 219, 219, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 220, 220, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 221, 221, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 222, 222, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 223, 223, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 224, 224, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 225, 225, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 226, 226, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 227, 227, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 231, 231, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 232, 232, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 233, 233, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 234, 234, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 235, 235, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 236, 236, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 244, 244, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 245, 245, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 246, 246, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 247, 247, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 248, 248, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 211, 213, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 214, 216, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 217, 219, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 220, 222, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 223, 225, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 226, 228, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 235, 237, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 244, 246, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/diff/diff.go", 217, 224, -36, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/dispatch/resolver_test.go", 91, 93, 14, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/help/help.go", 142, 142, 50, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/help/help.go", 145, 145, 50, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/help/help.go", 142, 144, 50, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 496, 496, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 497, 497, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 499, 499, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 500, 500, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 501, 501, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 502, 502, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 519, 519, 24, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 520, 520, 24, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 546, 546, 4, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 547, 547, 4, -27, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 549, 549, 4, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 550, 550, 4, -23, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 628, 628, -55, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 629, 629, -55, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 496, 498, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 499, 501, 135, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui.go", 547, 549, 4, null, "right"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 447, 447, 52, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 449, 449, 52, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 451, 451, 52, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 455, 455, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 458, 458, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 459, 459, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 460, 460, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 462, 462, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 463, 463, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 464, 464, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 465, 465, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 602, 602, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 604, 604, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 605, 605, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 606, 606, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 607, 607, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 608, 608, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 448, 450, 52, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 457, 459, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 460, 462, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 463, 465, 51, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 604, 606, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 607, 609, 21, null, "wrong"],
+    ["10", "69ec571..998eaa9", "internal/ui/ui_test.go", 457, 464, 51, null, "wrong"],
+    ["10", "1b2d3cb..981736c", "internal/ui/bookmarks/bookmarks.go", 437, 437, 12, 3, "wrong"],
+    ["10", "1b2d3cb..981736c", "internal/ui/bookmarks/bookmarks.go", 436, 438, 12, 3, "wrong"],
+    ["10", "1b2d3cb..981736c", "internal/ui/bookmarks/bookmarks.go", 439, 441, 12, null, "wrong"],
+    ["10", "1b2d3cb..981736c", "internal/ui/bookmarks/bookmarks_test.go", 100, 102, 22, null, "right"],
+    ["10", "1b2d3cb..981736c", "internal/ui/operations/absorb/absorb_test.go", 202, 204, -14, 8, "wrong"],
+    ["10", "d86df50..35a5c3f", "internal/ui/actionmeta/builtins_gen.go", 307, 309, 42, null, "right"],
+    ["10", "d86df50..35a5c3f", "internal/ui/ui.go", 139, 141, 4, null, "right"],
+    ["10", "d86df50..35a5c3f", "internal/ui/ui_test.go", 107, 107, 59, null, "wrong"],
+    ["10", "d86df50..35a5c3f", "internal/ui/ui_test.go", 108, 108, 59, null, "wrong"],
+    ["10", "d86df50..35a5c3f", "internal/ui/ui_test.go", 109, 109, 59, null, "wrong"],
+    ["10", "d86df50..35a5c3f", "internal/ui/ui_test.go", 106, 108, 59, null, "wrong"],
+    ["10", "fbc0df0..d040b5a", "internal/ui/help/builder.go", 193, 195, 57, null, "right"],
+    ["10", "fbc0df0..d040b5a", "internal/ui/help/builder.go", 193, 200, 57, null, "right"],
+    ["10", "af03f75..3125693", "internal/ui/operations/describe/describe.go", 279, 279, -7, null, "right"],
+    ["10", "af03f75..3125693", "internal/ui/operations/describe/describe.go", 280, 280, -7, null, "right"],
+    ["10", "af03f75..3125693", "internal/ui/operations/describe/describe.go", 281, 281, -7, null, "right"],
+    ["10", "af03f75..3125693", "internal/ui/render/text_builder.go", 109, 109, 27, 24, "wrong"],
+    ["10", "af03f75..3125693", "internal/ui/render/text_builder.go", 40, 42, 19, null, "right"],
+    ["10", "af03f75..3125693", "internal/ui/render/text_builder.go", 109, 111, 27, null, "wrong"],
+    ["10", "af03f75..3125693", "internal/ui/render/text_builder.go", 41, 48, 19, null, "right"],
+    ["10", "d7cefa9..542fbee", "internal/ui/ui_test.go", 1992, 1992, -222, -108, "wrong"],
+    ["10", "ff49ff3..b97b3d3", "internal/ui/ui_test.go", 1015, 1015, 140, 2, "wrong"],
+    ["10", "ff49ff3..b97b3d3", "internal/ui/ui_test.go", 1035, 1035, 120, 3, "wrong"],
+    ["10", "ff49ff3..b97b3d3", "internal/ui/ui_test.go", 1057, 1057, 98, 4, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/screen/segment.go", 13, 13, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/screen/segment.go", 13, 15, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 127, 127, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 128, 128, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 129, 129, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 130, 130, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 147, 147, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 293, 293, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 302, 302, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 402, 402, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 403, 403, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 404, 404, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 405, 405, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 406, 406, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 526, 526, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 127, 129, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 130, 132, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 145, 147, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 400, 402, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 403, 405, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 406, 408, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 481, 483, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 526, 528, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 121, 128, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 129, 136, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 145, 152, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 401, 408, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 481, 488, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/annotation/renderer.go", 521, 528, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 234, 234, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 235, 235, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 236, 236, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 237, 237, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 232, 234, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/choose/choose.go", 235, 237, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 562, 562, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 563, 563, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 564, 564, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 610, 610, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 611, 611, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 612, 612, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 640, 640, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 641, 641, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 562, 564, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 610, 612, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 640, 642, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 561, 568, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 609, 616, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/file_view/file_view.go", 641, 648, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 146, 146, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 152, 152, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 154, 154, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 145, 147, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 151, 153, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 154, 156, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/flash.go", 153, 160, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 38, 38, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 39, 39, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 74, 74, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 75, 75, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 123, 123, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 124, 124, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 125, 125, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 126, 126, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 129, 129, 18, 0, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 130, 130, 18, null, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 131, 131, 18, 0, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 132, 132, 18, null, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 37, 39, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 73, 75, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 121, 123, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 124, 126, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 130, 132, 18, null, "wrong"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 33, 40, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/flash/render.go", 73, 80, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 173, 173, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 176, 176, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 177, 177, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 185, 185, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 184, 186, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 177, 184, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/fuzzy_input/fuzzy_input.go", 185, 192, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/help/help.go", 229, 229, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/input/input.go", 103, 103, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/input/input.go", 104, 104, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/input/input.go", 105, 105, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/input/input.go", 103, 105, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/input/input.go", 97, 104, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/abandon/abandon.go", 116, 116, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/abandon/abandon.go", 133, 133, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/abandon/abandon.go", 115, 117, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/abandon/abandon.go", 133, 135, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/abandon/abandon.go", 113, 120, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/describe/describe.go", 223, 223, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/describe/describe.go", 217, 224, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 360, 360, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 412, 412, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 413, 413, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 435, 435, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 358, 360, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 433, 435, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details.go", 353, 360, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 200, 200, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 262, 262, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 268, 268, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 269, 269, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 270, 270, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 277, 277, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 290, 290, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 313, 313, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 315, 315, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 199, 201, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 262, 264, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 268, 270, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 277, 279, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 289, 291, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 313, 315, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 193, 200, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 273, 280, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/details/details_list.go", 313, 320, 1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/diff_range/diff_range_operation.go", 159, 159, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/diff_range/diff_range_operation.go", 166, 166, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/diff_range/diff_range_operation.go", 157, 159, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/diff_range/diff_range_operation.go", 153, 160, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/evolog/evolog_operation.go", 283, 283, -1, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 230, 230, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 231, 231, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 232, 232, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 229, 231, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 232, 234, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/rebase/rebase_operation.go", 225, 232, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 184, 184, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 185, 185, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 186, 186, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 188, 188, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 189, 189, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 184, 186, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 187, 189, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 177, 184, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/operations/target_picker/target_picker.go", 185, 192, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 256, 256, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 257, 257, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 258, 258, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 256, 258, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 249, 256, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/oplog/operation_log.go", 257, 264, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/password/password.go", 88, 88, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/password/password.go", 81, 88, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/preview/preview.go", 191, 191, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/preview/preview.go", 196, 196, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/preview/preview.go", 190, 192, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/preview/preview.go", 185, 192, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 391, 391, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 392, 392, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 393, 393, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 421, 421, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 459, 459, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 460, 460, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 480, 480, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 481, 481, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 482, 482, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 492, 492, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 493, 493, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 494, 494, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 503, 503, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 391, 393, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 457, 459, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 460, 462, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 478, 480, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 481, 483, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 493, 495, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 502, 504, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 385, 392, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 393, 400, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 457, 464, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 473, 480, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/revset/revset.go", 497, 504, 0, null, "right"],
+    ["10", "23da3ed..d3b74d9", "internal/ui/status/status.go", 43, 43, 1, null, "right"]
+   ]
+  }
+ }
+}

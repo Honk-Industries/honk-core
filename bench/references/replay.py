@@ -25,7 +25,9 @@ def substantial(s):
 
 def pieces(command):
     """What each part of a command prints, as far as it is certain: ('nl', file, lo, hi),
-    ('hits', file or None) or ('other',)."""
+    ('hits', file or None) or ('other',). After a change of folder no file is certain."""
+    if re.search(r"\b(cd|pushd|popd)\b", command):
+        return [("other",)]
     lex = shlex.shlex(command, posix=True, punctuation_chars=";|&")
     lex.whitespace_split = True
     parts, words = [], [[]]
@@ -134,7 +136,7 @@ def references(export):
             for m in REF.finditer(o["text"]):
                 for part in m[2].split(","):
                     ends = [int(x) for x in re.findall(r"\d+", part)]
-                    ref = (m[1], ends[0], ends[-1])
+                    ref = (os.path.normpath(m[1]), ends[0], ends[-1])
                     if ref not in found:
                         found.append(ref)
             out += [(f, a, b, dict(seen[f])) for f, a, b in found]
@@ -166,7 +168,7 @@ def by_text(ref, now):
 def by_most_neighbours(ref, now):
     """Round two: the cited text must name something, and most neighbours must agree."""
     _, a, b, seen = ref
-    if places(ref, now) and not any(re.search(r"\w", seen.get(n, "")) for n in range(a, b + 1)):
+    if not any(re.search(r"\w", seen.get(n, "")) for n in range(a, b + 1)):
         return ("unsure",)
     return by_text_and_neighbours(ref, now, most=True)
 
@@ -198,7 +200,8 @@ RULES = {"number": by_number, "text": by_text, "text and neighbours": by_text_an
 
 
 def truth(ref, where):
-    """`where(n)` is the line's place now, or None if it was removed or edited."""
+    """`where(n)` is the line's place now, or None if it was removed or edited. Only lines that
+    were shown count: about the others a rule can say nothing, and must say that it cannot."""
     _, a, b, seen = ref
     to = {(where(n) or 10**9 * n) - n for n in range(a, b + 1) if n in seen}
     return ("here", to.pop()) if len(to) == 1 and max(map(abs, to), default=0) < 10**8 else ("changed",)
@@ -216,6 +219,11 @@ def git(repo, *a):
     return subprocess.run(["git", "--no-pager", "-C", repo, *a], capture_output=True, text=True, check=True).stdout
 
 
+def split(text):
+    """The lines of a file, whether or not it ends with a line break."""
+    return [l.rstrip() for l in (text[:-1] if text.endswith("\n") else text).split("\n")]
+
+
 class History:
     def __init__(self, repo, tip="c1a4574"):
         self.repo, self.files, self.steps = repo, {}, {}
@@ -225,7 +233,7 @@ class History:
     def file(self, i, f):
         if (i, f) not in self.files:
             r = subprocess.run(["git", "-C", self.repo, "show", f"{self.commits[i]}:{f}"], capture_output=True)
-            self.files[i, f] = None if r.returncode else [l.rstrip() for l in r.stdout.decode().split("\n")[:-1]]
+            self.files[i, f] = None if r.returncode else split(r.stdout.decode())
         return self.files[i, f]
 
     def step(self, i, j, f):
@@ -345,11 +353,11 @@ def main():
         if f.endswith(".json"):
             refs += [(f[:-5], r) for r in references(json.load(open(os.path.join(o.exports, f))))]
 
+    # Two threads read the repository, two a private folder. A name can exist in both.
+    outside = {t for t, r in refs if h.file(h.seen, r[0]) is None}
+
     def original(thread, f):
-        lines = h.file(h.seen, f) if "/" in f else None
-        if lines is None:
-            lines = [l.rstrip() for l in open(os.path.join(o.files, f), errors="replace").read().split("\n")[:-1]]
-        return lines
+        return split(open(os.path.join(o.files, f), errors="replace").read()) if thread in outside else h.file(h.seen, f)
 
     print(f"{len(refs)} references in {len({t for t, _ in refs})} threads")
     # The evidence must agree with the file as it was, or nothing after this means anything.
@@ -359,6 +367,8 @@ def main():
         total += len(seen)
         bad += sum(n > len(lines) or lines[n - 1] != s for n, s in seen.items())
     print(f"shown lines that differ from the file as it was: {bad} of {total}")
+    if bad:
+        sys.exit("void: the evidence was read wrongly, or is not about these files")
     share = lambda r: sum(n in r[3] for n in range(r[1], r[2] + 1))
     whole = [x for x in refs if share(x[1]) == x[1][2] - x[1][1] + 1]
     none = [x for x in refs if share(x[1]) == 0]
@@ -366,6 +376,8 @@ def main():
     print(f"shown whole {len(whole)}, in part {len(part)}, never {len(none)}")
     for t, r in part + none:
         print(f"  {t} {r[0]}:{r[1]}-{r[2]}: {share(r)} of {r[2] - r[1] + 1} lines shown")
+    threads = sorted({t for t, _ in refs})
+    cited = [{"thread": threads.index(t) + 1, "file": "private" if t in outside else r[0], "first": r[1], "last": r[2], "shown": share(r)} for t, r in refs]
     refs = [x for x in refs if x not in none]
 
     def table(title, tallies):
@@ -375,7 +387,7 @@ def main():
         result[title] = {str(k): dict(v) for k, v in tallies.items()}
 
     # 1. Today, and every version of the repository.
-    here = [x for x in refs if "/" in x[1][0]]
+    here = [x for x in refs if x[0] not in outside]
     disagree = []
     for title, span in [("today", [len(h.commits) - 1]), ("every later version", range(h.seen + 1, len(h.commits))), ("every earlier version", range(h.seen))]:
         tallies = {r: collections.Counter() for r in RULES}
@@ -394,7 +406,7 @@ def main():
         table(f"history, {title}, {len(here)} references", tallies)
     tallies = {r: collections.Counter() for r in RULES}
     for t, ref in refs:
-        if "/" not in ref[0]:
+        if t in outside:
             for name, rule in RULES.items():
                 tallies[name][judge(rule(ref, original(t, ref[0])), ("here", 0))] += 1
     table("files that did not change", tallies)
@@ -417,7 +429,7 @@ def main():
 
     print(f"\n{len(disagree)} places where a rule and Git disagree, to be read by a person")
     if o.json:
-        json.dump({"tables": result, "disagree": disagree}, open(o.json, "w"), indent=1)
+        json.dump({"evidence": {"lines compared": total, "lines that differ": bad}, "references": cited, "tables": result, "disagree": disagree}, open(o.json, "w"), indent=1)
 
 
 if __name__ == "__main__":

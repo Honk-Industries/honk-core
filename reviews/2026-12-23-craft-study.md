@@ -279,6 +279,8 @@ Every line counts equally here, whether or not anybody would cite it, and ten co
 
 **Skein already holds the evidence.** The journal records for each command "exactly what the model is shown" (`src/journal.rs:95`). So a reference can be checked twice: is it still there, and **was the model ever shown it?**
 
+**Corrected the same day** by the [reference experiment](2026-12-23-reference-experiment.md): the figures in the next paragraph are wrong. They compared line numbers without checking the file. Right is: 4 of 106 references, 49 of 1,044 lines, and 38 of the 44 lines never shown.
+
 The second question is lesson L-24, and it is not a rare case. The four real threads kept from M1 contain 65 references. The first and last line of every one had appeared in earlier output. Counting every line in between, **3 of the 65 cover lines the model was never shown**, 23 of 608 lines (*measured*, one model, matched by line number). One names 44 lines, of which 17 were never on any screen. Such a reference can still be right, but it claims more than was read, and nothing tells the owner. In most cases the file name stands only in the command and not in the output, so a check needs both.
 
 **B. Large groups are drawn as dots.** *Observed* in `7-study-06`, with 400 pretend workers.
@@ -323,7 +325,7 @@ When a reference is followed, compare the file with the recorded output and say 
 | Same text at the same line | nothing | Opens there |
 | Same text elsewhere, neighbours agree | `was line 301 at 13:33` | Opens at the new place |
 | The text has changed or is gone | `changed since 13:33` | Shows **what the model saw**; → goes to the file as it is now |
-| The model was never shown it, or only part of it | `17 of these 44 lines were never shown to it` | Opens there, and marks only what was shown |
+| The model was never shown it, or only part of it | `38 of these 44 lines were never shown to it` | Opens there, and marks only what was shown |
 | Cannot be decided | `cannot tell whether this is the same line` | Opens at the number, marks nothing |
 
 - **Prefer "cannot tell" to a guess.** Hypothesis can attach a note to a similar sentence elsewhere, and a former maintainer defends this as [a trade between precision and recall](https://github.com/hypothesis/client/issues/7571). On a web page that is reasonable. For evidence, the wrong line is worse than none. GDB's rule, that the surrounding lines must agree, is the better model.
