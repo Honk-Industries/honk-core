@@ -1,0 +1,34 @@
+heat-pumps  working        since 13:05
+32 workers: ? 1 needs you · × 1 failed
+· ○ 14 working · ● 16 finished
+$0.35 + 1 request at unknown cost · 2
+requests open, about $0.012 set aside
+· no new requests from $5.00 on
+
+> ? needs you utility-rebate
+    May I give your street address to…
+  × failed contract-traps
+    The only source it was given need…
+
+  1  What does the installation cost
+     here, after rebates?
+     ●●●?●○○×
+     3 say "$16,000 to 22,000" · 1
+     says "$12,000 to 16,000"
+     the 3 who agree name different
+     sources
+     1 has doubts
+  26 below
+%
+  Enter opens utility-rebate · Esc
+  goes back
+  32 below
+% 2
+  The question goes on below. Read it
+  to the end first: Page Down.
+  32 lines above
+% 2
+  Enter answers 2, No: The worker
+  reports the question as open.
+no server running on /private/tmp/tmux-501/sk1560623626
+no server running on /private/tmp/tmux-501/sk1560623626

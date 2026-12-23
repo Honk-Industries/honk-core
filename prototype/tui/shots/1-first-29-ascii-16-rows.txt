@@ -1,0 +1,24 @@
+3 need you: photo-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+
+  * mock-flake     finished, check passed, new                         10:28
+    Fixed, one line. Accepted sockets kept the listener's non-blocking mode~
+  * nas-scrub      finished, not checked, new                          10:23
+    One disk is slow. ada1 takes about 62 ms per read; its two neighbours t~
+> ? photo-copy     needs you                                           11:00
+    Did the photo copy finish?
+  x index-notes    failed, new                                         11:19
+    The provider refused the next request: the plan's limit is reached. 108~
+  ? release-notes  needs you                                           12:05
+    May I publish release 0.2 on GitHub?
+  2 below
+%
+  Enter opens photo-copy . typing starts something new . /help
+^[[1m3 need you: ^[[0mphoto-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. ^[[2m1 at work.^[[0m
+
+  * ^[[1mmock-flake   ^[[0m  finished, check passed, new                         ^[[2m10:28
+^[[0m    ^[[2mFixed, one line. Accepted sockets kept the listener's non-blocking mode~
+^[[0m  * ^[[1mnas-scrub    ^[[0m  finished, not checked, new                          ^[[2m10:23
+^[[0m    ^[[2mOne disk is slow. ada1 takes about 62 ms per read; its two neighbours t~
+^[[0;7m>^[[0;1m ? ^[[0;7mphoto-copy   ^[[0m  ^[[1mneeds you^[[0m                                           ^[[2m11:00

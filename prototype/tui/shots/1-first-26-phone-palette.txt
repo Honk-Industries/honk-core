@@ -1,0 +1,20 @@
+     Records your word for it, marked
+     as yours and not as a receipt.
+  3  It did not finish
+     Records your word for it. Nothing
+     is run.
+
+  Other outside actions of photo-copy
+  wait. All other assignments go on.
+  Type a number to decide. Words are
+  passed on and decide nothing.
+
+  /new WORDS         start an assignm…
+  /open NAME         open a conversat…
+  /workers [NAME]    the workers of a…
+  /later WORDS       say something th…
+  /unsend            take back the la…
+  /stop [NAME]       stop the work, a…
+  and 10 more · /help
+% /
+  Go on typing, or Tab completes.

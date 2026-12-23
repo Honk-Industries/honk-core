@@ -1,0 +1,26 @@
+  1  Run it again
+     Starts the same command once
+     more. The first run stays
+     recorded as unknown.
+  2  It finished
+     Records your word for it, marked
+     as yours and not as a receipt.
+  3  It did not finish
+     Records your word for it. Nothing
+     is run.
+
+  Other outside actions of photo-copy
+  wait. All other assignments go on.
+  Type a number to decide. Words are
+  passed on and decide nothing.
+
+%
+  a number decides · words are passed
+  on · 2 others need you · Esc desk ·
+  /help
+
+% 1
+  Enter answers 1, Run it again:
+  Starts the same command once more.
+  The first run stays recorded as
+  unknown.

@@ -1,0 +1,34 @@
+
+decided  Left out four commits that only change evidence files.
+         Because: They change nothing a reader could notice.
+         To undo: they are listed at the end of notes/0.2.md, commented out
+
+? May I publish release 0.2 on GitHub?
+  It can now          read and write ~/Code/skein. It has no network.
+  It wants            network access to api.github.com and uploads.github.com,
+                      signed in as you.
+  To do               push the tag v0.2 and create one public release with the
+                      text of notes/0.2.md and two files.
+  Cannot be undone    People who watch the repository get a message at once. The
+                      release can be deleted later; the message cannot.
+
+  1  Yes, for this release
+     Reaches those two addresses until release-notes ends. Withdrawn then, or
+     when you stop it.
+  2  No
+     The notes stay in notes/0.2.md and nothing is published.
+
+  Only the publishing waits. The notes are written. Type a number to decide.
+  Words are passed on and decide nothing.
+
+% yes
+
+  Noted, and I will keep it in mind. It does not decide the question: that takes
+  one of the numbers.
+
+%
+  a number decides · words are passed on · 2 others need you · Esc desk · /help
+
+% 1
+  Enter answers 1, Yes, for this release: Reaches those two addresses until
+  release-notes ends. Withdrawn then, or when you stop it.

@@ -1,0 +1,59 @@
+3 need you: photo-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+
+  ● mock-flake     finished, check passed, new                             10:25
+    Fixed, one line. Accepted sockets kept the listener's non-blocking mode, so…
+  ● nas-scrub      finished, not checked, new                              10:21
+    One disk is slow. ada1 takes about 62 ms per read; its two neighbours take …
+  ? photo-copy     needs you                                               10:58
+    Did the photo copy finish?
+  × index-notes    failed, new                                             11:17
+    The provider refused the next request: the plan's limit is reached. 108 of …
+  ? release-notes  needs you                                               12:03
+    May I publish release 0.2 on GitHub?
+  ? heat-pumps     working, 1 needs you · 32 workers, 14 busy              13:03
+    utility-rebate: May I give your street address to the utility's rebate chec…
+[exit 3]
+
+Since 10:06
+3 need you: photo-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+
+● mock-flake  finished, check passed                                       10:25
+says     Fixed, one line. Accepted sockets kept the listener's non-blocking
+         mode, so an early read failed.
+took     4 requests on your plan · did not ask you anything
+
+● nas-scrub  finished, not checked                                         10:21
+says     One disk is slow. ada1 takes about 62 ms per read; its two neighbours
+         take 4. A scrub waits for the slowest disk, which explains 28 MB/s.
+decided  Used the kernel log and iostat instead of asking you for root.
+         Because: They show the same latency. Root on another machine is outside
+         this assignment.
+         To undo: nothing to undo, nothing was changed
+took     3 requests on your plan · did not ask you anything
+
+? photo-copy  needs you                                                    10:58
+         ? asks: Did the photo copy finish?
+unknown  no receipt for: rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/
+took     1 request on your plan · asked you once
+
+× index-notes  failed                                                      11:17
+         The provider refused the next request: the plan's limit is reached. 108
+         of 212 files are indexed and kept.
+         Try again when the plan allows it, or give it another route.
+took     10 requests on your plan · did not ask you anything
+
+? release-notes  needs you                                                 12:03
+         ? asks: May I publish release 0.2 on GitHub?
+decided  Left out four commits that only change evidence files.
+         Because: They change nothing a reader could notice.
+         To undo: they are listed at the end of notes/0.2.md, commented out
+took     2 requests on your plan · asked you once
+
+○ heat-pumps  working                                                      13:03
+         ? utility-rebate asks: May I give your street address to the utility's
+         rebate checker?
+failed   contract-traps: The only source it was given needs a membership. It did
+         not sign up and found no other copy.
+took     $0.35 + 1 request at unknown cost · asked you once

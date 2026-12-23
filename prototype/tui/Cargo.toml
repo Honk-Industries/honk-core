@@ -1,0 +1,21 @@
+# A throwaway prototype. Its own workspace, so the production crate, its lockfile and its gate
+# never see it. Two crates are not in the core: Unicode tables, with no dependencies of their own.
+# A table written by hand was wrong for 15,664 code points.
+[package]
+name = "skein-proto"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+unicode-segmentation = "1.13"
+unicode-width = "0.2.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "unwind" # the terminal is restored while unwinding

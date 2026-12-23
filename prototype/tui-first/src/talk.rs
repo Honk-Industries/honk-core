@@ -1,0 +1,108 @@
+//! The long conversation, and a stand-in that really looks at the source but cannot think.
+
+use crate::code;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+pub enum Step {
+    Read(String, String),
+    Ran(String, String, u64, String),
+    Steer(String),
+    Stop(String),
+    Route(String),
+    Say(String),
+}
+
+pub struct Turn {
+    pub minute: u64,
+    pub words: String,
+    pub steps: Vec<Step>,
+}
+
+pub fn afternoon() -> &'static [Turn] {
+    static ALL: OnceLock<Vec<Turn>> = OnceLock::new();
+    ALL.get_or_init(|| parse(include_str!("../afternoon.txt")))
+}
+
+fn parse(text: &str) -> Vec<Turn> {
+    let mut turns: Vec<Turn> = Vec::new();
+    let mut open: Option<(String, Vec<&str>)> = None;
+    let finish = |open: &mut Option<(String, Vec<&str>)>, turns: &mut Vec<Turn>| {
+        let Some((head, lines)) = open.take() else { return };
+        let body = lines.join("\n").trim_matches('\n').to_string();
+        let mut at = head.splitn(2, ' ');
+        let (kind, rest) = (at.next().unwrap_or(""), at.next().unwrap_or(""));
+        let part = |i: usize| rest.rsplitn(3, " | ").nth(i).unwrap_or("").to_string();
+        let step = match kind {
+            "===" => return turns.push(Turn { minute: rest.trim().parse().unwrap_or(0), words: body, steps: Vec::new() }),
+            "read" => rest.split_once(" | ").map(|(p, r)| Step::Read(p.into(), r.into())),
+            "ran" => Some(Step::Ran(part(2), part(1), part(0).parse().unwrap_or(0), body)),
+            "steer" => Some(Step::Steer(body)),
+            "stop" => Some(Step::Stop(body)),
+            "route" => Some(Step::Route(rest.into())),
+            _ => Some(Step::Say(body)),
+        };
+        if let (Some(s), Some(t)) = (step, turns.last_mut()) {
+            t.steps.push(s);
+        }
+    };
+    for l in text.lines() {
+        if l.starts_with("=== ") {
+            finish(&mut open, &mut turns);
+            open = Some((l.into(), Vec::new()));
+        } else if let Some(head) = l.strip_prefix("--- ") {
+            finish(&mut open, &mut turns);
+            open = Some((head.into(), Vec::new()));
+        } else if let Some((_, lines)) = &mut open {
+            lines.push(l);
+        }
+    }
+    finish(&mut open, &mut turns);
+    turns
+}
+
+/// What the stand-in does with a question: the command it would run, what that found, the answer.
+#[derive(Clone)]
+pub struct Found {
+    pub command: String,
+    pub result: String,
+    pub output: String,
+    pub answer: String,
+}
+
+pub fn look(question: &str) -> Found {
+    static SEEN: Mutex<Option<HashMap<String, Found>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.get_or_insert_with(HashMap::new).entry(question.to_string()).or_insert_with(|| find(question)).clone()
+}
+
+fn find(question: &str) -> Found {
+    if let Some(r) = code::refs(question).into_iter().next() {
+        let lines = code::read(&r.path).unwrap_or_default();
+        let (from, to) = (r.line.saturating_sub(3).max(1), (r.end + 3).min(lines.len()));
+        let shown = lines.get(from - 1..to).unwrap_or(&[]).join("\n");
+        return Found {
+            command: String::new(),
+            result: format!("{} lines", to + 1 - from),
+            output: format!("{}:{from}-{to}", r.path),
+            answer: format!(
+                "You are asking about `{}:{}`. Around it:\n\n```\n{shown}\n```\n\nThat is as far as I go: I am a stand-in without a model. A real one would now answer your question, and you would still be one → away from the line.",
+                r.path, r.line
+            ),
+        };
+    }
+    let words = code::words(question);
+    let (hits, total, files) = code::search(&words);
+    let command = format!("rg -n '{}'", if words.is_empty() { ".".into() } else { words.join("|") });
+    let output = hits.iter().map(|h| format!("{}:{}: {}", h.path, h.line, h.text.trim())).collect::<Vec<_>>().join("\n");
+    let answer = if hits.is_empty() {
+        "I found nothing about that in this folder. I am a stand-in without a model, so searching is all I can do: ask me with words that occur in the source.".to_string()
+    } else {
+        let list: Vec<String> = hits.iter().map(|h| format!("- `{}:{}` {}", h.path, h.line, code::plain(&h.text))).collect();
+        format!(
+            "I am a stand-in without a model, but I did look. These lines come closest to your question:\n\n{}\n\nPress → to open one of them. While you are looking at a line, what you type is about that line.",
+            list.join("\n")
+        )
+    };
+    Found { command, result: format!("{total} matches in {files} files"), output, answer }
+}

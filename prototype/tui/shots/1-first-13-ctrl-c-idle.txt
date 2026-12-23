@@ -1,0 +1,26 @@
+  Understood. I take that into account from this step on.
+
+read     src/spawn.rs                                                        ok, 291 lines
+
+  This answer is scripted: the prototype has no model, reads no files and runs nothing.
+
+  What you can judge is how it feels: the words arriving, what happens when you type while
+  they do, stopping with `/stop`, leaving with Ctrl-D and coming back later to find the
+  work went on without you.
+
+────────────────────────────────────────────────────────── 9.4 s · 3 requests on your plan
+
+% then write it down
+
+read     the last results                                                               ok
+
+  This reply is scripted: there is no model behind the prototype. You said: “then write it
+  down”
+
+  A real answer would stream in here. While it does, type another line and press Enter: it
+  is delivered before the next step. Tab makes it wait until the work is done.
+
+─────────────────────────────────────────────────────────── 2.6 s · 1 request on your plan
+
+%
+  Nothing to stop here. Ctrl-D leaves.

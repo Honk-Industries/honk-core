@@ -1,0 +1,26 @@
+% then write it down
+
+read     the last results                                                               ok
+
+  This reply is scripted: there is no model behind the prototype. You said: “then write it
+  down”
+
+  A real answer would stream in here. While it does, type another line and press Enter: it
+  is delivered before the next step. Tab makes it wait until the work is done.
+
+─────────────────────────────────────────────────────────── 2.6 s · 1 request on your plan
+
+% now do it again
+
+read     the last results                                                               ok
+
+  This reply is scripted: there is no model behind the prototype. You said: “now do it
+  again”
+
+  A real answer would
+
+working since 13:08 · thinking
+  /stop [NAME]       stop the work, and its workers
+% /stop
+  Enter stops where-do-we. What is done is kept. 1 request already sent may still be paid
+  for.

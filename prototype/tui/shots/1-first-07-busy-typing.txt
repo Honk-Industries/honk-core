@@ -1,0 +1,8 @@
+─ where-do-we · began 13:07 ──────────────────────────────────────────────────────────────
+  gpt-6-luna, your ChatGPT plan · this folder, read only · no network
+
+% where do we handle timeouts, and who calls that?
+
+working since 13:07 · thinking
+% also look at the retry path
+  Enter: where-do-we gets this before its next step · Tab: when it is done

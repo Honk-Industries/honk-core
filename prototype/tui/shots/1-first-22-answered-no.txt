@@ -1,0 +1,30 @@
+heat-pumps/utility-rebate  ○ working                                 since 13:08
+
+  Assignment          Find the utility's rebate and its conditions
+  For the question    What does the installation cost here, after rebates?
+  Model               deepseek-v4.1-flash, paid per request
+  Can reach           public web pages
+  Cost                $0.0070
+
+fetched  the utility's rebate page                                   ok · 11.0 s
+fetched  the utility's rebate page                                   ok · 23.0 s
+
+? May I give your street address to the utility's rebate checker?
+  It can now          read public web pages. It may not send anything about you.
+  It wants            to send your street address to rebates.utility.example,
+                      once.
+  To learn            whether the $1,500 rebate can be combined with the state's
+                      $4,000. The public page does not say.
+  Cannot be undone    The utility will have the address, and may keep it or
+                      write to you.
+
+  1  Yes, this once
+     Sends the street address to that one page, one time.
+  2  No
+     The worker reports the question as open.
+
+  Only this worker waits. The others and the lead go on. Type a number to
+  decide. Words are passed on and decide nothing.
+  6 below
+%
+  heat-pumps/utility-rebate · 1 other needs you · Esc desk · /help

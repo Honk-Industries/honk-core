@@ -1,0 +1,30 @@
+                      release can be deleted later; the message cannot.
+
+  1  Yes, for this release
+     Reaches those two addresses until release-notes ends. Withdrawn then, or
+     when you stop it.
+  2  No
+     The notes stay in notes/0.2.md and nothing is published.
+
+  Only the publishing waits. The notes are written. Type a number to decide.
+  Words are passed on and decide nothing.
+
+% yes
+
+  Noted, and I will keep it in mind. It does not decide the question: that takes
+  one of the numbers.
+
+you      Yes, for this release
+         Allowed: Reaches those two addresses until release-notes ends.
+         Withdrawn then, or when you stop it.
+
+ran      git push origin v0.2                                exit 0 · 1.9 s · /3
+ran      gh release create v0.2 --notes-file notes/0.2.md …  exit 0 · 4.2 s · /4
+
+  Release 0.2 is published, with two files. The network access ended with this
+  step.
+
+─────────────────────────────────────────── 1 h 25 min · 3 requests on your plan
+
+%
+  release-notes · 2 others need you · Esc desk · /help

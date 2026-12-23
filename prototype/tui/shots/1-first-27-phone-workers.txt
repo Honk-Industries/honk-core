@@ -1,0 +1,30 @@
+heat-pumps  working                                                                      since 13:05
+32 workers: ? 1 needs you · × 1 failed · ○ 14 working · ● 16 finished
+$0.36 + 1 request at unknown cost · 3 requests open, about $0.018 set aside · no new requests from
+$5.00 on
+
+> ? needs you utility-rebate  May I give your street address to the utility's rebate checker?
+  × failed contract-traps  The only source it was given needs a membership. It did not sign up and …
+
+  1  What does the installation cost here, after rebates?
+     ●●●?●○○×
+     3 say "$16,000 to 22,000" · 1 says "$12,000 to 16,000"
+     the 3 who agree name different sources
+     1 has doubts
+
+  2  Would it get us through the coldest week without backup heat?
+     ●●●●○○○○
+     4 say "only a cold-climate model"
+     2 of the 4 who agree rely on one source: manufacturers' cold-climate paper
+     1 has doubts
+
+  3  What would it cost to run, next to the gas boiler?
+     ●●●○○○○○
+     1 says "cheaper than gas" · 1 says "about the same" · 1 says "more than gas"
+     1 has doubts
+
+  4  Where may it stand, and how loud is it?
+     ●●●●●○○○
+  2 below
+%
+  Enter opens utility-rebate · Esc goes back

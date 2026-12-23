@@ -1,0 +1,30 @@
+you      Yes, for this release
+         Allowed: Reaches those two addresses until release-notes ends.
+         Withdrawn then, or when you stop it.
+
+ran      git push origin v0.2                                exit 0 · 1.9 s · /3
+ran      gh release create v0.2 --notes-file notes/0.2.md …  exit 0 · 4.2 s · /4
+
+  Release 0.2 is published, with two files. The network access ended with this
+  step.
+
+─────────────────────────────────────────── 1 h 25 min · 3 requests on your plan
+
+─ heat-pumps · began 13:04 ─────────────────────────────────────────────────────
+  deepseek-v4.1-flash, paid per request · public web pages · your folder
+  ~/house, read only
+
+% What would a heat pump really cost us in this house, and would it cope with
+  January? Use plenty of workers and check the claims against each other.
+
+planned  4 questions · /workers
+
+  I split this into questions and gave them to 32 workers. Each hands back an
+  answer, its sources and its doubts. I compare them before I answer.
+
+32 workers: ? 1 needs you · × 1 failed · ○ 14 working · ● 16 finished · Down
+shows them
+working since 13:04 · between steps
+%
+  heat-pumps · 1 of its workers needs you · 1 other needs you · Esc desk ·
+  /help

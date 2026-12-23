@@ -1,0 +1,26 @@
+3 need you: photo-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+
+  ● mock-flake     finished, check passed, new                                       10:26
+    Fixed, one line. Accepted sockets kept the listener's non-blocking mode, so an early …
+  ● nas-scrub      finished, not checked, new                                        10:21
+    One disk is slow. ada1 takes about 62 ms per read; its two neighbours take 4. A scrub…
+> ? photo-copy     needs you                                                         10:59
+    Did the photo copy finish?
+  × index-notes    failed, new                                                       11:17
+    The provider refused the next request: the plan's limit is reached. 108 of 212 files …
+  ? release-notes  needs you                                                         12:03
+    May I publish release 0.2 on GitHub?
+  ? heat-pumps     working, 1 needs you · 32 workers, 14 busy                        13:03
+    utility-rebate: May I give your street address to the utility's rebate checker?
+
+
+
+
+
+
+
+
+
+% where do we handle timeouts, and who calls that?
+  Enter starts this as a new assignment: where-do-we

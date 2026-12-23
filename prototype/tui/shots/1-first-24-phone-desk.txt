@@ -1,0 +1,20 @@
+3 need you: photo-copy, release-notes,
+heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+
+  ● mock-flake     finished, check pas
+    Fixed, one line. Accepted sockets…
+  ● nas-scrub      finished, not check
+    One disk is slow. ada1 takes abou…
+> ? photo-copy     needs you
+    Did the photo copy finish?
+  × index-notes    failed, new
+    The provider refused the next req…
+  ? release-notes  needs you
+    May I publish release 0.2 on GitH…
+  ? heat-pumps     working, 1 needs yo
+    utility-rebate: May I give your s…
+
+%
+  Enter opens photo-copy · typing
+  starts something new · /help

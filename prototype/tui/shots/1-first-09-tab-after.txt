@@ -1,0 +1,15 @@
+─ where-do-we · began 13:07 ──────────────────────────────────────────────────────────────
+  gpt-6-luna, your ChatGPT plan · this folder, read only · no network
+
+% where do we handle timeouts, and who calls that?
+
+ran      rg -n --stats timeout src                                             exit 0 · /1
+
+% also look at the retry path
+
+  Understood. I take that into account from this step on.
+
+working since 13:07 · thinking
+when it is done: then write it down · /unsend
+%
+  where-do-we · 3 others need you · Esc desk · /help

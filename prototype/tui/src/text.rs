@@ -1,0 +1,486 @@
+//! Text for a terminal: cleaning, measuring, wrapping, styling.
+
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+/// What a piece of text means. Never carried by colour alone: a word or a mark says it too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum S {
+    Plain,
+    /// Secondary.
+    Dim,
+    Bold,
+    Italic,
+    /// The one accent: the owner is needed.
+    Need,
+    Bad,
+    Good,
+    /// Where the keyboard is.
+    Here,
+    /// The colour of one assignment, wherever it appears. Says nothing its name does not.
+    Yarn(u8),
+    YarnBold(u8),
+    /// Something that can be opened from where it stands.
+    Link(u8),
+    /// One character that shows two pixels, one above the other. 0 is no pixel.
+    Pixel(u8, u8),
+}
+
+/// Seven quiet colours, all at least 3.4 to 1 against both a white and a dark terminal. No red,
+/// green or orange: those mean something.
+const YARN: [u8; 7] = [31, 133, 100, 98, 30, 132, 67];
+const YARN_DARK: [u8; 7] = [24, 96, 58, 61, 23, 89, 60];
+
+pub fn yarn_pair(n: u8) -> (u8, u8) {
+    let i = n as usize % YARN.len();
+    (YARN[i], YARN_DARK[i])
+}
+
+pub type Row = Vec<(S, String)>;
+
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub color: bool,
+    pub attrs: bool,
+    pub ascii: bool,
+}
+
+impl Look {
+    pub fn detect(tty: bool) -> Self {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let dumb = var("TERM").is_none_or(|t| t == "dumb");
+        let locale = var("LC_ALL").or_else(|| var("LC_CTYPE")).or_else(|| var("LANG"));
+        let utf8 = locale.is_none_or(|l| l.to_lowercase().replace('-', "").contains("utf8"));
+        Self {
+            color: tty && !dumb && var("NO_COLOR").is_none(),
+            attrs: tty && !dumb,
+            ascii: var("SKEIN_ASCII").is_some() || !utf8,
+        }
+    }
+
+    fn pixel(&self, top: u8, bottom: u8) -> String {
+        if self.color && self.attrs && !self.ascii {
+            return match (top, bottom) {
+                (0, 0) => " ".into(),
+                (t, 0) => format!("\x1b[38;5;{t}m▀\x1b[0m"),
+                (0, b) => format!("\x1b[38;5;{b}m▄\x1b[0m"),
+                (t, b) if t == b => format!("\x1b[38;5;{t}m█\x1b[0m"),
+                (t, b) => format!("\x1b[38;5;{t};48;5;{b}m▀\x1b[0m"),
+            };
+        }
+        // Without colour she is a silhouette, and eyes are holes in it.
+        let on = |p: u8| !matches!(p, 0 | 130 | 234 | 235);
+        match (on(top), on(bottom), self.ascii) {
+            (false, false, _) => " ",
+            (true, true, false) => "█",
+            (true, false, false) => "▀",
+            (false, true, false) => "▄",
+            (true, true, true) => "#",
+            (true, false, true) => "\"",
+            (false, true, true) => ",",
+        }
+        .into()
+    }
+
+    pub fn paint(&self, row: &Row) -> String {
+        let mut out = String::new();
+        for (s, text) in row {
+            if let S::Pixel(top, bottom) = *s {
+                out += &self.pixel(top, bottom);
+                continue;
+            }
+            // The last guard: whatever got this far cannot steer the terminal or start a line.
+            let text = if text.chars().any(harmful) { one_line(text) } else { text.clone() };
+            let text = if self.ascii { ascii(&text) } else { text };
+            let yarn = |n: &u8| YARN[*n as usize % YARN.len()];
+            let code = match s {
+                S::Yarn(n) if self.color => &format!("38;5;{}", yarn(n)),
+                S::YarnBold(n) if self.color => &format!("1;38;5;{}", yarn(n)),
+                S::Link(n) if self.color => &format!("4;38;5;{}", yarn(n)),
+                S::Link(_) => "4",
+                S::Yarn(_) => "",
+                S::YarnBold(_) => "1",
+                S::Plain | S::Pixel(..) => "",
+                S::Dim => "2",
+                S::Bold => "1",
+                S::Italic => "3",
+                // Legible on white too: 208, the usual orange, is 2.4 to 1 there.
+                S::Need if self.color => "1;38;5;166",
+                S::Need => "1",
+                S::Bad if self.color => "31",
+                S::Good if self.color => "32",
+                S::Bad | S::Good => "",
+                S::Here => "7",
+            };
+            if code.is_empty() || !self.attrs {
+                out += &text;
+            } else {
+                out += &format!("\x1b[{code}m{text}\x1b[0m");
+            }
+        }
+        out
+    }
+}
+
+/// Every mark the interface draws has an ASCII form of the same width.
+fn ascii(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '─' | '━' | '–' | '−' => '-',
+            '┄' | '·' => '.',
+            '│' | '┃' | '╷' => '|',
+            '╴' => '/',
+            '╵' => '-',
+            '╶' => '\\',
+            '←' => '<',
+            '●' => '*',
+            '○' => 'o',
+            '×' => 'x',
+            '✓' => 'v',
+            '›' | '→' => '>',
+            '↑' => '^',
+            '↓' => 'v',
+            '…' => '~',
+            '≥' => '>',
+            '≤' => '<',
+            c if c.is_ascii() => c,
+            // Content in other scripts is kept: it is the owner's text, not our drawing.
+            c if c.is_alphabetic() => c,
+            _ => '?',
+        })
+        .collect()
+}
+
+/// Characters that move the cursor, change colours, hide themselves or reorder a line.
+fn harmful(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Text from a model, a program or a file, made harmless: it cannot move the cursor, change
+/// colours, hide itself or reorder a line.
+pub fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push(c),
+            '\t' => out += "    ",
+            '\r' => {}
+            c if harmful(c) => out.push('\u{fffd}'),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+pub fn one_line(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Pieces that must stay together, with the columns each takes.
+pub fn clusters(text: &str) -> impl DoubleEndedIterator<Item = (&str, usize)> {
+    text.graphemes(true).map(|g| (g, g.width()))
+}
+
+pub fn width(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.len();
+    }
+    text.width()
+}
+
+pub fn row_width(row: &Row) -> usize {
+    row.iter().map(|(_, t)| width(t)).sum()
+}
+
+/// Shortens a label and says so. Never used for text the owner is asked to agree to.
+pub fn cut(text: &str, max: usize) -> String {
+    if width(text) <= max {
+        return text.to_string();
+    }
+    let (mut out, mut w) = (String::new(), 0);
+    for (g, n) in clusters(text) {
+        if w + n + 1 > max {
+            break;
+        }
+        out += g;
+        w += n;
+    }
+    if max > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// The last guard before the screen: a row that is too long would push everything below it down.
+pub fn fit(row: &Row, max: usize) -> Row {
+    if row_width(row) <= max {
+        return row.clone();
+    }
+    let (mut out, mut left) = (Row::new(), max);
+    for (s, t) in row {
+        let c = cut(t, left);
+        left -= width(&c);
+        out.push((*s, c));
+        if left == 0 {
+            break;
+        }
+    }
+    out
+}
+
+pub fn pad(text: &str, to: usize) -> String {
+    let t = cut(text, to);
+    let gap = to.saturating_sub(width(&t));
+    t + &" ".repeat(gap)
+}
+
+/// Wraps styled text at words. A word may change style inside and still stays in one piece. One
+/// longer than the line is broken, never dropped.
+pub fn wrap_row(row: &Row, max: usize) -> Vec<Row> {
+    let max = max.max(4);
+    let add = |line: &mut Row, s: S, t: &str| match line.last_mut() {
+        Some((ls, lt)) if *ls == s => lt.push_str(t),
+        _ => line.push((s, t.to_string())),
+    };
+    // Runs of spaces and runs of anything else, across the borders between styles.
+    let mut words: Vec<(bool, Row)> = Vec::new();
+    for (s, text) in row {
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let space = rest.starts_with(' ');
+            let end = rest.find(|c| (c == ' ') != space).unwrap_or(rest.len());
+            match words.last_mut() {
+                Some((sp, w)) if *sp == space => add(w, *s, &rest[..end]),
+                _ => words.push((space, vec![(*s, rest[..end].to_string())])),
+            }
+            rest = &rest[end..];
+        }
+    }
+    let (mut out, mut line, mut w): (Vec<Row>, Row, usize) = (Vec::new(), Vec::new(), 0);
+    for (space, word) in words {
+        let n = row_width(&word);
+        if w + n <= max {
+            word.iter().for_each(|(s, t)| add(&mut line, *s, t));
+            w += n;
+        } else if space {
+            out.push(std::mem::take(&mut line));
+            w = 0;
+        } else {
+            if w > 0 && n <= max {
+                trim_end(&mut line);
+                out.push(std::mem::take(&mut line));
+                w = 0;
+            }
+            for (s, t) in &word {
+                for (g, gw) in clusters(t) {
+                    if w + gw > max {
+                        out.push(std::mem::take(&mut line));
+                        w = 0;
+                    }
+                    add(&mut line, *s, g);
+                    w += gw;
+                }
+            }
+        }
+    }
+    if !line.is_empty() || out.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+fn trim_end(line: &mut Row) {
+    if let Some((_, t)) = line.last_mut() {
+        t.truncate(t.trim_end().len());
+    }
+}
+
+/// Bold is shown as bold, without its stars. Code keeps its backticks, dimmed: they say exactly
+/// where it begins and ends. A mark without its partner is ordinary text, and `/copy` gives back
+/// everything as it was written.
+pub fn inline(text: &str, base: S) -> Row {
+    let mut out: Row = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['*', '`']) {
+        // A single star counts only where a word begins and another ends: `2 * 3` is arithmetic.
+        let single = rest[i..].starts_with('*') && rest[i + 1..].starts_with(char::is_alphanumeric) && !rest[..i].ends_with(char::is_alphanumeric);
+        let mark = if rest[i..].starts_with("**") { "**" } else if rest[i..].starts_with('`') { "`" } else if single { "*" } else { "" };
+        let inner = &rest[i + mark.len()..];
+        let end = if mark.is_empty() { None } else { inner.find(mark).filter(|&e| e > 0 && (mark != "*" || !inner[..e].ends_with(' '))) };
+        match end {
+            Some(e) => {
+                out.push((base, rest[..i].to_string()));
+                if mark == "`" {
+                    out.extend([(S::Dim, "`".to_string()), (base, inner[..e].to_string()), (S::Dim, "`".to_string())]);
+                } else {
+                    // Code inside bold keeps its marks.
+                    out.extend(inline(&inner[..e], if mark == "*" { S::Italic } else { S::Bold }));
+                }
+                rest = &inner[e + mark.len()..];
+            }
+            None => {
+                let next = i + rest[i..].chars().take(mark.len().max(1)).map(char::len_utf8).sum::<usize>();
+                out.push((base, rest[..next].to_string()));
+                rest = &rest[next..];
+            }
+        }
+    }
+    out.push((base, rest.to_string()));
+    out.retain(|x| !x.1.is_empty());
+    out
+}
+
+/// Prose with light Markdown: headings, lists, quotes, code blocks and tables stay readable.
+pub fn prose(text: &str, base: S, indent: usize, max: usize) -> Vec<Row> {
+    prose_and_code(text, base, indent, max, max)
+}
+
+/// The same, with more room for code, which suffers from being wrapped.
+pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: usize) -> Vec<Row> {
+    let mut out = Vec::new();
+    let mut code = false;
+    let mut diff = false;
+    let room = max.saturating_sub(indent).max(8);
+    let text = clean(text);
+    let mut lines = text.lines().peekable();
+    while let Some(raw) = lines.next() {
+        let trimmed = raw.trim_start();
+        if !code && trimmed.starts_with('|') {
+            let mut t = vec![cells(trimmed)];
+            while let Some(l) = lines.next_if(|l| l.trim_start().starts_with('|')) {
+                t.push(cells(l.trim_start()));
+            }
+            for r in table(t, base, room) {
+                let mut line = vec![(S::Plain, " ".repeat(indent))];
+                line.extend(r);
+                out.push(line);
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            code = !code;
+            diff = trimmed.starts_with("```diff");
+            continue;
+        }
+        let lead = raw.len() - trimmed.len();
+        if code {
+            let style = match raw.as_bytes().first() {
+                Some(b'+') if diff => S::Good,
+                Some(b'-') if diff => S::Bad,
+                _ => S::Plain,
+            };
+            let room = code_max.saturating_sub(indent + 2).max(8);
+            // What does not fit goes on under its own beginning.
+            let hang = if width(raw) > room { (lead + 2).min(room / 2) } else { 0 };
+            for (i, r) in wrap_row(&vec![(style, raw.to_string())], room - hang).into_iter().enumerate() {
+                let mut line = vec![(S::Plain, " ".repeat(indent + 2 + if i > 0 { hang } else { 0 }))];
+                line.extend(r);
+                out.push(line);
+            }
+            continue;
+        }
+        let (hang, row) = if trimmed.is_empty() {
+            (0, Row::new())
+        } else if trimmed.starts_with('#') {
+            (0, vec![(S::Bold, trimmed.trim_start_matches('#').trim().replace("**", ""))])
+        } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            let mut r = vec![(S::Plain, raw[..lead + 2].to_string())];
+            r.extend(inline(&trimmed[2..], base));
+            (lead + 2, r)
+        } else {
+            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+            let listed = digits > 0 && trimmed[digits..].starts_with(". ");
+            (if listed { lead + digits + 2 } else { lead }, inline(raw, base))
+        };
+        for (i, r) in wrap_row(&row, room.saturating_sub(hang.min(room / 2))).into_iter().enumerate() {
+            let by = indent + if i > 0 { hang.min(room / 2) } else { 0 };
+            let mut line = vec![(S::Plain, " ".repeat(by))];
+            line.extend(r);
+            out.push(line);
+        }
+    }
+    out
+}
+
+fn cells(line: &str) -> Vec<String> {
+    let line = line.trim().trim_start_matches('|');
+    let line = line.strip_suffix('|').unwrap_or(line);
+    line.replace("\\|", "\u{1}").split('|').map(|c| c.trim().replace('\u{1}', "|")).collect()
+}
+
+/// Columns if they fit, with a last column that wraps. Otherwise one block for each row, so that
+/// a narrow terminal loses nothing.
+fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
+    let rule = |r: &Vec<String>| r.iter().all(|c| !c.is_empty() && c.chars().all(|x| matches!(x, '-' | ':' | ' ')));
+    let headed = t.len() > 1 && rule(&t[1]);
+    t.retain(|r| !rule(r));
+    let n = t.iter().map(Vec::len).max().unwrap_or(0);
+    let seen = |c: &str| row_width(&inline(c, base));
+    let wide: Vec<usize> = (0..n).map(|i| t.iter().filter_map(|r| r.get(i)).map(|c| seen(c)).max().unwrap_or(0)).collect();
+    let before: usize = wide.iter().rev().skip(1).map(|w| w + 2).sum();
+    let mut out: Vec<Row> = Vec::new();
+    if n > 0 && before + wide[n - 1].min(28) <= room {
+        for (i, r) in t.iter().enumerate() {
+            let s = if headed && i == 0 { S::Bold } else { base };
+            let mut row = Row::new();
+            for (j, w) in wide.iter().enumerate().take(n - 1) {
+                let c = r.get(j).map_or("", String::as_str);
+                row.extend(inline(c, s));
+                row.push((S::Plain, " ".repeat(w - seen(c) + 2)));
+            }
+            for (k, l) in wrap_row(&inline(r.get(n - 1).map_or("", String::as_str), s), room - before).into_iter().enumerate() {
+                let mut whole = if k == 0 { std::mem::take(&mut row) } else { vec![(S::Plain, " ".repeat(before))] };
+                whole.extend(l);
+                out.push(whole);
+            }
+        }
+        return out;
+    }
+    let head = if headed { t.remove(0) } else { Vec::new() };
+    for r in &t {
+        for (j, c) in r.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+            let label = head.get(j).filter(|h| j > 0 && !h.is_empty() && n > 2).map(|h| format!("{h}: "));
+            let mut row = vec![(S::Dim, label.unwrap_or_default())];
+            row.extend(inline(c, if j == 0 { S::Bold } else { base }));
+            let by = if j == 0 { 0 } else { 2 };
+            for l in wrap_row(&row, room - by) {
+                let mut whole = vec![(S::Plain, " ".repeat(by))];
+                whole.extend(l);
+                out.push(whole);
+            }
+        }
+    }
+    out
+}
+
+/// The part of a reply under way whose rows will not change any more. A table is not settled
+/// until something follows it: its columns still move.
+pub fn settled(t: &str) -> &str {
+    let mut end = t.rfind('\n').unwrap_or(0);
+    while let Some(start) = Some(t[..end].rfind('\n').map_or(0, |i| i + 1)).filter(|&s| s < end) {
+        if !t[start..end].trim_start().starts_with('|') {
+            break;
+        }
+        end = start.saturating_sub(1);
+    }
+    &t[..end]
+}
+
+/// A label on the left, a value on the right. If both do not fit, the value goes below.
+pub fn spread(left: Row, right: Row, max: usize) -> Vec<Row> {
+    let (l, r) = (row_width(&left), row_width(&right));
+    if r == 0 {
+        return vec![left];
+    }
+    if l + 2 + r <= max {
+        let mut row = left;
+        row.push((S::Plain, " ".repeat(max - l - r)));
+        row.extend(right);
+        return vec![row];
+    }
+    let mut below = vec![(S::Plain, "    ".to_string())];
+    below.extend(right);
+    vec![left, below]
+}

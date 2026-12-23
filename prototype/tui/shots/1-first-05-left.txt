@@ -1,0 +1,23 @@
+
+? Did the photo copy finish?
+  What ran          rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/
+  What is known     It started and ran for 11 minutes. Then this Mac went to
+                    sleep and the connection was lost. No receipt came back, so
+                    some, all or none of the last files may have arrived.
+  If it is run againrsync compares first and copies only what is missing, so a
+                    second run should be harmless. Skein still does not repeat
+                    it by itself.
+
+  1  Run it again
+     Starts the same command once more. The first run stays recorded as unknown.
+  2  It finished
+     Records your word for it, marked as yours and not as a receipt.
+  3  It did not finish
+     Records your word for it. Nothing is run.
+
+  Other outside actions of photo-copy wait. All other assignments go on. Type a
+  number to decide. Words are passed on and decide nothing.
+3 need you: photo-copy, release-notes, heat-pumps/utility-rebate
+1 failed: index-notes. 1 at work.
+It goes on without you. skein-proto comes back here.
+EXIT 0
