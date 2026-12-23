@@ -32,8 +32,11 @@ pub fn read_key(path: &str) -> Result<String, String> {
     let mut key = String::new();
     file.take(MAX_BYTES + 1).read_to_string(&mut key).map_err(|e| bad(&e.to_string()))?;
     let key = key.trim();
-    if key.is_empty() || key.len() as u64 > MAX_BYTES || !key.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err(bad("must hold one key and nothing else"));
+    // Quotes and backslashes would be escaped in JSON, and a very short key could match any text.
+    // Either would defeat the check that no reply repeats the key.
+    let plain = |b: u8| b.is_ascii_graphic() && b != b'"' && b != b'\\';
+    if key.len() < 8 || key.len() as u64 > MAX_BYTES || !key.bytes().all(plain) {
+        return Err(bad("must hold one key of at least 8 characters and nothing else"));
     }
     Ok(key.to_string())
 }

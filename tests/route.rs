@@ -42,6 +42,13 @@ impl Drop for Dir {
 /// Answers each request with the next (content type, body), repeating the last.
 /// Records each request whole, headers included.
 fn serve(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_status(200, replies)
+}
+
+fn serve_status(
+    status: u16,
+    replies: Vec<(&'static str, String)>,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -70,7 +77,7 @@ fn serve(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>
             log.push(String::from_utf8(buf).unwrap());
             let _ = write!(
                 s,
-                "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
         }
@@ -201,7 +208,9 @@ fn a_key_file_is_private_and_holds_one_key() {
     dir.file("empty", 0o600, " \n");
     dir.file("two", 0o600, "sk-secret\nsk-other");
     dir.file("huge", 0o600, &"k".repeat(70_000));
-    for name in ["link", "pipe", "group", "world", "empty", "two", "huge", "missing", "."] {
+    dir.file("short", 0o600, "sk-1234");
+    dir.file("quoted", 0o600, "\"sk-secret\"");
+    for name in ["short", "quoted", "link", "pipe", "group", "world", "empty", "two", "huge", "missing", "."] {
         let err = read_key(dir.0.join(name).to_str().unwrap()).expect_err(name);
         assert!(!err.contains("sk-"), "{name}: {err}");
     }
@@ -239,21 +248,47 @@ fn the_key_is_sent_and_kept_nowhere_else() {
 }
 
 #[test]
-fn a_key_repeated_by_the_provider_is_not_recorded() {
+fn a_reply_that_repeats_the_key_is_discarded_but_its_cost_kept() {
     let dir = Dir::new();
     let key = dir.file("key.txt", 0o600, "sk-secret");
-    let (url, _) = serve(vec![
-        ("application/json", json!({"error": "bad key sk-secret"}).to_string()),
-        reply("mock", "your key is sk-secret"),
-    ]);
-    let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
-        "credential_file": key}});
-    let thread = dir.0.join("thread");
-    let err = ask(&cfg, "a", &thread).unwrap_err();
-    assert!(err.contains("[key removed]"), "{err}");
-    let text = ask(&cfg, "b", &thread).unwrap().assistant_text;
-    assert_eq!(text, "your key is [key removed]");
-    assert!(!fs::read_to_string(thread.join(journal::FILE)).unwrap().contains("sk-secret"));
+    let split = |a: &str, b: &str| {
+        stream(&[
+            delta(json!({"content": a}), Value::Null),
+            delta(json!({"content": b}), json!("stop")),
+        ])
+    };
+    let escaped = |r: (&'static str, String)| (r.0, r.1.replace("sk-secret", "\\u0073k-secret"));
+    for (n, (status, body)) in [
+        (200, reply("mock", "your key is sk-secret")),
+        (200, escaped(reply("mock", "your key is sk-secret"))),
+        (200, split("your key is sk-", "secret")),
+        (200, reply("sk-secret", "x")),
+        (400, ("application/json", json!({"error": "bad key sk-secret"}).to_string())),
+        (400, escaped(("application/json", json!({"error": "bad key sk-secret"}).to_string()))),
+        (400, ("text/plain", "bad key sk-secret".to_string())),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let is_stream = body.0 == "text/event-stream";
+        let (url, _) = serve_status(status, vec![body]);
+        let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
+            "credential_file": key, "stream": is_stream}});
+        let thread = dir.0.join(format!("t{n}"));
+        let err = ask(&cfg, "a", &thread).unwrap_err();
+        assert!(err.contains("discarded"), "{n}: {err}");
+        let kept = last_reply(&thread);
+        assert_eq!(kept.http_status, Some(status));
+        assert_eq!((kept.raw.as_str(), kept.text.as_str()), ("", ""), "{n}");
+        if status == 200 {
+            assert_eq!(kept.status, ReplyStatus::Failed);
+            assert!(matches!(kept.billing, BillingOutcome::Settled { .. }), "{n}: {kept:?}");
+        } else {
+            assert_eq!(kept.status, ReplyStatus::Refused);
+        }
+        let log = fs::read_to_string(thread.join(journal::FILE)).unwrap();
+        assert!(!log.contains("k-secret"), "{n}: {log}");
+    }
 }
 
 #[test]
@@ -381,6 +416,18 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
                 ),
             ]),
             "arguments is not text",
+        ),
+        (
+            stream(&[delta(
+                json!({"tool_calls": [{"index": 0, "id": "a", "type": 5,
+                    "function": {"name": "read", "arguments": "{}"}}]}),
+                Value::Null,
+            )]),
+            "type is not text",
+        ),
+        (
+            ("application/json", cut.to_string().replace("\"length\"", "[\"stop\"]")),
+            "finish_reason is not text",
         ),
     ]
     .into_iter()

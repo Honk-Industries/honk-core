@@ -130,7 +130,7 @@ pub struct ModelReply {
     pub billing: BillingOutcome,
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
-    /// The reply as received, except that a repeated key is removed.
+    /// The reply as received. Empty if there was none, or if it was discarded.
     pub raw: String,
     pub error: Option<String>,
 }
@@ -366,25 +366,19 @@ pub fn dispatch(
     }
 
     let unknown = |reason: String| BillingOutcome::Unknown { reason, reported_cost_picos: None };
-    // A provider can repeat the key in an error message. It must not reach any record.
-    let without_key = |raw: String| match api_key.filter(|k| !k.is_empty() && raw.contains(k)) {
-        Some(key) => raw.replace(key, "[key removed]"),
-        None => raw,
-    };
-    match req.send_bytes(body) {
+    let reply = match req.send_bytes(body) {
         Ok(resp) => {
             let status = resp.status();
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             let (raw, cut) = read_reply(resp.into_reader(), sse);
-            let raw = without_key(raw);
             let mut reply = parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos);
             reply.http_status = Some(status);
             reply.raw = raw;
             reply
         }
         Err(ureq::Error::Status(status, resp)) => {
-            let raw = without_key(read_reply(resp.into_reader(), false).0);
+            let (raw, _) = read_reply(resp.into_reader(), false);
             let error = raw.chars().take(400).collect();
             let billing = unknown(format!("http_error_{status}"));
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
@@ -396,7 +390,27 @@ pub fn dispatch(
             let error = format!("http_transport_error: {t}");
             ModelReply::without_reply(ReplyStatus::NoReply, unknown(error.clone()), error)
         }
+    };
+    match api_key {
+        Some(key) if repeats_key(&reply, key) => ModelReply {
+            http_status: reply.http_status,
+            ..ModelReply::without_reply(
+                if reply.is_2xx() { ReplyStatus::Failed } else { reply.status },
+                reply.billing,
+                "the reply repeated the provider key, so Honk discarded it".to_string(),
+            )
+        },
+        _ => reply,
     }
+}
+
+/// Providers can repeat a key, usually in an error message. No record may hold it.
+/// Looks at the parsed parts, where chunks are joined, and at the body with escapes decoded.
+/// A key has no characters that JSON escapes, so plain searches are enough.
+fn repeats_key(reply: &ModelReply, key: &str) -> bool {
+    let holds = |v: serde_json::Result<String>| v.map_or(true, |s| s.contains(key));
+    holds(serde_json::to_string(reply))
+        || serde_json::from_str::<Value>(&reply.raw).is_ok_and(|v| holds(serde_json::to_string(&v)))
 }
 
 /// Read a reply to its end, or to `[DONE]` for a stream. Keeps what arrived before an error.
@@ -551,7 +565,7 @@ struct CallPieces {
 impl CallPieces {
     fn add(&mut self, piece: &Value) -> Result<(), String> {
         let function = &piece["function"];
-        if !matches!(piece["type"].as_str(), None | Some("" | "function"))
+        if !matches!(optional_str(&piece["type"], "tool call type")?, "" | "function")
             || !(function.is_null() || function.is_object())
         {
             return Err("invalid tool_calls: not a function call".into());
@@ -589,7 +603,8 @@ impl Parts {
         let val = reply_object(raw)?;
         self.absorb(&val)?;
         let msg = val.pointer("/choices/0/message").ok_or("missing assistant message")?;
-        self.finish = val.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(Into::into);
+        let finish = optional_str(&val["choices"][0]["finish_reason"], "finish_reason")?;
+        self.finish = (!finish.is_empty()).then(|| finish.to_string());
         self.tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
         self.text = match &msg["content"] {
             Value::String(s) => Some(s.clone()),
