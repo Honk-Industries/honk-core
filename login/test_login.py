@@ -1,5 +1,5 @@
 """Tests for skein-login. Offline: OpenAI is a mock on this machine, and the browser is a function."""
-import base64, hashlib, http.server, importlib.machinery, importlib.util, json, os, random, stat, tempfile
+import hashlib, http.server, importlib.machinery, importlib.util, json, os, random, socket, stat, tempfile
 import threading, time, unittest, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -173,6 +173,48 @@ class SignIn(unittest.TestCase):
         self.refuses("no answer from the browser")
         self.assertEqual(self.openai.forms, [], "no code is exchanged")
 
+    def test_idle_and_slow_connections_change_nothing(self):
+        stop, busy = threading.Event(), []
+
+        def browser(url, answer=self.openai.browser):
+            port = urllib.parse.urlsplit(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))["redirect_uri"]).port
+            for _ in range(3):
+                busy.append(socket.create_connection(("127.0.0.1", port)))
+
+            def drip():
+                while not stop.wait(0.05):
+                    try:
+                        busy[0].send(b"G")
+                    except OSError:
+                        return
+            threading.Thread(target=drip, daemon=True).start()
+            if answer:
+                answer(url)
+        try:
+            began = time.monotonic()
+            login.sign_in(self.path, browser, wait=5)
+            self.assertLess(time.monotonic() - began, 3, "the real answer does not wait for them")
+            began = time.monotonic()
+            with self.assertRaisesRegex(login.Refused, "in time"):
+                login.sign_in(self.path, lambda url: browser(url, None), wait=1)
+            self.assertLess(time.monotonic() - began, 3, "nor does the time limit")
+        finally:
+            stop.set()
+            for s in busy:
+                s.close()
+
+    def test_a_repeated_parameter_is_not_an_answer(self):
+        real = self.openai.browser
+
+        def browser(url):
+            ask = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                urllib.request.urlopen(f"{ask['redirect_uri']}?state={ask['state']}&state=&code=evil", timeout=5)
+            e.exception.close()
+            real(url)
+        login.sign_in(self.path, browser, wait=5)
+        self.assertEqual([f["code"] for f in self.openai.forms], ["code-1"])
+
     def test_a_refusal_in_the_browser_exchanges_nothing(self):
         self.openai.callback = {"code": None, "error": "access_denied"}
         self.refuses("access_denied")
@@ -198,7 +240,8 @@ class SignIn(unittest.TestCase):
     def test_a_wrong_identity_is_refused(self):
         for claims, why in [({"iss": "https://evil.example"}, "issuer"), ({"aud": "oaiapp_9"}, "audience"),
                             ({"aud": ["oaiapp_1", "oaiapp_9"]}, "audience"), ({"exp": 1}, "expiry"),
-                            ({"exp": None}, "expiry"), ({"nonce": "old"}, "nonce"), ({"nonce": None}, "nonce"),
+                            ({"exp": None}, "expiry"), ({"exp": True}, "expiry"), ({"exp": float("inf")}, "expiry"),
+                            ({"nonce": "old"}, "nonce"), ({"nonce": "\ud800"}, "nonce"), ({"nonce": None}, "nonce"),
                             ({"sub": ""}, "subject")]:
             self.openai.claims = claims
             self.refuses(why)
@@ -226,6 +269,8 @@ class Signature(unittest.TestCase):
             "no signature": f"{head}.{body}.", "alg none": f"{none}.{body}.", "not reduced": f"{head}.{body}.{bigger}",
             "HS256": KEY.sign(self.claims, {"alg": "HS256", "kid": "k1"}), "unknown key": KEY.sign(self.claims, {"alg": "RS256", "kid": "k2"}),
             "no kid": KEY.sign(self.claims, {"alg": "RS256"}), "two parts": f"{head}.{body}", "empty": "", "absent": None,
+            "padding": good + "==", "stray character": good + "!", "new line": good + "\n",
+            "a list": KEY.sign([]), "null": KEY.sign(None), "a string": KEY.sign("sub"),
         }.items():
             with self.subTest(name), self.assertRaisesRegex(login.Refused, "signature"):
                 self.check(bad)

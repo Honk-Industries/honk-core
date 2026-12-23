@@ -522,7 +522,10 @@ fn a_failed_renewal_never_reuses_a_token_that_may_be_spent() {
         ((200, "<html>".to_string()), "outcome is unknown", false),
         ((200, short), "outcome is unknown", false),
         ((503, "{}".to_string()), "try again later", true),
-        ((302, "{}".to_string()), "try again later", true),
+        ((429, "{}".to_string()), "try again later", true),
+        ((302, "{}".to_string()), "outcome is unknown", false),
+        ((500, "{}".to_string()), "outcome is unknown", false),
+        ((504, "<html>".to_string()), "outcome is unknown", false),
     ]
     .into_iter()
     .enumerate()
@@ -533,6 +536,10 @@ fn a_failed_renewal_never_reuses_a_token_that_may_be_spent() {
         let thread = dir.0.join(format!("t{n}"));
         let err = ask(&cfg, "first", &thread).unwrap_err();
         assert!(err.contains(why) && !err.contains("old-refresh"), "{why}: {err}");
+        assert!(ask(&cfg, "first", &thread).unwrap_err().contains("duplicate op_id"));
+        let (t, _) = journal::read(&thread).unwrap();
+        let said = t.records.iter().filter(|r| matches!(r, Record::Say { .. })).count();
+        assert_eq!(said, 1, "the message is not recorded twice");
         let second = ask(&cfg, "second", &thread);
         if may_retry {
             assert_eq!(second.unwrap().assistant_text, "fine");

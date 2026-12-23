@@ -496,6 +496,10 @@ fn run_read(
     (ToolResult { ran: true, error: None, content }, Some(summary))
 }
 
+fn renewal_id(op_id: &str) -> String {
+    format!("{op_id}-renewal")
+}
+
 /// Renew an expired sign-in, recorded like every other effect.
 fn renew_sign_in(
     cfg: &SkeinConfig,
@@ -504,7 +508,7 @@ fn renew_sign_in(
     j: &mut Journal,
     needed_for: Duration,
 ) -> Result<String, String> {
-    let (id, url) = (format!("{op_id}-renewal"), plan::token_url(&cfg.route.base_url));
+    let (id, url) = (renewal_id(op_id), plan::token_url(&cfg.route.base_url));
     j.append(Record::Intent { id: id.clone(), effect: Effect::Renewal { url: url.clone() } })?;
     let began = Instant::now();
     let done = plan::renew(file, &url, needed_for);
@@ -564,7 +568,8 @@ pub fn execute_run(
         Some(dir) => Journal::open(dir)?,
         None => Journal::in_memory()?,
     };
-    if j.thread().has_effect(&model_id(1)) {
+    // A run that got as far as a renewal has already recorded its message.
+    if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
     match go {

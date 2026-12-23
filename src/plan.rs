@@ -50,7 +50,8 @@ fn valid_token(record: &Map<String, Value>, needed_for: Duration) -> Option<Stri
     lasts.then(|| record["access_token"].as_str().map(str::to_string)).flatten()
 }
 
-/// The access token, or `None` if it must be renewed first.
+/// The access token, or `None` if it must be renewed first. An unfinished renewal does not matter
+/// while the access token lasts: using it never sends the refresh token.
 pub fn read_token(path: &str, needed_for: Duration) -> Result<Option<String>, String> {
     Ok(valid_token(&load(path)?, needed_for))
 }
@@ -128,9 +129,14 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
     };
     if !(200..300).contains(&status) {
         let code = error_code(&body);
-        record.remove(STARTED);
-        // A refusal means this token will not work again. Anything else may pass.
+        // Only these two say that the request was not processed. After any other failure, such as
+        // a gateway that lost the answer, the token may be spent.
+        let not_processed = matches!(status, 429 | 503);
         let refused = matches!(status, 400 | 401 | 403);
+        if !not_processed && !refused {
+            return Err(format!("{} ({status}, {code})", unknown(path)));
+        }
+        record.remove(STARTED);
         if refused {
             record.remove("refresh_token");
         }

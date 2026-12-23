@@ -10,7 +10,7 @@ from that file when a request needs it; run this again only when Skein asks you 
 Python 3 standard library only, written from OpenAI's public documentation:
 https://developers.openai.com/siwc/token-sharing-open-source/sign-in
 """
-import argparse, base64, fcntl, hashlib, hmac, http.server, json, os, secrets, sys, time
+import argparse, base64, fcntl, hashlib, hmac, http.server, json, os, queue, secrets, sys, threading, time
 import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 
 ISSUER = "https://auth.openai.com"
@@ -68,12 +68,16 @@ def error_code(body):
 
 # ---------- identity token ----------
 
-def unb64(text):
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-
-
 def b64(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def unb64(text):
+    """Only the one correct spelling. Python's decoder skips characters it does not know."""
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    if b64(raw) != text:
+        raise ValueError("not base64url")
+    return raw
 
 
 def rs256_ok(signed, signature, key):
@@ -97,6 +101,7 @@ def verified_identity(token, keys, client_id, nonce, now):
         sound = (header["alg"] == "RS256" and len(matching) == 1
                  and rs256_ok(f"{head}.{body}".encode(), unb64(signature), matching[0]))
         claims = json.loads(unb64(body)) if sound else None
+        sound = isinstance(claims, dict)
     except (ValueError, KeyError, TypeError, AttributeError):
         sound = False
     if not sound:
@@ -106,8 +111,8 @@ def verified_identity(token, keys, client_id, nonce, now):
     for ok, what in [
         (claims.get("iss") == ISSUER, "issuer"),
         (audience == [client_id], "audience"),
-        (isinstance(claims.get("exp"), (int, float)) and claims["exp"] > now - 5, "expiry"),
-        (isinstance(claims.get("nonce"), str) and hmac.compare_digest(claims["nonce"].encode(), nonce.encode()), "nonce"),
+        (type(claims.get("exp")) in (int, float) and now - 5 < claims["exp"] < float("inf"), "expiry"),
+        (claims.get("nonce") == nonce, "nonce"),
         (isinstance(claims.get("sub"), str) and claims["sub"] != "", "subject"),
     ]:
         if not ok:
@@ -117,19 +122,23 @@ def verified_identity(token, keys, client_id, nonce, now):
 
 # ---------- the browser comes back ----------
 
-def wait_for_callback(server, state, seconds):
-    """Serve until the one request with our state arrives. Everything else gets a 404."""
-    found = {}
+def make_server(state):
+    """Listen on 127.0.0.1 for the one request with our state. Everything else gets a 404.
+    Returns the server and a queue that receives that request's parameters."""
+    found = queue.Queue(maxsize=1)
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        timeout = 5
-
         def do_GET(self):
             url = urllib.parse.urlsplit(self.path)
-            query = urllib.parse.parse_qs(url.query)
+            query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
             single = {k: v[0] for k, v in query.items() if len(v) == 1}
             ours = (url.path == CALLBACK and len(single) == len(query)
                     and hmac.compare_digest(single.get("state", "").encode(), state.encode()))
+            if ours:
+                try:
+                    found.put_nowait(single)
+                except queue.Full:
+                    pass  # The first answer counts.
             text = "Skein received the answer. You can close this tab." if ours else "Not found."
             self.send_response(200 if ours else 404)
             for name, value in [("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store"),
@@ -137,20 +146,16 @@ def wait_for_callback(server, state, seconds):
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(text.encode())
-            if ours:
-                found.update(single)
 
         def log_message(self, *args):
             pass  # The request line holds the code.
 
-    server.RequestHandlerClass = Handler
-    deadline = time.monotonic() + seconds
-    while not found:
-        server.timeout = deadline - time.monotonic()
-        if server.timeout <= 0:
-            raise Refused("no answer from the browser in time")
-        server.handle_request()
-    return found
+    class Server(http.server.ThreadingHTTPServer):
+        # A thread per connection: browsers open idle ones, which must not hold up the real one.
+        def handle_error(self, *args):
+            pass  # A broken connection is not ours to report.
+
+    return Server(("127.0.0.1", 0), Handler), found
 
 
 # ---------- the saved file ----------
@@ -209,7 +214,9 @@ def sign_in(path, open_browser, now=time.time, wait=WAIT_SECONDS):
     known = old.get("client_id")
 
     state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
-    with http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler) as server:
+    server, found = make_server(state)
+    with server:
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         redirect = f"http://127.0.0.1:{server.server_port}{CALLBACK}"
         ask = {"client_id": known or NEW_CLIENT, "ext_agent_host_id": old["ext_agent_host_id"],
                "response_type": "code", "redirect_uri": redirect, "scope": SCOPES, "resource": RESOURCE,
@@ -219,7 +226,12 @@ def sign_in(path, open_browser, now=time.time, wait=WAIT_SECONDS):
             ask["agent_name_hint"] = "Skein"
         # No id_token_hint: a browser's address is visible to other programs on this computer.
         open_browser(f"{AUTHORIZE}?{urllib.parse.urlencode(ask)}")
-        answer = wait_for_callback(server, state, wait)
+        try:
+            answer = found.get(timeout=wait)
+        except queue.Empty:
+            raise Refused("no answer from the browser in time") from None
+        finally:
+            server.shutdown()
 
     if "error" in answer or "code" not in answer:
         raise Refused(f"sign-in was not completed ({error_code(json.dumps(answer))})")

@@ -42,7 +42,8 @@ pub enum Record {
 pub enum Effect {
     Model(ModelRequest),
     Tool(ToolCall),
-    /// Renew the ChatGPT sign-in. A network request, but not inference.
+    /// Renew the ChatGPT sign-in. A network request, but not inference. Its outcome is kept in the
+    /// credential file, so a missing receipt here blocks nothing.
     Renewal { url: String },
 }
 
