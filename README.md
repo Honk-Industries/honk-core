@@ -12,7 +12,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 - **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
-- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. One known defect limits this today: `skein run` does not notice an old or second copy of a thread, and such a copy can send the same request again. `skein ask` refuses copies made on the same machine.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. An old or second copy of a thread is refused too, if it is run from the same account on the same computer. Skein cannot notice a copy on another one.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
 These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
@@ -135,6 +135,9 @@ skein run --config route.json --thread ./threads/demo
 
 # if the last request may already have been billed, Skein stops; this sends it again
 skein run --config route.json --thread ./threads/demo --resend
+
+# a copied, restored or moved thread is refused; this continues it as a new one
+skein fork --thread ./threads/demo --to ./threads/demo-2
 
 # if the crash cut a record in half, remove that half first
 skein recover --thread ./threads/demo

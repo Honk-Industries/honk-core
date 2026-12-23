@@ -576,23 +576,12 @@ pub enum Go<'a> {
 /// What a caller may add to a run.
 #[derive(Default)]
 pub struct Extras<'a> {
-    /// Where anchors are kept, to notice an old copy of a thread.
+    /// Where anchors are kept, to notice a copy of a thread. A stored thread cannot run without it.
     pub anchors: Option<&'a Path>,
     pub role: Option<&'a str>,
     /// The operator accepts, for this run, earlier costs that nobody can estimate.
     pub accept_unknown_cost: bool,
     pub watch: Option<Watch>,
-}
-
-pub fn execute_run(
-    cfg: &SkeinConfig,
-    op_id: &str,
-    go: Go,
-    thread_dir: Option<&Path>,
-    crash_step: CrashStep,
-    cancel_at: CancelBoundary,
-) -> Result<RunOutcome, String> {
-    execute(cfg, op_id, go, thread_dir, crash_step, cancel_at, Extras::default())
 }
 
 /// Run a thread until it needs the operator.
@@ -613,6 +602,11 @@ pub fn execute(
         );
     }
     cfg.validate()?;
+    let place = match (thread_dir, extras.anchors) {
+        (Some(dir), Some(anchors)) => Some((dir, anchors)),
+        (Some(_), None) => return Err("a stored thread needs a folder for its anchor".to_string()),
+        (None, _) => None,
+    };
     let view = cfg
         .view
         .as_ref()
@@ -639,14 +633,17 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let mut j = match thread_dir {
-        Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir, extras.role)?,
-        Some(dir) => Journal::open_for(dir, extras.role)?,
+    let mut j = match place {
         None => Journal::in_memory()?,
+        Some((dir, anchors)) => {
+            let mut j = match go {
+                Go::Say(_) => Journal::open_for(dir, extras.role)?,
+                Go::Continue | Go::Resend => Journal::open_existing(dir, extras.role)?,
+            };
+            j.anchor(anchors)?;
+            j
+        }
     };
-    if let Some(anchors) = extras.anchors {
-        j.anchor(anchors)?;
-    }
     if let Some(watch) = extras.watch {
         j.watch(watch);
     }

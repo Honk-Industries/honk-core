@@ -3,7 +3,7 @@
 
 use skein::config::SkeinConfig;
 use skein::credential::read_key;
-use skein::engine::{execute_run, CancelBoundary, CrashStep, Go, RunOutcome};
+use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record};
 use skein::money::BillingOutcome;
@@ -16,6 +16,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+
+/// As the program does it, with the anchors beside the thread. A test that restores a thread and
+/// deletes that folder plays a different computer.
+fn execute_run(
+    cfg: &SkeinConfig, op_id: &str, go: Go, thread: Option<&Path>, crash: CrashStep, cancel: CancelBoundary,
+) -> Result<RunOutcome, String> {
+    let anchors = thread.map(|t| t.with_extension("anchors"));
+    let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
+    execute(cfg, op_id, go, thread, crash, cancel, extras)
+}
 
 struct Dir(PathBuf);
 impl Dir {

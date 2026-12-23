@@ -9,7 +9,7 @@ use skein::durability::snapshot_dir_tree;
 use skein::http_client::parse_usage_and_billing;
 use skein::ledger::{self, OpLedgerState};
 use skein::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
-use skein::engine::{CancelBoundary, Go, RunOutcome};
+use skein::engine::{execute, CancelBoundary, Extras, Go, RunOutcome};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Outcome, Record};
@@ -298,9 +298,16 @@ struct CmdResult {
     stderr: String,
 }
 
+/// The folder that holds the thread stands in for the operator's home, so that no test touches the
+/// real one.
+fn home_of(args: &[&str]) -> PathBuf {
+    let thread = args.iter().position(|a| *a == "--thread").map(|i| Path::new(args[i + 1]));
+    thread.and_then(Path::parent).map_or_else(std::env::temp_dir, Path::to_path_buf)
+}
+
 fn skein_cmd(args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_skein"));
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args).env("HOME", home_of(args)).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd
 }
 
@@ -352,7 +359,9 @@ fn execute_run(
     thread: Option<&Path>,
     crash: skein::engine::CrashStep,
 ) -> Result<RunOutcome, String> {
-    skein::engine::execute_run(cfg, op_id, Go::Say(prompt), thread, crash, CancelBoundary::None)
+    let anchors = thread.map(|t| t.with_extension("anchors"));
+    let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
+    execute(cfg, op_id, Go::Say(prompt), thread, crash, CancelBoundary::None, extras)
 }
 
 fn copy_dir_tree(src: &Path, dst: &Path) {
@@ -583,7 +592,7 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
     let prefix = cut_before("HJNL2 3 ");
     let err =
         execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
-    assert!(err.contains("stale_or_detached_thread"), "{err}");
+    assert!(err.contains("skein fork"), "{err}");
     assert!(fs::read(&path).unwrap().starts_with(&prefix));
     assert_eq!(mock.request_count(), 2);
 }
@@ -738,8 +747,8 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     ]);
     assert!(!stale.status.success(), "stale restored copy must not dispatch");
     assert!(
-        stale.stderr.contains("stale_or_detached_thread"),
-        "expected stale_or_detached_thread, got: {}",
+        stale.stderr.contains("skein fork"),
+        "expected the anchor's refusal, got: {}",
         stale.stderr
     );
     assert_eq!(mock.request_count(), 2, "restored copy must not create a third POST");
@@ -1602,7 +1611,8 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         );
         let thread_a = root.join("thread_a");
         let backup = root.join("backup");
-        let thread_b = root.join("thread_b");
+        // Under another home, so that only the shared ledger can notice the copy.
+        let thread_b = root.join("other-home/thread_b");
         let cfg_s = cfg.to_str().unwrap();
 
         // Turn op0 succeeds in thread A (settled $0.0001), then back up A.

@@ -3,7 +3,7 @@
 
 use skein::config::SkeinConfig;
 use skein::durability::{sha256_hex, snapshot_dir_tree};
-use skein::engine::{execute_run, CancelBoundary, CrashStep, Go};
+use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record};
@@ -19,6 +19,16 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+
+/// As the program does it, with the anchors beside the thread. A test that restores a thread and
+/// deletes that folder plays a different computer.
+fn execute_run(
+    cfg: &SkeinConfig, op_id: &str, go: Go, thread: Option<&Path>, crash: CrashStep, cancel: CancelBoundary,
+) -> Result<RunOutcome, String> {
+    let anchors = thread.map(|t| t.with_extension("anchors"));
+    let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
+    execute(cfg, op_id, go, thread, crash, cancel, extras)
+}
 
 struct Dir(PathBuf);
 impl Dir {
@@ -138,6 +148,7 @@ fn record_offsets(log: &[u8]) -> Vec<usize> {
 
 fn thread_from(dir: &Path, log: &[u8], blobs: &Path) -> PathBuf {
     let _ = fs::remove_dir_all(dir);
+    let _ = fs::remove_dir_all(dir.with_extension("anchors"));
     fs::create_dir_all(dir.join("blobs")).unwrap();
     for b in fs::read_dir(blobs).into_iter().flatten().flatten() {
         fs::copy(b.path(), dir.join("blobs").join(b.file_name())).unwrap();
@@ -184,6 +195,7 @@ fn recorded(dir: &Dir) -> (PathBuf, SkeinConfig, Arc<Mutex<Vec<Value>>>) {
             .arg(&file)
             .arg("--thread")
             .arg(&thread)
+            .env("HOME", &dir.0)
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -338,7 +350,7 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
     let skein = |prompt: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
         c.args(["run", "--config", file.to_str().unwrap(), "--prompt", prompt, "--thread"]);
-        c.arg(&thread);
+        c.arg(&thread).env("HOME", &dir.0);
         c
     };
     let mut child = skein("hello").spawn().unwrap();

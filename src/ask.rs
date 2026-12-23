@@ -27,9 +27,20 @@ Usage: skein ask [options] \"question\"
   --resend          allow repeating a request that may already have been paid for
   --accept-unknown-cost   go on although an earlier cost is unknown and cannot be estimated
 
-  skein fork --thread <name> [--role <name>]   continue an old copy of a thread as a new one
+  skein fork --thread <name> [--role <name>]     continue a copy of a thread as a new one
+  skein fork --thread <folder> --to <new folder>   the same, for threads of `skein run`
 
 Roles and routes are files in ~/.config/skein. Threads are kept in ~/.local/state/skein.";
+
+fn home() -> Result<PathBuf, String> {
+    let home = std::env::var("HOME").ok().filter(|h| Path::new(h).is_absolute());
+    Ok(PathBuf::from(home.ok_or("HOME is not set to a folder")?))
+}
+
+/// One folder for every stored thread, whichever command runs it.
+pub fn anchors() -> Result<PathBuf, String> {
+    Ok(home()?.join(".local/state/skein/anchors"))
+}
 
 struct Places {
     config: PathBuf,
@@ -40,21 +51,17 @@ struct Places {
 impl Places {
     fn of(role: &str) -> Result<Self, String> {
         check_name("role", role)?;
-        let home = std::env::var("HOME").ok().filter(|h| Path::new(h).is_absolute());
-        let home = PathBuf::from(home.ok_or("HOME is not set to a folder")?);
-        let state = home.join(".local/state/skein");
+        let home = home()?;
         let places = Self {
             config: home.join(".config/skein"),
-            threads: state.join("threads").join(role),
-            anchors: state.join("anchors"),
+            threads: home.join(".local/state/skein/threads").join(role),
+            anchors: anchors()?,
         };
-        for folder in [&places.threads, &places.anchors] {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(folder)
-                .map_err(|e| format!("create {}: {e}", folder.display()))?;
-        }
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&places.threads)
+            .map_err(|e| format!("create {}: {e}", places.threads.display()))?;
         Ok(places)
     }
 
@@ -341,10 +348,26 @@ pub fn ask(args: &[String]) -> Result<(), String> {
 }
 
 pub fn fork(args: &[String]) -> Result<(), String> {
-    let (vals, _) = super::parse_flags(args, &["--thread", "--role"], &[])?;
+    let (vals, _) = super::parse_flags(args, &["--thread", "--role", "--to"], &[])?;
+    let thread = vals.get("--thread").ok_or(USAGE)?;
+    if let Some(to) = vals.get("--to") {
+        if vals.contains_key("--role") {
+            return Err("conflicting flags: --to is for threads of `skein run`, which have no role".to_string());
+        }
+        let from = Path::new(thread);
+        if !from.join(journal::FILE).is_file() {
+            return Err(format!("there is no thread in {thread:?}"));
+        }
+        if let Some(own) = journal::read(from)?.0.role() {
+            return Err(format!("this thread belongs to role {own:?}; fork it by name, without --to"));
+        }
+        Journal::fork(from, Path::new(to))?;
+        println!("{to}");
+        return Ok(());
+    }
     let role = vals.get("--role").map_or("look", String::as_str);
     let places = Places::of(role)?;
-    let from = places.thread(vals.get("--thread").ok_or(USAGE)?)?;
+    let from = places.thread(thread)?;
     // Checked first: a copy in the folder of another role would only make a fork nobody can use.
     let (t, _) = journal::read(&from)?;
     if t.role() != Some(role) {

@@ -141,7 +141,7 @@ The journal now stores tool output and raw replies, so the deduplication rule of
 
 ## Verification status
 
-`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` (in `skein ask` only). Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. M1 is not complete: no real question has been answered yet. Current state: `HANDOFF.md`.
+`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` for every stored thread. Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. M1 is not complete: no real question has been answered yet. Current state: `HANDOFF.md`.
 
 ## Revisit this decision if
 

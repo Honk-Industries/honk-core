@@ -343,6 +343,7 @@ fn stopped_by(signal: libc::c_int, marker: &str) -> (Dir, PathBuf) {
         .arg(&cfg)
         .arg("--thread")
         .arg(&thread_dir)
+        .env("HOME", &dir.0)
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
@@ -521,6 +522,7 @@ fn a_model_runs_commands_and_never_finds_the_key() {
         .arg(&cfg)
         .arg("--thread")
         .arg(&thread_dir)
+        .env("HOME", &dir.0)
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

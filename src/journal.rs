@@ -465,6 +465,11 @@ impl Journal {
         };
         let own = fs::canonicalize(dir).map_err(|e| format!("thread folder: {e}"))?;
         let own = own.to_str().ok_or("the thread folder's path is not plain text")?.to_string();
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(anchors)
+            .map_err(|e| format!("create {}: {e}", anchors.display()))?;
         let file = anchors.join(self.thread.id());
         let last = self.thread.shas.last().map_or("", |s| s);
         // The first folder to come here owns the thread, even before anything is started in it.

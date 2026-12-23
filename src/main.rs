@@ -20,7 +20,7 @@ mod ask;
 
 use skein::config::SkeinConfig;
 use skein::engine::{
-    execute_run, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Go,
+    execute, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Extras, Go,
 };
 use skein::frame::Tail;
 use skein::journal::{self, Next};
@@ -169,7 +169,15 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     } else if cancel_boundary != CancelBoundary::None {
         return Err("invalid_flag: --cancel-at is only valid when tools are enabled".to_string());
     }
-    let outcome = execute_run(&cfg, &op_id, go, thread_dir, crash_step, cancel_boundary)?;
+    let anchors = thread_dir.map(|_| ask::anchors()).transpose()?;
+    let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
+    let outcome = execute(&cfg, &op_id, go, thread_dir, crash_step, cancel_boundary, extras)
+        .map_err(|e| match vals.get("--thread") {
+            Some(dir) if e.contains("skein fork") => {
+                format!("{e}\nNext: skein fork --thread {dir} --to <new folder>")
+            }
+            _ => e,
+        })?;
     println!(
         "{}",
         serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())?

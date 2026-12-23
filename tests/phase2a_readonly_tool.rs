@@ -232,9 +232,17 @@ fn skein_bin() -> &'static str {
     env!("CARGO_BIN_EXE_skein")
 }
 
+/// The folder that holds the thread stands in for the operator's home, so that no test touches the
+/// real one.
+fn home_of(args: &[&str]) -> PathBuf {
+    let thread = args.iter().position(|a| *a == "--thread").map(|i| Path::new(args[i + 1]));
+    thread.and_then(Path::parent).map_or_else(std::env::temp_dir, Path::to_path_buf)
+}
+
 fn run_skein(args: &[&str]) -> Output {
     Command::new(skein_bin())
         .args(args)
+        .env("HOME", home_of(args))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()
@@ -570,6 +578,7 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
     let log = fs::read(probe.join("journal.hlog")).unwrap();
     let limit = log.windows(8).position(|w| w == b"HJNL2 4 ").unwrap() as u64 + 20;
     let mut cmd = Command::new(skein_bin());
+    cmd.env("HOME", probe.parent().unwrap());
     cmd.args([
         "run",
         "--config",
@@ -626,6 +635,7 @@ fn p1_receipt_write_failure_keeps_the_reservation_held() {
         let mut cmd = Command::new(skein_bin());
         cmd.args(["run", "--prompt", "short", "--op-id", "op", "--config"]).arg(cfg);
         cmd.arg("--thread").arg(dir.join(&format!("thread-{name}")));
+        cmd.env("HOME", &dir.path);
         if let Some(n) = limit {
             unsafe {
                 cmd.pre_exec(move || {
@@ -793,7 +803,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     ]);
     assert!(!stale.status.success());
     assert!(
-        String::from_utf8_lossy(&stale.stderr).contains("stale_or_detached_thread"),
+        String::from_utf8_lossy(&stale.stderr).contains("skein fork"),
         "stderr={}",
         String::from_utf8_lossy(&stale.stderr)
     );
@@ -1561,6 +1571,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
             "--thread",
             td_sig.to_str().unwrap(),
         ])
+        .env("HOME", td_sig.parent().unwrap())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
