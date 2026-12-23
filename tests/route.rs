@@ -1,12 +1,12 @@
 //! Where requests may go, which key they carry, and which replies are accepted.
 //! Offline: every request goes to a mock on this machine.
 
-use honk::config::HonkConfig;
-use honk::credential::read_key;
-use honk::engine::{execute_run, CancelBoundary, CrashStep, Go, RunOutcome};
-use honk::http_client::ReplyStatus;
-use honk::journal::{self, Outcome, Record};
-use honk::money::BillingOutcome;
+use skein::config::SkeinConfig;
+use skein::credential::read_key;
+use skein::engine::{execute_run, CancelBoundary, CrashStep, Go, RunOutcome};
+use skein::http_client::ReplyStatus;
+use skein::journal::{self, Outcome, Record};
+use skein::money::BillingOutcome;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -22,7 +22,7 @@ impl Dir {
     fn new() -> Self {
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::SeqCst);
-        let p = std::env::temp_dir().join(format!("honk-route-{}-{n}", std::process::id()));
+        let p = std::env::temp_dir().join(format!("skein-route-{}-{n}", std::process::id()));
         fs::create_dir_all(&p).unwrap();
         Self(p.canonicalize().unwrap())
     }
@@ -120,11 +120,11 @@ fn with_read(mut cfg: Value, allow: &Path) -> Value {
 }
 
 fn ask(cfg: &Value, op: &str, thread: &Path) -> Result<RunOutcome, String> {
-    let cfg = HonkConfig::parse_strict_json(&cfg.to_string())?;
+    let cfg = SkeinConfig::parse_strict_json(&cfg.to_string())?;
     execute_run(&cfg, op, Go::Say("hi"), Some(thread), CrashStep::None, CancelBoundary::None)
 }
 
-fn last_reply(thread: &Path) -> honk::http_client::ModelReply {
+fn last_reply(thread: &Path) -> skein::http_client::ModelReply {
     let (t, _) = journal::read(thread).unwrap();
     match t.records.last() {
         Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => m.clone(),
@@ -146,7 +146,7 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
                 v => r[*k] = v.clone(),
             }
         }
-        HonkConfig::parse_strict_json(&json!({"route": r}).to_string()).map(|_| ())
+        SkeinConfig::parse_strict_json(&json!({"route": r}).to_string()).map(|_| ())
     };
     let other = |url: &str| ("base_url", json!(url));
     assert_eq!(change(&[]), Ok(()));
@@ -351,9 +351,9 @@ fn tool_calls_arrive_whole_over_a_stream() {
         json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}}),
         &dir.0,
     );
-    // The confined reader is the honk program itself, so this has to run the real one.
+    // The confined reader is the skein program itself, so this has to run the real one.
     let file = dir.file("cfg.json", 0o600, &cfg.to_string());
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_honk"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_skein"))
         .args(["run", "--no-store", "--prompt", "hi", "--config"])
         .arg(file)
         .output()

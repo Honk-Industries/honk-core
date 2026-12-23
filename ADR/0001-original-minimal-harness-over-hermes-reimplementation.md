@@ -1,4 +1,4 @@
-# ADR-0001: Build an Original Minimal Harness (`honk-core`) Instead of Reimplementing Hermes or Adopting an Existing Harness
+# ADR-0001: Build an Original Minimal Harness (`skein`) Instead of Reimplementing Hermes or Adopting an Existing Harness
 
 - Status: accepted
 - Date: 2026-12-19
@@ -37,7 +37,7 @@ Direct inspection of stock Hermes (`NousResearch/hermes-agent` @ `2d275bd138eeab
 
 ## Decision
 
-Design and build an original, minimal 4-layer Honk Industries harness (`honk-core`) as an **explicit owner product requirement** (adopted incrementally rather than through permanent dependence on Hermes; the Phase 0 minimal inference utility is an experimental foundation, not the intended final product), incorporating proven patterns from surveyed systems while keeping implementation mechanisms evidence-driven:
+Design and build an original, minimal 4-layer Honk Industries harness (`skein`) as an **explicit owner product requirement** (adopted incrementally rather than through permanent dependence on Hermes; the Phase 0 minimal inference utility is an experimental foundation, not the intended final product), incorporating proven patterns from surveyed systems while keeping implementation mechanisms evidence-driven:
 
 - **Layer 1 (Wire & Accounting):** Pure single-call HTTP client (`1 invoke = 1 request`, OpenCode v2 pattern), explicit route pinning, inline provider-settled `usage.cost` capture with nullable unknowns, zero startup catalog fetches.
 - **Layer 2 (Deterministic Loop):** Pure in-memory state machine (Pi pattern) with bounded multi-tool execution, hard call/USD/wall-time caps, and opt-in dependency-preserving context transforms (`ADR-0005`).
@@ -67,12 +67,12 @@ An original minimal core lets Honk Industries enforce all six operational invari
 
 ## Verification status
 
-`partially verified: comparative source, license, and Hermes Zero prompt/routing/accounting findings verified on local code and upstream repos on 2026-12-19; Stage S0 offline benchmark (2026-12-20, bench/phase0/results/2026-12-20-s0/) verified CR-0 beats Hermes Zero (H0-Py and H0-CLI) across wall time (0.0638x / 0.0812x), client energy (0.0145x / 0.0176x), peak RSS (0.0593x / 0.0288x), wire bytes (246 B vs 2,341 B / 2,850 B), and zero unsolicited egress; live Stage S1 billing and Phase 1 native honk performance remain unverified pending S1 authorization and Phase 1 implementation.`
+`partially verified: comparative source, license, and Hermes Zero prompt/routing/accounting findings verified on local code and upstream repos on 2026-12-19; Stage S0 offline benchmark (2026-12-20, bench/phase0/results/2026-12-20-s0/) verified CR-0 beats Hermes Zero (H0-Py and H0-CLI) across wall time (0.0638x / 0.0812x), client energy (0.0145x / 0.0176x), peak RSS (0.0593x / 0.0288x), wire bytes (246 B vs 2,341 B / 2,850 B), and zero unsolicited egress; live Stage S1 billing and Phase 1 native skein performance remain unverified pending S1 authorization and Phase 1 implementation.`
 
 ## Related decisions
 
 - `ADR-0002`: extends this core runtime decision to decoupled specialists and distributed host nodes.
-- `ADR-0003`: constrains lease, delivery, idle-accounting, and billing claims across `honk-core`.
+- `ADR-0003`: constrains lease, delivery, idle-accounting, and billing claims across `skein`.
 - `ADR-0004`: defines the Phase 0 benchmark control (Hermes Zero) gating Phase 1 implementation.
 - `ADR-0005`: codifies structural complexity controls, CI/dependency ceilings, and core admission gates protecting this architecture.
 - `ADR-0006`: resolves two-binary workspace split, pre-dispatch reservations, native platform primitives, client sequencing, and orthogonal `ExecutionBackend` boundary.

@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Significant architectural decisions for `honk-core`, including rejected alternatives, supporting evidence, verification status, and explicit owner corrections.
+Significant architectural decisions for `skein`, including rejected alternatives, supporting evidence, verification status, and explicit owner corrections.
 
 Supersede rather than silently rewriting accepted decisions.
 
@@ -15,5 +15,5 @@ Supersede rather than silently rewriting accepted decisions.
 | 0004 | accepted | 2026-12-19 | [Phase 0 Benchmark Control (Hermes Zero) and Loopback Recording Proxy](0004-phase0-hermes-zero-control-and-loopback-proxy-benchmark.md) |
 | 0003 | accepted | 2026-12-19 | [Corrections and Hard Boundaries: Coordinator-Enforced Leases, At-Most-Once Delivery, Idle Accounting, and Provider-Settled Billing](0003-lease-enforcement-delivery-semantics-and-accounting-boundaries.md) |
 | 0002 | accepted | 2026-12-19 | [Five-Axis Decoupled Specialists, Ephemeral Workers, Thin Host Nodes, and External Harness Adapters](0002-decoupled-five-axis-specialist-and-node-architecture.md) |
-| 0001 | accepted | 2026-12-19 | [Build an Original Minimal Harness (`honk-core`) Instead of Reimplementing Hermes or Adopting an Existing Harness](0001-original-minimal-harness-over-hermes-reimplementation.md) |
+| 0001 | accepted | 2026-12-19 | [Build an Original Minimal Harness (`skein`) Instead of Reimplementing Hermes or Adopting an Existing Harness](0001-original-minimal-harness-over-hermes-reimplementation.md) |
 <!-- adr-index:end -->

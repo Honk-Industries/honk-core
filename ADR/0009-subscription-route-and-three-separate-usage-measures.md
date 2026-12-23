@@ -3,14 +3,14 @@
 - Status: accepted
 - Date: 2026-12-23
 - Deciders: Sein
-- Supersedes: in part, `ADR-0003` amendment D-1 (exactly three billing outcomes, and the statement that nothing in Honk can produce subscription usage) and `ADR-0008` section 5 (the stop line and its per-thread defaults cover metered routes only)
+- Supersedes: in part, `ADR-0003` amendment D-1 (exactly three billing outcomes, and the statement that nothing in Skein can produce subscription usage) and `ADR-0008` section 5 (the stop line and its per-thread defaults cover metered routes only)
 - Superseded by: none
 
 Acceptance covers the design. It does not authorize implementation or new dependencies. One authorized live experiment is complete (see "Live experiment").
 
 ## Context and problem
 
-The owner wants GPT Luna, paid for by his ChatGPT subscription, as the preferred live route for M1. Honk's accounting knows only money: a cost is settled, verified zero, or unknown. None of these is true of a subscription request. Calling it zero would be false, and calling it unknown would open a liability that can never close and would eventually trip the stop line.
+The owner wants GPT Luna, paid for by his ChatGPT subscription, as the preferred live route for M1. Skein's accounting knows only money: a cost is settled, verified zero, or unknown. None of these is true of a subscription request. Calling it zero would be false, and calling it unknown would open a liability that can never close and would eventually trip the stop line.
 
 ## Constraints and requirements
 
@@ -45,9 +45,9 @@ Read from OpenAI's documentation on 2026-12-23. Nothing was tested live.
 
 | Alternative | Supported by OpenAI | Why it lost |
 |---|---|---|
-| **Honk's own Sign in with ChatGPT client, direct to the Responses API** | Yes, documented for this case | **Chosen** |
-| The same sign-in, with `codex app-server` as a child process | Yes, documented | Codex brings its own prompts, tools and loop, so Honk could not vouch for what is sent |
-| Codex's own sign-in, through `codex exec` or its SDK | Yes, for driving Codex | The same problem, and Honk would be a wrapper around another agent |
+| **Skein's own Sign in with ChatGPT client, direct to the Responses API** | Yes, documented for this case | **Chosen** |
+| The same sign-in, with `codex app-server` as a child process | Yes, documented | Codex brings its own prompts, tools and loop, so Skein could not vouch for what is sent |
+| Codex's own sign-in, through `codex exec` or its SDK | Yes, for driving Codex | The same problem, and Skein would be a wrapper around another agent |
 | Reading Codex's saved token and calling the ChatGPT backend | No. The documentation says not to point this flow at those endpoints | Unsupported, and forbidden by `ADR-0005` rule 3 |
 | An OpenAI API key | Yes | Metered. Not what was asked for |
 
@@ -65,13 +65,13 @@ Read from OpenAI's documentation on 2026-12-23. Nothing was tested live.
 
 An API key on a `subscription` route, or a plan token on a `metered` one, is refused before anything is sent.
 
-**Credits must be blocked first.** With credits allowed, a plan request could spend money without Honk seeing it. That would be a metered fallback. The subscription route is therefore refused until the owner confirms, in a dated route setting, that in ChatGPT:
+**Credits must be blocked first.** With credits allowed, a plan request could spend money without Skein seeing it. That would be a metered fallback. The subscription route is therefore refused until the owner confirms, in a dated route setting, that in ChatGPT:
 
 1. apps may not use credits;
-2. Honk's app limit is below 100%, which blocks credits on its own [7];
+2. Skein's app limit is below 100%, which blocks credits on its own [7];
 3. automatic credit purchases are off.
 
-Honk cannot check these settings and says so. An account that can only use credits cannot use this route.
+Skein cannot check these settings and says so. An account that can only use credits cannot use this route.
 
 ### 2. Three measures, never combined
 
@@ -85,7 +85,7 @@ Honk cannot check these settings and says so. An account that can only use credi
 - The estimate is computed when displayed, from recorded tokens and a price with its date. It is never written to a receipt.
 - "Not metered" means the route bills no money per request, given the confirmed credit settings. It is not evidence that a request was free.
 - The estimate prices ordinary input, cached input, cache writes and output separately. Ordinary input is the total minus cached and cache-write tokens. Above 272,000 input tokens the whole request costs 2 times the input and cache prices and 1.5 times the output price [14].
-- Honk uses only the default 30-minute cache lifetime. It never requests the 12-hour one, whose writes cost more [16]. If a needed count is missing, or a 12-hour write is reported, Honk shows no estimate.
+- Skein uses only the default 30-minute cache lifetime. It never requests the 12-hour one, whose writes cost more [16]. If a needed count is missing, or a 12-hour write is reported, Skein shows no estimate.
 
 On screen: `plan · 41k in, 2k out · quota share unknown · API-equivalent est. $0.005`.
 
@@ -93,19 +93,19 @@ On screen: `plan · 41k in, 2k out · quota share unknown · API-equivalent est.
 
 - The $5 experimental budget is cumulative. Its hard stop is a dedicated provider key with a $5 limit that never resets. The per-thread warning and stop line of `ADR-0008` section 5 still apply to metered threads, and guarantee no bound.
 - A monetary limit configured on a `subscription` route is refused as a configuration error, so nobody believes it protects them.
-- Subscription runs need another brake, because the plan's allowance is finite and shared with ChatGPT and Codex. Honk limits **model requests** and elapsed time per run, as the existing `max_requests` and `max_wall_seconds` settings already do. Beyond that, OpenAI enforces the plan's own limits and the weekly app limit set in ChatGPT.
+- Subscription runs need another brake, because the plan's allowance is finite and shared with ChatGPT and Codex. Skein limits **model requests** and elapsed time per run, as the existing `max_requests` and `max_wall_seconds` settings already do. Beyond that, OpenAI enforces the plan's own limits and the weekly app limit set in ChatGPT.
 
 ### 4. No fallback
 
 - One route, one model, one attempt. No automatic retry, including where OpenAI's guide suggests one.
-- A refused model request stops the turn and keeps its state. The receipt records the HTTP status, error code and request id. Honk tells these cases apart, because each needs a different action:
+- A refused model request stops the turn and keeps its state. The receipt records the HTTP status, error code and request id. Skein tells these cases apart, because each needs a different action:
 
-  | Reported by OpenAI | What Honk says |
+  | Reported by OpenAI | What Skein says |
   |---|---|
   | Usage limit reached | A plan, workspace or app limit was reached; which one is unknown. Links to the usage page. Never guesses a reset time |
   | Usage could not be checked | A temporary fault, not an empty allowance. The operator may send again |
   | Sign-in or permission refused | Sign in again, or grant plan use |
-  | Unsupported request | A fault in Honk. The same request is not sent again |
+  | Unsupported request | A fault in Skein. The same request is not sent again |
 - Changing route is an operator action, recorded in the journal. Moving to a metered route also states that money will be spent. A role, a child agent or a model can never do it.
 - The response's model must match the pinned model, or the run stops. OpenAI offers some accounts a "Luna Reserve" that continues on GPT-5.6 Luna after regular usage ends [12]. It is documented for OpenAI's own apps, and this check would catch it here.
 
@@ -114,22 +114,22 @@ On screen: `plan · 41k in, 2k out · quota share unknown · API-equivalent est.
 - The system prompt is the first `developer` message in `input`. OpenAI recommends this for reusable instructions, because newer models do not cache `instructions` [16]. Each request carries the full history in `input`.
 - Tools are grouped in one namespace.
 - The request id is read from `x-oai-request-id`. `x-request-id` was absent.
-- Each thread sends a stable random `session-id` header. The owner approved it as an **optional optimization**, because OpenAI does not document it. Nothing else may depend on it: if it stops working or is refused, it is removed and Honk loses only caching.
+- Each thread sends a stable random `session-id` header. The owner approved it as an **optional optimization**, because OpenAI does not document it. Nothing else may depend on it: if it stops working or is refused, it is removed and Skein loses only caching.
 - A route setting this API does not accept is a configuration error. It is never dropped silently.
 - Only `response.completed` settles a request as successful. `response.failed`, `response.incomplete` and an explicit error settle it as failed, with any partial text kept and marked partial. A stream that ends without one of these has an unknown outcome (`I-9`).
 - Offline tests cover each ending, a limit error after partial text, a tool call and its result, and a refused redirect.
 
 ### 6. Sign-in is a separate program
 
-- `honk-login` opens the browser and receives the callback on `127.0.0.1`, with fresh state, nonce and PKCE values for each attempt. The core never contains sign-in code.
+- `skein-login` opens the browser and receives the callback on `127.0.0.1`, with fresh state, nonce and PKCE values for each attempt. The core never contains sign-in code.
 - It verifies the identity token and requires the granted scope `chatgpt.tokens.use.direct`. Signing in without that scope does not enable the route [2].
 - It creates one stable, opaque host id before the first sign-in, and keeps the client id OpenAI issues together with the verified identity [2].
 - It writes one credential file with mode `0600`. The whole record is replaced atomically.
 - The core reads that file and renews the access token when it has expired, under a lock, before a request and never on a timer (`I-18`). Renewal is recorded as a network action and is not inference.
-- If a renewal's outcome is unknown, Honk asks for a new sign-in. It does not try the old token again.
+- If a renewal's outcome is unknown, Skein asks for a new sign-in. It does not try the old token again.
 - Tokens are stored only on the operator's machine and sent only to OpenAI: its sign-in endpoints (`auth.openai.com`), the model catalog (`/v1/models`) and the Responses API (`/v1/responses`). They never enter an environment, an argument, a journal or a confined command.
-- Honk registers under its own name and never presents itself as Codex.
-- **OpenAI's development kit is under a noncommercial license.** Honk is Apache-2.0, so no code is copied from it. The implementation follows the public documentation.
+- Skein registers under its own name and never presents itself as Codex.
+- **OpenAI's development kit is under a noncommercial license.** Skein is Apache-2.0, so no code is copied from it. The implementation follows the public documentation.
 
 ### 7. The metered reference route
 
@@ -150,10 +150,10 @@ A later comparison reports correctness, time and tokens for both, money for Deep
 
 - **Easier:** M1 can run on a capable model without per-request spending.
 - **Harder:** a second wire format (Responses, streaming only), tool calls over streams, and token renewal. The core grows; the amount is unmeasured. The four admission gates of `ADR-0005` rule 6 must be answered before implementation. The wire format belongs in the core because every inference passes through its one dispatch path; sign-in does not, so it stays outside.
-- **Lost:** a limit on output length. The route forbids `max_output_tokens`, so Honk can only stop reading. Whether an abandoned response still counts in full is unknown.
+- **Lost:** a limit on output length. The route forbids `max_output_tokens`, so Skein can only stop reading. Whether an abandoned response still counts in full is unknown.
 - **Lost:** a warning before the allowance runs out.
 - **Risk:** the feature is described as a preview and may change. The metered route exercises the same loop, so M1 would lose its preferred route, not its design.
-- **Dependencies:** none for the core. Verifying the identity token needs RSA verification in `honk-login`. The `ring` crate is already in the lockfile through `rustls`, but using it directly needs the owner's approval.
+- **Dependencies:** none for the core. Verifying the identity token needs RSA verification in `skein-login`. The `ring` crate is already in the lockfile through `rustls`, but using it directly needs the owner's approval.
 
 ## Live experiment
 
@@ -209,5 +209,5 @@ This matters because each request resends the whole history. Without caching, a 
 ## Related decisions
 
 - `ADR-0003`: `Settled`, `VerifiedZero` and `Unknown` are unchanged for metered routes. `not metered` is added for subscription routes.
-- `ADR-0005`: rule 3 stands. Honk uses its own registration and borrows no other tool's sign-in.
+- `ADR-0005`: rule 3 stands. Skein uses its own registration and borrows no other tool's sign-in.
 - `ADR-0008`: sections 2, 3, 6 and 8 are unchanged. Its rule that errors return to the model covers tool results; a refused model request has no model to return to.

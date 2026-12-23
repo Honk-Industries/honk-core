@@ -8,7 +8,7 @@
 
 ## Context and problem
 
-Before investing in a Rust `honk-core` implementation (Phase 1+), Honk Industries needs empirical, reproducible evidence comparing a clean-room minimal runtime against stock Hermes, optimized production Hermes, and locally installed sibling harnesses (`pi`, `opencode`, `codex`).
+Before investing in a Rust `skein` implementation (Phase 1+), Honk Industries needs empirical, reproducible evidence comparing a clean-room minimal runtime against stock Hermes, optimized production Hermes, and locally installed sibling harnesses (`pi`, `opencode`, `codex`).
 
 A central measurement obstacle is that stock Hermes logs `actual_cost_usd = 0.0` for OpenRouter runs, omits several auxiliary tasks from `sessions.api_call_count`, and cannot be patched without violating the stock-upstream constraint. Similarly, `pi` and `opencode` compute costs from static model catalogs rather than provider-billed `usage.cost`.
 
@@ -61,7 +61,7 @@ A loopback proxy gives byte-identical ground truth across every harness without 
 
 ## Related decisions
 
-- `ADR-0001`: Phase 0 results gate Phase 1 Rust `honk-core` implementation.
+- `ADR-0001`: Phase 0 results gate Phase 1 Rust `skein` implementation.
 - `ADR-0003`: enforces honest separation of inference vs OS/transport idle traffic and nullable provider-settled billing checks.
 - `ADR-0005`: derives Phase 1+ benchmark regression thresholds strictly from the baselines measured under this Phase 0 methodology.
 - `ADR-0006`: permits isolated optimization experiments independently of production benefit while requiring empirical benchmark justification before adopting them as defaults.

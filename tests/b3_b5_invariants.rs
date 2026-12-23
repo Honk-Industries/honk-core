@@ -1,18 +1,18 @@
 //! Offline B3 / B5 / Milestone 1B invariant suite (strictly $0.00, loopback only).
 //!
-//! Exercises the real `honk` library and the compiled `honk` binary against a local
+//! Exercises the real `skein` library and the compiled `skein` binary against a local
 //! `std::net::TcpListener` mock HTTP server. Zero external network calls, zero live
 //! inference, zero external crates beyond the crate's existing dependencies.
 
-use honk::config::HonkConfig;
-use honk::durability::snapshot_dir_tree;
-use honk::http_client::parse_usage_and_billing;
-use honk::ledger::{self, OpLedgerState};
-use honk::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
-use honk::engine::{CancelBoundary, Go, RunOutcome};
-use honk::frame::Tail;
-use honk::http_client::ReplyStatus;
-use honk::journal::{self, Effect, Journal, Outcome, Record};
+use skein::config::SkeinConfig;
+use skein::durability::snapshot_dir_tree;
+use skein::http_client::parse_usage_and_billing;
+use skein::ledger::{self, OpLedgerState};
+use skein::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
+use skein::engine::{CancelBoundary, Go, RunOutcome};
+use skein::frame::Tail;
+use skein::http_client::ReplyStatus;
+use skein::journal::{self, Effect, Journal, Outcome, Record};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -42,7 +42,7 @@ impl TestDir {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "honk-inv-{name}-{}-{n}-{nanos}",
+            "skein-inv-{name}-{}-{n}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();
@@ -298,8 +298,8 @@ struct CmdResult {
     stderr: String,
 }
 
-fn honk_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_honk"));
+fn skein_cmd(args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_skein"));
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd
 }
@@ -312,16 +312,16 @@ fn output_to_result(out: Output) -> CmdResult {
     }
 }
 
-fn run_honk(args: &[&str]) -> CmdResult {
-    run_honk_in(args, None)
+fn run_skein(args: &[&str]) -> CmdResult {
+    run_skein_in(args, None)
 }
 
-fn run_honk_in(args: &[&str], cwd: Option<&Path>) -> CmdResult {
-    let mut cmd = honk_cmd(args);
+fn run_skein_in(args: &[&str], cwd: Option<&Path>) -> CmdResult {
+    let mut cmd = skein_cmd(args);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = cmd.output().expect("spawn honk binary");
+    let out = cmd.output().expect("spawn skein binary");
     output_to_result(out)
 }
 
@@ -344,13 +344,13 @@ fn inspect_thread_clean(path: &Path) -> (usize, Vec<String>, Vec<&'static str>) 
 }
 
 fn execute_run(
-    cfg: &HonkConfig,
+    cfg: &SkeinConfig,
     op_id: &str,
     prompt: &str,
     thread: Option<&Path>,
-    crash: honk::engine::CrashStep,
+    crash: skein::engine::CrashStep,
 ) -> Result<RunOutcome, String> {
-    honk::engine::execute_run(cfg, op_id, Go::Say(prompt), thread, crash, CancelBoundary::None)
+    skein::engine::execute_run(cfg, op_id, Go::Say(prompt), thread, crash, CancelBoundary::None)
 }
 
 fn copy_dir_tree(src: &Path, dst: &Path) {
@@ -451,12 +451,12 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
 
 #[test]
 fn exit_foreign_receipt_cannot_settle_matching_op_id() {
-    use honk::engine::{reconcile_thread_to_ledger, CrashStep};
+    use skein::engine::{reconcile_thread_to_ledger, CrashStep};
     let dir = TestDir::new("foreign-receipt");
     let mock =
         MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
     let ld = dir.join("ledger");
-    let cfg = HonkConfig::parse_strict_json(
+    let cfg = SkeinConfig::parse_strict_json(
         &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
     )
     .unwrap();
@@ -488,12 +488,12 @@ fn exit_ambiguous_wire_cost_must_not_settle() {
     });
     let dir = TestDir::new("wire-cost");
     let ld = dir.join("ledger");
-    let cfg = HonkConfig::parse_strict_json(
+    let cfg = SkeinConfig::parse_strict_json(
         &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
     )
     .unwrap();
     let out =
-        execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None).unwrap();
+        execute_run(&cfg, "x", "hello", None, skein::engine::CrashStep::None).unwrap();
     assert!(
         matches!(out.billing, BillingOutcome::Unknown { .. }),
         "{:?}",
@@ -528,13 +528,13 @@ fn exit_incomplete_response_retains_full_reservation_and_known_cost() {
                 MockResponse::sse(raw.clone())
             }
         });
-        let mut cfg = HonkConfig::parse_strict_json(
+        let mut cfg = SkeinConfig::parse_strict_json(
             &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
         )
         .unwrap();
         cfg.route.stream = true;
         let result =
-            execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None);
+            execute_run(&cfg, "x", "hello", None, skein::engine::CrashStep::None);
         assert!(result.is_err(), "{result:?}");
         let sum = ledger::inspect_readonly(&ld).unwrap();
         if complete {
@@ -549,11 +549,11 @@ fn exit_incomplete_response_retains_full_reservation_and_known_cost() {
 
 #[test]
 fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
-    use honk::engine::CrashStep;
+    use skein::engine::CrashStep;
     let dir = TestDir::new("partial-turn");
     let mock =
         MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
-    let cfg = HonkConfig::parse_strict_json(
+    let cfg = SkeinConfig::parse_strict_json(
         &capped_config(&mock.base_url(), &dir.join("ledger"), "1.00", true, true).to_string(),
     )
     .unwrap();
@@ -597,7 +597,7 @@ fn exit_reservation_summary_matches_replay() {
 
 #[test]
 fn exit_unverified_receipt_is_not_reported_as_settled() {
-    use honk::engine::{reconcile_thread_to_ledger, CrashStep};
+    use skein::engine::{reconcile_thread_to_ledger, CrashStep};
     for escaped in [false, true] {
         let dir = TestDir::new("unknown-receipt");
         let mock = MockServer::start(move |_, _| {
@@ -608,7 +608,7 @@ fn exit_unverified_receipt_is_not_reported_as_settled() {
             MockResponse::json(200, body)
         });
         let ld = dir.join("ledger");
-        let mut cfg = HonkConfig::parse_strict_json(
+        let mut cfg = SkeinConfig::parse_strict_json(
             &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
         )
         .unwrap();
@@ -643,13 +643,13 @@ fn exit_paid_strict_zero_reservation_denied() {
     );
     cfg["route"]["pricing_bound"]["input_usd_per_1m"] = json!("0");
     cfg["route"]["pricing_bound"]["output_usd_per_1m"] = json!("0");
-    assert!(HonkConfig::parse_strict_json(&cfg.to_string()).is_err());
+    assert!(SkeinConfig::parse_strict_json(&cfg.to_string()).is_err());
 }
 
 #[test]
 fn exit_reconcile_refuses_active_writer() {
     let dir = TestDir::new("active-writer");
-    let cfg = HonkConfig::parse_strict_json(
+    let cfg = SkeinConfig::parse_strict_json(
         &capped_config(
             "http://127.0.0.1:1/v1",
             &dir.join("ledger"),
@@ -662,7 +662,7 @@ fn exit_reconcile_refuses_active_writer() {
     .unwrap();
     let thread = dir.join("thread");
     let _writer = Journal::open(&thread).unwrap();
-    let err = honk::engine::reconcile_thread_to_ledger(&cfg, &thread).unwrap_err();
+    let err = skein::engine::reconcile_thread_to_ledger(&cfg, &thread).unwrap_err();
     assert!(err.contains("writer_locked"), "{err}");
     assert!(!dir.join("ledger").exists());
 }
@@ -682,7 +682,7 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     let cfg_s = cfg.to_str().unwrap();
     let original = dir.join("thread");
     let backup = dir.join("backup");
-    let run0 = run_honk(&[
+    let run0 = run_skein(&[
         "run",
         "--config",
         cfg_s,
@@ -697,7 +697,7 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     assert_eq!(mock.request_count(), 1);
     copy_dir_tree(&original, &backup);
 
-    let killed = run_honk(&[
+    let killed = run_skein(&[
         "run",
         "--config",
         cfg_s,
@@ -723,7 +723,7 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
 
     let restored = dir.join("restored");
     copy_dir_tree(&backup, &restored);
-    let stale = run_honk(&[
+    let stale = run_skein(&[
         "run",
         "--config",
         cfg_s,
@@ -778,8 +778,8 @@ fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
         },
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
-    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let out = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let out = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
         .unwrap_err();
     assert!(out.contains("accounting_breach"), "{out}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -789,7 +789,7 @@ fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
     assert_eq!(rec.reported_picos.unwrap().as_picos(), 100_000_000);
     assert_eq!(sum.accounting_breach_picos.as_picos(), 100_000_000);
     assert_eq!(sum.total_committed_picos.as_picos(), 100_000_000);
-    let next = execute_run(&cfg, "y", "hi", None, honk::engine::CrashStep::None)
+    let next = execute_run(&cfg, "y", "hi", None, skein::engine::CrashStep::None)
         .unwrap_err();
     assert!(next.contains("budget_cap_exceeded"), "the breach counts against the cap: {next}");
     assert_eq!(mock.request_count(), 1);
@@ -824,8 +824,8 @@ fn exit_excessive_reported_cost_preserves_actual_exposure() {
         },
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
-    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let err = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
         .unwrap_err();
     assert!(err.contains("accounting_breach"), "{err}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -852,7 +852,7 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
                 "max_prompt_tokens": 131072
             }
         },
-        "budget": {"cap_usd": "1.00", "ledger_dir": "/tmp/honk-live-unused"}
+        "budget": {"cap_usd": "1.00", "ledger_dir": "/tmp/skein-live-unused"}
     });
     for url in [
         "https://openrouter.ai/api/v1",
@@ -862,7 +862,7 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
         "http://127.0.0.1:notaport/v1",
     ] {
         live["route"]["base_url"] = json!(url);
-        let err = HonkConfig::parse_strict_json(&live.to_string()).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&live.to_string()).unwrap_err();
         assert!(
             err.contains("strict_budget_unavailable_for_live_route"),
             "{url}: {err}"
@@ -895,8 +895,8 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
         "budget": {"cap_usd": "0.000020", "ledger_dir": ld.display().to_string()},
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
-    let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
+    let err = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
         .unwrap_err();
     assert!(err.contains("accounting_breach"), "{err}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -1235,7 +1235,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
     let crash_run = |cfg: &Path, thread: &Path, op_id: &str, step: &str| -> CmdResult {
         let cfg_s = cfg.to_str().unwrap();
         let thread_s = thread.to_str().unwrap();
-        run_honk(&[
+        run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1284,7 +1284,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-intent".to_string()]);
 
-        let follow = run_honk(&[
+        let follow = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -1337,7 +1337,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-reserve".to_string()]);
 
-        let follow = run_honk(&[
+        let follow = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -1386,7 +1386,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-dispatch".to_string()]);
 
-        let follow = run_honk(&[
+        let follow = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -1436,7 +1436,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         );
 
         // First reconcile settles WITHOUT redispatching and releases verified surplus.
-        let rec1 = run_honk(&[
+        let rec1 = run_skein(&[
             "ledger",
             "reconcile",
             "--config",
@@ -1469,7 +1469,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         let entries_after_first = sum_after.entry_count;
         assert_eq!(entries_after_first, 2, "reserve + settle frames");
 
-        let status = run_honk(&[
+        let status = run_skein(&[
             "ledger",
             "status",
             "--ledger",
@@ -1491,7 +1491,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert_eq!(sv["remaining_under_cap_usd"], json!("0.9999"));
 
         // Second reconcile is idempotent.
-        let rec2 = run_honk(&[
+        let rec2 = run_skein(&[
             "ledger",
             "reconcile",
             "--config",
@@ -1541,7 +1541,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         let td1_s = td1.to_str().unwrap().to_string();
         let td2_s = td2.to_str().unwrap().to_string();
 
-        let child1 = honk_cmd(&[
+        let child1 = skein_cmd(&[
             "run",
             "--config",
             &cfg_s,
@@ -1554,7 +1554,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         ])
         .spawn()
         .unwrap();
-        let child2 = honk_cmd(&[
+        let child2 = skein_cmd(&[
             "run",
             "--config",
             &cfg_s,
@@ -1604,7 +1604,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         let cfg_s = cfg.to_str().unwrap();
 
         // Turn op0 succeeds in thread A (settled $0.0001), then back up A.
-        let r0 = run_honk(&[
+        let r0 = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1620,7 +1620,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         copy_dir_tree(&thread_a, &backup);
 
         // Turn op1 succeeds in thread A (settled $0.0002 total, remaining $0.00015).
-        let r1 = run_honk(&[
+        let r1 = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1640,7 +1640,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         copy_dir_tree(&backup, &thread_b);
 
         // Restored copy is detached from current ledger lineage: refuse even with ample budget.
-        let stale = run_honk(&[
+        let stale = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1661,7 +1661,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
 
         // Fresh independent thread cannot reuse an already-reserved ledger op_id.
         let thread_c = root.join("thread_c");
-        let dup_a = run_honk(&[
+        let dup_a = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1680,7 +1680,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         );
 
         // Current thread still cannot exceed the unchanged cap (remaining $0.00015 < candidate).
-        let over_a = run_honk(&[
+        let over_a = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -1716,7 +1716,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
             &root.join("normal.json"),
             &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
         );
-        let setup = run_honk(&[
+        let setup = run_skein(&[
             "run",
             "--config",
             normal_cfg.to_str().unwrap(),
@@ -1738,8 +1738,8 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         let thread_before = snapshot_dir_tree(&thread_dir).unwrap();
         let ledger_before = snapshot_dir_tree(&ledger_dir).unwrap();
 
-        // Revoked allow_dispatch blocks honk run.
-        let blocked = run_honk(&[
+        // Revoked allow_dispatch blocks skein run.
+        let blocked = run_skein(&[
             "run",
             "--config",
             dispatch_revoked_cfg.to_str().unwrap(),
@@ -1759,7 +1759,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         assert_eq!(mock.request_count(), 1);
 
         // Read-only inspect and ledger status still succeed.
-        let inspect = run_honk(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
+        let inspect = run_skein(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
         assert!(
             inspect.status.success(),
             "inspect failed: {}",
@@ -1770,7 +1770,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         assert!(iv["event_count"].as_u64().unwrap() >= 1);
         assert_eq!(iv["unresolved_intents"], json!([]));
 
-        let status = run_honk(&[
+        let status = run_skein(&[
             "ledger",
             "status",
             "--ledger",
@@ -1807,7 +1807,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         let thread_before2 = snapshot_dir_tree(&thread_dir).unwrap();
         let ledger_before2 = snapshot_dir_tree(&ledger_dir).unwrap();
 
-        let rec_blocked = run_honk(&[
+        let rec_blocked = run_skein(&[
             "ledger",
             "reconcile",
             "--config",
@@ -1822,7 +1822,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
             rec_blocked.stderr
         );
 
-        let wo_blocked = run_honk(&[
+        let wo_blocked = run_skein(&[
             "ledger",
             "writeoff",
             "--config",
@@ -1855,7 +1855,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
             &root.join("config.json"),
             &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
         );
-        let failed = run_honk(&[
+        let failed = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -1882,7 +1882,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         );
         assert_eq!(sum_before.written_off_liability_picos, PicoUsd::ZERO);
 
-        let wo = run_honk(&[
+        let wo = run_skein(&[
             "ledger",
             "writeoff",
             "--config",
@@ -1913,7 +1913,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
 
         // Next run under the unchanged cap still fails budget_cap_exceeded.
         let next_thread = root.join("thread_next");
-        let next = run_honk(&[
+        let next = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -1947,7 +1947,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         let cwd = root.join("cwd");
         fs::create_dir_all(&cwd).unwrap();
 
-        let first = run_honk_in(
+        let first = run_skein_in(
             &[
                 "run",
                 "--config",
@@ -1982,7 +1982,7 @@ fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
         assert_eq!(sum.settled_picos.as_picos(), SETTLED_COST_PICOS);
 
         // Second --no-store run still hits the strict cap.
-        let second = run_honk_in(
+        let second = run_skein_in(
             &[
                 "run",
                 "--config",
@@ -2038,7 +2038,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         let cwd = root.join("cwd");
         fs::create_dir_all(&cwd).unwrap();
 
-        let res = run_honk_in(
+        let res = run_skein_in(
             &[
                 "run",
                 "--config",
@@ -2134,7 +2134,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             let turn = turn_idx + 1;
             let op_id = format!("turn-{turn}");
             let prompt = format!("turn-{turn} prompt");
-            let res = run_honk(&[
+            let res = run_skein(&[
                 "run",
                 "--config",
                 cfg.to_str().unwrap(),
@@ -2206,7 +2206,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             }),
         );
         let thread_dir = root.join("thread");
-        let res = run_honk(&[
+        let res = run_skein(&[
             "run",
             "--config",
             cfg.to_str().unwrap(),
@@ -2246,11 +2246,11 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
         // Valid baseline parses cleanly.
         let baseline = format!(r#"{{"route":{route_ok}}}"#);
-        assert!(HonkConfig::parse_strict_json(&baseline).is_ok());
+        assert!(SkeinConfig::parse_strict_json(&baseline).is_ok());
 
         // Duplicate top-level key.
         let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
-        let err = HonkConfig::parse_strict_json(&dup_top).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&dup_top).unwrap_err();
         assert!(
             err.contains("duplicate JSON key"),
             "expected duplicate JSON key, got: {err}"
@@ -2259,7 +2259,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         // Duplicate nested key.
         let route_dup = r#"{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
         let dup_nested = format!(r#"{{"route":{route_dup}}}"#);
-        let err = HonkConfig::parse_strict_json(&dup_nested).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&dup_nested).unwrap_err();
         assert!(
             err.contains("duplicate JSON key"),
             "expected nested duplicate JSON key, got: {err}"
@@ -2267,7 +2267,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
         // Unknown top-level key.
         let unknown_top = format!(r#"{{"route":{route_ok},"mystery":true}}"#);
-        let err = HonkConfig::parse_strict_json(&unknown_top).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&unknown_top).unwrap_err();
         assert!(
             err.contains("invalid config schema"),
             "expected unknown field rejection, got: {err}"
@@ -2276,7 +2276,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         // Unknown nested key.
         let route_unknown = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","bogus":1}"#;
         let unknown_nested = format!(r#"{{"route":{route_unknown}}}"#);
-        let err = HonkConfig::parse_strict_json(&unknown_nested).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&unknown_nested).unwrap_err();
         assert!(
             err.contains("invalid config schema"),
             "expected nested unknown field rejection, got: {err}"
@@ -2284,7 +2284,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
         // allow_fallbacks: true with pinned provider_only.
         let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
-        let err = HonkConfig::parse_strict_json(pinned_fallbacks).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(pinned_fallbacks).unwrap_err();
         assert!(
             err.contains("allow_fallbacks"),
             "expected allow_fallbacks rejection, got: {err}"
@@ -2292,9 +2292,9 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
         // Unpriced strict-cap route (no pricing_bound).
         let unpriced = format!(
-            r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
+            r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/skein-ledger-unused"}}}}"#
         );
-        let err = HonkConfig::parse_strict_json(&unpriced).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&unpriced).unwrap_err();
         assert!(
             err.contains("pricing_bound"),
             "expected unpriced route rejection, got: {err}"
@@ -2303,9 +2303,9 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         // Unbounded strict-cap route (pricing_bound present but max_tokens missing).
         let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00","prompt_transform_overhead_bps":0}}"#;
         let unbounded = format!(
-            r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/honk-ledger-unused"}}}}"#
+            r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/skein-ledger-unused"}}}}"#
         );
-        let err = HonkConfig::parse_strict_json(&unbounded).unwrap_err();
+        let err = SkeinConfig::parse_strict_json(&unbounded).unwrap_err();
         assert!(
             err.contains("max_tokens"),
             "expected unbounded route rejection, got: {err}"
@@ -2315,7 +2315,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         let root = TestDir::new("strict-config-cli");
         let dup_path = root.join("dup.json");
         fs::write(&dup_path, &dup_top).unwrap();
-        let res = run_honk(&[
+        let res = run_skein(&[
             "run",
             "--config",
             dup_path.to_str().unwrap(),
@@ -2350,7 +2350,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         );
         let cfg_s = cfg.to_str().unwrap();
 
-        let unknown = run_honk(&[
+        let unknown = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -2366,7 +2366,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             unknown.stderr
         );
 
-        let duplicate = run_honk(&[
+        let duplicate = run_skein(&[
             "run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi",
         ]);
         assert!(
@@ -2379,7 +2379,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             duplicate.stderr
         );
 
-        let duplicate_bool = run_honk(&[
+        let duplicate_bool = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -2395,7 +2395,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             duplicate_bool.stderr
         );
 
-        let conflicting = run_honk(&[
+        let conflicting = run_skein(&[
             "run",
             "--config",
             cfg_s,
@@ -2403,7 +2403,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             "hi",
             "--no-store",
             "--thread",
-            "/tmp/honk-conflicting-thread",
+            "/tmp/skein-conflicting-thread",
         ]);
         assert!(
             !conflicting.status.success(),
@@ -2438,7 +2438,7 @@ fn test_zero_tolerance_idle_and_unsolicited_inference() {
             }
         }),
     );
-    let res = run_honk(&[
+    let res = run_skein(&[
         "run",
         "--config",
         cfg.to_str().unwrap(),
@@ -2483,7 +2483,7 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
     let cwd = root.join("cwd");
     fs::create_dir_all(&cwd).unwrap();
     let root_before = entries_in(&root.path);
-    let res = run_honk_in(
+    let res = run_skein_in(
         &[
             "run",
             "--config",
@@ -2514,7 +2514,7 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
 fn test_zero_tolerance_policy_enforcement_fail_closed() {
     let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
     let baseline = format!(r#"{{"route":{route_ok}}}"#);
-    assert!(HonkConfig::parse_strict_json(&baseline).is_ok());
+    assert!(SkeinConfig::parse_strict_json(&baseline).is_ok());
 
     let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
     let dup_nested = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}}"#;
@@ -2529,7 +2529,7 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         ("allow_fallbacks", pinned_fallbacks),
     ] {
         assert!(
-            HonkConfig::parse_strict_json(raw).is_err(),
+            SkeinConfig::parse_strict_json(raw).is_err(),
             "strict config must fail closed on {label}"
         );
     }
@@ -2541,7 +2541,7 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         ledger.display()
     );
     assert!(
-        HonkConfig::parse_strict_json(&unpriced).is_err(),
+        SkeinConfig::parse_strict_json(&unpriced).is_err(),
         "strict cap requires pricing_bound"
     );
 
@@ -2558,13 +2558,13 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         }),
     );
     let cfg_s = cfg.to_str().unwrap();
-    let unknown = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--bogus-flag", "v"]);
+    let unknown = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--bogus-flag", "v"]);
     assert!(!unknown.status.success() && unknown.stderr.contains("unknown or unexpected argument"));
-    let dup = run_honk(&["run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi"]);
+    let dup = run_skein(&["run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi"]);
     assert!(!dup.status.success() && dup.stderr.contains("duplicate flag rejected"));
-    let conflict = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store", "--thread", "/tmp/honk-zt-conflict"]);
+    let conflict = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store", "--thread", "/tmp/skein-zt-conflict"]);
     assert!(!conflict.status.success() && conflict.stderr.contains("conflicting flags"));
-    let revoked = run_honk(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store"]);
+    let revoked = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store"]);
     assert!(!revoked.status.success() && revoked.stderr.contains("authority_revoked"));
 }
 

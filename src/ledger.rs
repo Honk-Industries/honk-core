@@ -141,7 +141,7 @@ fn load(path: &Path) -> Result<(Vec<LedgerEntry>, Option<(u64, String)>), String
         Tail::Torn { detail, .. } => {
             // Suggest recovery only where it can work.
             fold_entries(&entries)?;
-            return Err(format!("ledger_truncated_tail (run `honk recover`): {detail}"))
+            return Err(format!("ledger_truncated_tail (run `skein recover`): {detail}"))
         }
         Tail::Corrupt { detail, .. } => return Err(format!("ledger_corrupt: {detail}")),
     }

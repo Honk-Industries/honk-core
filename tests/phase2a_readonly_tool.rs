@@ -1,22 +1,22 @@
 //! Phase 2A executable acceptance tests & Phase 1 queued defect regressions.
 //!
 //! Strictly offline ($0.00 live spend, loopback mock HTTP only). Exercises the real
-//! compiled `honk` binary (`CARGO_BIN_EXE_honk`) and macOS Seatbelt OS confinement.
+//! compiled `skein` binary (`CARGO_BIN_EXE_skein`) and macOS Seatbelt OS confinement.
 
-use honk::config::{ExecutionBackendKind, HonkConfig, PolicyAction, PolicyConfig};
+use skein::config::{ExecutionBackendKind, SkeinConfig, PolicyAction, PolicyConfig};
 #[cfg(target_os = "macos")]
-use honk::durability::{sha256_hex, snapshot_dir_tree};
-use honk::ledger::{self, OpLedgerState};
-use honk::policy::{evaluate_read_policy, PolicyDecision};
+use skein::durability::{sha256_hex, snapshot_dir_tree};
+use skein::ledger::{self, OpLedgerState};
+use skein::policy::{evaluate_read_policy, PolicyDecision};
 #[cfg(target_os = "macos")]
-use honk::sandbox::{spawn_confined_seatbelt, SEATBELT_READ_PROFILE};
-use honk::sandbox::{
+use skein::sandbox::{spawn_confined_seatbelt, SEATBELT_READ_PROFILE};
+use skein::sandbox::{
     capability_matrix, ensure_backend_supported, resolve_home_params_with_env,
     run_confined_read_worker,
 };
-use honk::frame::Tail;
-use honk::http_client::ReplyStatus;
-use honk::journal::{self, Journal, Outcome, Record, Thread};
+use skein::frame::Tail;
+use skein::http_client::ReplyStatus;
+use skein::journal::{self, Journal, Outcome, Record, Thread};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -48,7 +48,7 @@ impl TestDir {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "honk-p2a-{name}-{}-{n}-{nanos}",
+            "skein-p2a-{name}-{}-{n}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();
@@ -228,12 +228,12 @@ impl Drop for MockServer {
     }
 }
 
-fn honk_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_honk")
+fn skein_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_skein")
 }
 
-fn run_honk(args: &[&str]) -> Output {
-    Command::new(honk_bin())
+fn run_skein(args: &[&str]) -> Output {
+    Command::new(skein_bin())
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -374,7 +374,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
             "authority": { "allow_dispatch": false }
         }),
     );
-    let rev_out = run_honk(&[
+    let rev_out = run_skein(&[
         "run",
         "--config",
         revoked_cfg.to_str().unwrap(),
@@ -414,7 +414,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
             }
         }),
     );
-    let out = run_honk(&[
+    let out = run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -446,9 +446,9 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         OpLedgerState::UnsettledLiability
     );
 
-    // The operator may send again. Honk never does so by itself.
+    // The operator may send again. Skein never does so by itself.
     assert_eq!(srv.captured_requests().len(), 1);
-    let cont = run_honk(&[
+    let cont = run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -505,7 +505,7 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
             }
         }),
     );
-    let ro_out = run_honk(&[
+    let ro_out = run_skein(&[
         "run",
         "--config",
         cfg_ro.to_str().unwrap(),
@@ -556,7 +556,7 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
     // Find where the receipt starts in an unrestricted run, then allow the file to grow just past
     // that point. Writing the receipt must fail (EFBIG) and the failure must reach stderr.
     let probe = dir.join("probe");
-    run_honk(&[
+    run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -569,7 +569,7 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
     ]);
     let log = fs::read(probe.join("journal.hlog")).unwrap();
     let limit = log.windows(8).position(|w| w == b"HJNL2 4 ").unwrap() as u64 + 20;
-    let mut cmd = Command::new(honk_bin());
+    let mut cmd = Command::new(skein_bin());
     cmd.args([
         "run",
         "--config",
@@ -623,7 +623,7 @@ fn p1_receipt_write_failure_keeps_the_reservation_held() {
                 "budget": {"cap_usd": "0.10", "ledger_dir": ledger_dir}
             }),
         );
-        let mut cmd = Command::new(honk_bin());
+        let mut cmd = Command::new(skein_bin());
         cmd.args(["run", "--prompt", "short", "--op-id", "op", "--config"]).arg(cfg);
         cmd.arg("--thread").arg(dir.join(&format!("thread-{name}")));
         if let Some(n) = limit {
@@ -664,7 +664,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     let ws = dir.join("workspace");
     fs::create_dir_all(&ws).unwrap();
     let sample_file = ws.join("notes.txt");
-    let sample_content = "honk-phase2a-canary: line 1\nline 2 verified\n";
+    let sample_content = "skein-phase2a-canary: line 1\nline 2 verified\n";
     fs::write(&sample_file, sample_content).unwrap();
 
     let thread_dir = dir.join("thread");
@@ -697,7 +697,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
             assert_eq!(tool_payload["content_sha256"], expected_sha);
             MockAction::Json(
                 200,
-                final_text_resp("Verified notes.txt: honk-phase2a-canary", "0.00015"),
+                final_text_resp("Verified notes.txt: skein-phase2a-canary", "0.00015"),
             )
         }
         3 => MockAction::Json(200, final_text_resp("Turn 2 direct answer", "0.00005")),
@@ -709,7 +709,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
         "p2a.json",
         base_p2a_config(&srv.base_url(), &ws, Some(&ledger_dir)),
     );
-    let out = run_honk(&[
+    let out = run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -722,13 +722,13 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     ]);
     assert!(
         out.status.success(),
-        "honk run failed: stderr={}",
+        "skein run failed: stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
     let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         outcome["assistant_text"],
-        "Verified notes.txt: honk-phase2a-canary"
+        "Verified notes.txt: skein-phase2a-canary"
     );
     assert_eq!(outcome["requests_executed"], 2);
     assert_eq!(outcome["total_billing_settled_picos"], 250_000_000u64);
@@ -743,7 +743,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
 
     // Verify durable thread sequence and read-only inspect immutability (I-8, I-11).
     let pre_snap = snapshot_dir_tree(&thread_dir).unwrap();
-    let insp = run_honk(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
+    let insp = run_skein(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
     assert!(insp.status.success());
     let post_snap = snapshot_dir_tree(&thread_dir).unwrap();
     assert_eq!(pre_snap, post_snap, "inspect must not mutate thread dir");
@@ -767,7 +767,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     )
     .unwrap();
 
-    let out2 = run_honk(&[
+    let out2 = run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -780,7 +780,7 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     ]);
     assert!(out2.status.success());
 
-    let stale = run_honk(&[
+    let stale = run_skein(&[
         "run",
         "--config",
         cfg_path.to_str().unwrap(),
@@ -855,7 +855,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
             }
         }),
     );
-    let off_out = run_honk(&[
+    let off_out = run_skein(&[
         "run",
         "--config",
         off_cfg.to_str().unwrap(),
@@ -957,7 +957,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
 
     for (name, val, expected_err) in bad_configs {
         let raw = serde_json::to_string(&val).unwrap();
-        let err = HonkConfig::parse_strict_json(&raw)
+        let err = SkeinConfig::parse_strict_json(&raw)
             .expect_err(&format!("case {name} must fail closed"));
         assert!(
             err.contains(expected_err),
@@ -965,7 +965,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
         );
     }
 
-    // Real binary `honk run` must also refuse unsupported/disabled confinement backends
+    // Real binary `skein run` must also refuse unsupported/disabled confinement backends
     // before making any HTTP call or creating any thread directory (I-4, I-13).
     let unsupported_cli_backends: &[(&str, &str)] = &[
         ("capsicum", "unsupported_confinement_backend"),
@@ -991,7 +991,7 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
             }),
         );
         let td = dir.join(&format!("thread-unsupported-{backend_name}"));
-        let out = run_honk(&[
+        let out = run_skein(&[
             "run",
             "--config",
             cfg_file.to_str().unwrap(),
@@ -1069,7 +1069,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     let traversal_path = format!("{}/../outside.txt", ws.to_str().unwrap());
     let canon_hard_denied = fs::canonicalize(&hard_denied).unwrap();
 
-    // Helper running one single tool-call scenario via real `honk run`.
+    // Helper running one single tool-call scenario via real `skein run`.
     let run_case = |case_name: &str, tool_name: &str, args_json: &str| -> (Output, Vec<MockRequest>) {
         let cname = case_name.to_string();
         let tname = tool_name.to_string();
@@ -1085,7 +1085,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
         cfg_val["policy"]["read_ask"] = json!([ask_file.to_str().unwrap()]);
         let cfg_path = write_cfg(&dir, &format!("cfg-{case_name}.json"), cfg_val);
         let td = dir.join(&format!("thread-{case_name}"));
-        let out = run_honk(&[
+        let out = run_skein(&[
             "run",
             "--config",
             cfg_path.to_str().unwrap(),
@@ -1231,26 +1231,26 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     let stray_utf8_bin = ws.join("stray_f0.bin");
     fs::write(&stray_utf8_bin, [0xF0u8, 0x00, 0x01, 0x02]).unwrap();
 
-    let pol_alias = honk::config::PolicyConfig {
-        default_action: honk::config::PolicyAction::Deny,
+    let pol_alias = skein::config::PolicyConfig {
+        default_action: skein::config::PolicyAction::Deny,
         read_allow: vec![ws_canon.to_str().unwrap().to_string()],
         read_ask: vec![],
         read_deny: vec!["café.txt".to_string()],
         hard_deny: vec![raw_wildcard_hard_deny],
     };
     assert_eq!(
-        honk::policy::evaluate_read_policy(&pol_alias, canon_key_file.to_str().unwrap()).label(),
+        skein::policy::evaluate_read_policy(&pol_alias, canon_key_file.to_str().unwrap()).label(),
         "hard_deny",
         "wildcard hard_deny with symlinked parent prefix must block canonical path"
     );
     assert_eq!(
-        honk::policy::evaluate_read_policy(&pol_alias, unicode_denied.to_str().unwrap()).label(),
+        skein::policy::evaluate_read_policy(&pol_alias, unicode_denied.to_str().unwrap()).label(),
         "deny",
         "Unicode case-folding must block CAFÉ.TXT against café.txt on macOS"
     );
 
     // Stray 0xF0 followed by non-continuation 0x00 truncated at 1 byte must be rejected as non-UTF-8.
-    let stray_res = honk::sandbox::run_confined_read_worker(&stray_utf8_bin, 4096, 1);
+    let stray_res = skein::sandbox::run_confined_read_worker(&stray_utf8_bin, 4096, 1);
     assert!(
         stray_res
             .unwrap_err()
@@ -1314,7 +1314,7 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
         )
     });
     let cfg_tc = write_cfg(&dir, "tc.json", base_p2a_config(&srv_tc.base_url(), &ws, None));
-    let out_tc = run_honk(&["run", "--config", cfg_tc.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
+    let out_tc = run_skein(&["run", "--config", cfg_tc.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
     assert!(!out_tc.status.success());
     assert!(String::from_utf8_lossy(&out_tc.stderr).contains("request_limit_exceeded"));
     let told = srv_tc.captured_requests();
@@ -1333,7 +1333,7 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
     let mut cfg_req_val = base_p2a_config(&srv_req.base_url(), &ws, None);
     cfg_req_val["limits"]["max_requests"] = json!(1);
     let cfg_req = write_cfg(&dir, "req.json", cfg_req_val);
-    let out_req = run_honk(&["run", "--config", cfg_req.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
+    let out_req = run_skein(&["run", "--config", cfg_req.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
     assert!(!out_req.status.success());
     assert!(String::from_utf8_lossy(&out_req.stderr).contains("request_limit_exceeded"));
     assert_eq!(srv_req.captured_requests().len(), 1);
@@ -1353,7 +1353,7 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
     // at $0.00035, leaving $0.00025 < R2's reservation -> R2 fails closed before HTTP dispatch!
     cfg_cap_val["budget"]["cap_usd"] = json!("0.00060");
     let cfg_cap = write_cfg(&dir, "cap.json", cfg_cap_val);
-    let out_cap = run_honk(&[
+    let out_cap = run_skein(&[
         "run",
         "--config",
         cfg_cap.to_str().unwrap(),
@@ -1382,7 +1382,7 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
     let mut cfg_wall_val = base_p2a_config(&srv_slow.base_url(), &ws, None);
     cfg_wall_val["limits"]["max_wall_seconds"] = json!(1);
     let cfg_wall = write_cfg(&dir, "wall.json", cfg_wall_val);
-    let out_wall = run_honk(&["run", "--config", cfg_wall.to_str().unwrap(), "--prompt", "slow", "--no-store"]);
+    let out_wall = run_skein(&["run", "--config", cfg_wall.to_str().unwrap(), "--prompt", "slow", "--no-store"]);
     assert!(!out_wall.status.success());
 }
 
@@ -1423,7 +1423,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
             base_p2a_config(&srv.base_url(), &ws, Some(&ld)),
         );
         let op_id = format!("op-kill-{suffix}");
-        let killed = run_honk(&[
+        let killed = run_skein(&[
             "run",
             "--config",
             cfg_path.to_str().unwrap(),
@@ -1439,12 +1439,12 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
         assert!(!killed.status.success());
         assert_eq!(srv.captured_requests().len(), 1);
 
-        let insp = run_honk(&["inspect", "--thread", td.to_str().unwrap()]);
+        let insp = run_skein(&["inspect", "--thread", td.to_str().unwrap()]);
         assert!(insp.status.success());
         let insp_json: Value = serde_json::from_slice(&insp.stdout).unwrap();
         assert_eq!(insp_json["unresolved_intents"], json!([format!("{op_id}-t1")]));
 
-        let resume = run_honk(&[
+        let resume = run_skein(&[
             "run",
             "--config",
             cfg_path.to_str().unwrap(),
@@ -1487,7 +1487,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
 
     // 1) before_first_request: 0 HTTP calls, 0 thread files.
     let td0 = dir.join("thread-c0");
-    let c0 = run_honk(&[
+    let c0 = run_skein(&[
         "run",
         "--config",
         cfg_c.to_str().unwrap(),
@@ -1507,7 +1507,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
 
     // 2) after_tool_before_final_request: Request 1 settled, Tool 1 intent+receipt committed, 0 Request 2.
     let td2 = dir.join("thread-c2");
-    let c2 = run_honk(&[
+    let c2 = run_skein(&[
         "run",
         "--config",
         cfg_c.to_str().unwrap(),
@@ -1558,7 +1558,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
         "cfg-sigterm.json",
         base_p2a_config(&srv_sig.base_url(), &ws, Some(&ld_sig)),
     );
-    let child = Command::new(honk_bin())
+    let child = Command::new(skein_bin())
         .args([
             "run",
             "--config",
@@ -1625,7 +1625,7 @@ fn p2a_synthetic_negative_confinement_controls_seatbelt() {
     decoy.set_nonblocking(true).unwrap();
     let decoy_addr = decoy.local_addr().unwrap();
 
-    // Compile a tiny standalone zero-dependency probe binary executed inside honk's EXACT
+    // Compile a tiny standalone zero-dependency probe binary executed inside skein's EXACT
     // production `spawn_confined_seatbelt` (SEATBELT_READ_PROFILE + env_clear + FD_CLOEXEC).
     let probe_src = dir.join("probe.rs");
     let probe_bin = dir.join("probe_bin");
@@ -1816,7 +1816,7 @@ fn main() {
     let pw_netrc_canon = fs::canonicalize(&pw_netrc).unwrap();
     let env_ssh_canon = fs::canonicalize(&env_ssh).unwrap();
     let env_netrc_canon = fs::canonicalize(&env_netrc).unwrap();
-    let honk_canon = fs::canonicalize(honk_bin()).unwrap();
+    let skein_canon = fs::canonicalize(skein_bin()).unwrap();
 
     for (label, cred_target) in [
         ("pw_ssh", &pw_ssh_canon),
@@ -1830,7 +1830,7 @@ fn main() {
             .arg("-p")
             .arg(SEATBELT_READ_PROFILE)
             .arg("-D")
-            .arg(format!("EXE={}", honk_canon.to_str().unwrap()))
+            .arg(format!("EXE={}", skein_canon.to_str().unwrap()))
             .arg("-D")
             .arg(format!("TARGET={}", cred_target.to_str().unwrap()))
             .arg("-D")
@@ -1842,7 +1842,7 @@ fn main() {
             .arg("-D")
             .arg(format!("ENV_CANON_HOME={}", fake_env_canon.to_str().unwrap()))
             .arg("--")
-            .arg(&honk_canon)
+            .arg(&skein_canon)
             .args([
                 "__confined-read",
                 "--path",
@@ -1960,7 +1960,7 @@ fn p2a_hardlink_fail_closed_parent_and_worker_rejection() {
     {
         let canon_hl_cfg = fs::canonicalize(&hardlink_configured).unwrap();
         let sb_out = spawn_confined_seatbelt(
-            Path::new(honk_bin()),
+            Path::new(skein_bin()),
             &canon_hl_cfg,
             &[
                 "__confined-read",
@@ -2042,7 +2042,7 @@ fn p2a_home_params_resist_mutable_env_state() {
 
     let unset = resolve_home_params_with_env(None).unwrap();
     assert!(Path::new(&unset.pw_home).is_absolute());
-    assert_ne!(unset.pw_home, "/nonexistent-honk-home");
+    assert_ne!(unset.pw_home, "/nonexistent-skein-home");
     assert_eq!(unset.env_home, unset.pw_home);
     assert_eq!(unset.env_canon_home, unset.pw_canon_home);
 
@@ -2071,7 +2071,7 @@ fn p2a_home_params_resist_mutable_env_state() {
     assert!(resolve_home_params_with_env(Some(OsStr::new("/tmp/bad\nhome"))).is_err());
 }
 
-/// A header cut off mid-write is an unfinished record: reported, repaired by `honk recover`,
+/// A header cut off mid-write is an unfinished record: reported, repaired by `skein recover`,
 /// and never mistaken for corruption.
 #[test]
 fn p2a_recover_truncated_header() {
@@ -2088,7 +2088,7 @@ fn p2a_recover_truncated_header() {
         assert!(matches!(tail, Tail::Torn { .. }), "{torn:?}: {tail:?}");
         assert!(Journal::open(&td).is_err(), "{torn:?}: a writer needs an explicit repair");
 
-        let rec = run_honk(&["recover", "--thread", td.to_str().unwrap()]);
+        let rec = run_skein(&["recover", "--thread", td.to_str().unwrap()]);
         assert!(rec.status.success(), "{torn:?}: {}", String::from_utf8_lossy(&rec.stderr));
         let json: Value = serde_json::from_slice(&rec.stdout).unwrap();
         assert_eq!(json["thread"]["status"], "repaired_trailing_truncate", "{torn:?}");

@@ -110,7 +110,7 @@ pub enum ReplyStatus {
     Incomplete,
     /// Nothing came back.
     NoReply,
-    /// Honk stopped before sending.
+    /// Skein stopped before sending.
     NotSent,
 }
 
@@ -160,7 +160,7 @@ impl ModelReply {
     }
 }
 
-/// Largest reply Honk will read.
+/// Largest reply Skein will read.
 const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Canonical Phase 2A read-only tool schema sent ONLY when `tools.read.enabled == true`.
@@ -357,7 +357,7 @@ pub fn dispatch(
         .post(&format!("{}/chat/completions", route.base_url.trim_end_matches('/')))
         .set("Content-Type", "application/json")
         .set("Accept", accept)
-        .set("User-Agent", "honk/0.1.0");
+        .set("User-Agent", "skein/0.1.0");
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         req = req.set("Authorization", &format!("Bearer {key}"));
     }
@@ -397,7 +397,7 @@ pub fn dispatch(
             ..ModelReply::without_reply(
                 if reply.is_2xx() { ReplyStatus::Failed } else { reply.status },
                 reply.billing,
-                "the reply repeated the provider key, so Honk discarded it".to_string(),
+                "the reply repeated the provider key, so Skein discarded it".to_string(),
             )
         },
         _ => reply,
