@@ -2,6 +2,8 @@
 
 A small agent runtime that tells you the truth about what it did.
 
+*Skein: a length of thread, or a flock of geese in flight. From Honk Industries, naturally. It was called honk-core until December 2026.*
+
 Language models guess for a living. That is fine. The software around them should not. Skein sits between you, a model and your computer, and its job is to be the boring one: it writes down what it is about to do, does it once, records what happened, and stops.
 
 When it doesn't know something, it says so. That turns out to be the unusual part.
@@ -10,7 +12,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 - **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact. (One known hole: a setting that marks a route as free is believed even for a remote address. It is on the list to fix.)
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
-- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, skein says the outcome is unknown. It does not try again and hope.
+- **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
 These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
