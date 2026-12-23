@@ -3,6 +3,8 @@ name = "skein"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+repository = "https://github.com/honk-industries/skein"
+publish = false # the name belongs to another crate on crates.io
 description = "Minimal, deterministic, auditable native agent harness (Phase 1 Milestone 1B)"
 
 [lib]

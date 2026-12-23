@@ -4,6 +4,8 @@ Significant architectural decisions for `skein`, including rejected alternatives
 
 Supersede rather than silently rewriting accepted decisions.
 
+**Name:** the project was renamed from honk-core to Skein on 2026-12-23. In these records only the product name changed. "Honk" still means the workstation they were measured on, or house policy.
+
 <!-- adr-index:start -->
 | ID | Status | Date | Decision |
 |---|---|---|---|
