@@ -578,6 +578,7 @@ pub enum Go<'a> {
 pub struct Extras<'a> {
     /// Where anchors are kept, to notice an old copy of a thread.
     pub anchors: Option<&'a Path>,
+    pub role: Option<&'a str>,
     /// The operator accepts, for this run, earlier costs that nobody can estimate.
     pub accept_unknown_cost: bool,
     pub watch: Option<Watch>,
@@ -627,7 +628,8 @@ pub fn execute(
     let (max_requests, max_wall) = if with_tools {
         (limits.max_requests, Duration::from_secs(limits.max_wall_seconds))
     } else {
-        (1, Duration::from_secs(cfg.route.timeout_seconds))
+        let wall = cfg.limits.as_ref().map_or(u64::MAX, |l| l.max_wall_seconds);
+        (1, Duration::from_secs(cfg.route.timeout_seconds.min(wall)))
     };
     let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
@@ -638,8 +640,8 @@ pub fn execute(
     };
 
     let mut j = match thread_dir {
-        Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir)?,
-        Some(dir) => Journal::open(dir)?,
+        Some(dir) if !matches!(go, Go::Say(_)) => Journal::open_existing(dir, extras.role)?,
+        Some(dir) => Journal::open_for(dir, extras.role)?,
         None => Journal::in_memory()?,
     };
     if let Some(anchors) = extras.anchors {
@@ -786,7 +788,8 @@ pub fn reconcile_thread_to_ledger(
         .as_ref()
         .map(|b| Path::new(b.ledger_dir.as_str()))
         .ok_or("no budget.ledger_dir configured")?;
-    let j = Journal::open_existing(thread_dir)?;
+    let role = journal::read(thread_dir)?.0.role().map(str::to_string);
+    let j = Journal::open_existing(thread_dir, role.as_deref())?;
     let t = j.thread();
     let ledger_ops = ledger::inspect_readonly(dir)?.ops;
     let mut report = ReconcileReport {

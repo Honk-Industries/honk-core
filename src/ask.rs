@@ -7,8 +7,9 @@ use serde_json::Value;
 use skein::config::{Billing, SkeinConfig};
 use skein::durability::random_hex;
 use skein::engine::{execute, install_signal_handlers, CancelBoundary, CrashStep, Extras, Go};
+use skein::frame::Tail;
 use skein::http_client::ToolCall;
-use skein::journal::{self, Effect, Journal, Outcome, Record, ToolResult, Watch};
+use skein::journal::{self, Effect, Journal, Next, Outcome, Record, ToolResult, Watch};
 use skein::role::{check_name, settings};
 use skein::spend::Spend;
 use std::cell::RefCell;
@@ -44,7 +45,6 @@ impl Places {
         let state = home.join(".local/state/skein");
         let places = Self {
             config: home.join(".config/skein"),
-            // By role: a thread cannot move to a role whose routes were not meant to see it.
             threads: state.join("threads").join(role),
             anchors: state.join("anchors"),
         };
@@ -67,10 +67,17 @@ impl Places {
         Ok(dir)
     }
 
+    /// A folder that did not exist before.
     fn new_thread(&self) -> Result<(String, PathBuf), String> {
-        let name = random_hex()?[..8].to_string();
-        let dir = self.threads.join(&name);
-        Ok((name, dir))
+        loop {
+            let name = random_hex()?[..8].to_string();
+            let dir = self.threads.join(&name);
+            match DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Ok((name, dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("create {}: {e}", dir.display())),
+            }
+        }
     }
 }
 
@@ -86,7 +93,12 @@ fn clean(text: &str) -> String {
         .collect()
 }
 
-/// One line, short enough to read.
+/// For Skein's own lines: foreign text inside them cannot start a new one.
+fn one_line(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect()
+}
+
+/// The first line of something, short enough to read.
 fn line(text: &str) -> String {
     let mut lines = text.trim().lines();
     let first = lines.next().unwrap_or("");
@@ -95,14 +107,36 @@ fn line(text: &str) -> String {
     clean(&short).replace('\t', " ") + if cut { " …" } else { "" }
 }
 
+/// A sum over replies that may not all report it.
+#[derive(Default)]
+struct Count {
+    sum: u64,
+    known: bool,
+    missing: bool,
+}
+
+impl Count {
+    fn add(&mut self, n: Option<u64>) {
+        self.sum = self.sum.saturating_add(n.unwrap_or(0));
+        self.known |= n.is_some();
+        self.missing |= n.is_none();
+    }
+
+    fn show(&self) -> String {
+        match (self.known, self.missing) {
+            (true, false) => self.sum.to_string(),
+            (true, true) => format!("at least {}", self.sum),
+            (false, _) => "unknown".to_string(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Totals {
     requests: u32,
-    input: u64,
-    cached: u64,
-    output: u64,
-    /// A reply without token counts makes the sums a lower bound.
-    uncounted: bool,
+    input: Count,
+    cached: Count,
+    output: Count,
     call: Option<ToolCall>,
 }
 
@@ -117,10 +151,9 @@ impl Totals {
             }
             Record::Receipt { outcome: Outcome::Model(m), .. } => {
                 self.requests += 1;
-                self.input += m.prompt_tokens.unwrap_or(0);
-                self.cached += m.cached_tokens.unwrap_or(0);
-                self.output += m.completion_tokens.unwrap_or(0);
-                self.uncounted |= m.prompt_tokens.is_none() || m.completion_tokens.is_none();
+                self.input.add(m.prompt_tokens);
+                self.cached.add(m.cached_tokens);
+                self.output.add(m.completion_tokens);
                 // What the model says before it uses a tool.
                 if !m.tool_calls.is_empty() && !m.text.trim().is_empty() {
                     eprintln!("  {}", line(&m.text));
@@ -168,27 +201,51 @@ fn header(role: &str, cfg: &SkeinConfig) -> String {
 }
 
 fn footer(t: &Totals, cfg: &SkeinConfig, spend: Option<Spend>, seconds: f32) -> String {
-    let share = (t.cached * 100).checked_div(t.input).unwrap_or(0);
-    let least = if t.uncounted { "at least " } else { "" };
-    let mut out = format!(
-        "{} request(s) · {least}{} tokens in ({share}% cached), {} out · {seconds:.1} s",
-        t.requests, t.input, t.output
-    );
-    match (cfg.route.billing, spend) {
-        (Billing::Subscription, _) => out += " · plan allowance used: unknown",
-        (Billing::Local, _) => {}
-        (Billing::Metered, None) => out += " · cost: unknown",
-        (Billing::Metered, Some(s)) => {
-            out += &format!(" · thread so far: settled {}", s.settled);
+    let mut out = format!("{} request(s) · tokens in: {}", t.requests, t.input.show());
+    let counted = !t.input.missing && !t.cached.missing && t.input.sum > 0;
+    if let Some(all) = t.cached.sum.checked_mul(100).filter(|_| counted) {
+        out += &format!(" ({}% cached)", all / t.input.sum);
+    }
+    out += &format!(", out: {} · {seconds:.1} s", t.output.show());
+    if cfg.route.billing == Billing::Subscription {
+        out += " · plan allowance used: unknown";
+    }
+    match spend {
+        None => out += " · cost so far: unknown",
+        // A thread keeps what it has cost, whatever route it uses now.
+        Some(s) if cfg.spends_money() || !s.is_nothing() => {
+            out += &format!(" · this thread cost {}", s.settled);
             if s.unknown > 0 {
-                out += &format!(", {} cost(s) unknown", s.unknown);
-                if let Some(e) = s.estimate() {
-                    out += &format!(", estimated {e}, which bounds nothing");
+                out += &format!(" and {} unknown amount(s)", s.unknown);
+                if let Ok(Some(e)) = s.estimate() {
+                    out += &format!(", at a guess {e}, which bounds nothing");
                 }
             }
         }
+        Some(_) => {}
     }
     out
+}
+
+/// What the operator can do after a failure, from what the thread and the error say.
+fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
+    let role = if role == "look" { String::new() } else { format!(" --role {role}") };
+    let ask = format!("skein ask{role} --thread {name}");
+    if error.contains("skein fork") {
+        return format!("skein fork{role} --thread {name}");
+    }
+    if error.contains("stop line") {
+        return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
+    }
+    match journal::read(dir) {
+        Err(_) => format!("the thread is damaged; look at it with: skein export --thread {}", dir.display()),
+        Ok((_, tail)) if tail != Tail::Clean => format!("skein recover --thread {}", dir.display()),
+        Ok((t, _)) if t.last_call_unanswered() => {
+            format!("{ask} --resend   (repeats the request, which may already count)\n   or: {ask} \"...\"")
+        }
+        Ok((t, _)) if t.next() == Next::Wait => format!("{ask} \"...\""),
+        Ok(_) => ask,
+    }
 }
 
 /// Flags as in `parse_flags`, and at most one question.
@@ -232,7 +289,8 @@ pub fn ask(args: &[String]) -> Result<(), String> {
         None => places.new_thread()?,
     };
 
-    eprintln!("{}", clean(&header(role, &cfg)));
+    // The name comes first: whatever happens next, it leads back here.
+    eprintln!("{} · thread {name}", one_line(&header(role, &cfg)));
     install_signal_handlers();
     let began = Instant::now();
     let totals = Rc::new(RefCell::new(Totals::default()));
@@ -240,6 +298,7 @@ pub fn ask(args: &[String]) -> Result<(), String> {
     let watch: Watch = Box::new(move |r| seen.borrow_mut().see(r));
     let extras = Extras {
         anchors: Some(&places.anchors),
+        role: Some(role),
         accept_unknown_cost: bools.contains("--accept-unknown-cost"),
         watch: Some(watch),
     };
@@ -251,16 +310,22 @@ pub fn ask(args: &[String]) -> Result<(), String> {
         println!("{}", clean(answer.assistant_text.trim_end()));
     }
     let totals = totals.borrow();
-    eprintln!("{} · thread {name}", footer(&totals, &cfg, spend, began.elapsed().as_secs_f32()));
+    if totals.requests > 0 {
+        eprintln!("{}", footer(&totals, &cfg, spend, began.elapsed().as_secs_f32()));
+    }
     if let (Some(s), true) = (spend, cfg.spends_money()) {
         let (warn, _) = cfg.stop.clone().unwrap_or_default().amounts()?;
-        if s.estimate().is_none_or(|e| e >= warn) {
+        if !matches!(s.estimate(), Ok(Some(e)) if e < warn) {
             eprintln!("warning: this thread's spending is above {warn}, or cannot be estimated");
         }
     }
-    done.map(|_| ()).map_err(|e| match dir.join(journal::FILE).is_file() {
-        true => format!("{}\nThe thread is kept. Go on with: skein ask --thread {name}", clean(&e)),
-        false => clean(&e),
+    done.map(|_| ()).map_err(|e| {
+        if !dir.join(journal::FILE).is_file() {
+            // Nothing was recorded, so there is nothing to go on with.
+            let _ = std::fs::remove_dir(&dir);
+            return one_line(&e);
+        }
+        format!("{}\nThe thread is kept. Next: {}", one_line(&e), way_on(&name, &dir, &e, role))
     })
 }
 

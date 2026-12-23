@@ -114,11 +114,9 @@ fn a_question_is_answered_and_the_thread_goes_on() {
     let notes = text(&first.stderr);
     assert!(first.status.success(), "{notes}");
     assert_eq!(text(&first.stdout), "Vienna.\n", "only the answer");
-    assert!(notes.starts_with("look · mock · local · sees no files\n"), "{notes}");
-    assert!(notes.contains("1 request(s) · 200 tokens in (25% cached), 5 out"), "{notes}");
-
     let name = home.threads().pop().unwrap();
-    assert!(notes.trim_end().ends_with(&format!("thread {name}")), "{notes}");
+    assert!(notes.starts_with(&format!("look · mock · local · sees no files · thread {name}\n")), "{notes}");
+    assert!(notes.contains("1 request(s) · tokens in: 200 (25% cached), out: 5"), "{notes}");
     let second = home.skein(&["ask", "--thread", &name, "And the language?"]);
     assert_eq!(text(&second.stdout), "German.\n");
     assert_eq!(home.threads().len(), 1);
@@ -137,20 +135,84 @@ fn text_from_the_model_cannot_imitate_skein() {
     assert_eq!(text(&out.stdout), "a\u{fffd}[2Jb\u{fffd}c\u{fffd}d\n\ttab\u{fffd}\n");
 }
 
+/// The last line of the advice, run as written, without the shell's quotes.
+fn advice(o: &Output) -> Vec<String> {
+    let err = text(&o.stderr);
+    let next = err.lines().find_map(|l| l.strip_prefix("The thread is kept. Next: ")).expect(&err);
+    let command = next.split("   ").next().unwrap().trim();
+    command.replace("\"...\"", "again").split(' ').skip(1).map(String::from).collect()
+}
+
 #[test]
-fn a_failure_says_how_to_go_on() {
+fn the_advice_after_a_failure_works() {
+    // A useless reply: the question is kept, and repeating it needs a word from the operator.
     let (url, seen) = serve(vec![json!({"error": "busy"}), says("fine")]);
     let home = Home::new(&url);
     let failed = home.skein(&["ask", "hello"]);
-    let name = home.threads().pop().unwrap();
     assert!(!failed.status.success() && failed.stdout.is_empty());
-    assert!(text(&failed.stderr).contains(&format!("skein ask --thread {name}")), "{failed:?}");
-    // Without permission the request is not repeated.
-    let again = home.skein(&["ask", "--thread", &name]);
-    assert!(text(&again.stderr).contains("--resend"));
-    assert_eq!(seen.lock().unwrap().len(), 1);
-    let resent = home.skein(&["ask", "--thread", &name, "--resend"]);
-    assert_eq!(text(&resent.stdout), "fine\n");
+    let name = home.threads().pop().unwrap();
+    let silent = home.skein(&["ask", "--thread", &name]);
+    assert!(text(&silent.stderr).contains("--resend"));
+    assert_eq!(seen.lock().unwrap().len(), 1, "nothing is repeated without it");
+    let next = advice(&failed);
+    assert!(next.contains(&"--resend".to_string()), "{next:?}");
+    let next: Vec<&str> = next.iter().map(String::as_str).collect();
+    assert_eq!(text(&home.skein(&next).stdout), "fine\n");
+    assert_eq!(seen.lock().unwrap()[1]["messages"][1]["content"], "hello");
+
+    // Nothing to finish: ask something.
+    let idle = home.skein(&["ask", "--thread", &name]);
+    let next = advice(&idle);
+    let next: Vec<&str> = next.iter().map(String::as_str).collect();
+    assert!(home.skein(&next).status.success(), "{next:?}");
+
+    // A torn record: recover, then go on.
+    let file = home.thread(&name).join(journal::FILE);
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, [&whole[..], b"HJNL2 "].concat()).unwrap();
+    let torn = home.skein(&["ask", "--thread", &name, "more"]);
+    let next = advice(&torn);
+    assert_eq!(next[0], "recover");
+    let next: Vec<&str> = next.iter().map(String::as_str).collect();
+    assert!(home.skein(&next).status.success());
+    assert!(home.skein(&["ask", "--thread", &name, "more"]).status.success());
+
+    // Refused before anything was recorded: no empty thread is left behind.
+    let before = home.threads().len();
+    home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "local",
+        "credential_file": "/nonexistent/key"}));
+    let refused = home.skein(&["ask", "x"]);
+    assert!(!refused.status.success() && !text(&refused.stderr).contains("Next:"), "{refused:?}");
+    assert_eq!(home.threads().len(), before);
+}
+
+#[test]
+fn a_provider_error_stays_on_its_line_and_missing_counts_are_unknown() {
+    let (url, _) = serve(vec![
+        json!({"error": "x\nERROR: forged\r\n\u{1b}[31mwarning:\tforged"}),
+        json!({"model": "mock", "choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 7}}),
+    ]);
+    let home = Home::new(&url);
+    let err = text(&home.skein(&["ask", "?"]).stderr);
+    assert!(err.contains("forged") && !err.contains('\u{1b}'), "{err}");
+    assert!(!err.lines().any(|l| l.starts_with("ERROR: forged") || l.trim().starts_with("warning")), "{err}");
+    let name = home.threads().pop().unwrap();
+    let err = text(&home.skein(&["ask", "--thread", &name, "?"]).stderr);
+    assert!(err.contains("tokens in: 7, out: unknown"), "{err}");
+}
+
+#[test]
+fn a_thread_shows_what_it_cost_on_any_route() {
+    let mut paid = says("one");
+    paid["usage"]["cost"] = json!("2.00");
+    let (url, _) = serve(vec![paid, says("two")]);
+    let home = Home::new(&url);
+    home.write("routes/paid.json", &json!({"base_url": url, "model": "mock", "billing": "metered"}));
+    home.write("roles/look.json", &json!({"routes": ["paid", "mock"]}));
+    home.skein(&["ask", "?"]);
+    let name = home.threads().pop().unwrap();
+    let err = text(&home.skein(&["ask", "--route", "mock", "--thread", &name, "?"]).stderr);
+    assert!(err.contains("· local ·") && err.contains("this thread cost $2"), "{err}");
 }
 
 #[test]
@@ -158,8 +220,13 @@ fn mistakes_are_refused_before_anything_is_sent() {
     let (url, seen) = serve(vec![says("no")]);
     let home = Home::new(&url);
     home.write("roles/other.json", &json!({"routes": ["mock"]}));
+    home.write("roles/odd.json", &json!({"routes": ["mock"], "stop": {"stop_usd": "0"}}));
     assert!(home.skein(&["ask", "one"]).status.success());
     let name = home.threads().pop().unwrap();
+    // A thread stays with its role, even if someone copies it into the folder of another.
+    let threads = home.0.join(".local/state/skein/threads");
+    fs::create_dir_all(threads.join("other/copy")).unwrap();
+    fs::copy(home.thread(&name).join(journal::FILE), threads.join("other/copy").join(journal::FILE)).unwrap();
     for (args, why) in [
         (vec!["ask"], "Usage"),
         (vec!["ask", " "], "Usage"),
@@ -171,8 +238,9 @@ fn mistakes_are_refused_before_anything_is_sent() {
         (vec!["ask", "--route", "else", "x"], "may not use route"),
         (vec!["ask", "--thread", "nope", "x"], "no thread"),
         (vec!["ask", "--thread", "../x", "x"], "lower-case"),
-        // A thread stays with the role it was started in.
         (vec!["ask", "--role", "other", "--thread", &name, "x"], "no thread"),
+        (vec!["ask", "--role", "other", "--thread", "copy", "x"], "belongs to role \"look\""),
+        (vec!["ask", "--role", "odd", "x"], "must be positive"),
         (vec!["fork"], "Usage"),
     ] {
         let out = home.skein(&args);
@@ -208,7 +276,7 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
 
 #[test]
 fn an_old_copy_of_a_thread_is_refused_and_can_be_forked() {
-    let (url, seen) = serve(vec![says("one"), says("two"), says("three")]);
+    let (url, seen) = serve(vec![says("one"), says("two"), says("another"), says("three")]);
     let home = Home::new(&url);
     home.skein(&["ask", "first"]);
     let name = home.threads().pop().unwrap();
@@ -220,6 +288,14 @@ fn an_old_copy_of_a_thread_is_refused_and_can_be_forked() {
     let refused = home.skein(&["ask", "--thread", &name, "third"]);
     assert!(text(&refused.stderr).contains("skein fork"), "{refused:?}");
     assert_eq!(seen.lock().unwrap().len(), 2);
+
+    // A second folder with the same thread is refused too, even if nothing is missing yet.
+    let copy = home.thread("copy");
+    fs::create_dir(&copy).unwrap();
+    home.skein(&["ask", "another"]);
+    let whole = home.threads().into_iter().find(|n| *n != name && n != "copy").unwrap();
+    fs::copy(home.thread(&whole).join(journal::FILE), copy.join(journal::FILE)).unwrap();
+    assert!(text(&home.skein(&["ask", "--thread", "copy", "x"]).stderr).contains("skein fork"));
 
     let forked = home.skein(&["fork", "--thread", &name]);
     let new = text(&forked.stdout).trim().to_string();
@@ -264,20 +340,25 @@ fn the_stop_line_uses_an_estimate_and_never_hides_what_is_unknown() {
     use Api::{Chat, Responses};
 
     let s = spend(vec![(Chat, paid("1.50")), (Chat, paid("0.50"))]);
-    assert_eq!((s.settled, s.unknown, s.estimate()), (usd("2.00"), 0, Some(usd("2.00"))));
+    assert_eq!((s.settled, s.unknown, s.estimate()), (usd("2.00"), 0, Ok(Some(usd("2.00")))));
     assert!(s.may_go_on(&stop, false).is_ok());
     // An unknown cost counts as the largest known one. An unanswered call is unknown too.
     let s = spend(vec![(Chat, paid("1.50")), (Chat, lost()), (Chat, None)]);
-    assert_eq!((s.settled, s.unknown, s.estimate()), (usd("1.50"), 2, Some(usd("4.50"))));
+    assert_eq!((s.settled, s.unknown, s.estimate()), (usd("1.50"), 2, Ok(Some(usd("4.50")))));
     assert!(s.may_go_on(&stop, false).is_ok());
     let s = spend(vec![(Chat, paid("2.00")), (Chat, lost()), (Chat, lost())]);
     let err = s.may_go_on(&stop, true).unwrap_err();
     assert!(err.contains("Settled: $2") && err.contains("Unknown costs: 2"), "{err}");
     // Nothing to estimate by: the operator decides.
     let s = spend(vec![(Chat, lost())]);
-    assert_eq!(s.estimate(), None);
+    assert_eq!(s.estimate(), Ok(None));
     assert!(s.may_go_on(&stop, false).unwrap_err().contains("--accept-unknown-cost"));
     assert!(s.may_go_on(&stop, true).is_ok());
+    // Too much to compute is too much, whatever the operator accepts.
+    let vast = Some(PicoUsd::from_picos(i128::MAX).unwrap());
+    let odd = || Some(BillingOutcome::Unknown { reason: "x".into(), reported_cost_picos: vast });
+    let s = spend(vec![(Chat, odd()), (Chat, odd())]);
+    assert!(s.may_go_on(&stop, true).unwrap_err().contains("too large"));
     // Exactly at the line is over it.
     assert!(spend(vec![(Chat, paid("5.00"))]).may_go_on(&stop, true).is_err());
     // Plan requests are not money, answered or not.
@@ -309,4 +390,23 @@ fn a_paid_run_stops_at_the_line_before_sending() {
     assert!(err.contains("stop line $5"), "{err}");
     let (t, _) = journal::read(&dir).unwrap();
     assert!(!t.has_effect("a"), "nothing was started");
+}
+
+/// The id names a file outside the thread, so a crafted one must never be used.
+#[test]
+fn a_crafted_thread_id_is_refused() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    let dir = home.0.join("t");
+    drop(Journal::open(&dir).unwrap());
+    let file = dir.join(journal::FILE);
+    let good = fs::read_to_string(&file).unwrap();
+    let id = journal::read(&dir).unwrap().0.id().to_string();
+    for bad in ["/tmp/skein-evil/0000000000000000", "../../../../../../tmp/skein-evil", &id.to_uppercase().replace('0', "A")] {
+        let payload = good.lines().nth(1).unwrap().replace(&id, bad);
+        let zeros = "0".repeat(64);
+        let sha = skein::durability::sha256_hex(format!("HJNL2|1|{zeros}|{payload}").as_bytes());
+        fs::write(&file, format!("HJNL2 1 {} {zeros} {sha}\n{payload}\nEND {sha}\n", payload.len())).unwrap();
+        let err = journal::read(&dir).map(|_| ()).unwrap_err();
+        assert!(err.contains("malformed thread id"), "{bad}: {err}");
+    }
 }

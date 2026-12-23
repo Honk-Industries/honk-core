@@ -108,8 +108,16 @@ fn config(url: &str, ws: &Path) -> SkeinConfig {
 }
 
 fn go(cfg: &SkeinConfig, op: &str, go: Go, thread: &Path) -> Result<String, String> {
-    execute_run(cfg, op, go, Some(thread), CrashStep::None, CancelBoundary::None)
-        .map(|o| o.assistant_text)
+    // A process started by another test holds a copy of every open lock until it has started.
+    let began = std::time::Instant::now();
+    loop {
+        let done = execute_run(cfg, op, go, Some(thread), CrashStep::None, CancelBoundary::None);
+        let locked = matches!(&done, Err(e) if e.starts_with("writer_locked"));
+        if !locked || began.elapsed().as_secs() >= 2 {
+            return done.map(|o| o.assistant_text);
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 fn run(cfg: &SkeinConfig, op: &str, prompt: &str, thread: &Path) -> Result<String, String> {

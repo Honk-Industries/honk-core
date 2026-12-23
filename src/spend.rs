@@ -47,19 +47,27 @@ impl Spend {
     }
 
     /// Settled cost, plus the largest known cost for each unknown one. `None` if nothing is known
-    /// to estimate by.
-    pub fn estimate(&self) -> Option<PicoUsd> {
+    /// to estimate by. Too large to compute is an error, not `None`.
+    pub fn estimate(&self) -> Result<Option<PicoUsd>, String> {
         if self.unknown > 0 && self.largest.is_zero() {
-            return None;
+            return Ok(None);
         }
-        let placeholders = self.largest.as_picos().checked_mul(i128::from(self.unknown))?;
-        self.settled.checked_add(PicoUsd::from_picos(placeholders).ok()?).ok()
+        let placeholders = self
+            .largest
+            .as_picos()
+            .checked_mul(i128::from(self.unknown))
+            .ok_or("the estimated spending is too large to compute")?;
+        self.settled.checked_add(PicoUsd::from_picos(placeholders)?).map(Some)
+    }
+
+    pub fn is_nothing(&self) -> bool {
+        self.settled.is_zero() && self.unknown == 0
     }
 
     /// Whether another request may start. `consent` is the operator's word for this run only.
     pub fn may_go_on(&self, stop: &StopConfig, consent: bool) -> Result<(), String> {
         let (_, line) = stop.amounts()?;
-        match self.estimate() {
+        match self.estimate()? {
             None if consent => Ok(()),
             None => Err(format!(
                 "stopped: {} earlier call(s) have an unknown cost, and no known cost to estimate \

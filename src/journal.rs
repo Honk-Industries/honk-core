@@ -29,7 +29,14 @@ const BLOB_THRESHOLD: usize = 32 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Record {
-    Open { thread: String, renderer: u32, unix_ms: u64 },
+    Open {
+        thread: String,
+        renderer: u32,
+        unix_ms: u64,
+        /// The role the thread belongs to. Its routes are the only ones meant to see it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
+    },
     Say { text: String },
     Intent { id: String, effect: Effect },
     Receipt { id: String, duration_ms: u64, outcome: Outcome },
@@ -120,7 +127,12 @@ impl Thread {
     /// Accept a record only if it fits what came before.
     fn admit(&mut self, r: Record) -> Result<(), String> {
         match &r {
-            Record::Open { renderer, .. } if self.records.is_empty() => {
+            Record::Open { renderer, thread, .. } if self.records.is_empty() => {
+                // It names a file outside the thread, so it can be nothing but what Skein makes.
+                let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+                if !thread.is_empty() && !(thread.len() == 32 && thread.bytes().all(hex)) {
+                    return Err("malformed thread id".to_string());
+                }
                 if *renderer != RENDERER {
                     return Err(format!("unsupported renderer version {renderer}"));
                 }
@@ -149,6 +161,13 @@ impl Thread {
         match self.records.first() {
             Some(Record::Open { thread, .. }) => thread,
             _ => "",
+        }
+    }
+
+    pub fn role(&self) -> Option<&str> {
+        match self.records.first() {
+            Some(Record::Open { role, .. }) => role.as_deref(),
+            _ => None,
         }
     }
 
@@ -348,7 +367,7 @@ pub struct Journal {
     thread: Thread,
     store: Option<(PathBuf, Log, ExclusiveLock)>,
     /// Outside the thread: the last effect this computer started in it.
-    anchor: Option<PathBuf>,
+    anchor: Option<(PathBuf, String)>,
     watch: Option<Watch>,
 }
 
@@ -359,12 +378,17 @@ impl Journal {
     /// Nothing is read, written or created.
     pub fn in_memory() -> Result<Self, String> {
         let mut j = Self { thread: Thread::default(), store: None, anchor: None, watch: None };
-        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0 })?;
+        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0, role: None })?;
         Ok(j)
     }
 
     /// Open a thread for writing, creating it if it does not exist.
     pub fn open(dir: &Path) -> Result<Self, String> {
+        Self::open_for(dir, None)
+    }
+
+    /// The same, for a role. An existing thread stays with the role it was started in.
+    pub fn open_for(dir: &Path, role: Option<&str>) -> Result<Self, String> {
         if v1::exists(dir) {
             return Err("this thread uses the old read-only format: `skein export` still reads it; \
                         start a new thread to continue"
@@ -396,17 +420,24 @@ impl Journal {
             let unix_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms })?;
+            let role = role.map(str::to_string);
+            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms, role })?;
+        }
+        if j.thread.role() != role {
+            return Err(match j.thread.role() {
+                Some(own) => format!("this thread belongs to role {own:?}"),
+                None => "this thread belongs to no role".to_string(),
+            });
         }
         Ok(j)
     }
 
     /// Open a thread that must already exist, and finish any sync a killed writer missed.
-    pub fn open_existing(dir: &Path) -> Result<Self, String> {
+    pub fn open_existing(dir: &Path, role: Option<&str>) -> Result<Self, String> {
         if !dir.join(FILE).is_file() || !dir.join(LOCK).is_file() {
             return Err("not a live thread: journal or writer lock is missing".to_string());
         }
-        let j = Self::open(dir)?;
+        let j = Self::open_for(dir, role)?;
         if let Some((_, log, _)) = &j.store {
             log.sync()?;
         }
@@ -423,21 +454,28 @@ impl Journal {
 
     /// Refuse a copy that lacks an effect this computer already started, such as one restored
     /// from a backup (`I-10`). Restoring the whole computer restores the anchor too, and nothing
-    /// here can notice that.
+    /// here can notice that. Also refuse a second folder with the same thread, because the two
+    /// would go separate ways under one identity.
     pub fn anchor(&mut self, anchors: &Path) -> Result<(), String> {
+        let (Some((dir, ..)), false) = (&self.store, self.thread.id().is_empty()) else {
+            return Err("only a stored thread can have an anchor".to_string());
+        };
+        let own = fs::canonicalize(dir).map_err(|e| format!("thread folder: {e}"))?;
+        let own = own.to_str().ok_or("the thread folder's path is not plain text")?.to_string();
         let file = anchors.join(self.thread.id());
         match fs::read_to_string(&file) {
             Ok(last) => {
-                if !self.thread.shas.iter().any(|sha| sha == last.trim()) {
-                    return Err("this is an old or different copy of the thread: it lacks something \
-                                already started. `skein fork` continues from it as a new thread"
+                let (sha, folder) = last.split_once('\n').unwrap_or((&last, ""));
+                if folder != own || !self.thread.shas.iter().any(|s| s == sha) {
+                    return Err("this is a copy of the thread, or an old state of it: something was \
+                                already started elsewhere. `skein fork` continues it as a new thread"
                         .to_string());
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("read anchor: {e}")),
         }
-        self.anchor = Some(file);
+        self.anchor = Some((file, own));
         Ok(())
     }
 
@@ -450,7 +488,7 @@ impl Journal {
         if to.join(FILE).exists() {
             return Err("the new thread already exists".to_string());
         }
-        let mut new = Self::open(to)?;
+        let mut new = Self::open_for(to, t.role())?;
         t.records.into_iter().skip(1).try_for_each(|r| new.append(r))
     }
 
@@ -471,10 +509,10 @@ impl Journal {
             log.append(&bytes)?
         };
         self.thread.shas.push(sha.to_string());
-        if let (Some(anchor), Some(Record::Intent { .. })) = (&self.anchor, self.thread.records.last()) {
+        if let (Some((anchor, own)), Some(Record::Intent { .. })) = (&self.anchor, self.thread.records.last()) {
             // Before the effect starts. Not synced: losing it only makes detection weaker.
             let new = anchor.with_extension("new");
-            fs::write(&new, self.thread.shas.last().map_or("", |s| s))
+            fs::write(&new, format!("{}\n{own}", self.thread.shas.last().map_or("", |s| s)))
                 .and_then(|()| fs::rename(&new, anchor))
                 .map_err(|e| format!("write anchor: {e}"))?;
         }

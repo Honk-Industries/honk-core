@@ -63,12 +63,15 @@ pub fn settings(
         None => file.routes.first().ok_or_else(|| format!("role {role:?} names no route"))?,
     };
     let route: RouteConfig = load(folder, "route", route_name)?;
+    if let Some(stop) = &file.stop {
+        stop.amounts().map_err(|e| format!("role {role:?}: {e}"))?;
+    }
     let mut view = file.view;
     for f in view.iter_mut().flat_map(|v| &mut v.read).filter(|f| *f == ".") {
         *f = here.to_str().ok_or("this folder's path is not plain text")?.to_string();
     }
     let cfg = SkeinConfig {
-        // A plan spends no money, so its runs are limited by requests and time alone.
+        // One role may have paid and unpaid routes. The line matters only where money is spent.
         stop: file.stop.filter(|_| route.billing == Billing::Metered),
         route,
         system_prompt: file.system_prompt,
