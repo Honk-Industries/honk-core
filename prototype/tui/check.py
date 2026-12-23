@@ -21,12 +21,22 @@ def ok(name, cond, detail=""):
 class T:
     """One prototype in one terminal, with its own pretend morning."""
 
-    def __init__(self, w=90, h=28, args="", env="", workers=None, shell=False):
+    def __init__(self, w=90, h=28, args="", env="", workers=None, shell=False, home=False):
         self.dir = tempfile.mkdtemp(prefix="skein-check-")
-        self.sock = f"skein-check-{random.randrange(10**9)}"
         self.env = {**os.environ, "SKEIN_PROTO_DIR": self.dir + "/w", "LANG": "en_US.UTF-8", "SKEIN_BELL": "0"}
+        # Never the owner's own home: what he has sent away is not ours to call back.
+        for k in ("HOME", "TMPDIR"):
+            self.env[k] = f"{self.dir}/{k}"
+            os.mkdir(self.env[k])
+        if home:
+            # The folder it uses by itself.
+            del self.env["SKEIN_PROTO_DIR"]
         if workers:
             self.cli("reset", "--workers", str(workers))
+        self.start(w, h, args, env, shell)
+
+    def start(self, w, h, args="", env="", shell=False):
+        self.sock = f"skein-check-{random.randrange(10**9)}"
         cmd = "exec bash --norc -i" if shell else f"{env} {BIN} {args}; echo EXIT $?; exec cat"
         subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", "new-session", "-d", "-s", "t", "-x", str(w), "-y", str(h), cmd], env=self.env, check=True)
         self.tmux("set", "-g", "history-limit", "50000")
@@ -76,6 +86,14 @@ class T:
                 return s
             time.sleep(0.05)
         return None
+
+    def again(self, w=92, h=20, args="", env=""):
+        """Leave, and start it once more in the same folders."""
+        self.key("C-d", wait=0.3)
+        self.tmux("kill-server")
+        self.start(w, h, args, env)
+        self.until("What shall we do")
+        time.sleep(1)
 
     def close(self):
         self.tmux("kill-server")
@@ -349,6 +367,59 @@ def goose():
     t.close()
 
 
+def dismissing():
+    here = lambda t: bool(re.search("[▀▄█]", t.screen()))
+    there = lambda t: "What shall we do" in t.screen()
+
+    def say_goose(t):
+        t.type("/goose")
+        hint = t.screen()
+        t.key("Enter", wait=0.4)
+        return hint
+
+    t = T(92, 20, home=True)
+    ok("nobody sent her away: she is there", there(t) and here(t), t.screen())
+    ok("the hint makes the promise", "away until you call her" in say_goose(t), t.screen())
+    ok("sent away, she goes", there(t) and not here(t), t.screen())
+    t.again()
+    ok("and is still away at the next start", there(t) and not here(t), t.screen())
+    t.cli("reset")
+    t.again()
+    ok("a fresh morning does not bring her back", there(t) and not here(t), t.screen())
+    shutil.rmtree(t.env["TMPDIR"])
+    os.mkdir(t.env["TMPDIR"])
+    t.again()
+    ok("nor does the system emptying its temporary folder", there(t) and not here(t), t.screen())
+    ok("the hint offers to call her", "calls Gossamer back" in say_goose(t), t.screen())
+    ok("called, she comes", here(t), t.screen())
+    t.again()
+    ok("and is still there at the next start", there(t) and here(t), t.screen())
+    t.again(env="SKEIN_GOOSE=0")
+    ok("away for one start only, if the shell says so", there(t) and not here(t), t.screen())
+    t.again()
+    ok("which is not remembered", there(t) and here(t), t.screen())
+    t.close()
+
+    t = T(92, 20)
+    say_goose(t)
+    shutil.rmtree(t.env["SKEIN_PROTO_DIR"])
+    t.again()
+    ok("nor does emptying a folder given for the pretend morning", there(t) and not here(t), t.screen())
+    state = t.env["HOME"] + "/.local/state/skein-proto"
+    os.chmod(state, 0)
+    t.again()
+    ok("if the mark cannot be read, she stays away", there(t) and not here(t), t.screen())
+    os.chmod(state, 0o700)
+    t.close()
+
+    t = T(92, 20, home=True)
+    os.chmod(t.env["HOME"], 0o500)
+    say_goose(t)
+    ok("if it cannot be kept, she goes and it says so", not here(t) and "only until you leave" in " ".join(t.screen().split()), t.screen())
+    os.chmod(t.env["HOME"], 0o700)
+    t.close()
+
+
 def typing():
     t = T(60, 24, "desk")
     t.paste("first line\nsecond line\nthird")
@@ -551,7 +622,7 @@ def real(files):
 
 
 if __name__ == "__main__":
-    for part in (reading, talking, leaving, deciding, finding, refusing, hostile, goose, typing, sizes, looks, terminal, swarm):
+    for part in (reading, talking, leaving, deciding, finding, refusing, hostile, goose, dismissing, typing, sizes, looks, terminal, swarm):
         part()
     real(sys.argv[1:])
     print(f"\n{len(failed)} failed" if failed else "\nall passed")

@@ -158,6 +158,28 @@ impl World {
             .unwrap_or_else(|| std::env::temp_dir().join(format!("skein-proto-{uid}")))
     }
 
+    /// The mark that Gossamer was sent away. Not in a world: a fresh morning must not bring her
+    /// back, nor a system that empties its temporary folder, wherever the world is kept.
+    fn away() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state/skein-proto/goose-away"))
+    }
+
+    /// A mark that cannot be read may be there, so she stays away.
+    pub fn goose_is_away() -> bool {
+        Self::away().is_some_and(|f| f.try_exists().unwrap_or(true))
+    }
+
+    pub fn keep_goose(here: bool) -> Result<(), String> {
+        let f = Self::away().ok_or("HOME is not set")?;
+        let done = if here {
+            std::fs::remove_file(&f).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            let dir = f.parent().unwrap_or(&f);
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).and_then(|()| std::fs::write(&f, ""))
+        };
+        done.map_err(|e| format!("{}: {e}", f.display()))
+    }
+
     pub fn log(&self) -> PathBuf {
         self.dir.join(LOG)
     }

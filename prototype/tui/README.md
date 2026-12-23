@@ -6,7 +6,7 @@ cargo run --release --offline          # say something, or go on where you were
 ./target/release/skein-proto help      # the same words work in the shell and after a slash
 ```
 
-Everything it shows is pretend: no model, no commands, no network. Work seems to go on while it is closed. It reads source files in the repository it is started in, and writes only to a temporary folder. `reset` starts a fresh morning, `reset --workers 200` one with a larger swarm.
+Everything it shows is pretend: no model, no commands, no network. Work seems to go on while it is closed. It reads source files in the repository it is started in, and writes only to a temporary folder, except for one empty file in `~/.local/state/skein-proto` that remembers that Gossamer was sent away. `reset` starts a fresh morning, `reset --workers 200` one with a larger swarm.
 
 Real threads open too, read-only:
 
@@ -31,7 +31,7 @@ In this order (owner, 2026-12-23): correctness, security, honest accounting and 
 - **Yarn.** Each assignment has a colour, its work runs along a strand, and finishing ties a knot. In a swarm there is one knot for each worker beside the answer it came to, and answers that rest on the same source are tied together.
 - **Words grant nothing.** Reach is given by a number, only once the whole question has been in front of you, and never by a number and Enter that arrive in one burst. From the shell it takes the code printed under the question.
 - **Clock times, not counters.** The screen changes when something happened.
-- **Gossamer.** A skein is also geese in flight. What she does follows from what is true: she walks when words arrive, winds yarn while the model thinks, sits down when it takes long, sleeps when you are away. She never stands beside a question. `/goose` sends her away.
+- **Gossamer.** A skein is also geese in flight. What she does follows from what is true: she walks when words arrive, winds yarn while the model thinks, sits down when it takes long, sleeps when you are away. She never stands beside a question. `/goose` sends her away, and she stays away until it calls her back.
 - **Frank and Wayne** have no purpose. `/dogs` calls them.
 
 ## Choices worth knowing
@@ -47,7 +47,7 @@ In this order (owner, 2026-12-23): correctness, security, honest accounting and 
 
 ## Checked
 
-`python3 check.py [EXPORT...]` drives it in a private tmux server. For real threads it plays them live and requires that the scrollback ends as they read, and that no line changes once printed. `python3 measure.py` reads the system's counters.
+`python3 check.py [EXPORT...]` drives it in a private tmux server, with a home folder of its own. For real threads it plays them live and requires that the scrollback ends as they read, and that no line changes once printed. `python3 measure.py` reads the system's counters.
 
 Measured on the development Mac (arm64), over 20 s each, while some checks ran beside it:
 

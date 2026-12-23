@@ -241,7 +241,7 @@ impl App {
             by_key: true,
             bell: std::env::var("SKEIN_BELL").as_deref() != Ok("0"),
             title: String::new(),
-            goose: Goose { here: std::env::var("SKEIN_GOOSE").as_deref() != Ok("0"), opened: now(), key: now(), honk: 0, flourish: 0, next: None, dogs: None, busy: None },
+            goose: Goose { here: std::env::var("SKEIN_GOOSE").as_deref() != Ok("0") && !World::goose_is_away(), opened: now(), key: now(), honk: 0, flourish: 0, next: None, dogs: None, busy: None },
         };
         app.go(Place::Desk);
         app.go(match start {
@@ -1245,6 +1245,11 @@ impl App {
             Do::Goose => {
                 done(self);
                 self.goose.here = !self.goose.here;
+                // Without a mark that lasts, the promise in the hint would not be true.
+                if let Err(e) = World::keep_goose(self.goose.here) {
+                    let so = if self.goose.here { "back" } else { "away" };
+                    self.note = Some(format!("Gossamer is {so}, but only until you leave: {e}"));
+                }
             }
         }
         Ok(false)
