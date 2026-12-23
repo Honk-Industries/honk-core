@@ -160,6 +160,10 @@ fn only_the_named_folders_are_readable() {
     let data = format!("/System/Volumes/Data{}", dir.0.join("secret.txt").display());
     refused(&view, &format!("cat {data}"), &inside);
     refused(&view, &format!("test -e {data}"), &inside);
+    // The key file cannot be named by a spelling that the rules miss.
+    let data_key = format!("/System/Volumes/Data{}", key.display());
+    let cfg: ViewConfig = serde_json::from_value(json!({"read": [&inside]})).unwrap();
+    assert!(View::open(&cfg, Some(&data_key)).unwrap_err().contains("ordinary path"));
     // The list of mounted volumes names backups and disks.
     refused(&view, "mount", &inside);
     assert!(!sh(&view, "df -a").1.contains("/Volumes"));

@@ -11,7 +11,7 @@
 //!   limited in processor time.
 //! - If Skein is killed outright, the command ends with it but its temporary folder stays until
 //!   macOS clears old ones.
-//! - The names of this computer and user, and what software it has, are visible.
+//! - The names of this computer and user, its main disk and what software it has are visible.
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
 use crate::config::ViewConfig;
@@ -87,13 +87,9 @@ impl View {
         let home = resolve_home_params()?;
         let mut folders = Vec::new();
         for folder in &cfg.read {
-            let real = fs::canonicalize(folder).map_err(|e| format!("view folder {folder:?}: {e}"))?;
+            let real = real_path("view folder", folder)?;
             if !real.is_dir() {
                 return Err(format!("view folder {folder:?} is not a folder"));
-            }
-            // A second spelling of every user folder, which the check below would not recognize.
-            if real.starts_with("/System/Volumes") {
-                return Err(format!("view folder {folder:?}: use its ordinary path"));
             }
             let holds = |inner: &str| Path::new(inner).starts_with(&real);
             if holds(&home.pw_canon_home) || holds(&home.env_canon_home) {
@@ -102,9 +98,7 @@ impl View {
             folders.push(plain_path(&real)?);
         }
         let credential = match credential_file {
-            Some(file) => Some(plain_path(
-                &fs::canonicalize(file).map_err(|e| format!("credential_file: {e}"))?,
-            )?),
+            Some(file) => Some(plain_path(&real_path("credential_file", file)?)?),
             None => None,
         };
         Ok(Self {
@@ -156,6 +150,16 @@ impl View {
 "#
         )
     }
+}
+
+/// The path the kernel will check. `/System/Volumes/Data` is a second spelling of every user
+/// folder that resolving does not remove, and no rule here would recognize it.
+fn real_path(what: &str, path: &str) -> Result<PathBuf, String> {
+    let real = fs::canonicalize(path).map_err(|e| format!("{what} {path:?}: {e}"))?;
+    if real.starts_with("/System/Volumes") {
+        return Err(format!("{what} {path:?}: use its ordinary path"));
+    }
+    Ok(real)
 }
 
 fn plain_path(path: &Path) -> Result<String, String> {
