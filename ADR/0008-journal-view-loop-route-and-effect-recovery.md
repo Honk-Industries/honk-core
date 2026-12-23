@@ -141,7 +141,7 @@ The journal now stores tool output and raw replies, so the deduplication rule of
 
 ## Verification status
 
-`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` for every stored thread, within one home folder. Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. M1's exit test was run on 2026-12-23. Its result and the current state are in `HANDOFF.md`.
+`accepted; partly implemented as of 2026-12-23.` Built, tested offline and independently reviewed on one macOS host: the journal, the loop, live routes, the read-only view, the role `look`, the stop line, and anchors with `skein fork` for every stored thread, within one home folder. Not built: `edit`, a view that can write, network access, snapshots and undo, `mark` and `resolve`, child agents, `skein chat` and its protocol, and `skein hand`. Linux and FreeBSD confinement are untested. The owner accepted M1 as an engineering milestone on 2026-12-23. The results, including a task without a fully correct answer, and the current state are in `HANDOFF.md`.
 
 ## Revisit this decision if
 

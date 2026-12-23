@@ -126,7 +126,7 @@ Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and 
 | Milestone | Delivers | Done when |
 |---|---|---|
 | **Gate** | One command that runs every test and the dependency check; the flaky mock server fixed | Repeated full runs pass |
-| **M1 Ask** | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Skein |
+| **M1 Ask** (accepted 2026-12-23) | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Skein |
 | **M2 Change** | `edit`, network, read-only macOS tools, snapshots, undo, checks. Roles `dev`, `research`, `host` | Three reviewed changes merged, one outside Skein |
 | **M3 Live in it** | `skein chat`, interrupt, resume, child agents, model choice per task | Ten sessions with no manual state repair. **The owner decides whether to continue** |
 | **Energy** | Measured local energy (J) for each task, from the system's own counters. Needs M2's checks, to know which tasks passed; must finish before M4 is judged | Every M4 task, failed attempts included, reports joules for Skein, the commands it runs and any local model server, each with its scope and coverage. Repeating the same task shows how large the noise is. Anything that cannot be measured reads `unavailable`. Energy used at the provider reads `not observable`: never zero, never estimated |

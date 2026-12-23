@@ -19,7 +19,7 @@ These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code doe
 
 ## Where it is today
 
-Early. The foundation works, and the first agent on top of it, `skein ask`, has now answered real questions on a live model. The first answer was right, down to every line it cited. A later one said it had read every line of a file when it had not. Skein now tells you, and the model, when output was cut. Check the answers anyway.
+Early. The foundation works, and the first agent on top of it, `skein ask`, has now answered real questions on a live model. The first answer was right, down to every line it cited. On a harder question from outside this repository, two attempts gave no fully correct answer, and along the way the model said it had read every line of a file when it had not. Skein now tells you, and the model, when output was cut. Check the answers anyway.
 
 **Works**
 
