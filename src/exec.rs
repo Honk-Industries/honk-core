@@ -9,6 +9,9 @@
 //!   No sandbox rule prevents it, so secrets do not belong in environments.
 //! - A command that puts a process in a group of its own can leave it running, still confined and
 //!   limited in processor time.
+//! - If Skein is killed outright, the command ends with it but its temporary folder stays until
+//!   macOS clears old ones.
+//! - The names of this computer and user, and what software it has, are visible.
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
 use crate::config::ViewConfig;
@@ -88,6 +91,10 @@ impl View {
             if !real.is_dir() {
                 return Err(format!("view folder {folder:?} is not a folder"));
             }
+            // A second spelling of every user folder, which the check below would not recognize.
+            if real.starts_with("/System/Volumes") {
+                return Err(format!("view folder {folder:?}: use its ordinary path"));
+            }
             let holds = |inner: &str| Path::new(inner).starts_with(&real);
             if holds(&home.pw_canon_home) || holds(&home.env_canon_home) {
                 return Err(format!("view folder {folder:?} would expose the whole home folder"));
@@ -166,6 +173,7 @@ const BASE: &str = r#"(version 1)
 (deny file-test-existence)
 (import "dyld-support.sb")
 (allow syscall* mach-bootstrap)
+(deny syscall-unix (syscall-number SYS_getfsstat SYS_getfsstat64))
 (allow sysctl-read)
 (allow process-fork process-exec file-map-executable)
 (allow signal (target same-sandbox))
@@ -236,10 +244,13 @@ fn unlock(folder: &Path) {
     }
 }
 
-/// Runs first, already confined: limit processor time and file size, then become the command.
+/// Runs first, already confined. Standard input is a pipe that Skein holds open: if Skein dies,
+/// a companion process sees it close and ends the whole group. The rest limits processor time and
+/// file size, then becomes the command.
 /// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`.
 #[cfg(target_os = "macos")]
-const START: &str = "ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\"";
+const START: &str = "{ read -r _; kill -9 0; } <&0 >&- 2>&- & \
+                     ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null";
 
 #[cfg(target_os = "macos")]
 const PATH: &str = "PATH=/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:\

@@ -159,7 +159,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     }
 
     let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
-    if cfg.read_tool_enabled() {
+    if cfg.tools_enabled() {
         install_signal_handlers();
     } else if cancel_boundary != CancelBoundary::None {
         return Err("invalid_flag: --cancel-at is only valid when tools are enabled".to_string());

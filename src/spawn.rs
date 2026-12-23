@@ -119,8 +119,9 @@ fn c_strings(all: &[String]) -> Result<Vec<CString>, String> {
     all.iter().map(|s| CString::new(s.as_str()).map_err(|_| "a NUL byte in a command".to_string())).collect()
 }
 
-/// Run a program in a process group of its own, with only standard input (empty), output and
-/// error open, both outputs in one stream. Returns once the group is gone.
+/// Run a program in a process group of its own. Only three descriptors are open: output and error
+/// share one stream, and standard input never delivers anything, but closes if Skein dies.
+/// Returns once the group is gone.
 pub(crate) fn run_group(
     argv: &[String],
     env: &[String],
@@ -135,6 +136,7 @@ pub(crate) fn run_group(
         all.iter().map(|s| s.as_ptr().cast_mut()).chain([std::ptr::null_mut()]).collect()
     };
     let (mut out, out_end) = create_cloexec_pipe_above_stdio()?;
+    let (lifeline, _held_open) = create_cloexec_pipe_above_stdio()?;
     if unsafe { libc::fcntl(out.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } != 0 {
         return Err(format!("make the pipe non-blocking: {}", Error::last_os_error()));
     }
@@ -144,7 +146,7 @@ pub(crate) fn run_group(
     let mut pid: libc::pid_t = 0;
     unsafe {
         let a = &mut actions.raw;
-        check("open /dev/null", libc::posix_spawn_file_actions_addopen(a, 0, c"/dev/null".as_ptr(), libc::O_RDONLY, 0))?;
+        check("connect input", libc::posix_spawn_file_actions_adddup2(a, lifeline.as_raw_fd(), 0))?;
         check("connect output", libc::posix_spawn_file_actions_adddup2(a, out_end.0, 1))?;
         check("connect errors", libc::posix_spawn_file_actions_adddup2(a, out_end.0, 2))?;
         check("enter the folder", libc::posix_spawn_file_actions_addchdir_np(a, folder[0].as_ptr()))?;

@@ -611,7 +611,7 @@ impl SkeinConfig {
         if let Some(view) = &self.view {
             view.validate()?;
         }
-        if self.read_tool_enabled() || self.view.is_some() {
+        if self.tools_enabled() {
             // Plan routes are limited by requests and time. A stop line for money comes first
             // on metered ones.
             if !is_loopback_base_url(&self.route.base_url)
@@ -637,6 +637,11 @@ impl SkeinConfig {
             crate::sandbox::ensure_backend_supported(ex.backend)?;
         }
         Ok(())
+    }
+
+    /// Whether the model may run anything on this computer.
+    pub fn tools_enabled(&self) -> bool {
+        self.read_tool_enabled() || self.view.is_some()
     }
 
     pub fn read_tool_enabled(&self) -> bool {

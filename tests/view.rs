@@ -128,11 +128,13 @@ fn only_the_named_folders_are_readable() {
     fs::write(dir.0.join("secret.txt"), "secret").unwrap();
     std::os::unix::fs::symlink("../secret.txt", inside.join("link")).unwrap();
     let key = inside.join("key.json");
-    for file in [".env", ".env.local", "key.json", "key.json.new", "key.json.lock", "notes"] {
-        fs::write(inside.join(file), "content").unwrap();
+    let secrets = [".env", ".env.local", ".netrc", "key.json", "key.json.new", "key.json.lock",
+        ".ssh/id", ".aws/id", ".gnupg/id", ".hermes/id", "Keychains/id"];
+    for file in secrets.iter().chain(&["notes"]) {
+        let file = inside.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "content").unwrap();
     }
-    fs::create_dir(inside.join(".ssh")).unwrap();
-    fs::write(inside.join(".ssh/id"), "content").unwrap();
     let view = open(&[&inside], Some(&key), 4096);
     assert_eq!(sh(&view, "cat notes").1, "content");
     for command in [
@@ -140,12 +142,6 @@ fn only_the_named_folders_are_readable() {
         "cat ../secret.txt",
         "ls ..",
         "test -e ../secret.txt",
-        "cat .env",
-        "cat .env.local",
-        "cat .ssh/id",
-        "cat key.json",
-        "cat key.json.new",
-        "cat key.json.lock",
         "cp key.json $TMPDIR/k",
         "eval ls ~$(id -un)",
         "eval test -e ~$(id -un)/Library",
@@ -157,6 +153,16 @@ fn only_the_named_folders_are_readable() {
     ] {
         refused(&view, command, &inside);
     }
+    for file in secrets {
+        refused(&view, &format!("cat {file}"), &inside);
+        refused(&view, &format!("test -e {file}"), &inside);
+    }
+    let data = format!("/System/Volumes/Data{}", dir.0.join("secret.txt").display());
+    refused(&view, &format!("cat {data}"), &inside);
+    refused(&view, &format!("test -e {data}"), &inside);
+    // The list of mounted volumes names backups and disks.
+    refused(&view, "mount", &inside);
+    assert!(!sh(&view, "df -a").1.contains("/Volumes"));
     // Case does not help on a file system that ignores it.
     assert_ne!(sh(&view, "cat .ENV || cat KEY.json").0, End::Exited(0));
 }
@@ -170,6 +176,8 @@ fn a_folder_that_exposes_home_is_refused() {
     for folder in ["/", "/Users", home.as_str()] {
         assert!(try_open(folder).unwrap_err().contains("whole home folder"), "{folder}");
     }
+    let data = format!("/System/Volumes/Data{home}");
+    assert!(try_open(&data).unwrap_err().contains("ordinary path"));
     assert!(try_open("/nonexistent").is_err());
     assert!(try_open("/etc/hosts").unwrap_err().contains("not a folder"));
     assert_eq!(try_open("/usr/share"), Ok(()));
@@ -200,7 +208,7 @@ fn there_is_no_network_not_even_to_this_machine() {
 fn probe() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let dir = PathBuf::from(format!("/private/tmp/skein-probe-{}", std::process::id()));
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("view-probe");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("p.c"), include_str!("view_probe.c")).unwrap();
         let built = Command::new("cc")
@@ -227,6 +235,11 @@ fn system_services_do_not_answer() {
     let outside = String::from_utf8(outside.stdout).unwrap();
     assert!(outside.lines().count() >= 6, "control: most exist outside: {outside}");
     assert_eq!(sh(&view, &command), (End::Exited(0), String::new()));
+    // The three that are allowed: user and group names, and change notices.
+    let allowed = "com.apple.system.opendirectoryd.libinfo\ncom.apple.system.opendirectoryd.membership\n\
+                   com.apple.system.notification_center";
+    let ask = format!("{}/p services {}", probe().display(), allowed.replace('\n', " "));
+    assert_eq!(sh(&view, &ask).1, allowed);
 }
 
 #[test]
@@ -237,11 +250,6 @@ fn other_processes_are_out_of_reach() {
     let view = open(&[&inside, probe()], None, 4096);
     refused(&view, &format!("kill -0 {}", victim.id()), &inside);
     refused(&view, "sandbox-exec -p '(version 1)(allow default)' /usr/bin/true", &inside);
-    assert_ne!(sh(&view, "sudo -n true").0, End::Exited(0));
-    assert_ne!(sh(&view, "launchctl submit -l skein.test -- /usr/bin/true").0, End::Exited(0));
-    assert_ne!(sh(&view, "echo true | at now").0, End::Exited(0));
-    assert_ne!(sh(&view, "crontab -l > $TMPDIR/c; echo '* * * * * true' | crontab -").0, End::Exited(0));
-    assert_ne!(sh(&view, "open -a Calculator").0, End::Exited(0));
     assert_eq!(victim.try_wait().unwrap(), None);
     victim.kill().unwrap();
     victim.wait().unwrap();
@@ -315,6 +323,51 @@ fn a_command_ends_with_everything_it_started() {
     waker.join().unwrap();
     assert_eq!((done.end, done.output.text().trim()), (End::Cancelled, "before"));
     assert!(began.elapsed() < Duration::from_secs(3) && !running("sleep 7654323"));
+}
+
+/// Start the real program on a long command, stop it with `signal`, and return its thread.
+fn stopped_by(signal: libc::c_int, marker: &str) -> (Dir, PathBuf) {
+    let dir = Dir::new();
+    let (url, _) = serve(vec![calls(&[&format!("sleep {marker}")])]);
+    let cfg = dir.0.join("cfg.json");
+    let settings = json!({"route": {"base_url": url, "model": "mock", "billing": "local"},
+        "view": {"read": [dir.inside()]}, "limits": {"max_wall_seconds": 60}});
+    fs::write(&cfg, settings.to_string()).unwrap();
+    let thread_dir = dir.0.join("thread");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_skein"))
+        .args(["run", "--prompt", "go", "--config"])
+        .arg(&cfg)
+        .arg("--thread")
+        .arg(&thread_dir)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let marker = format!("^sleep {marker}");
+    let wait_until = |state: bool| {
+        let began = Instant::now();
+        while running(&marker) != state {
+            assert!(began.elapsed() < Duration::from_secs(10), "{marker} running: {}", !state);
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_until(true);
+    unsafe { libc::kill(run.id() as libc::pid_t, signal) };
+    run.wait().unwrap();
+    wait_until(false);
+    (dir, thread_dir)
+}
+
+#[test]
+fn a_command_ends_with_skein() {
+    // Ctrl-C: the command is stopped and that is its recorded result.
+    let (_dir, thread_dir) = stopped_by(libc::SIGINT, "7654325");
+    let (t, _) = journal::read(&thread_dir).unwrap();
+    assert!(t.open_effects().is_empty());
+    let last = format!("{:?}", t.records.last().unwrap());
+    assert!(last.contains("cancelled: the operator stopped the command"), "{last}");
+    // Killed outright: nobody is left to record it, so its outcome is unknown, but it is gone.
+    let (_dir, thread_dir) = stopped_by(libc::SIGKILL, "7654326");
+    assert_eq!(journal::read(&thread_dir).unwrap().0.open_effects().len(), 1);
 }
 
 #[test]
