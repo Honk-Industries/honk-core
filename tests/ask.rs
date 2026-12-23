@@ -639,8 +639,15 @@ fn fork_to_a_folder_is_only_for_threads_without_a_role() {
     let (asked, to) = (asked.to_str().unwrap(), to.to_str().unwrap());
     let plain = r.home.0.join("plain");
     drop(Journal::open(&plain).unwrap());
-    let plain = plain.to_str().unwrap();
+    let torn = r.home.0.join("torn");
+    drop(Journal::open(&torn).unwrap());
+    let half = [&fs::read(torn.join(journal::FILE)).unwrap()[..], b"HJNL2 "].concat();
+    fs::write(torn.join(journal::FILE), half).unwrap();
+    let work = r.home.0.join("work"); // an ordinary folder that already exists
+    let (plain, torn, work) = (plain.to_str().unwrap(), torn.to_str().unwrap(), work.to_str().unwrap());
     for (args, why) in [
+        (vec!["fork", "--thread", torn, "--to", to], "skein recover"),
+        (vec!["fork", "--thread", plain, "--to", work], "already exists"),
         (vec!["fork", "--thread", asked, "--to", to], "belongs to role \"look\""),
         (vec!["fork", "--thread", plain, "--to", to, "--role", "look"], "conflicting flags"),
         (vec!["fork", "--thread", "/nowhere", "--to", to], "no thread in"),

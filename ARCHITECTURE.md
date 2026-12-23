@@ -47,7 +47,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Permission | `exec`: the view. `read`: path globs in `src/policy.rs` | The view. Asking happens only to widen it |
 | Credentials | Private file with mode `0600`, denied by the view. No environment setting | Done; every later view must deny it too |
 | Spending | Strict cap on loopback. Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription use kept apart from money (`ADR-0009`) | Receipts authoritative and the ledger no longer an authority (`I-7`) |
-| Stale copies | Anchor outside the thread, for every stored thread. The engine will not run one without it. `skein fork` is the way on (`I-10`) | Done |
+| Stale copies | Anchor outside the thread, for every stored thread, in the operator's home folder. The engine will not run one without it. `skein fork` is the way on | The same across `HOME`s and accounts on one computer, as `I-10` says |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
 | Front end | `skein ask` in the terminal; `skein run` prints JSON | `skein chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
 | Remote hosts | None | `skein hand` over ssh |
@@ -76,7 +76,7 @@ Unsupported confinement refuses to run (`I-4`). Apple Container stays an optiona
 
 ## 3. Boundaries that stay
 
-- **At-most-once execution** (`ADR-0003`). Skein never claims exactly-once external effects. Copies of a thread are refused within one account on one computer (`I-10`), not across computers.
+- **At-most-once execution** (`ADR-0003`). Skein never claims exactly-once external effects. Copies of a thread are refused within one home folder (`I-10`), not across `HOME`s, accounts or computers.
 - **Storage** (`ADR-0007`). The log format, durability tiers, blob ordering, garbage-collection safety and read hygiene are unchanged. Deduplication stays inside one thread (`ADR-0008` section 8). Power-loss durability is not claimed (`I-12`).
 - **Delegation** (`I-14`). A child runs with the intersection of its parent's view and its role, a share of the limit, and its own journal.
 - **Integrations stay outside the core** (`ADR-0005`). MCP servers and domain tools are ordinary programs called through `exec`.

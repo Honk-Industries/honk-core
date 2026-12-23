@@ -361,8 +361,16 @@ pub fn fork(args: &[String]) -> Result<(), String> {
         if let Some(own) = journal::read(from)?.0.role() {
             return Err(format!("this thread belongs to role {own:?}; fork it by name, without --to"));
         }
-        Journal::fork(from, Path::new(to))?;
-        println!("{to}");
+        let to = Path::new(to);
+        DirBuilder::new().mode(0o700).create(to).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{to:?} already exists; name a new folder"),
+            _ => format!("create {to:?}: {e}"),
+        })?;
+        Journal::fork(from, to).inspect_err(|_| {
+            // Only if nothing was written, so that the same command can be tried again.
+            let _ = std::fs::remove_dir(to);
+        })?;
+        println!("{}", to.display());
         return Ok(());
     }
     let role = vals.get("--role").map_or("look", String::as_str);
