@@ -1,6 +1,6 @@
 {
   "generated_utc": "2026-12-20T10:17:38.312014Z",
-  "containment_profile": "/Users/sein/Hermes Projects/honk-industries/honk-core/bench/phase0/s0_containment.sb",
+  "containment_profile": "/Users/sein/Code/honk-industries/honk-core/bench/phase0/s0_containment.sb",
   "containment_profile_sha256": "8237981cb2593243f95f773cb9ee3e8a7f9d28ed54602a528cfe5e968c7a1aa1",
   "source_to_binary": {
     "source_sha256": "6795293c8787b0047a33e7862ccfe06fea0c2e13ac55a3eede6a282dbfbede0f",
