@@ -468,12 +468,13 @@ impl Journal {
         let file = anchors.join(self.thread.id());
         let last = self.thread.shas.last().map_or("", |s| s);
         // The first folder to come here owns the thread, even before anything is started in it.
-        let mine = fs::OpenOptions::new().write(true).create_new(true).open(&file);
-        match mine {
-            Ok(mut f) => {
-                std::io::Write::write_all(&mut f, format!("{last}\n{own}").as_bytes())
-                    .map_err(|e| format!("write anchor: {e}"))?;
-            }
+        // Linking a finished file is all or nothing, so a crash cannot leave an empty claim.
+        let claim = file.with_extension(format!("claim-{}", std::process::id()));
+        let linked = fs::write(&claim, format!("{last}\n{own}"))
+            .and_then(|()| fs::hard_link(&claim, &file));
+        let _ = fs::remove_file(&claim);
+        match linked {
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 let last = fs::read_to_string(&file).map_err(|e| format!("read anchor: {e}"))?;
                 let (sha, folder) = last.split_once('\n').unwrap_or((&last, ""));
