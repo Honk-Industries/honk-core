@@ -186,6 +186,8 @@ impl MockServer {
             while !stop_thread.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // BSD-derived systems hand the listener's non-blocking flag to accepted sockets.
+                        stream.set_nonblocking(false).unwrap();
                         if let Some(req) = read_http_request(&mut stream) {
                             let idx = {
                                 let mut guard = requests_thread.lock().unwrap();

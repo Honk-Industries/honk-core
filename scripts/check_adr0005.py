@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""Minimal mechanical ADR-0005 enforcement checker (Python 3 stdlib only).
+"""The honk-core gate: every Rust test plus the ADR-0005 checks (Python 3 stdlib only).
 
 Checks:
 1. Handwritten core runtime LOC (<10,000 total, <1,000 per file review threshold)
    plus whole-system maintenance metrics (ADR-0005 section 2).
 2. Explicit Cargo.toml direct dependency allowlist, Cargo.lock banned-crate audit,
    active host `cargo tree --offline` count, and local-cache SPDX license audit.
-3. Execution of mechanical zero-tolerance invariant test suites (ADR-0005 section 9).
+3. One run of every test Cargo discovers. Fails on a failed, ignored or filtered test,
+   on a test binary that reports no result, on an empty run, or if a dedicated
+   zero-tolerance test (ADR-0005 section 9) did not pass.
+
+Limits: it guards against accidents, not a hostile author.
+- A doc example marked `no_run` is only compiled, yet counts as passed.
+- A test that prints a fake result line could hide a missing dedicated test.
+- Code for other operating systems is not compiled, so run it on each platform.
+- The Python tests under `bench/phase0/` are not run.
+- It is run by hand. Nothing stops a push without it.
 """
 from __future__ import annotations
 
@@ -67,7 +76,8 @@ ALLOWED_SPDX_TOKENS = frozenset({
 })
 
 # ADR-0005 section 9 requires five distinct zero-tolerance suites, each
-# substantiated by its own dedicated test function.
+# substantiated by its own dedicated test function. This is a floor, not the
+# list of tests to run: the gate runs everything Cargo discovers.
 REQUIRED_SUITE_TESTS = {
     "1_accounting": "test_b5_exact_pico_usd_conservation_and_rounding",
     "2_idle_and_unsolicited_inference": "test_zero_tolerance_idle_and_unsolicited_inference",
@@ -344,67 +354,69 @@ def check_dependencies_and_spdx(repo_root: Path) -> dict[str, Any]:
     }
 
 
-def run_invariant_suites(repo_root: Path) -> dict[str, Any]:
-    """Run five explicit, distinct ADR-0005 section 9 invariant suites via offline cargo test."""
-    cargo_toml = repo_root / "Cargo.toml"
-    test_path = repo_root / "tests" / "b3_b5_invariants.rs"
+def run_all_tests(repo_root: Path) -> dict[str, Any]:
+    """Run every test Cargo discovers, once, and require the dedicated ADR-0005 section 9 tests."""
+    proc = subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--offline",
+            "--locked",
+            "--no-fail-fast",
+            "--manifest-path",
+            str(repo_root / "Cargo.toml"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=1800,
+    )
     violations: list[str] = []
-    try:
-        test_source = test_path.read_text(encoding="utf-8")
-        defined = set(re.findall(r"(?m)^\s*fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", test_source))
-    except OSError as exc:
-        defined = set()
-        violations.append(f"invariant test file unavailable: {exc}")
+    if proc.returncode != 0:
+        violations.append(f"cargo test exited {proc.returncode}")
+
+    # Cargo's own totals are authoritative; the per-test lines only name tests.
+    totals = [
+        tuple(int(n) for n in m)
+        for m in re.findall(
+            r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out",
+            proc.stdout,
+        )
+    ]
+    passed, failed, ignored, filtered = (sum(col) for col in zip(*totals)) if totals else (0, 0, 0, 0)
+    started = len(re.findall(r"(?m)^\s+(?:Running|Doc-tests) ", proc.stderr))
+    if started != len(totals):
+        violations.append(f"{started} test binaries started but {len(totals)} reported a result")
+    if passed == 0:
+        violations.append("no test passed")
+    if failed:
+        violations.append(f"{failed} test(s) failed")
+    if ignored:
+        violations.append(f"{ignored} test(s) ignored; the gate runs every test")
+    if filtered:
+        violations.append(f"{filtered} test(s) filtered out; the gate runs every test")
+
+    results = re.findall(r"(?m)^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)", proc.stdout)
+    not_ok = sorted(name for name, status in results if status != "ok")
+    ok_names = [name for name, status in results if status == "ok"]
 
     suites: dict[str, Any] = {}
-    seen: dict[str, str] = {}
     for suite, test_name in REQUIRED_SUITE_TESTS.items():
-        if test_name in seen:
-            violations.append(f"suite {suite}: test {test_name} already mapped to {seen[test_name]}")
-        seen[test_name] = suite
-        defined_ok = test_name in defined
-        if not defined_ok:
-            violations.append(f"suite {suite}: missing dedicated test {test_name}")
-        entry: dict[str, Any] = {
-            "test_name": test_name,
-            "test_defined": defined_ok,
-            "passed": False,
-            "executed_exactly_one_test": False,
-            "returncode": None,
-        }
-        suites[suite] = entry
-        if not defined_ok:
-            continue
-        proc = subprocess.run(
-            [
-                "cargo",
-                "test",
-                "--offline",
-                "--manifest-path",
-                str(cargo_toml),
-                "--test",
-                "b3_b5_invariants",
-                test_name,
-                "--",
-                "--exact",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=1800,
-        )
-        executed_one = bool(re.search(r"test result: ok\.\s+1 passed;\s+0 failed", proc.stdout))
-        ok = proc.returncode == 0 and executed_one
-        entry["returncode"] = proc.returncode
-        entry["executed_exactly_one_test"] = executed_one
-        entry["passed"] = ok
+        ok = ok_names.count(test_name) == 1
+        suites[suite] = {"test_name": test_name, "passed": ok}
         if not ok:
-            violations.append(
-                f"suite {suite}: {test_name} failed or did not execute as exactly one passing test"
-            )
+            violations.append(f"suite {suite}: {test_name} did not run exactly once and pass")
 
     return {
-        "passed": len(violations) == 0 and all(e["passed"] for e in suites.values()),
+        "passed": not violations,
+        "returncode": proc.returncode,
+        "test_binaries": len(totals),
+        "tests_passed": passed,
+        "tests_failed": failed,
+        "tests_ignored": ignored,
+        "tests_filtered_out": filtered,
+        "tests_not_ok": not_ok,
+        "output_tail": (proc.stdout + proc.stderr)[-8000:] if violations else "",
         "ephemeral_cli_idle_note": (
             "honk is an ephemeral single-process CLI with zero background daemon; "
             "the idle/unsolicited inference invariant verifies 1 invoke = 1 HTTP request "
@@ -417,13 +429,13 @@ def run_invariant_suites(repo_root: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Mechanical ADR-0005 complexity, dep, and invariant checks")
+    ap = argparse.ArgumentParser(description="honk-core gate: every test plus ADR-0005 size and dependency checks")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report path")
     args = ap.parse_args(argv)
 
     loc = check_core_loc(REPO_ROOT / "src")
     deps = check_dependencies_and_spdx(REPO_ROOT)
-    invs = run_invariant_suites(REPO_ROOT)
+    invs = run_all_tests(REPO_ROOT)
 
     bin_path = REPO_ROOT / "target" / "release" / "honk"
     bin_bytes = bin_path.stat().st_size if bin_path.exists() else None
@@ -456,6 +468,16 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
     print(text)
+    for violation in loc["violations"] + deps["violations"] + invs["violations"]:
+        print(f"gate: {violation}", file=sys.stderr)
+    if invs["tests_not_ok"]:
+        print(f"gate: not ok: {', '.join(invs['tests_not_ok'])}", file=sys.stderr)
+    print(
+        f"gate: {'PASS' if report['all_passed'] else 'FAIL'}: "
+        f"{invs['tests_passed']} tests passed, {loc['total_physical_lines']} core lines, "
+        f"{len(deps['direct_dependencies'])} direct dependencies",
+        file=sys.stderr,
+    )
     return 0 if report["all_passed"] else 1
 
 

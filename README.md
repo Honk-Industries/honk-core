@@ -57,7 +57,7 @@ Written in Rust, with five direct dependencies. Tested with Rust 1.98.1 on macOS
 
 ```sh
 cargo build --release --locked
-cargo test --offline --locked
+python3 scripts/check_adr0005.py   # the gate: every Rust test, plus size and dependency limits
 ```
 
 Settings live in one JSON file. The key is read only from the environment variable you name:

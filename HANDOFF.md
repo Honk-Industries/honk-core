@@ -13,7 +13,7 @@
 - **TUI design spec (2026-12-20, design only):** Golden terminal transcripts and a mock viewer in `honk-tui-golden/` (`48141e1`) define the first-party TUI's appearance and are intended as its future snapshot tests. No TUI code exists; starting the TUI remains an owner decision after Phase 2A. Design lessons recorded as `RESEARCH.md` L-15.
 - **Phase 2A (Confined Read-Only Tool Round Trip):** **COMPLETE & `@oracle` PASS (0 blocking findings)** merged into `main` from `phase2/m2a-readonly-tool`, frozen corrective commit `e2364f349f20ac5ad9fdec672977886a261aa71f` (preserving reviewed historical evidence `459b3ba` / `f29bc01`; base `main` `950aa2b`; `$0.00` offline spend, zero new dependencies). macOS `arm64`/APFS `34/34` tests PASS; FreeBSD 15.2 `amd64`/ZFS (Lando2) `29/29` portable tests PASS (all unsupported/disabled confinement backends fail closed); `ADR-0005` PASS on both hosts (`6,627 / 10,000` core LOC; `src/ledger.rs` `961`, `src/store.rs` `947`, `src/sandbox.rs` `870`).
 - **Architecture (`ADR-0008`, 2026-12-23):** Accepted tentatively by the owner. It replaces the Phase 2B to 4 plan with milestones M1 to M5 (`ARCHITECTURE.md` §5). **Documentation only; nothing in it is implemented.**
-- **Next Gate:** Owner permission to start with the test gate, then Journal v2. Live inference (route and total limit), new dependencies and later milestones remain unauthorized.
+- **Next Gate:** Owner permission to start Journal v2. The test gate is built (section 3, item 5). Live inference (route and total limit), new dependencies and later milestones remain unauthorized.
 
 ---
 
@@ -105,7 +105,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    - **Phase 1 minor defects fixed & regression-tested:** `src/engine.rs` surfaces write/serialization errors for cap-rejection receipts and `mark_unsettled` (non-zero exit), and persists post-dispatch transport errors (`ThreadEventKind::DispatchError`) without resolving `DispatchIntent`; pre-intent refusals remain side-effect-free.
    - **Independent `@oracle` review (`e2364f3`, plus historical `459b3ba`):** **`PASS` (`0` blocking findings)** across hardlink fail-closed enforcement, filesystem TOCTOU, unbounded `posix_spawn` descriptor isolation, authoritative passwd+env home exclusions, safe-boundary cancellation, and crash recovery. Non-blocking boundaries retained: link+unlink single-link (`nlink == 1`) copy-equivalent, concurrent rename/growth TOCTOU window inside `read_allow` (output/memory strictly bounded; Seatbelt blocks non-`system.sb` symlink-dir swaps), `(import "system.sb")` allows `/etc/passwd`, `CANCEL_REQUESTED` requires `reset_cancel_flag()` for library reuse, and FreeBSD/Linux OS confinement + hardware power-loss durability remain unimplemented/unverified (`I-12`, `I-13`).
 5. **Next steps under `ADR-0008` (each needs authorization to start):**
-   1. **Gate:** one command running every test and the dependency check. Fix the Phase 1 mock server in `tests/b3_b5_invariants.rs`: call `set_nonblocking(false)` on accepted sockets, as the Phase 2A mock does. Without it, 9 of 120 full runs failed; with it, 0 of 120.
+   1. **Gate: built.** `python3 scripts/check_adr0005.py` runs every test Cargo discovers, plus the size and dependency checks. It fails on a failed, ignored or filtered test, on a test binary that reports no result, on an empty run, or if a dedicated zero-tolerance test did not pass. The Phase 1 mock server now makes accepted sockets blocking; before that, 9 of 120 full runs failed. Its limits are listed at the top of the script.
    2. **Agree the `Effect` and `Receipt` types** in one small commit.
    3. **Journal v2:** `src/frame.rs` for framing, `src/journal.rs` for the records `open`, `say`, `intent` and `receipt`. Errors return to the model. Tool output and raw replies are stored. Old threads and ledgers stay readable and exportable. Blobs stay inside their thread. No live tools, no `exec`, no new dependency.
    4. **Beside it:** route repairs, and the read-only `exec` view with escape probes as tests.
@@ -125,7 +125,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    | `I-14` | Delegation does not exist yet | M3 |
    | `I-15` | No export command | Journal v2 |
    | `I-16` | No release process | Not scheduled |
-   | `I-17` | The gate omits the Phase 2A tests and is not run by CI | Gate |
+   | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
 7. **Evidence correction owed:** `s0_native_validation.json` and its manifest were edited in both `c9b6f9a` and `6e46e48`; section 2 describes one amendment. Restore the original bytes from `950aa2b` and record corrections in a separate file.
 8. **Open owner decisions:** the live route and total limit for M1; the second task, from outside Honk; the FreeBSD account before M5; the point at which to stop and adopt another agent.
