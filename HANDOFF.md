@@ -4,7 +4,7 @@
 **Current status: M1 accepted by the owner as an engineering milestone (2026-12-23). Work is stopped before M2,** which needs separate approval. Nothing is running.
 
 - **What the acceptance covers:** useful investigative work, live inference, confined execution and recovery. It does not say that Skein or Luna completes tasks correctly: the task from outside Skein has no fully correct answer yet.
-- **Interface work, offline (2026-12-23):** the owner approved three things and they are done: `/goose` stays gone (branch `proto/tui`), the reference experiment (`reviews/2026-12-23-reference-experiment.md`) and `INTERFACE.md`. Building references by their text is not authorized yet. The desk exercise with about forty assignments is separate and not begun.
+- **Interface work, offline (2026-12-23):** the owner approved three things and they are done: `/goose` stays gone (branch `proto/tui`), the reference experiment (`reviews/2026-12-23-reference-experiment.md`) and `INTERFACE.md`. References followed by their text are built in the prototype (owner's go-ahead, same day), to be judged in daily use; not in `skein chat`. The desk exercise with about forty assignments is separate and not begun.
 - **Luna requests:** 7 of the 30 allowed are left. They are kept, and not to be used without the owner's word.
 
 - **M1's exit test, on GPT-6 Luna through the owner's ChatGPT plan** (23 of 30 allowed requests; 22 recorded as `not metered`, and the killed one stays unknown):
