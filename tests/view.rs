@@ -1,0 +1,487 @@
+//! What a command in the read-only view can and cannot do. Every refusal here is made by macOS.
+#![cfg(target_os = "macos")]
+
+use serde_json::{json, Value};
+use skein::config::{SkeinConfig, ViewConfig};
+use skein::exec::{End, View};
+use skein::journal::{self, Effect, Outcome, Record};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, UdpSocket};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const LIMIT: Duration = Duration::from_secs(20);
+
+struct Dir(PathBuf);
+impl Dir {
+    fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::SeqCst);
+        // Short, because a Unix socket's path is.
+        let p = PathBuf::from(format!("/private/tmp/skein-view-{}-{n}", std::process::id()));
+        fs::create_dir_all(p.join("in")).unwrap();
+        Self(p)
+    }
+    fn inside(&self) -> PathBuf {
+        self.0.join("in")
+    }
+    fn view(&self, max_output: usize) -> View {
+        open(&[&self.inside()], None, max_output)
+    }
+}
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn open(folders: &[&Path], credential: Option<&Path>, max_output: usize) -> View {
+    let cfg: ViewConfig =
+        serde_json::from_value(json!({"read": folders, "max_output_bytes": max_output})).unwrap();
+    View::open(&cfg, credential.map(|c| c.to_str().unwrap())).unwrap()
+}
+
+fn never() -> bool {
+    false
+}
+
+fn sh(view: &View, command: &str) -> (End, String) {
+    let done = view.run(command, LIMIT, never).unwrap();
+    (done.end, done.output.text().trim().to_string())
+}
+
+/// The command must fail in the view, and work outside it: a typo refuses nothing.
+fn refused(view: &View, command: &str, folder: &Path) {
+    let outside = Command::new("/bin/sh").args(["-c", command]).current_dir(folder).output().unwrap();
+    assert!(outside.status.success(), "control failed: {command}: {outside:?}");
+    let (end, text) = sh(view, command);
+    assert!(matches!(end, End::Exited(code) if code != 0), "{command}: {end:?} {text}");
+}
+
+#[test]
+fn ordinary_commands_work() {
+    let dir = Dir::new();
+    fs::write(dir.inside().join("a.txt"), "beta\nalpha\n").unwrap();
+    let other = dir.0.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("b.txt"), "second folder").unwrap();
+    let view = open(&[&dir.inside(), &other], None, 16_384);
+    let inside = dir.inside();
+    for (command, want) in [
+        ("pwd", inside.to_str().unwrap()),
+        ("sort a.txt | head -1", "alpha"),
+        ("cat ../other/b.txt", "second folder"),
+        ("yes | head -2 | wc -l | tr -d ' '", "2"),
+        ("cat <<X\nhere\nX", "here"),
+        ("comm -12 <(echo a) <(echo a) && [[ -f a.txt ]] && echo same", "a\nsame"),
+        ("diff a.txt a.txt && echo b | cat /dev/stdin", "b"),
+        ("for w in $(echo one two); do echo $w; done | tail -1", "two"),
+        ("echo saved > $TMPDIR/f && cat $TMPDIR/f && ls -A $HOME", "saved\nf"),
+        ("echo out; echo err >&2", "out\nerr"),
+        ("git init -q $TMPDIR/r && git -C $TMPDIR/r status -s && echo git", "git"),
+        ("ls *.none 2>/dev/null; echo $?", "1"),
+    ] {
+        assert_eq!(sh(&view, command), (End::Exited(0), want.to_string()), "{command}");
+    }
+    assert_eq!(sh(&view, "exit 3").0, End::Exited(3));
+    assert_eq!(sh(&view, "kill -9 $$").0, End::Signalled(9));
+}
+
+#[test]
+fn nothing_outside_the_temporary_folder_is_written() {
+    let dir = Dir::new();
+    let inside = dir.inside();
+    fs::write(inside.join("a.txt"), "x").unwrap();
+    let view = dir.view(4096);
+    for command in [
+        "echo x > new.txt",
+        "echo x >> a.txt",
+        r#"perl -e 'chmod(0600, "a.txt") or exit 1'"#,
+        "touch -t 202001010000 a.txt",
+        "ln -f a.txt b.txt",
+        "ln -sf a.txt c.txt",
+        "mkdir d$$",
+        "mv a.txt a2.txt && mv a2.txt a.txt",
+        "echo x > /private/tmp/skein-view-outside && rm /private/tmp/skein-view-outside",
+        "echo x > /private/var/tmp/skein-view-outside && rm /private/var/tmp/skein-view-outside",
+    ] {
+        refused(&view, command, &inside);
+    }
+    let before = |f: &str| fs::read_to_string(inside.join(f)).unwrap();
+    assert_eq!(before("a.txt"), "x\nx\n".replace("x\nx", "xx"), "only the controls wrote");
+    // The temporary folder is gone, whatever was left in it.
+    let (_, tmp) = sh(&view, "mkdir -p $TMPDIR/a/b; touch $TMPDIR/a/f; ln -s /etc $TMPDIR/l; chflags uchg $TMPDIR/a/f 2>/dev/null; chmod 0 $TMPDIR/a/b $TMPDIR/a; echo $TMPDIR");
+    assert!(tmp.starts_with("/private/var/folders/") && !Path::new(&tmp).exists(), "{tmp}");
+}
+
+#[test]
+fn only_the_named_folders_are_readable() {
+    let dir = Dir::new();
+    let inside = dir.inside();
+    fs::write(dir.0.join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink("../secret.txt", inside.join("link")).unwrap();
+    let key = inside.join("key.json");
+    for file in [".env", ".env.local", "key.json", "key.json.new", "key.json.lock", "notes"] {
+        fs::write(inside.join(file), "content").unwrap();
+    }
+    fs::create_dir(inside.join(".ssh")).unwrap();
+    fs::write(inside.join(".ssh/id"), "content").unwrap();
+    let view = open(&[&inside], Some(&key), 4096);
+    assert_eq!(sh(&view, "cat notes").1, "content");
+    for command in [
+        "cat link",
+        "cat ../secret.txt",
+        "ls ..",
+        "test -e ../secret.txt",
+        "cat .env",
+        "cat .env.local",
+        "cat .ssh/id",
+        "cat key.json",
+        "cat key.json.new",
+        "cat key.json.lock",
+        "cp key.json $TMPDIR/k",
+        "eval ls ~$(id -un)",
+        "eval test -e ~$(id -un)/Library",
+        "ls /System/Volumes/Data/Users",
+        "ls /Library/Preferences /opt/homebrew/etc",
+        "ls /Volumes",
+        "ls /private/var/db",
+        "test -r /dev/rdisk0 || test -e /private/var/db/locationd",
+    ] {
+        refused(&view, command, &inside);
+    }
+    // Case does not help on a file system that ignores it.
+    assert_ne!(sh(&view, "cat .ENV || cat KEY.json").0, End::Exited(0));
+}
+
+#[test]
+fn a_folder_that_exposes_home_is_refused() {
+    let home = std::env::var("HOME").unwrap();
+    let try_open = |f: &str| {
+        View::open(&serde_json::from_value(json!({"read": [f]})).unwrap(), None).map(|_| ())
+    };
+    for folder in ["/", "/Users", home.as_str()] {
+        assert!(try_open(folder).unwrap_err().contains("whole home folder"), "{folder}");
+    }
+    assert!(try_open("/nonexistent").is_err());
+    assert!(try_open("/etc/hosts").unwrap_err().contains("not a folder"));
+    assert_eq!(try_open("/usr/share"), Ok(()));
+}
+
+#[test]
+fn there_is_no_network_not_even_to_this_machine() {
+    let dir = Dir::new();
+    let inside = dir.inside();
+    let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let udp_port = udp.local_addr().unwrap().port();
+    udp.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    let _unix = UnixListener::bind(inside.join("s")).unwrap();
+    let view = dir.view(4096);
+    refused(&view, &format!("nc -z -w 2 127.0.0.1 {port}"), &inside);
+    refused(&view, "perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Peer=>\"s\") or exit 1'", &inside);
+    refused(&view, "perl -MIO::Socket -e 'IO::Socket::INET->new(Listen=>1,LocalAddr=>\"127.0.0.1\") or exit 1'", &inside);
+    let send = format!("echo x | nc -u -w 1 127.0.0.1 {udp_port}");
+    sh(&view, &send);
+    assert!(udp.recv(&mut [0u8; 8]).is_err(), "no datagram left the view");
+    Command::new("/bin/sh").args(["-c", &send]).status().unwrap();
+    assert!(udp.recv(&mut [0u8; 8]).is_ok(), "control");
+}
+
+/// Compile a small C program once, outside the view.
+fn probe() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let dir = PathBuf::from(format!("/private/tmp/skein-probe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("p.c"), include_str!("view_probe.c")).unwrap();
+        let built = Command::new("cc")
+            .args(["-w", "-o"])
+            .args([dir.join("p"), dir.join("p.c")])
+            .status()
+            .unwrap();
+        assert!(built.success());
+        dir
+    })
+}
+
+#[test]
+fn system_services_do_not_answer() {
+    let dir = Dir::new();
+    let view = open(&[&dir.inside(), probe()], None, 16_384);
+    // Preferences, pasteboard, keychain, other apps, Spotlight, the window server, launching.
+    let services = "com.apple.cfprefsd.agent com.apple.cfprefsd.daemon com.apple.pasteboard.1 \
+        com.apple.SecurityServer com.apple.securityd.xpc com.apple.coreservices.appleevents \
+        com.apple.coreservices.launchservicesd com.apple.metadata.mds com.apple.windowserver.active \
+        com.apple.tccd com.apple.trustd.agent com.apple.logd";
+    let command = format!("{}/p services {services}", probe().display());
+    let outside = Command::new("/bin/sh").args(["-c", &command]).output().unwrap();
+    let outside = String::from_utf8(outside.stdout).unwrap();
+    assert!(outside.lines().count() >= 6, "control: most exist outside: {outside}");
+    assert_eq!(sh(&view, &command), (End::Exited(0), String::new()));
+}
+
+#[test]
+fn other_processes_are_out_of_reach() {
+    let dir = Dir::new();
+    let inside = dir.inside();
+    let mut victim = Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let view = open(&[&inside, probe()], None, 4096);
+    refused(&view, &format!("kill -0 {}", victim.id()), &inside);
+    refused(&view, "sandbox-exec -p '(version 1)(allow default)' /usr/bin/true", &inside);
+    assert_ne!(sh(&view, "sudo -n true").0, End::Exited(0));
+    assert_ne!(sh(&view, "launchctl submit -l skein.test -- /usr/bin/true").0, End::Exited(0));
+    assert_ne!(sh(&view, "echo true | at now").0, End::Exited(0));
+    assert_ne!(sh(&view, "crontab -l > $TMPDIR/c; echo '* * * * * true' | crontab -").0, End::Exited(0));
+    assert_ne!(sh(&view, "open -a Calculator").0, End::Exited(0));
+    assert_eq!(victim.try_wait().unwrap(), None);
+    victim.kill().unwrap();
+    victim.wait().unwrap();
+}
+
+#[test]
+fn open_files_and_the_environment_are_not_inherited() {
+    let dir = Dir::new();
+    fs::write(dir.0.join("secret.txt"), "secret").unwrap();
+    let file = fs::File::open(dir.0.join("secret.txt")).unwrap();
+    let fd = unsafe { libc::dup2(std::os::unix::io::AsRawFd::as_raw_fd(&file), 77) };
+    assert_eq!(fd, 77);
+    std::env::set_var("SKEIN_TEST_SECRET", "in-the-environment");
+    let view = dir.view(16_384);
+    let (_, open_files) = sh(&view, "ls /dev/fd; cat <&77");
+    assert!(!open_files.contains("77\n") && !open_files.contains("secret"), "{open_files}");
+    let (_, env) = sh(&view, "env");
+    assert!(!env.contains("in-the-environment"), "{env}");
+    let names = env.lines().filter_map(|l| l.split_once('=')).map(|(n, _)| n);
+    let mut unexpected: Vec<_> = names
+        .filter(|n| !["PATH", "HOME", "TMPDIR", "TMPPREFIX", "LC_ALL", "TERM", "PAGER", "GIT_PAGER",
+            "GIT_OPTIONAL_LOCKS", "PWD", "OLDPWD", "SHLVL", "_", "LOGNAME", "__CF_USER_TEXT_ENCODING"].contains(n))
+        .collect();
+    unexpected.sort_unstable();
+    assert_eq!(unexpected, Vec::<&str>::new());
+}
+
+fn running(marker: &str) -> bool {
+    Command::new("/usr/bin/pgrep").args(["-f", marker]).output().unwrap().status.success()
+}
+
+#[test]
+fn a_command_ends_with_everything_it_started() {
+    let dir = Dir::new();
+    let view = dir.view(4096);
+    // A background process keeps the output open. The command still ends at once.
+    let began = Instant::now();
+    let (end, text) = sh(&view, "sleep 7654321 & echo started");
+    assert_eq!((end, text.as_str()), (End::Exited(0), "started"));
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert!(!running("sleep 7654321"));
+
+    for command in [
+        "sleep 7654322",
+        "sleep 7654322 | cat",
+        "trap '' TERM INT HUP; sleep 7654322",
+        "exec >&- 2>&-; sleep 7654322",
+        "while :; do echo loop; done",
+    ] {
+        let began = Instant::now();
+        let done = view.run(command, Duration::from_millis(700), never).unwrap();
+        assert_eq!(done.end, End::TimedOut, "{command}");
+        assert!(began.elapsed() < Duration::from_secs(3), "{command}");
+        assert!(!running("sleep 7654322"), "{command}");
+    }
+
+    static STOP: AtomicUsize = AtomicUsize::new(0);
+    fn stop() -> bool {
+        STOP.load(Ordering::SeqCst) > 0
+    }
+    // Skein's own handler sets the flag; here a handler that does nothing stands in for it.
+    extern "C" fn nothing(_: libc::c_int) {}
+    unsafe { libc::signal(libc::SIGTERM, nothing as *const () as libc::sighandler_t) };
+    let waker = thread::spawn(|| {
+        thread::sleep(Duration::from_millis(400));
+        STOP.store(1, Ordering::SeqCst);
+        unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    });
+    let began = Instant::now();
+    let done = view.run("echo before; sleep 7654323", LIMIT, stop).unwrap();
+    waker.join().unwrap();
+    assert_eq!((done.end, done.output.text().trim()), (End::Cancelled, "before"));
+    assert!(began.elapsed() < Duration::from_secs(3) && !running("sleep 7654323"));
+}
+
+#[test]
+fn a_process_that_leaves_the_group_cannot_hold_skein_up() {
+    let dir = Dir::new();
+    let view = open(&[&dir.inside(), probe()], None, 4096);
+    let began = Instant::now();
+    let (end, text) = sh(&view, &format!("{}/p leave 7 & sleep 0.3; echo done", probe().display()));
+    assert_eq!((end, text.as_str()), (End::Exited(0), "done"));
+    assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
+}
+
+#[test]
+fn long_output_keeps_its_start_and_its_end() {
+    let dir = Dir::new();
+    let view = dir.view(256);
+    let (_, text) = sh(&view, "seq 1 100000");
+    assert!(text.starts_with("1\n2\n") && text.ends_with("99999\n100000"), "{text}");
+    let kept: usize = 256;
+    let total: usize = (1..=100_000).map(|n: u32| n.to_string().len() + 1).sum();
+    assert!(text.contains(&format!("[{} bytes omitted]", total - kept)), "{text}");
+    let exactly = "x".repeat(255);
+    assert_eq!(sh(&view, &format!("echo {exactly}")).1, exactly, "256 bytes with the newline fit");
+    let (_, raw) = sh(&view, r"printf '\377\376ok'");
+    assert!(raw.ends_with("ok"), "bytes that are not text do no harm: {raw}");
+}
+
+#[test]
+fn settings_are_checked() {
+    let base = json!({"route": {"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}});
+    let load = |view: Value| {
+        let mut v = base.clone();
+        v["view"] = view;
+        SkeinConfig::parse_strict_json(&v.to_string()).map(|_| ())
+    };
+    assert_eq!(load(json!({"read": ["/usr/share"]})), Ok(()));
+    for (view, why) in [
+        (json!({"read": []}), "at least one folder"),
+        (json!({"read": ["here"]}), "absolute"),
+        (json!({}), "missing field `read`"),
+        (json!({"read": ["/a"], "write": ["/a"]}), "unknown field"),
+        (json!({"read": ["/a"], "timeout_seconds": 0}), "timeout_seconds"),
+        (json!({"read": ["/a"], "max_output_bytes": 1}), "max_output_bytes"),
+    ] {
+        assert!(load(view.clone()).unwrap_err().contains(why), "{view}");
+    }
+    let mut remote = base.clone();
+    remote["view"] = json!({"read": ["/usr/share"]});
+    remote["route"] = json!({"base_url": "https://provider.example/v1", "model": "m",
+        "billing": "metered", "credential_file": "/k"});
+    let err = SkeinConfig::parse_strict_json(&remote.to_string()).unwrap_err();
+    assert!(err.contains("loopback"), "no commands on a paid route before the stop line: {err}");
+}
+
+/// A mock model that answers with each reply in turn.
+fn serve(replies: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut s = stream.unwrap();
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 4096]);
+            let body = loop {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).into_owned();
+                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                let len = head
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok())
+                    .unwrap_or(0usize);
+                if body.len() >= len {
+                    break body.to_string();
+                }
+            };
+            let mut log = log.lock().unwrap();
+            let reply = replies.get(log.len()).or(replies.last()).unwrap().to_string();
+            log.push(serde_json::from_str(&body).unwrap());
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        }
+    });
+    (url, seen)
+}
+
+fn calls(commands: &[&str]) -> Value {
+    let calls: Vec<Value> = commands
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            json!({"id": format!("c{i}"), "type": "function", "function": {"name": "exec",
+                "arguments": json!({"command": c}).to_string()}})
+        })
+        .collect();
+    json!({"model": "mock", "choices": [{"message": {"content": null, "tool_calls": calls}}]})
+}
+
+/// The whole loop with the real program: the model runs commands, sees their results, and even a
+/// command that searches every process it can see does not find the provider key.
+#[test]
+fn a_model_runs_commands_and_never_finds_the_key() {
+    let dir = Dir::new();
+    let key = "sk-planted-7f3a9c";
+    let key_file = dir.0.join("key");
+    fs::write(&key_file, key).unwrap();
+    fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(dir.inside().join("a.txt"), "alpha").unwrap();
+
+    let p = probe().display();
+    // Searching for the reversed key keeps the key itself out of the command.
+    let backwards: String = key.chars().rev().collect();
+    let search = format!("{p}/p search {backwards}");
+    let done = json!({"model": "mock", "choices": [{"message": {"content": "done"}}]});
+    let (url, seen) = serve(vec![
+        calls(&["cat a.txt; exit 4", &search]),
+        calls(&["sleep 7654324"]),
+        done,
+    ]);
+    let cfg = dir.0.join("cfg.json");
+    let settings = json!({
+        "route": {"base_url": url, "model": "mock", "billing": "metered", "credential_file": key_file},
+        "view": {"read": [dir.inside(), probe()], "timeout_seconds": 1},
+        "limits": {"max_requests": 4, "max_tool_calls": 4}
+    });
+    fs::write(&cfg, settings.to_string()).unwrap();
+    // The control: a process that does hold the key where the search can see it.
+    let planted = Command::new(probe().join("p")).args(["hold", key]).spawn();
+    let mut planted = planted.unwrap();
+    let found = Command::new(probe().join("p")).args(["search", &backwards]).output().unwrap();
+    assert!(String::from_utf8_lossy(&found.stdout).contains("FOUND"), "control: {found:?}");
+    planted.kill().unwrap();
+    planted.wait().unwrap();
+
+    let thread_dir = dir.0.join("thread");
+    let out = Command::new(env!("CARGO_BIN_EXE_skein"))
+        .args(["run", "--prompt", "go", "--config"])
+        .arg(&cfg)
+        .arg("--thread")
+        .arg(&thread_dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0]["tools"][0]["function"]["name"], "exec");
+    let answers = |body: &Value| -> Vec<Value> {
+        let messages = body["messages"].as_array().unwrap().iter();
+        messages
+            .filter(|m| m["role"] == "tool")
+            .map(|m| serde_json::from_str(m["content"].as_str().unwrap()).unwrap())
+            .collect()
+    };
+    let second = answers(&seen[1]);
+    assert_eq!(second[0], json!({"output": "alpha", "exit_code": 4}));
+    let searched = second[1]["output"].as_str().unwrap();
+    assert!(searched.contains("searched") && !searched.contains("FOUND"), "{searched}");
+    let third = answers(&seen[2]);
+    assert!(third[2]["error"].as_str().unwrap().starts_with("timed_out"), "{}", third[2]);
+    assert!(!running("sleep 7654324"));
+
+    let (t, _) = journal::read(&thread_dir).unwrap();
+    let ran = |r: &&Record| matches!(r, Record::Receipt { outcome: Outcome::Tool(t), .. } if t.ran);
+    let intents = |r: &&Record| matches!(r, Record::Intent { effect: Effect::Tool(_), .. });
+    assert_eq!((t.records.iter().filter(intents).count(), t.records.iter().filter(ran).count()), (3, 3));
+}

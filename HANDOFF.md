@@ -115,6 +115,8 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
       - **Subscription route, checked live:** `billing: subscription` speaks the Responses API (`src/responses.rs`) and records `not metered`, tokens and the request id. It is refused without a dated `credits_blocked_on`. The read tool may be used on it; on a remote metered route it waits for the stop line. `tests/subscription.rs` covers each ending against a mock. Live results: `ADR-0009`, "Live check of the implementation".
       - **Sign-in, checked live; renewal, only offline:** `login/skein-login` (Python, standard library only, outside the core) signs in and writes one private file. `src/plan.rs` renews an expired access token once, under a lock, right before a request that needs it, and records it in the journal as its own effect. If a renewal's outcome is unknown, the old token is not sent again and Skein asks for a new sign-in. The gate runs both test sets.
       - `bench/phase1/certify_m1c.py` still writes the old settings. It belongs to the frozen M1C evidence and does not run against this build.
+      - **Read-only `exec`, built:** `view.read` in the settings names the folders. `src/exec.rs` holds the view and its macOS profile, `src/spawn.rs` runs a command as one process group and ends all of it. `tests/view.rs` keeps the escape probes, each with a control outside the view. macOS only; refused elsewhere, and on a remote metered route until the stop line exists.
+      - **Limits of the view:** a command can read other programs' environments and arguments (`L-17`), so secrets exported in the operator's shell are visible to it; Skein's own key is not there. A process that leaves its group can stay alive, still confined. Both must be reconsidered before M2's view that can write. A Git worktree needs its main repository in the view too.
    5. **M1:** `skein ask` on a live route. The owner prefers GPT-6 Luna on his ChatGPT subscription, with DeepSeek through Cloudflare as the metered reference for later comparison. No metered fallback without his authorization. Design: `ADR-0009`. The live experiment is complete: the route works, and its findings are in that ADR. Its ten authorized requests are used, and its sign-in was revoked.
 6. **Known gaps between the code and the amended invariants:**
 
@@ -122,7 +124,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    |---|---|---|
    | `I-7` | No stop line on live routes; a strict cap resets if its ledger is deleted, restored or resolved from another directory | M1; removal of the ledger as an authority |
    | `I-10` | The stale-copy check runs only with a budget | M1 |
-   | `I-13` | A confined process can read the key from the parent's environment; harmless now that Skein no longer takes its key from there, but the operator's shell may still hold others | With `exec`: an escape probe kept as a test |
+   | `I-13` | A command can read the environment and arguments of the operator's other programs (`L-17`). Skein's key is never there, which `tests/view.rs` checks, but other secrets may be | No sandbox rule prevents it. Keep secrets out of environments |
    | `I-14` | Delegation does not exist yet | M3 |
    | `I-16` | No release process | Not scheduled |
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |

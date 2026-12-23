@@ -14,6 +14,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::FromRawFd;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
+use crate::spawn::{create_cloexec_pipe_above_stdio, SpawnAttr, SpawnFileActions};
+#[cfg(target_os = "macos")]
 use std::sync::{Arc, Condvar, Mutex};
 #[cfg(target_os = "macos")]
 use std::thread;
@@ -328,116 +330,6 @@ pub fn resolve_home_params_with_env(
 pub fn resolve_home_params() -> Result<HomeConfinementParams, String> {
     let env_home = std::env::var_os("HOME");
     resolve_home_params_with_env(env_home.as_deref())
-}
-
-#[cfg(target_os = "macos")]
-struct RawFdGuard(libc::c_int);
-
-#[cfg(target_os = "macos")]
-impl Drop for RawFdGuard {
-    fn drop(&mut self) {
-        if self.0 >= 0 {
-            unsafe {
-                libc::close(self.0);
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-struct SpawnFileActions {
-    raw: libc::posix_spawn_file_actions_t,
-}
-
-#[cfg(target_os = "macos")]
-impl SpawnFileActions {
-    fn new() -> Result<Self, String> {
-        let mut raw: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
-        let rc = unsafe { libc::posix_spawn_file_actions_init(&mut raw) };
-        if rc != 0 {
-            return Err(format!(
-                "posix_spawn_file_actions_init failed: {}",
-                std::io::Error::from_raw_os_error(rc)
-            ));
-        }
-        Ok(Self { raw })
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for SpawnFileActions {
-    fn drop(&mut self) {
-        unsafe {
-            libc::posix_spawn_file_actions_destroy(&mut self.raw);
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-struct SpawnAttr {
-    raw: libc::posix_spawnattr_t,
-}
-
-#[cfg(target_os = "macos")]
-impl SpawnAttr {
-    fn new() -> Result<Self, String> {
-        let mut raw: libc::posix_spawnattr_t = std::ptr::null_mut();
-        let rc = unsafe { libc::posix_spawnattr_init(&mut raw) };
-        if rc != 0 {
-            return Err(format!(
-                "posix_spawnattr_init failed: {}",
-                std::io::Error::from_raw_os_error(rc)
-            ));
-        }
-        Ok(Self { raw })
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Drop for SpawnAttr {
-    fn drop(&mut self) {
-        unsafe {
-            libc::posix_spawnattr_destroy(&mut self.raw);
-        }
-    }
-}
-
-/// Create a pipe whose endpoints are guaranteed `FD_CLOEXEC` and `>= 3` so `adddup2` onto
-/// stdio descriptors `1`/`2` never aliases `fildes == newfildes`.
-#[cfg(target_os = "macos")]
-fn create_cloexec_pipe_above_stdio() -> Result<(File, RawFdGuard), String> {
-    let mut fds = [-1 as libc::c_int; 2];
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(format!("pipe failed: {}", std::io::Error::last_os_error()));
-    }
-    let mut rd_guard = RawFdGuard(fds[0]);
-    let mut wr_guard = RawFdGuard(fds[1]);
-
-    for guard in [&mut rd_guard, &mut wr_guard] {
-        if guard.0 <= 2 {
-            let dup = unsafe { libc::fcntl(guard.0, libc::F_DUPFD_CLOEXEC, 3) };
-            if dup < 0 {
-                return Err(format!(
-                    "fcntl(F_DUPFD_CLOEXEC) failed: {}",
-                    std::io::Error::last_os_error()
-                ));
-            }
-            unsafe {
-                libc::close(guard.0);
-            }
-            guard.0 = dup;
-        } else if unsafe { libc::fcntl(guard.0, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-            return Err(format!(
-                "fcntl(F_SETFD, FD_CLOEXEC) failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-    }
-
-    let read_fd = rd_guard.0;
-    rd_guard.0 = -1;
-    let read_file = unsafe { File::from_raw_fd(read_fd) };
-    Ok((read_file, wr_guard))
 }
 
 /// Spawn `exe` inside macOS Seatbelt confinement with scrubbed env, atomic kernel-enforced

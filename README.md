@@ -27,11 +27,11 @@ Early. The foundation works. The agent on top of it mostly does not exist.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Hard spending caps on local routes.
 - A model on your ChatGPT plan, signed in through your browser.
-- One confined tool: reading a file, on macOS, with a local model or your ChatGPT plan.
+- Two confined tools, on macOS, with a local model or your ChatGPT plan: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
 
 **Does not work yet**
 
-- Tools on paid providers, editing files, or running commands.
+- Tools on paid providers, editing files, or running commands that change anything.
 - Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so Skein refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
 - An interactive interface. What exists is [a set of drawings](skein-tui-golden/) with strong opinions.
 - Linux.

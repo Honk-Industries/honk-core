@@ -1,0 +1,287 @@
+//! Shell commands in a read-only view (`ADR-0008` section 2).
+//!
+//! The view is the permission. A command may do anything the operating system lets it, and it lets
+//! it read the named folders and the system's own programs, write to a temporary folder that is
+//! deleted afterwards, and nothing else: no network, no home folder, no key.
+//!
+//! Known limits, all on macOS:
+//! - A command can read the environment and arguments of other programs of the same user (`L-17`).
+//!   No sandbox rule prevents it, so secrets do not belong in environments.
+//! - A command that puts a process in a group of its own can leave it running, still confined and
+//!   limited in processor time.
+//! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
+
+use crate::config::ViewConfig;
+use crate::sandbox::resolve_home_params;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// A view whose folders exist and were checked.
+#[derive(Debug, Clone)]
+pub struct View {
+    folders: Vec<String>,
+    /// No command can read a path that starts with this.
+    credential: Option<String>,
+    timeout: Duration,
+    max_output: usize,
+}
+
+/// How a command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Exited(i32),
+    Signalled(i32),
+    TimedOut,
+    Cancelled,
+}
+
+#[derive(Debug)]
+pub struct Finished {
+    pub end: End,
+    pub output: Output,
+}
+
+/// The start and the end of what a command printed. A read-only command can simply be run again
+/// for the rest.
+#[derive(Debug, Default)]
+pub struct Output {
+    head: Vec<u8>,
+    tail: VecDeque<u8>,
+    total: u64,
+}
+
+impl Output {
+    pub(crate) fn push(&mut self, bytes: &[u8], max: usize) {
+        self.total += bytes.len() as u64;
+        let (first, rest) = bytes.split_at(bytes.len().min((max / 2).saturating_sub(self.head.len())));
+        self.head.extend_from_slice(first);
+        self.tail.extend(&rest[rest.len().saturating_sub(max - max / 2)..]);
+        self.tail.drain(..self.tail.len().saturating_sub(max - max / 2));
+    }
+
+    pub fn omitted(&self) -> u64 {
+        self.total - (self.head.len() + self.tail.len()) as u64
+    }
+
+    pub fn text(&self) -> String {
+        let mut all = self.head.clone();
+        if self.omitted() > 0 {
+            all.extend(format!("\n[{} bytes omitted]\n", self.omitted()).bytes());
+        }
+        all.extend(&self.tail);
+        String::from_utf8_lossy(&all).into_owned()
+    }
+}
+
+impl View {
+    pub fn open(cfg: &ViewConfig, credential_file: Option<&str>) -> Result<Self, String> {
+        if !cfg!(target_os = "macos") {
+            return Err("unsupported_confinement_backend: exec needs macOS for now".to_string());
+        }
+        let home = resolve_home_params()?;
+        let mut folders = Vec::new();
+        for folder in &cfg.read {
+            let real = fs::canonicalize(folder).map_err(|e| format!("view folder {folder:?}: {e}"))?;
+            if !real.is_dir() {
+                return Err(format!("view folder {folder:?} is not a folder"));
+            }
+            let holds = |inner: &str| Path::new(inner).starts_with(&real);
+            if holds(&home.pw_canon_home) || holds(&home.env_canon_home) {
+                return Err(format!("view folder {folder:?} would expose the whole home folder"));
+            }
+            folders.push(plain_path(&real)?);
+        }
+        let credential = match credential_file {
+            Some(file) => Some(plain_path(
+                &fs::canonicalize(file).map_err(|e| format!("credential_file: {e}"))?,
+            )?),
+            None => None,
+        };
+        Ok(Self {
+            folders,
+            credential,
+            timeout: Duration::from_secs(cfg.timeout_seconds),
+            max_output: cfg.max_output_bytes,
+        })
+    }
+
+    pub fn tool_schema(&self) -> Value {
+        json!({
+            "type": "function",
+            "function": {
+                "name": "exec",
+                "description": format!(
+                    "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. Nothing there can be \
+                     changed and there is no network. $TMPDIR is writable and deleted afterwards. \
+                     Output beyond {} bytes loses its middle, so ask for what you need.",
+                    self.folders[0], self.folders.join(", "), self.max_output
+                ),
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["command"],
+                    "properties": {"command": {"type": "string"}}
+                }
+            }
+        })
+    }
+
+    /// Folder names enter as parameters, never as part of the profile's text.
+    fn profile(&self) -> String {
+        let params = |f: &dyn Fn(usize) -> String| -> String { (0..self.folders.len()).map(f).collect() };
+        let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
+        let parents = params(&|i| format!(" (path-ancestors (param \"FOLDER{i}\"))"));
+        let credential = match self.credential {
+            Some(_) => "(deny file-read* file-test-existence file-write* (prefix (param \"CREDENTIAL\")))",
+            None => "",
+        };
+        format!(
+            r#"{BASE}
+(allow file-read-metadata file-test-existence{parents} (path-ancestors (param "TMP")))
+(allow file-read* file-test-existence{folders})
+(allow file-read* file-test-existence file-write* (subpath (param "TMP")))
+(deny file-write-flags)
+{SECRETS}
+{credential}
+"#
+        )
+    }
+}
+
+fn plain_path(path: &Path) -> Result<String, String> {
+    match path.to_str() {
+        Some(p) if !p.bytes().any(|b| b.is_ascii_control()) => Ok(p.to_string()),
+        _ => Err(format!("path {path:?} is not plain text")),
+    }
+}
+
+/// Everything is denied, then what programs need is named. Apple's usual `system.sb` is not
+/// imported: it opens services such as preferences, and a later blanket `deny` does not take back
+/// an earlier `allow` that names something.
+const BASE: &str = r#"(version 1)
+(deny default)
+(deny file-test-existence)
+(import "dyld-support.sb")
+(allow syscall* mach-bootstrap)
+(allow sysctl-read)
+(allow process-fork process-exec file-map-executable)
+(allow signal (target same-sandbox))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.system.notification_center"))
+(allow ipc-posix-shm-read* (ipc-posix-name "apple.shm.notification_center"))
+(allow file-read* file-test-existence file-write-data
+  (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd")
+  (literal "/dev/stdin") (literal "/dev/stdout") (literal "/dev/stderr"))
+(allow file-read* file-test-existence
+  (literal "/") (literal "/dev/random") (literal "/dev/urandom")
+  (subpath "/bin") (subpath "/sbin") (subpath "/usr") (subpath "/System") (subpath "/Library/Apple")
+  (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
+  (subpath "/opt/homebrew/bin") (subpath "/opt/homebrew/sbin") (subpath "/opt/homebrew/opt")
+  (subpath "/opt/homebrew/lib") (subpath "/opt/homebrew/libexec") (subpath "/opt/homebrew/share")
+  (subpath "/opt/homebrew/include") (subpath "/opt/homebrew/Cellar")
+  (subpath "/etc") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/private/var/db/timezone")
+  (literal "/private/var/db/xcode_select_link") (subpath "/private/var/db/dyld"))
+(deny file-read* file-test-existence (subpath "/System/Volumes/Data"))
+(allow file-read-metadata file-test-existence
+  (literal "/tmp") (literal "/var") (literal "/dev") (literal "/opt")
+  (literal "/opt/homebrew") (literal "/Applications") (literal "/Library") (literal "/private/var/db"))
+"#;
+
+/// Names that hold secrets by convention, wherever they are (as in `policy.rs`).
+const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
+  (subpath "/Library/Keychains")
+  (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC])(/|$)")
+  (regex #"/\.[eE][nN][vV]([./]|$)")
+  (regex #"/[kK][eE][yY][cC][hH][aA][iI][nN][sS](/|$)"))"#;
+
+/// A folder of its own for each command.
+struct PrivateFolder(PathBuf);
+
+impl PrivateFolder {
+    fn new() -> Result<Self, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let base = fs::canonicalize(std::env::temp_dir()).map_err(|e| format!("temporary folder: {e}"))?;
+        let path = base.join(format!("skein-{}", crate::durability::random_hex()?));
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .map_err(|e| format!("create temporary folder: {e}"))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for PrivateFolder {
+    fn drop(&mut self) {
+        // A command can take away the permission to delete.
+        if fs::remove_dir_all(&self.0).is_err() {
+            unlock(&self.0);
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// Make every folder below this one ours to change again. Never follows a link.
+fn unlock(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            unlock(&entry.path());
+        }
+    }
+}
+
+/// Runs first, already confined: limit processor time and file size, then become the command.
+/// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`.
+#[cfg(target_os = "macos")]
+const START: &str = "ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\"";
+
+#[cfg(target_os = "macos")]
+const PATH: &str = "PATH=/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:\
+                    /usr/bin:/bin:/usr/sbin:/sbin";
+
+#[cfg(target_os = "macos")]
+impl View {
+    /// Run one command to its end, its time limit or the operator's Ctrl-C. When this returns, its
+    /// whole process group is gone.
+    pub fn run(&self, command: &str, limit: Duration, cancelled: fn() -> bool) -> Result<Finished, String> {
+        let tmp = PrivateFolder::new()?;
+        let tmp_path = plain_path(&tmp.0)?;
+        let limit = limit.min(self.timeout);
+        let mut argv = vec!["/usr/bin/sandbox-exec".to_string(), "-p".into(), self.profile()];
+        let mut define = |name: String, value: &str| argv.extend(["-D".into(), format!("{name}={value}")]);
+        for (i, folder) in self.folders.iter().enumerate() {
+            define(format!("FOLDER{i}"), folder);
+        }
+        define("TMP".into(), &tmp_path);
+        if let Some(credential) = &self.credential {
+            define("CREDENTIAL".into(), credential);
+        }
+        argv.extend(["--", "/bin/sh", "-c", START, "sh"].map(String::from));
+        argv.extend([limit.as_secs().max(1).to_string(), command.to_string()]);
+        let env = [
+            PATH.to_string(),
+            format!("HOME={tmp_path}"),
+            format!("TMPDIR={tmp_path}"),
+            format!("TMPPREFIX={tmp_path}/zsh"),
+            "LC_ALL=en_US.UTF-8".into(),
+            "TERM=dumb".into(),
+            "PAGER=cat".into(),
+            "GIT_PAGER=cat".into(),
+            "GIT_OPTIONAL_LOCKS=0".into(),
+        ];
+        crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled)
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl View {
+    pub fn run(&self, _: &str, _: Duration, _: fn() -> bool) -> Result<Finished, String> {
+        Err("unsupported_confinement_backend: exec needs macOS for now".to_string())
+    }
+}

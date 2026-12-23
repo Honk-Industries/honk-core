@@ -27,6 +27,9 @@ pub struct SkeinConfig {
     pub tools: Option<ToolsConfig>,
     #[serde(default)]
     pub policy: Option<PolicyConfig>,
+    /// What shell commands may touch. Without it there is no `exec` tool.
+    #[serde(default)]
+    pub view: Option<ViewConfig>,
     #[serde(default)]
     pub execution: Option<ExecutionConfig>,
     #[serde(default)]
@@ -85,6 +88,41 @@ pub struct PolicyConfig {
     pub read_deny: Vec<String>,
     #[serde(default)]
     pub hard_deny: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewConfig {
+    /// Absolute paths of the folders commands may read. Commands start in the first.
+    pub read: Vec<String>,
+    /// Limit for one command, in seconds (default 60; 1..=600).
+    #[serde(default = "default_command_timeout_s")]
+    pub timeout_seconds: u64,
+    /// Output kept from one command, in bytes (default 16_384; 256..=262_144).
+    #[serde(default = "default_max_output_bytes")]
+    pub max_output_bytes: usize,
+}
+
+fn default_command_timeout_s() -> u64 {
+    60
+}
+
+impl ViewConfig {
+    fn validate(&self) -> Result<(), String> {
+        if self.read.is_empty() || self.read.iter().any(|f| !Path::new(f).is_absolute()) {
+            return Err("view.read must name at least one folder, by absolute path".to_string());
+        }
+        if !(1..=600).contains(&self.timeout_seconds) {
+            return Err(format!("view.timeout_seconds out of bounds (1..=600): {}", self.timeout_seconds));
+        }
+        if !(256..=262_144).contains(&self.max_output_bytes) {
+            return Err(format!(
+                "view.max_output_bytes out of bounds (256..=262144): {}",
+                self.max_output_bytes
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -570,7 +608,10 @@ impl SkeinConfig {
             }
         }
 
-        if self.read_tool_enabled() {
+        if let Some(view) = &self.view {
+            view.validate()?;
+        }
+        if self.read_tool_enabled() || self.view.is_some() {
             // Plan routes are limited by requests and time. A stop line for money comes first
             // on metered ones.
             if !is_loopback_base_url(&self.route.base_url)
@@ -581,6 +622,8 @@ impl SkeinConfig {
                         .to_string(),
                 );
             }
+        }
+        if self.read_tool_enabled() {
             if self.policy.is_none() {
                 return Err(
                     "tools_require_explicit_policy: policy block is mandatory when tools are enabled"

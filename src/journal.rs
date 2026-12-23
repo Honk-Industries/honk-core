@@ -4,7 +4,7 @@
 //! An assistant message is the receipt of a model call. Everything else is derived: what the
 //! model sees (`render`), what happens next (`next`) and which effects are open.
 
-use crate::durability::{publish_blob, sha256_hex, verify_blob_readonly, ExclusiveLock};
+use crate::durability::{publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder};
-use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -334,14 +333,6 @@ pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
     Ok((t, tail))
 }
 
-fn random_id() -> Result<String, String> {
-    let mut b = [0u8; 16];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| format!("read /dev/urandom: {e}"))?;
-    Ok(crate::durability::hex_encode(&b))
-}
-
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
     ExclusiveLock::try_acquire(&dir.join(LOCK))
         .map_err(|e| format!("flock error: {e}"))?
@@ -395,7 +386,7 @@ impl Journal {
             let unix_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            j.append(Record::Open { thread: random_id()?, renderer: RENDERER, unix_ms })?;
+            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms })?;
         }
         Ok(j)
     }

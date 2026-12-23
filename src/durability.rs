@@ -125,6 +125,15 @@ pub fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// 16 random bytes as hex.
+pub fn random_hex() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| format!("read /dev/urandom: {e}"))?;
+    Ok(hex_encode(&b))
+}
+
 /// Strict ADR-0007 #5 external content-addressed blob publication:
 /// write temp -> sync temp -> verify digest -> rename(2) -> sync parent dir.
 pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> {

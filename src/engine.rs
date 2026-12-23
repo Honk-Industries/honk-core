@@ -6,6 +6,7 @@
 
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLimitsConfig};
 use crate::credential::{is_credential, read_key};
+use crate::exec::{End, View};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
@@ -425,6 +426,47 @@ fn call_model(
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecArgs {
+    command: String,
+}
+
+/// Run one shell command in the view. A failing command is an ordinary result, not an error.
+fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
+    let refuse = |ran: bool, error: String| ToolResult {
+        ran,
+        content: json!({"error": error}).to_string(),
+        error: Some(error),
+    };
+    let args = match validate_no_duplicate_json_keys(&call.function.arguments)
+        .and_then(|()| serde_json::from_str(&call.function.arguments).map_err(|e| e.to_string()))
+    {
+        Ok(ExecArgs { command }) => command,
+        Err(e) => {
+            return refuse(false, format!("invalid_tool_arguments: expected {{\"command\":\"...\"}}: {e}"))
+        }
+    };
+    let done = match view.run(&args, wall, is_cancelled) {
+        Ok(done) => done,
+        Err(e) => return refuse(true, format!("exec_failed: {e}")),
+    };
+    let mut content = json!({"output": done.output.text()});
+    let error = match done.end {
+        End::Exited(code) => {
+            content["exit_code"] = json!(code);
+            None
+        }
+        End::Signalled(signal) => Some(format!("killed_by_signal: {signal}")),
+        End::TimedOut => Some("timed_out: the command was stopped at its time limit".to_string()),
+        End::Cancelled => Some("cancelled: the operator stopped the command".to_string()),
+    };
+    if let Some(e) = &error {
+        content["error"] = json!(e);
+    }
+    ToolResult { ran: true, error, content: content.to_string() }
+}
+
 /// Run one tool call the model asked for. Whatever goes wrong becomes a result it can read.
 fn run_read(
     cfg: &SkeinConfig,
@@ -444,7 +486,7 @@ fn run_read(
     if call.function.name != "read" {
         return refuse(
             false,
-            format!("unsupported_tool_requested: {:?}; only read exists", call.function.name),
+            format!("unsupported_tool_requested: {:?}", call.function.name),
         );
     }
     let args = match parse_read_tool_args(&call.function.arguments) {
@@ -547,8 +589,17 @@ pub fn execute_run(
         );
     }
     cfg.validate()?;
-    let with_tools = cfg.read_tool_enabled();
-    let tools = if with_tools { vec![read_tool_wire_schema()] } else { Vec::new() };
+    let view = cfg
+        .view
+        .as_ref()
+        .map(|v| View::open(v, cfg.route.credential_file.as_deref()))
+        .transpose()?;
+    let mut tools = Vec::new();
+    if cfg.read_tool_enabled() {
+        tools.push(read_tool_wire_schema());
+    }
+    tools.extend(view.as_ref().map(View::tool_schema));
+    let with_tools = !tools.is_empty();
     let limits = cfg.limits.clone().unwrap_or_else(RunLimitsConfig::default);
     let (max_requests, max_wall) = if with_tools {
         (limits.max_requests, Duration::from_secs(limits.max_wall_seconds))
@@ -666,6 +717,8 @@ pub fn execute_run(
                         );
                         let content = json!({"error": error}).to_string();
                         (ToolResult { ran: false, error: Some(error), content }, None)
+                    } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
+                        (run_exec(view, &call, wall), None)
                     } else {
                         run_read(cfg, &id, &call, wall)
                     };
