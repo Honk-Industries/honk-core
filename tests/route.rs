@@ -152,8 +152,10 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
         (vec![("billing", json!("free"))], "unknown variant"),
         (vec![("billing", json!("local"))], "only for loopback"),
         (vec![other("http://provider.example/v1")], "https"),
-        (vec![other("https://user@provider.example/v1")], "user information"),
         (vec![other("https:///v1")], "name a host"),
+        (vec![("provider_only", json!([" "]))], "blank"),
+        (vec![("expected_response_provider", json!(""))], "blank"),
+        (vec![("expected_response_model", json!(""))], "blank"),
         (vec![("credential_file", Value::Null)], "credential_file"),
         (vec![("credential_file", json!("keys/provider"))], "absolute"),
         (vec![("provider_only", Value::Null)], "provider_only"),
@@ -166,6 +168,22 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
     ] {
         let err = change(&pairs).expect_err(why);
         assert!(err.contains(why), "{pairs:?}: {err}");
+    }
+    // Spellings that another URL parser reads as openrouter.ai, or as another host.
+    for odd in [
+        "https://openrouter%2eai/api/v1",
+        "https://openrouter.ai\t/api/v1",
+        "https://openrouter.ai\n/api/v1",
+        "https://openrouter.ai\\../api/v1",
+        "https://openrouter\u{3002}ai/api/v1",
+        "https://open\u{ad}router.ai/api/v1",
+        "https://user@provider.example/v1",
+        "https://provider.example/v1?x=y",
+        "https://provider.example/v1/../v2",
+        "http://127.0.0.1\\@provider.example/v1",
+    ] {
+        let err = change(&[other(odd), ("provider_only", Value::Null)]).expect_err(odd);
+        assert!(err.contains("plain path"), "{odd:?}: {err}");
     }
 }
 
@@ -218,6 +236,24 @@ fn the_key_is_sent_and_kept_nowhere_else() {
     }
     let log = fs::read_to_string(thread.join(journal::FILE)).unwrap();
     assert!(!log.contains("sk-secret"));
+}
+
+#[test]
+fn a_key_repeated_by_the_provider_is_not_recorded() {
+    let dir = Dir::new();
+    let key = dir.file("key.txt", 0o600, "sk-secret");
+    let (url, _) = serve(vec![
+        ("application/json", json!({"error": "bad key sk-secret"}).to_string()),
+        reply("mock", "your key is sk-secret"),
+    ]);
+    let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
+        "credential_file": key}});
+    let thread = dir.0.join("thread");
+    let err = ask(&cfg, "a", &thread).unwrap_err();
+    assert!(err.contains("[key removed]"), "{err}");
+    let text = ask(&cfg, "b", &thread).unwrap().assistant_text;
+    assert_eq!(text, "your key is [key removed]");
+    assert!(!fs::read_to_string(thread.join(journal::FILE)).unwrap().contains("sk-secret"));
 }
 
 #[test]
@@ -312,9 +348,40 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
     for (n, (bad, why)) in [
         (("application/json", cut.to_string()), "cut short: length"),
         (stream(&[delta(json!({"content": "half"}), json!("length"))]), "cut short: length"),
-        (stream(&[call(json!(0), "a"), call(json!(0), "b")]), "changed its id"),
+        (stream(&[call(json!(0), "a"), call(json!(0), "b")]), "id changed part way"),
         (stream(&[call(json!(0), "a"), call(json!(1), "a")]), "used twice"),
         (stream(&[call(Value::Null, "a")]), "missing index"),
+        // A later good ending or a later right name does not repair a reply.
+        (
+            stream(&[
+                delta(json!({"content": "half"}), json!("length")),
+                delta(json!({}), json!("stop")),
+            ]),
+            "cut short: length",
+        ),
+        (
+            stream(&[json!({"model": "other", "choices": [{"delta": {"content": "x"}}]})]),
+            "model changed part way",
+        ),
+        (
+            stream(&[
+                json!({"model": "mock", "provider": "A", "choices": [{"delta": {"content": "x"}}]}),
+                json!({"model": "mock", "provider": "B", "choices": []}),
+            ]),
+            "provider changed part way",
+        ),
+        (stream(&[delta(json!({"content": "x"}), json!("new_kind_of_failure"))]), "cut short"),
+        (stream(&[delta(json!({"tool_calls": {"index": 0}}), Value::Null)]), "expected array"),
+        (
+            stream(&[
+                call(json!(0), "a"),
+                delta(
+                    json!({"tool_calls": [{"index": 0, "function": {"arguments": 5}}]}),
+                    Value::Null,
+                ),
+            ]),
+            "arguments is not text",
+        ),
     ]
     .into_iter()
     .enumerate()

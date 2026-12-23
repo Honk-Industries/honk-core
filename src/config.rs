@@ -337,6 +337,16 @@ impl RouteConfig {
         if self.credential_file.as_deref().is_some_and(|p| !Path::new(p).is_absolute()) {
             return Err("route.credential_file must be an absolute path".to_string());
         }
+        let pins = self.provider_only.iter();
+        let pins = pins.chain(&self.expected_response_provider).chain(&self.expected_response_model);
+        if pins.into_iter().any(|p| p.trim().is_empty()) {
+            return Err("a pinned provider or model name must not be blank".to_string());
+        }
+        // The HTTP client parses this URL again. Plain characters leave nothing to read two ways.
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~/:[]".contains(&b);
+        if !self.base_url.bytes().all(plain) || self.base_url.split('/').any(|p| p == "..") {
+            return Err("route.base_url may hold only a host, a port and a plain path".to_string());
+        }
         if is_loopback_base_url(&self.base_url) {
             return Ok(());
         }
@@ -344,11 +354,11 @@ impl RouteConfig {
             .base_url
             .strip_prefix("https://")
             .ok_or("route.base_url must use https:// unless it is a loopback address")?
-            .split(['/', '?', '#'])
+            .split('/')
             .next()
             .unwrap_or("");
-        if authority.is_empty() || authority.contains('@') {
-            return Err("route.base_url must name a host, without user information".to_string());
+        if authority.is_empty() {
+            return Err("route.base_url must name a host".to_string());
         }
         if self.billing == Billing::Local {
             return Err("route.billing \"local\" is only for loopback addresses".to_string());

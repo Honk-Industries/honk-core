@@ -130,7 +130,7 @@ pub struct ModelReply {
     pub billing: BillingOutcome,
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
-    /// The reply as received.
+    /// The reply as received, except that a repeated key is removed.
     pub raw: String,
     pub error: Option<String>,
 }
@@ -366,19 +366,25 @@ pub fn dispatch(
     }
 
     let unknown = |reason: String| BillingOutcome::Unknown { reason, reported_cost_picos: None };
+    // A provider can repeat the key in an error message. It must not reach any record.
+    let without_key = |raw: String| match api_key.filter(|k| !k.is_empty() && raw.contains(k)) {
+        Some(key) => raw.replace(key, "[key removed]"),
+        None => raw,
+    };
     match req.send_bytes(body) {
         Ok(resp) => {
             let status = resp.status();
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             let (raw, cut) = read_reply(resp.into_reader(), sse);
+            let raw = without_key(raw);
             let mut reply = parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos);
             reply.http_status = Some(status);
             reply.raw = raw;
             reply
         }
         Err(ureq::Error::Status(status, resp)) => {
-            let (raw, _) = read_reply(resp.into_reader(), false);
+            let raw = without_key(read_reply(resp.into_reader(), false).0);
             let error = raw.chars().take(400).collect();
             let billing = unknown(format!("http_error_{status}"));
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
@@ -511,6 +517,29 @@ struct Parts {
     finish: Option<String>,
 }
 
+/// A string that may be absent. Anything else is malformed, never ignored.
+fn optional_str<'a>(v: &'a Value, what: &str) -> Result<&'a str, String> {
+    match v {
+        Value::Null => Ok(""),
+        Value::String(s) => Ok(s),
+        _ => Err(format!("invalid reply: {what} is not text")),
+    }
+}
+
+/// Later chunks may repeat a value but not change it.
+fn keep_first(slot: &mut Option<String>, v: &Value, what: &str) -> Result<(), String> {
+    let new = optional_str(v, what)?;
+    if !new.is_empty() && slot.get_or_insert_with(|| new.to_string()) != new {
+        return Err(format!("invalid reply: {what} changed part way"));
+    }
+    Ok(())
+}
+
+/// Whether a reply that ended this way is whole.
+fn ended_well(finish: Option<&str>) -> bool {
+    matches!(finish, None | Some("stop" | "tool_calls"))
+}
+
 /// One tool call of a stream, by its index: its id and name arrive once, its arguments in pieces.
 #[derive(Default)]
 struct CallPieces {
@@ -521,15 +550,15 @@ struct CallPieces {
 
 impl CallPieces {
     fn add(&mut self, piece: &Value) -> Result<(), String> {
-        for (slot, value) in
-            [(&mut self.id, &piece["id"]), (&mut self.name, &piece["function"]["name"])]
+        let function = &piece["function"];
+        if !matches!(piece["type"].as_str(), None | Some("" | "function"))
+            || !(function.is_null() || function.is_object())
         {
-            let Some(new) = value.as_str().filter(|s| !s.is_empty()) else { continue };
-            if slot.get_or_insert_with(|| new.to_string()) != new {
-                return Err("invalid tool_calls: a call changed its id or name".into());
-            }
+            return Err("invalid tool_calls: not a function call".into());
         }
-        self.arguments.push_str(piece["function"]["arguments"].as_str().unwrap_or(""));
+        keep_first(&mut self.id, &piece["id"], "tool call id")?;
+        keep_first(&mut self.name, &function["name"], "tool call name")?;
+        self.arguments.push_str(optional_str(&function["arguments"], "tool call arguments")?);
         Ok(())
     }
 }
@@ -537,12 +566,10 @@ impl CallPieces {
 impl Parts {
     /// Take the fields that any reply object can carry. Reports an error sent inside a 200.
     fn absorb(&mut self, obj: &Value) -> Result<(), String> {
-        for (key, slot) in
-            [("provider", &mut self.provider), ("model", &mut self.model), ("id", &mut self.id)]
-        {
-            if let Some(s) = obj[key].as_str() {
-                *slot = Some(s.to_string());
-            }
+        keep_first(&mut self.provider, &obj["provider"], "provider")?;
+        keep_first(&mut self.model, &obj["model"], "model")?;
+        if self.id.is_none() {
+            self.id = obj["id"].as_str().map(Into::into);
         }
         match &obj["usage"] {
             Value::Null => {}
@@ -590,16 +617,24 @@ impl Parts {
             }
             let obj = reply_object(data)?;
             self.absorb(&obj)?;
-            if let Some(d) = obj.pointer("/choices/0/delta/content").and_then(Value::as_str) {
-                self.text.get_or_insert_default().push_str(d);
+            let choice = &obj["choices"][0];
+            let content = &choice["delta"]["content"];
+            if !content.is_null() {
+                self.text.get_or_insert_default().push_str(optional_str(content, "content")?);
             }
-            let pieces = obj.pointer("/choices/0/delta/tool_calls").and_then(Value::as_array);
-            for piece in pieces.into_iter().flatten() {
+            let pieces = match &choice["delta"]["tool_calls"] {
+                Value::Null => &[],
+                Value::Array(pieces) => pieces.as_slice(),
+                _ => return Err("invalid tool_calls: expected array".into()),
+            };
+            for piece in pieces {
                 let index = piece["index"].as_u64().ok_or("invalid tool_calls: missing index")?;
                 calls.entry(index).or_default().add(piece)?;
             }
-            if let Some(f) = obj.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
-                self.finish = Some(f.to_string());
+            // A bad ending is never replaced by a good one.
+            let finish = optional_str(&choice["finish_reason"], "finish_reason")?;
+            if !finish.is_empty() && ended_well(self.finish.as_deref()) {
+                self.finish = Some(finish.to_string());
             }
         }
         Ok(false)
@@ -622,8 +657,9 @@ fn parse_reply(
         (None, Ok(false)) => (ReplyStatus::Incomplete, Some("incomplete SSE response".into())),
         (None, Err(e)) => (ReplyStatus::Failed, Some(e)),
         // Cut short by a limit or a filter. The text stays in the record but is not an answer.
-        (None, Ok(true)) if matches!(p.finish.as_deref(), Some("length" | "content_filter" | "error")) => {
-            (ReplyStatus::Failed, Some(format!("reply was cut short: {}", p.finish.as_deref().unwrap_or(""))))
+        (None, Ok(true)) if !ended_well(p.finish.as_deref()) => {
+            let why = p.finish.as_deref().unwrap_or_default();
+            (ReplyStatus::Failed, Some(format!("reply was cut short: {why}")))
         }
         (None, Ok(true)) if p.text.is_none() && p.tool_calls.is_empty() => {
             (ReplyStatus::Failed, Some("reply has no content".into()))
