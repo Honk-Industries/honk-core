@@ -1,0 +1,36 @@
+@cat on goose
+...c.c.....
+...ccc.cc..
+..ccccccccC
+...cccccccC
+..bbbbsbbC.
+.dbkkbbbbd.
+..bbddbbb..
+...bbbbb...
+@cat 2
+..c.c......
+..ccc.ccc..
+..cccccccc.
+...ccccccCC
+..bbbbsbb.C
+.dbkkbbbbd.
+..bbddbbb..
+...bbbbb...
+@cat 3
+.c..c......
+.cccc.ccc..
+.cccccccccC
+...bbccccC.
+..bbbbsbb..
+.dbkkbbbbd.
+..bbddbbb..
+...bbbbb...
+@cat sits
+..c.c......
+..ccc......
+..ecec.....
+..ccc...C..
+...ccc..C..
+...cccc.C..
+...cccccc..
+...c.c.cc..
