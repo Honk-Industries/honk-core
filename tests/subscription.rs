@@ -335,6 +335,8 @@ fn only_a_completed_reply_is_an_answer() {
         (late(ended("response.failed", json!({"error": limit}))), ReplyStatus::Failed, "settings/usage"),
         (late(completed(json!([said("x")]))), ReplyStatus::Failed, "ended twice"),
         (late(created("sol")), ReplyStatus::Failed, "model changed part way"),
+        (late(json!({"type": "response.output_item.done", "item": said("y")})),
+            ReplyStatus::Failed, "after the ending"),
         // An unsound item counts even if the ending leaves it out.
         (sse(&[created("luna"), json!({"type": "response.output_item.done", "item": foreign}),
             completed(json!([said("x")]))]), ReplyStatus::Failed, "unknown namespace"),
@@ -374,11 +376,15 @@ fn a_failure_after_a_tool_call_runs_nothing() {
     }
     let dir = Dir::new();
     let call = json!({"type": "function_call", "call_id": "c", "name": "read", "arguments": "{}"});
-    let (url, seen) = serve(vec![sse(&[
-        created("luna"),
-        completed(json!([call])),
-        ended("response.failed", json!({"error": {"code": "server_error", "message": "late"}})),
-    ])]);
+    // Not even an end marker hides it.
+    let mut body = sse(&[created("luna"), completed(json!([call]))]);
+    body.1 += "data: [DONE]\n\n";
+    body.1 += &sse(&[ended(
+        "response.failed",
+        json!({"error": {"code": "server_error", "message": "late"}}),
+    )])
+    .1;
+    let (url, seen) = serve(vec![body]);
     let mut cfg = config(&url, &dir.sign_in());
     cfg["tools"] = json!({"read": {"enabled": true}});
     cfg["policy"] = json!({"read_allow": [dir.0]});

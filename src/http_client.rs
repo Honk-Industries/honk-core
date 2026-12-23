@@ -429,7 +429,8 @@ pub fn dispatch(
             let id = request_id(&resp);
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
-            let (raw, cut) = read_reply(resp.into_reader(), sse);
+            // Only chat streams end with [DONE]. A Responses stream is read to its real end.
+            let (raw, cut) = read_reply(resp.into_reader(), sse && api == Api::Chat);
             let mut reply = match api {
                 Api::Chat => {
                     parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos)
@@ -474,6 +475,7 @@ pub fn dispatch(
 }
 
 /// Providers can repeat a key, usually in an error message. No record may hold it.
+/// This is for honest mistakes: a hostile provider can disguise a key it already has.
 /// Looks at the parsed parts, where chunks are joined, and at the body or each event of a stream
 /// with escapes decoded.
 /// A key has no characters that JSON escapes, so plain searches are enough.

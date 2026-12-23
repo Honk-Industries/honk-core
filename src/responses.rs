@@ -78,7 +78,7 @@ pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
     let (mut partial, mut items) = (String::new(), Vec::new());
     for data in raw.lines().filter_map(|l| l.trim().strip_prefix("data:")).map(str::trim) {
         if data == "[DONE]" {
-            break;
+            continue;
         }
         let taken = match reply_object(data) {
             Err(_) if reply.status == ReplyStatus::Completed => continue,
@@ -120,6 +120,9 @@ fn event(
     match ev["type"].as_str() {
         Some("response.output_text.delta") => {
             partial.push_str(optional_str(&ev["delta"], "text delta")?)
+        }
+        Some("response.output_item.done") if reply.status == ReplyStatus::Completed => {
+            return Err("invalid reply: an item came after the ending".to_string())
         }
         Some("response.output_item.done") => items.push(ev["item"].clone()),
         Some("response.failed") => return Err(explain(&response["error"])),
