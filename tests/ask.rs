@@ -62,6 +62,20 @@ impl Drop for Home {
     }
 }
 
+/// Skein never waits for a thread that is in use. Here, a program started by another test holds a
+/// copy of every open lock for a moment, so these tests do.
+fn unlocked<T>(mut act: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let began = std::time::Instant::now();
+    loop {
+        match act() {
+            Err(e) if e.starts_with("writer_locked") && began.elapsed().as_secs() < 2 => {
+                thread::sleep(std::time::Duration::from_millis(10))
+            }
+            done => return done,
+        }
+    }
+}
+
 fn text(o: &[u8]) -> String {
     String::from_utf8(o.to_vec()).unwrap()
 }
@@ -206,7 +220,8 @@ fn what_a_tool_was_asked_stays_on_its_line_too() {
     home.write("roles/look.json", &json!({"routes": ["mock"], "view": {"read": ["."]}}));
     let out = home.skein(&["ask", "?"]);
     let err = text(&out.stderr);
-    assert!(out.status.success() && err.contains("> no ne true ERROR: forged"), "{err}");
+    assert!(out.status.success(), "{err}");
+    assert!(err.lines().any(|l| l.starts_with("> no") && l.contains("ERROR: forged")), "{err}");
     assert!(!err.contains(['\u{2028}', '\u{2029}']) && !err.lines().any(|l| l.starts_with("warning")), "{err}");
 }
 
@@ -219,9 +234,43 @@ fn the_first_folder_owns_a_thread() {
     fs::create_dir_all(&two).unwrap();
     drop(Journal::open(&one).unwrap());
     fs::copy(one.join(journal::FILE), two.join(journal::FILE)).unwrap();
-    assert_eq!(Journal::open(&one).unwrap().anchor(&anchors), Ok(()));
-    assert!(Journal::open(&two).unwrap().anchor(&anchors).unwrap_err().contains("skein fork"));
-    assert_eq!(Journal::open(&one).unwrap().anchor(&anchors), Ok(()));
+    assert_eq!(unlocked(|| Journal::open(&one)).unwrap().anchor(&anchors), Ok(()));
+    assert!(unlocked(|| Journal::open(&two)).unwrap().anchor(&anchors).unwrap_err().contains("skein fork"));
+    assert_eq!(unlocked(|| Journal::open(&one)).unwrap().anchor(&anchors), Ok(()));
+}
+
+/// The same, at the same moment: only one of them ever sends anything.
+#[test]
+fn two_copies_at_once_cannot_both_go_on() {
+    for _ in 0..40 {
+        let (url, seen) = serve(vec![says("ok")]);
+        let home = Home::new(&url);
+        let anchors = home.0.join("anchors");
+        fs::create_dir_all(&anchors).unwrap();
+        let folders = ["one", "two"].map(|n| home.0.join(n));
+        drop(Journal::open_for(&folders[0], Some("look")).unwrap());
+        fs::create_dir_all(&folders[1]).unwrap();
+        fs::copy(folders[0].join(journal::FILE), folders[1].join(journal::FILE)).unwrap();
+        let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let done = thread::scope(|s| {
+            let runs = folders.each_ref().map(|dir| {
+                let (cfg, anchors, start) = (&cfg, &anchors, &start);
+                s.spawn(move || {
+                    start.wait();
+                    let run = || {
+                        let extras = Extras { anchors: Some(anchors), role: Some("look"), ..Extras::default() };
+                        execute(cfg, "a", Go::Say("hi"), Some(dir), CrashStep::None, CancelBoundary::None, extras)
+                    };
+                    unlocked(run).is_ok()
+                })
+            });
+            runs.map(|r| r.join().unwrap())
+        });
+        assert_eq!(done.iter().filter(|ok| **ok).count(), 1, "{done:?}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(fs::read_dir(&anchors).unwrap().count(), 1, "nothing is left beside the anchor");
+    }
 }
 
 #[test]
@@ -426,7 +475,8 @@ fn a_paid_run_stops_at_the_line_before_sending() {
     call("old", Api::Chat, Some(paid)).into_iter().for_each(|r| j.append(r).unwrap());
     drop(j);
     let run = |op: &str| {
-        execute(&cfg, op, Go::Say("hi"), Some(&dir), CrashStep::None, CancelBoundary::None, Extras::default())
+        let go = Go::Say("hi");
+        unlocked(|| execute(&cfg, op, go, Some(&dir), CrashStep::None, CancelBoundary::None, Extras::default()))
     };
     let err = run("a").unwrap_err();
     assert!(err.contains("stop line $5"), "{err}");

@@ -469,7 +469,7 @@ impl Journal {
         let last = self.thread.shas.last().map_or("", |s| s);
         // The first folder to come here owns the thread, even before anything is started in it.
         // Linking a finished file is all or nothing, so a crash cannot leave an empty claim.
-        let claim = file.with_extension(format!("claim-{}", std::process::id()));
+        let claim = file.with_extension(random_hex()?);
         let linked = fs::write(&claim, format!("{last}\n{own}"))
             .and_then(|()| fs::hard_link(&claim, &file));
         let _ = fs::remove_file(&claim);
@@ -522,7 +522,7 @@ impl Journal {
         self.thread.shas.push(sha.to_string());
         if let (Some((anchor, own)), Some(Record::Intent { .. })) = (&self.anchor, self.thread.records.last()) {
             // Before the effect starts. Not synced: losing it only makes detection weaker.
-            let new = anchor.with_extension("new");
+            let new = anchor.with_extension(random_hex()?);
             fs::write(&new, format!("{}\n{own}", self.thread.shas.last().map_or("", |s| s)))
                 .and_then(|()| fs::rename(&new, anchor))
                 .map_err(|e| format!("write anchor: {e}"))?;

@@ -87,7 +87,7 @@ fn clean(text: &str) -> String {
         .map(|c| match c {
             '\n' | '\t' => c,
             // Also the characters that silently reorder a line.
-            c if c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => '\u{fffd}',
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => '\u{fffd}',
             c => c,
         })
         .collect()
@@ -235,7 +235,9 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
         return format!("skein fork{role} --thread {name}");
     }
     if error.contains("--accept-unknown-cost") {
-        return format!("{ask} --accept-unknown-cost   (after checking the provider's record)");
+        let unanswered = journal::read(dir).is_ok_and(|(t, _)| t.last_call_unanswered());
+        let resend = if unanswered { " --resend" } else { "" };
+        return format!("{ask}{resend} --accept-unknown-cost   (after checking the provider's record)");
     }
     if error.contains("belongs to ") {
         return "use the role named above".to_string();
@@ -333,7 +335,8 @@ pub fn ask(args: &[String]) -> Result<(), String> {
             let _ = std::fs::remove_dir(&dir);
             return one_line(&e);
         }
-        format!("{}\nThe thread is kept. Next: {}", one_line(&e), way_on(&name, &dir, &e, role))
+        let next = clean(&way_on(&name, &dir, &e, role));
+        format!("{}\nThe thread is kept. Next: {next}", one_line(&e))
     })
 }
 
