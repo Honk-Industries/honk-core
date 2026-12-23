@@ -190,7 +190,7 @@ Living register preserving **reusable techniques**, **measured trade-offs**, and
 
 **Owner direction, 2026-12-23**
 
-- **Concurrency:** bounded and aware of the workload, not one command at a time. Light investigations may run together. Builds and other expensive work are held back. Three things are kept apart: what a command may access, how much it costs the machine, and whether it conflicts with another operation. Reading is not always cheap and writing is not always expensive, so a view does not decide this. No guessing from command text and no elaborate classification.
+- **Concurrency:** large parallel investigations are wanted, and the four kinds of work in `PRD.md` section 4 ("Parallel work") need not share one limit. Restraint is for competing local work that is heavy, such as several builds at once. Three things are kept apart: what a command may access, how much it costs the machine, and whether it conflicts with another operation. Reading is not always cheap and writing is not always expensive, so a view does not decide this. No guessing from command text and no elaborate classification.
 - **Terminal interface:** clocks, spinners and animations are allowed, and its design stays the owner's. The limits are needless redraws, wakeups and resource use (`I-18`).
 - **Durability:** today's guarantees stay until a proposed change has a defensible failure model.
 - **Sleep:** respected by default, with an explicit keep-awake policy that lasts only as long as its task.
@@ -199,7 +199,7 @@ Living register preserving **reusable techniques**, **measured trade-offs**, and
 
 **Open questions**
 
-1. Who says that work is expensive or conflicts with other work, if not the command text or the view? **HYPOTHESIS:** one small limit on commands running at once, shared with child agents, plus a way for whoever starts a command to ask for a turn of its own, may be enough.
+1. Who says that local work is heavy or conflicts with other work, if not the command text or the view? **HYPOTHESIS:** whoever starts it says so, and only such work waits its turn. Remote inference is limited only by the operator, the budget and the provider.
 2. For each kind of journal record, what is lost after a process crash, a kernel panic and a power cut under each kind of flush? **Candidate to test, not adopted:** one full flush before each model request and each irreversible action, and barriers between them.
 3. How often does sleep really break a request, and how does Skein notice quickly after waking?
 4. Which interruptions qualify for a resend?
