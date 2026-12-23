@@ -102,7 +102,7 @@ def verified_identity(token, keys, client_id, nonce, now):
                  and rs256_ok(f"{head}.{body}".encode(), unb64(signature), matching[0]))
         claims = json.loads(unb64(body)) if sound else None
         sound = isinstance(claims, dict)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         sound = False
     if not sound:
         raise Refused("the identity token's signature is not valid")
@@ -225,8 +225,8 @@ def sign_in(path, open_browser, now=time.time, wait=WAIT_SECONDS):
         if not known:
             ask["agent_name_hint"] = "Skein"
         # No id_token_hint: a browser's address is visible to other programs on this computer.
-        open_browser(f"{AUTHORIZE}?{urllib.parse.urlencode(ask)}")
         try:
+            open_browser(f"{AUTHORIZE}?{urllib.parse.urlencode(ask)}")
             answer = found.get(timeout=wait)
         except queue.Empty:
             raise Refused("no answer from the browser in time") from None

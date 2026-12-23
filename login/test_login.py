@@ -271,6 +271,7 @@ class Signature(unittest.TestCase):
             "no kid": KEY.sign(self.claims, {"alg": "RS256"}), "two parts": f"{head}.{body}", "empty": "", "absent": None,
             "padding": good + "==", "stray character": good + "!", "new line": good + "\n",
             "a list": KEY.sign([]), "null": KEY.sign(None), "a string": KEY.sign("sub"),
+            "deeply nested": login.b64(b"[" * 200_000) + "." + body + "." + signature,
         }.items():
             with self.subTest(name), self.assertRaisesRegex(login.Refused, "signature"):
                 self.check(bad)
