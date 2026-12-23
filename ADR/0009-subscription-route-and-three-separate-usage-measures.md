@@ -177,9 +177,29 @@ This matters because each request resends the whole history. Without caching, a 
 
 **Not tested:** reasoning items (none were produced at low effort), long answers, a usage-limit error, an interrupted stream, token renewal, and whether Luna is good enough for real work.
 
+## Live check of the implementation
+
+Run on 2026-12-23 with Skein itself at `5c4884f`, one account, after a new sign-in and the owner's confirmation of the credit settings. Five requests were allowed and four were used, all in one thread. No retry, no metered request. Each case ran once, so this shows that the route works, not how well or how fast.
+
+| Checked | Result |
+|---|---|
+| Sign-in through the browser, as a new app named Skein | Worked. The saved file has mode `0600` |
+| HTTPS with the compiled-in roots | Worked |
+| Model | All four replies name exactly `gpt-6-luna` |
+| Stream | All four ended with `response.completed` |
+| Tool call | Luna called `read` on an 8 KB file, the sandbox ran it, and the answer used its content |
+| History | A later turn quoted a line of that file without reading it again |
+| Caching with `session-id` | The later turn read 1,876 of 1,920 prompt tokens from the cache |
+| Accounting | Every reply is recorded as `not metered`, with tokens and OpenAI's request id |
+| Journal | Clean, no open effects. All four requests rebuild to their recorded hash. No token in the journal or the output |
+
+**Still not tested live:** token renewal; a usage-limit or permission error; an interrupted or very long stream; replaying encrypted reasoning, because Luna produced none at low effort; several tool calls in one reply; and what happens when the app limit is reached. Whether the credit settings really prevent spending rests on OpenAI's documentation and the owner's confirmation.
+
+**Noticed:** OpenAI adds safety-classification metadata about the prompt to the stream. Skein keeps it with the raw reply in the local journal and never sends it back.
+
 ## Verification status
 
-`accepted; the route, sign-in and renewal are built and tested offline, not yet live (state: HANDOFF.md). Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
+`accepted; the route and the sign-in are built and checked live; renewal is tested offline only. Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
 
 ## Revisit this decision if
 
