@@ -1,5 +1,6 @@
 //! The interface: where the keyboard is, what Enter will do, and nothing about the work itself.
 
+use crate::cited::Stands;
 use crate::code;
 use crate::dogs;
 use crate::goose;
@@ -17,6 +18,8 @@ pub enum Place {
     /// A conversation that has not begun: the greeting and an empty line.
     Start,
     Code(String, String),
+    /// Lines of a file as the model was shown them, and the entry that names them.
+    Saw(String, String, usize, usize, usize),
     Turns(String),
     /// The turns in which one line of a file came up.
     Lines(String, String, usize),
@@ -35,7 +38,7 @@ impl Place {
     /// Who typed words go to here. Nobody: they start something new.
     fn who(&self) -> Option<&str> {
         match self {
-            Self::Talk(w) | Self::Workers(w) | Self::Worker(w) | Self::All(w) | Self::Detail(w, _) | Self::Cost(w) | Self::Code(w, _) | Self::Turns(w) | Self::Lines(w, ..) | Self::Turn(w, _) => Some(w),
+            Self::Talk(w) | Self::Workers(w) | Self::Worker(w) | Self::All(w) | Self::Detail(w, _) | Self::Cost(w) | Self::Code(w, _) | Self::Saw(w, ..) | Self::Turns(w) | Self::Lines(w, ..) | Self::Turn(w, _) => Some(w),
             _ => None,
         }
     }
@@ -47,6 +50,10 @@ struct Screen {
     scroll: usize,
     /// The other end of the marked lines, in a file.
     mark: Option<usize>,
+    /// The reference that led to this file: its lines, and the entry that names them.
+    cited: Option<(usize, usize, usize)>,
+    /// Where the reference put him: the line, and the other end of what it marked.
+    stood: Option<(usize, Option<usize>)>,
 }
 
 #[derive(Default, Clone)]
@@ -377,14 +384,16 @@ impl App {
             if matches!(place, Place::Workers(_)) {
                 self.board = Board { open: None, more: false };
             }
-            self.stack.push(Screen { place: place.clone(), sel: None, scroll: 0, mark: None });
+            self.stack.push(Screen { place: place.clone(), sel: None, scroll: 0, mark: None, cited: None, stood: None });
         }
         // In the middle of the screen, where the eye is.
         if let (Place::Code(..), Some(page)) = (&place, self.page()) {
             let h = self.body_height();
+            // Below the rows that stay, or they would cover it.
+            let above = self.pin(h).max(h / 3);
             if let Some(s) = self.stack.last_mut() {
                 let at = page.iter().position(|l| l.to.is_some() && l.to == s.sel).unwrap_or(0);
-                s.scroll = at.saturating_sub(h / 3);
+                s.scroll = at.saturating_sub(above);
             }
         }
         if let Place::Talk(w) | Place::Worker(w) = &place {
@@ -428,19 +437,60 @@ impl App {
                     self.go(Place::Turn(w, i));
                 }
             }
-            Target::Code(path, line, end) => {
+            Target::Code(path, line, end, by) => {
                 // A file opened from nowhere is looked at with the last conversation.
                 let who = self.place().who().map(str::to_string).or_else(|| view::last_talk(&self.m).map(|a| a.who.clone()));
-                if let Some(w) = who {
-                    let place = Place::Code(w, path);
-                    self.stack.retain(|s| s.place != place);
-                    let mark = (end > line).then_some(end);
-                    self.stack.push(Screen { place: place.clone(), sel: Some(Target::Line(line)), scroll: 0, mark });
-                    self.go(place);
+                let Some(w) = who else { return };
+                let cited = by.map(|by| (line, end, by));
+                let known = cited.and_then(|c| self.cite(&w, &path, c));
+                match (&known, known.as_ref().and_then(|c| c.now())) {
+                    // Marked only if all of it was shown.
+                    (Some(c), Some((from, to))) => {
+                        let mark = (to > from && c.seen.len() == end - line + 1).then_some(to);
+                        self.open_file(w, path, from, mark, cited);
+                    }
+                    (Some(c), None) if matches!(c.stands, Stands::Changed | Stands::Absent) || code::read(&path).is_none() => self.go(Place::Saw(w, path, line, end, by.unwrap_or(0))),
+                    // Only the number is known.
+                    (Some(_), None) => self.open_file(w, path, line, None, cited),
+                    (None, _) => self.open_file(w, path, line, (end > line).then_some(end), None),
                 }
             }
             Target::Line(_) => {}
         }
+    }
+
+    fn open_file(&mut self, who: String, path: String, line: usize, mark: Option<usize>, cited: Option<(usize, usize, usize)>) {
+        let place = Place::Code(who, path);
+        self.stack.retain(|s| s.place != place);
+        self.stack.push(Screen { place: place.clone(), sel: Some(Target::Line(line)), scroll: 0, mark, cited, stood: Some((line, mark)) });
+        self.go(place);
+    }
+
+    /// The file was edited while it is open: what he is at moves with its text, if he is still
+    /// where the reference led. The remark above it says so.
+    fn keep_up(&mut self) {
+        let Some((to, end)) = self.cited().and_then(|c| c.now()) else { return };
+        let Some(s) = self.stack.last_mut() else { return };
+        let Some((from, mark)) = s.stood.filter(|s| s.0 != to) else { return };
+        let new = mark.map(|_| end);
+        s.stood = Some((to, new));
+        // What he has marked himself is his.
+        if s.sel == Some(Target::Line(from)) && s.mark == mark {
+            s.sel = Some(Target::Line(to));
+            s.mark = new;
+            s.scroll = (s.scroll + to).saturating_sub(from);
+        }
+    }
+
+    fn cite(&self, who: &str, path: &str, (line, end, by): (usize, usize, usize)) -> Option<view::Cite> {
+        Some(view::cite(self.m.get(who)?, path, line, end, by))
+    }
+
+    /// What is known of the reference that led to the file on the screen, as the file is now.
+    fn cited(&self) -> Option<view::Cite> {
+        let s = self.stack.last()?;
+        let Place::Code(who, path) = &s.place else { return None };
+        self.cite(who, path, s.cited?)
     }
 
     fn page(&self) -> Option<Page> {
@@ -448,7 +498,13 @@ impl App {
         let agent = |who: &str| self.m.get(who);
         Some(match self.place() {
             Place::Talk(_) | Place::Start => return None,
-            Place::Code(a, path) => view::source(agent(a)?, path, self.marked().filter(|m| m.0 != m.1), w),
+            // It went away while it was open.
+            Place::Code(a, path) if self.stack.last().is_some_and(|s| s.cited.is_some()) && code::read(path).is_none() => {
+                let (line, end, by) = self.stack.last()?.cited?;
+                view::saw(agent(a)?, path, line, end, by, self.m.now, w)
+            }
+            Place::Code(a, path) => view::source(agent(a)?, path, self.marked().filter(|m| m.0 != m.1), self.cited().as_ref(), self.m.now, w),
+            Place::Saw(a, path, line, end, by) => view::saw(agent(a)?, path, *line, *end, *by, self.m.now, w),
             Place::Turns(a) => view::turns(agent(a)?, self.m.now, w, None),
             Place::Lines(a, path, n) => view::turns(agent(a)?, self.m.now, w, Some((path, *n))),
             Place::Turn(a, i) => view::one_turn(agent(a)?, *i, w),
@@ -519,8 +575,7 @@ impl App {
                         Target::More => "Enter shows them all".into(),
                         Target::Code(path, ..) => format!("Enter opens {path}"),
                         Target::Link(_, t) => match &**t {
-                            Target::Code(path, line, _) if *line > 1 => format!("Enter opens {path} at {line}"),
-                            Target::Code(path, ..) => format!("Enter opens {path}"),
+                            Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
                             _ => "Enter opens the whole output".into(),
                         },
                         Target::Detail(_) => "Enter opens the output".into(),
@@ -602,6 +657,7 @@ impl App {
                     }
                 }
             }
+            Place::Saw(_, path, ..) if code::read(path).is_some() => t.push("→ the file as it is now".into()),
             Place::Code(w, path) => {
                 if let (Some(a), Some((n, _))) = (self.m.get(w), self.marked()) {
                     if !view::about_line(a, path, n).is_empty() {
@@ -869,6 +925,7 @@ impl App {
     // ---- keys ----
 
     fn key(&mut self, k: Key) -> Result<bool, String> {
+        self.keep_up();
         let had_note = self.note.take().is_some();
         if !matches!(k, Key::Up | Key::Down | Key::Enter) {
             self.pick = 0;
@@ -877,7 +934,7 @@ impl App {
         let empty = self.line().is_empty();
         match k {
             // As in every pager, where there is something to read and nothing to choose.
-            Key::Text(t) if t == " " && empty && matches!(self.place(), Place::All(_) | Place::Detail(..) | Place::Help | Place::Report | Place::Worker(_)) => self.scroll(self.term.h as isize * 2 / 3),
+            Key::Text(t) if t == " " && empty && matches!(self.place(), Place::All(_) | Place::Detail(..) | Place::Saw(..) | Place::Help | Place::Report | Place::Worker(_)) => self.scroll(self.term.h as isize * 2 / 3),
             Key::Text(t) => self.editor().insert(&t),
             Key::Paste(t) => self.editor().insert(&t),
             Key::NewLine => self.editor().insert("\n"),
@@ -898,6 +955,11 @@ impl App {
                 (Place::Talk(w), _) => {
                     if let Some(i) = self.m.get(&w).and_then(|a| a.turns().last().copied()) {
                         self.go(Place::Turn(w, i));
+                    }
+                }
+                (Place::Saw(w, path, line, end, by), _) => {
+                    if code::read(&path).is_some() {
+                        self.open_file(w, path, line, None, Some((line, end, by)));
                     }
                 }
                 (Place::Code(w, path), Some(Target::Line(n))) => {
@@ -1081,7 +1143,8 @@ impl App {
     fn pin(&self, h: usize) -> usize {
         match self.place() {
             Place::Desk => view::pinned(&self.m, self.term.w).min(h / 2),
-            Place::Code(..) | Place::Turns(_) if h > 8 => 2,
+            Place::Code(..) if h > 8 => 2 + self.cited().map_or(0, |c| view::cite_rows(&c, self.m.now, self.term.w.min(130)).len()).min(h / 2),
+            Place::Turns(_) if h > 8 => 2,
             _ => 0,
         }
     }
@@ -1378,8 +1441,9 @@ impl App {
         let first = page.iter().find(|l| desk && matches!((&l.to, &asking), (Some(Target::Talk(w)), Some(a)) if w == a));
         let last = page.iter().rev().find(|l| (desk || matches!(s.place, Place::Turns(_))) && l.to.is_some());
         s.sel = first.or(last).and_then(|l| l.to.clone());
-        // In a text, the first place in a file, before outputs and neighbours.
-        let file = heads.iter().find(|(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(..))));
+        // In a text, the first line it names, then the first file, before outputs and neighbours.
+        let code = |line: bool| heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line)));
+        let file = code(true).or_else(|| code(false));
         s.sel = s.sel.take().or_else(|| file.or(heads.first()).map(|x| x.1.clone()));
         self.show_selected(&page);
     }
@@ -1393,6 +1457,7 @@ impl App {
     }
 
     fn paint(&mut self) {
+        self.keep_up();
         self.settle_selection();
         // What is marked at first is as much a choice as what he marks himself.
         if let (None, Some(q)) = (&self.picked, self.line().strip_prefix("/find ").filter(|q| !q.trim().is_empty())) {

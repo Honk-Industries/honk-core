@@ -172,6 +172,16 @@ impl<'a> Tape<'a> {
         self.put(Ev::Text(text.to_string()));
     }
 
+    fn look(&mut self, found: &talk::Found) {
+        if !found.command.is_empty() {
+            self.tool("ran", &found.command, 900, &found.result, true, &found.output, 0);
+        }
+        for (place, text) in &found.reads {
+            let result = if found.command.is_empty() { found.result.clone() } else { crate::view::plural(text.lines().count(), "line") };
+            self.tool("read", place, if found.command.is_empty() { 300 } else { 40 }, &result, true, text, 0);
+        }
+    }
+
     fn tool(&mut self, verb: &str, arg: &str, ms: Ms, end: &str, ok: bool, out: &str, cut: u64) {
         self.n += 1;
         let id = format!("{}#{}", self.who, self.n);
@@ -268,11 +278,7 @@ impl<'a> Tape<'a> {
                 return self.out;
             };
             self.step_cost();
-            if found.command.is_empty() {
-                self.tool("read", &found.output, 300, &found.result, true, "", 0);
-            } else {
-                self.tool("ran", &found.command, 900, &found.result, true, &found.output, 0);
-            }
+            self.look(&found);
             if !self.listen(false).is_empty() {
                 self.say("I have read that too.");
             }
@@ -281,6 +287,24 @@ impl<'a> Tape<'a> {
             self.put(Ev::Done);
         }
         self.out
+    }
+}
+
+/// What the long conversation says it has read: the files as they were when this was built. So its
+/// references can be followed, and go stale, as real ones do.
+fn as_written(place: &str) -> String {
+    let (path, lines) = place.split_once(':').unwrap_or((place, ""));
+    let text = match path {
+        "src/exec.rs" => include_str!("../../../src/exec.rs"),
+        "src/spawn.rs" => include_str!("../../../src/spawn.rs"),
+        "src/config.rs" => include_str!("../../../src/config.rs"),
+        "src/engine.rs" => include_str!("../../../src/engine.rs"),
+        "tests/view.rs" => include_str!("../../../tests/view.rs"),
+        _ => return String::new(),
+    };
+    match lines.split_once('-').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))) {
+        Some((a, b)) => text.lines().take(b).skip(a - 1).collect::<Vec<_>>().join("\n"),
+        None => text.to_string(),
     }
 }
 
@@ -359,7 +383,7 @@ pub fn exec_limit(w: &World, begin: Ms, play: bool) -> Vec<Event> {
                         t.step_cost();
                     }
                     held = true;
-                    t.tool("read", path, 40, result, true, "", 0);
+                    t.tool("read", path, 40, result, true, &as_written(path), 0);
                 }
                 Step::Ran(cmd, result, ms, out) => {
                     t.step_cost();
@@ -832,11 +856,7 @@ fn fresh(w: &World, name: &str, text: &str, at: Ms) -> Vec<Event> {
         return t.out;
     };
     t.step_cost();
-    if found.command.is_empty() {
-        t.tool("read", &found.output, 300, &found.result, true, "", 0);
-    } else {
-        t.tool("ran", &found.command, 900, &found.result, true, &found.output, 0);
-    }
+    t.look(&found);
     t.think(Cost::NotMetered, 2_300, 1_500, 77);
     t.stream(Cost::NotMetered, &found.answer);
     t.put(Ev::Done);

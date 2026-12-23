@@ -2,6 +2,7 @@
 //! command and reaches no network. See README.md.
 
 mod app;
+mod cited;
 mod code;
 mod dogs;
 mod engine;
@@ -72,10 +73,12 @@ Usage: skein-proto [command]          Everything here is pretend.
   stop | again NAME         stop it, or let it go on
   workers | cost | all NAME
   find WORDS
+  refs NAME                 whether the lines its answers name still say the same. Exit code 1 if not
   put-away NAME
   name NAME NEW-NAME
 
   read FILE                 show a real thread: skein export --thread DIR | skein-proto read -
+  refs --file FILE          the same for a real thread
   real FILE...              open real threads in the interface
   real --play SPEED FILE... the same, played again from the start, SPEED times faster
   reset [--workers N]       a fresh pretend morning, with N workers in the swarm";
@@ -140,6 +143,13 @@ fn run(args: &[String]) -> Result<i32, String> {
             };
             show(real::show(&text, w)?);
             return Ok(0);
+        }
+        "refs" if rest.first() == Some(&"--file") => {
+            let [_, f] = rest.as_slice() else { return Err("refs --file takes one file".into()) };
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+            let (rows, sound) = real::refs(&text, w)?;
+            show(rows);
+            return Ok(i32::from(!sound));
         }
         "real" => {
             let (speed, files) = match rest.as_slice() {
@@ -262,6 +272,12 @@ fn run(args: &[String]) -> Result<i32, String> {
             page(if a.is_worker() { view::worker(&m, a, w) } else { view::all(&m, a, w) });
         }
         "find" => page(view::found(&m, &words(0)?, w)),
+        "refs" => {
+            alone(1)?;
+            let (p, sound) = view::refs_page(name()?, m.now, w);
+            page(p);
+            return Ok(i32::from(!sound));
+        }
         "watch" => {
             alone(1)?;
             let who = name()?.who.clone();

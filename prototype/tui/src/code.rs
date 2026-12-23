@@ -11,6 +11,8 @@ pub struct Ref {
     pub path: String,
     pub line: usize,
     pub end: usize,
+    /// No line was named, only the file.
+    pub file: bool,
 }
 
 pub struct Hit {
@@ -69,23 +71,73 @@ pub fn read(path: &str) -> Option<Lines> {
 }
 
 pub fn refs(text: &str) -> Vec<Ref> {
-    let part = |c: char| c.is_ascii_alphanumeric() || "_./:-–,".contains(c);
+    refs_in(text, |_| false)
+}
+
+/// Also files that are not here, if something else is `known` of them.
+pub fn refs_in(text: &str, known: impl Fn(&str) -> bool) -> Vec<Ref> {
     let mut out: Vec<Ref> = Vec::new();
-    for word in text.split(|c| !part(c)).filter(|w| w.contains('.') && w.len() > 3) {
-        let word = word.trim_matches(|c| ".:,-–".contains(c));
-        let (path, places) = word.split_once(':').unwrap_or((word, ""));
-        // Without a line only a path counts: `foo.rs` alone could be anything.
-        if (places.is_empty() && !path.contains('/')) || resolve(path).is_none() {
+    for (r, _) in refs_at(text, known) {
+        if !out.contains(&r) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// Each with the part of the text that names it. In `a.rs:3-5, 9-12` these are two.
+pub fn refs_at(text: &str, known: impl Fn(&str) -> bool) -> Vec<(Ref, std::ops::Range<usize>)> {
+    let part = |c: char| c.is_ascii_alphanumeric() || "_./:-–,".contains(c);
+    // `3` or `3-5`. Anything else is no line, and is not made into one.
+    let lines = |t: &str| {
+        let (a, b) = t.split_once(['-', '–']).unwrap_or((t, t));
+        let (line, end) = (crate::cited::number(a)?, crate::cited::number(b)?);
+        (line <= end).then_some((line, end))
+    };
+    let offset = |t: &str| t.as_ptr() as usize - text.as_ptr() as usize;
+    let mut out: Vec<(Ref, std::ops::Range<usize>)> = Vec::new();
+    // A path whose list of lines may go on after a comma and a space.
+    let mut open: Option<(String, usize)> = None;
+    for whole in text.split(|c| !part(c)).filter(|w| !w.is_empty()) {
+        let word = whole.trim_end_matches(|c| ".:,-–".contains(c)).trim_start_matches(|c| ":,-–".contains(c));
+        let at = offset(word);
+        let goes_on = |end: usize| text.get(end..at).and_then(|t| t.strip_prefix(',')).is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace));
+        if let Some((path, _)) = open.take().filter(|o| goes_on(o.1)) {
+            // `, 3 of them` is no line. A range is one, and so is a number that ends the list.
+            let rest = &text[at + word.len()..];
+            let closed = !rest.starts_with(char::is_whitespace) || !rest.trim_start().starts_with(char::is_alphanumeric);
+            if !word.is_empty() && word.chars().all(|c| c.is_ascii_digit() || "-–,".contains(c)) && (closed || word.contains(['-', '–'])) {
+                for place in word.split(',') {
+                    if let Some((line, end)) = lines(place) {
+                        out.push((Ref { path: path.clone(), line, end, file: false }, offset(place)..offset(place) + place.len()));
+                    }
+                }
+                open = Some((path, at + word.len()));
+                continue;
+            }
+        }
+        if !word.contains('.') || word.len() <= 3 {
             continue;
         }
-        let places: Vec<&str> = if places.is_empty() { vec!["1"] } else { places.split(',').collect() };
-        for place in places {
-            let mut ends = place.split(['-', '–']).filter_map(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
-            let Some(line) = ends.next() else { continue };
-            let r = Ref { path: path.into(), line, end: ends.next().unwrap_or(line).max(line) };
-            if !out.contains(&r) {
-                out.push(r);
+        let (path, places) = word.split_once(':').unwrap_or((word, ""));
+        // One name for one file, however it is written.
+        let path = crate::cited::plain(path);
+        // Without a line only a path counts: `foo.rs` alone could be anything.
+        if (places.is_empty() && !word.contains('/')) || !(resolve(&path).is_some() || known(&path)) {
+            continue;
+        }
+        if places.is_empty() {
+            out.push((Ref { path, line: 1, end: 1, file: true }, at..at + word.len()));
+            continue;
+        }
+        let mut from = at;
+        for place in places.split(',') {
+            let end_of = offset(place) + place.len();
+            if let Some((line, end)) = lines(place) {
+                out.push((Ref { path: path.clone(), line, end, file: false }, from..end_of));
+                open = Some((path.clone(), end_of));
             }
+            from = end_of + 1;
         }
     }
     out

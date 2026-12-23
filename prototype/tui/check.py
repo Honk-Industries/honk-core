@@ -420,6 +420,175 @@ def dismissing():
     t.close()
 
 
+def following():
+    """References against files that have changed since the model read them."""
+    folder = tempfile.mkdtemp(prefix="skein-check-")
+    os.makedirs(folder + "/.git")
+    os.makedirs(folder + "/lib")
+    step = lambda n: f"fn step_{n:02}() {{ does_{n * 7919 % 9973}(); }}"
+    old = [step(n) for n in range(1, 41)]
+    twin = ["fn opening() { begins(); }", "    if ready {", "        return Ok(finished);", "    }", "fn closing() { ends_here(); }"]
+    nl = lambda lines, a=1, b=99: "".join(f"{i:6}\t{l}\n" for i, l in enumerate(lines, 1) if a <= i <= b)
+
+    def write(name, lines):
+        open(f"{folder}/lib/{name}", "w").write("\n".join(lines) + "\n")
+
+    write("a.rs", ["// new", "// and new", "// and new again"] + [l if i != 12 else l.replace("does", "did") for i, l in enumerate(old, 1)])
+    write("twin.rs", twin + twin)
+    write("b.rs", old)
+    text = "Moved `lib/a.rs:5`, changed `lib/a.rs:12`, partly `lib/a.rs:18-24`, unseen `lib/a.rs:30`, gone `lib/gone.rs:2`, twice `lib/twin.rs:2-4`, same `lib/b.rs:3-5, 9-12`."
+    records = [{"kind": "open", "unix_ms": 1}, {"kind": "say", "text": "Where?"}]
+    for i, (cmd, out) in enumerate([("nl -ba lib/a.rs | sed -n '1,20p'", nl(old, 1, 20)), ("nl -ba lib/gone.rs; nl -ba lib/twin.rs; nl -ba lib/b.rs", nl(old, 1, 4) + nl(twin) + nl(old))]):
+        records += [{"kind": "intent", "id": f"t{i}", "effect": {"effect": "tool", "function": {"name": "exec", "arguments": json.dumps({"command": cmd})}}},
+                    {"kind": "receipt", "id": f"t{i}", "duration_ms": 5, "outcome": {"outcome": "tool", "ran": True, "error": None, "content": json.dumps({"exit_code": 0, "output": out})}}]
+    records += [{"kind": "intent", "id": "m", "effect": {"effect": "model", "base_url": "http://x", "params": {"model": "m"}}},
+                {"kind": "receipt", "id": "m", "duration_ms": 5, "outcome": {"outcome": "model", "text": text, "billing": {"status": "unknown", "reason": "x"}}}]
+    f = folder + "/thread.json"
+    json.dump({"skein_export": 1, "format": 2, "tail": "clean", "records": records}, open(f, "w"))
+
+    t = T(100, 30, f"real {f}", env=f"cd {folder};")
+    flat = lambda: " ".join(t.screen().split())
+    r = subprocess.run([BIN, "refs", "--file", f], env={**t.env, "COLUMNS": "150"}, cwd=folder, capture_output=True, text=True)
+    said = dict(re.findall(r"(?m)^(\S+:[\d-]+)\n  (.*)$", r.stdout))
+    want = {
+        "lib/a.rs:5": "now at line 8", "lib/a.rs:12": "not in this file any more", "lib/a.rs:18-24": "not in this file",
+        "lib/a.rs:30": "No output here shows line 30", "lib/gone.rs:2": "not here", "lib/twin.rs:2-4": "Cannot tell",
+        "lib/b.rs:3-5": "The same text stands there", "lib/b.rs:9-12": "The same text stands there",
+    }
+    want["lib/a.rs:18-24"] = "What was shown of lines 18-24 is now at lines 21-23. 4 of these 7 lines were never shown to the model."
+    ok("refs says the same as text, for each kind", said.keys() == want.keys() and all(want[k] in said[k] for k in want), r.stdout)
+    ok("and its exit code says that not all of them hold", r.returncode == 1, r.returncode)
+
+    t.key("Right")
+    ok("a link says where it really leads", "Enter opens lib/a.rs at 8, where 5 is now" in flat(), t.screen())
+    t.key("Enter")
+    ok("moved: it opens there and says so", re.search(r"(?m)^› +8 .*step_05", t.screen()) and "This was line 5 when the model read it. The same text is now at line 8." in flat(), t.screen())
+    ok("the strand runs beside the new place, broken where nothing was shown", all(re.search(p, t.screen()) for p in (r"(?m)^│ 21 .*step_18", r"(?m)^│ 23 ", r"(?m)^┊ 24 ", r"(?m)^  +5  ")), t.screen())
+    t.key("Right")
+    ok("→ there: it came up", "lib/a.rs:8 came up once" in t.screen(), t.screen())
+    t.key("Left", "Up", "Up", "Up")
+    t.key("Right")
+    ok("the old number, with other text now, did not", "Line 5 has not come up yet" in flat(), t.screen())
+    t.key("Left", "Enter")
+    write("a.rs", ["// newest"] + open(folder + "/lib/a.rs").read().split("\n")[:-1])
+    t.size(100, 31)
+    ok("edited while it is open: it says the new place, and he is still at his line", "now at line 9." in flat() and re.search(r"(?m)^› +9 .*step_05", t.screen()) and "Ask about a.rs:9" in flat(), t.screen())
+    t.key("Left", "Down")
+    ok("a changed line offers what the model saw", "Enter shows what the model saw of lib/a.rs:12" in flat(), t.screen())
+    t.key("Enter")
+    ok("and shows it", re.search(r"(?m)^│ 12 .*does_\d+", t.screen()) and "what the model was shown" in flat() and "not in this file any more" in flat(), t.screen())
+    ok("a recording does not claim to know the folder", "may be another file of that name" in flat(), t.screen())
+    t.key("Right")
+    ok("→ the file as it is now, by its number only", re.search(r"(?m)^› 12 .*step_08", t.screen()) and "not in this file any more" in flat(), t.screen())
+    t.key("Left", "Left", "Down")
+    ok("in part: the link leads to what was shown", "Enter opens lib/a.rs at 22, where 18 is now" in flat(), t.screen())
+    t.key("Enter")
+    ok("lines that were never shown are counted, and not marked", "4 of these 7 lines were never shown to the model." in flat() and "Ask about a.rs:22 " in flat() + " ", t.screen())
+    t.key("Left", "Down", "Enter")
+    ok("never shown at all: only the number", "No output here shows line 30" in flat() and re.search(r"(?m)^› 30 ", t.screen()), t.screen())
+    t.key("Right")
+    ok("where it came up does not vouch for it", "came up once, by its number only" in flat() and "cannot tell whether it meant this line" in flat(), t.screen())
+    t.key("Left", "Left", "Down", "Enter")
+    ok("a file that is gone still shows what was read", "step_02" in t.screen() and "This file is not here" in flat() and "the file as it is now" not in flat(), t.screen())
+    t.key("Left", "Down", "Enter")
+    ok("two places fit: it says it cannot tell", "Cannot tell whether this is still what lines 2-4 meant." in flat(), t.screen())
+    t.key("Left", "Down", "Enter")
+    ok("unchanged: nothing is said", "as it is now" in flat() and "This was" not in flat() and "tell" not in flat(), t.screen())
+    t.key("Left", "Down")
+    ok("a second range, here in the next row, is a link of its own", "Enter opens lib/b.rs at 9" in flat() and re.search(r"3-5,\n +9-12", t.screen()), t.screen())
+    t.key("Enter")
+    ok("and opens there", re.search(r"(?m)^› +9 .*step_09", t.screen()), t.screen())
+    os.remove(folder + "/lib/b.rs")
+    t.size(100, 30)
+    ok("deleted while it is open: what was read is still there", "This file is not here" in flat() and "step_09" in t.screen(), t.screen())
+    write("b.rs", old)
+    t.close()
+    n = T(36, 16, f"real {f}", env=f"cd {folder};")
+    n.key("Right", "Enter")
+    s = n.screen()
+    ok("on a phone the remark is there in full, above the line", "The same text is now at line 9." in " ".join(s.split()) and re.search(r"(?m)^› +9 ", s), s)
+    n.key("Down", "Down", "Down", "Down", "Down", "Down", "Down", "Down")
+    ok("and stays when the file scrolls", "now at line 9." in " ".join(n.screen().split()), n.screen())
+    n.close()
+
+    # What must never be said, each from a thread of its own.
+    call = lambda i, name, args, content: [
+        {"kind": "intent", "id": f"c{i}", "effect": {"effect": "tool", "function": {"name": name, "arguments": json.dumps(args)}}},
+        {"kind": "receipt", "id": f"c{i}", "duration_ms": 5, "outcome": {"outcome": "tool", "ran": True, "error": None, "content": json.dumps(content)}}]
+    ran = lambda i, cmd, out: call(i, "exec", {"command": cmd}, {"exit_code": 0, "output": out})
+
+    def thread(steps, text):
+        end = [{"kind": "intent", "id": "m", "effect": {"effect": "model", "base_url": "http://x", "params": {"model": "m"}}},
+               {"kind": "receipt", "id": "m", "duration_ms": 5, "outcome": {"outcome": "model", "text": text, "billing": {"status": "unknown", "reason": "x"}}}]
+        json.dump({"skein_export": 1, "format": 2, "tail": "clean", "records": [{"kind": "open", "unix_ms": 1}, {"kind": "say", "text": "Where?"}] + sum(steps, []) + end}, open(f, "w"))
+        r = subprocess.run([BIN, "refs", "--file", f], env={**t.env, "COLUMNS": "200"}, cwd=folder, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    write("c.rs", old)
+    write("empty.rs", old)
+    whole = ran(0, "nl -ba lib/c.rs", nl(old))
+    same = "The same text stands there."
+    cases = [
+        ("a search does not vouch for what another command printed", [ran(0, "rg -n foo .; printf 'x'", f"lib/c.rs:9:{old[8]}\nlib/c.rs:10:{old[9]}\n")], "lib/c.rs:9-10", 1, "cannot be told"),
+        ("an empty file does not lend its name", [ran(0, "nl -ba lib/empty.rs; nl -ba lib/other.rs", nl(old, 1, 9) + "[900 bytes omitted]\nx\n" + nl(old, 12, 40))], "lib/empty.rs:2-3", 1, "cannot be told"),
+        ("half a line from head -c is no line", [ran(0, "rg -n 'step' lib/c.rs | head -c 40", f"3:{old[2]}\n4:fn st")], "lib/c.rs:4", 1, "cannot be told"),
+        ("half a line at the end of a read is no line", [call(0, "read", {"path": "lib/c.rs"}, {"path": "lib/c.rs", "truncated": True, "file_size": 900, "bytes_read": 40, "content": old[0] + "\nfn st"})], "lib/c.rs:2", 1, "cannot be told"),
+        ("cat may have shown it: that is not denied", [ran(0, "cat lib/c.rs", "\n".join(old))], "lib/c.rs:5", 1, "cannot be told"),
+        ("nor for what echo printed", [ran(0, "rg -n step lib/c.rs; echo '9:x'; echo '10:y'", f"9:{old[8]}\n10:{old[9]}\n")], "lib/c.rs:9-10", 1, "cannot be told"),
+        ("nor do numbered lines for what cat printed", [ran(0, "nl -ba lib/c.rs; cat lib/other", nl(old))], "lib/c.rs:9-10", 1, "cannot be told"),
+        ("one row of numbers from two files is not given to one", [ran(0, "nl -ba lib/c.rs | sed -n '2,10p'; nl -ba lib/other.rs | sed -n '5,7p'", nl(old, 2, 7))], "lib/c.rs:2-7", 1, "3 of these 6 lines cannot be told"),
+        ("a line beside a cut may have been whole", [ran(0, "nl -ba lib/c.rs", nl(old, 1, 9) + "[900 bytes omitted]\n" + nl(old, 20, 40))], "lib/c.rs:18-22", 1, "2 of these 5 lines were never shown to the model. Whether the model was shown 1 of"),
+        ("a file that is gone and that only cat showed is still named", [ran(0, "cat lib/gone.rs", "\n".join(old))], "lib/gone.rs:5", 1, "cannot be told"),
+        ("the value of an option is no place", [ran(0, "rg -n -g '*.rs' step lib/c.rs", "".join(f"{i}:{l}\n" for i, l in enumerate(old, 1)))], "lib/c.rs:5", 0, same),
+        ("read again after that, unreadably: it does not say that it changed", [ran(0, "nl -ba lib/c.rs", nl([l.replace("does", "did") for l in old])), ran(1, "cat lib/c.rs", "\n".join(old))], "lib/c.rs:5", 1, "Cannot tell"),
+        ("sed prints in the order of the file, not of its ranges", [ran(0, "nl -ba lib/other.rs | sed -n '3,4p;1,2p'; nl -ba lib/c.rs | sed -n '3,4p'", nl(old, 1, 4))], "lib/c.rs:3-4", 1, "cannot be told"),
+        ("a file that is gone, known only from beside a cut, is still named", [ran(0, "nl -ba lib/gone.rs", nl(old, 1, 1) + "[9 bytes omitted]\nx\n")], "lib/gone.rs:1", 1, "cannot be told"),
+        ("read again, the line beside a cut: it does not say that it changed", [ran(0, "nl -ba lib/c.rs", nl([l.replace("does", "did") for l in old])), ran(1, "nl -ba lib/c.rs", nl(old, 1, 5) + "[9 bytes omitted]\nx\n")], "lib/c.rs:5", 1, "Cannot tell"),
+        ("a read that gave more than it was asked for proves nothing", [call(0, "read", {"path": "lib/c.rs:5-6"}, {"truncated": False, "content": "\n".join(old[4:9])})], "lib/c.rs:5-8", 1, "cannot be told"),
+        ("line 1 is a line", [whole], "lib/c.rs:1-3", 0, same),
+        ("a list of lines goes on in the next row", [ran(0, "nl -ba lib/c.rs | sed -n '1,8p'", nl(old, 1, 8))], "lib/c.rs:2-3,\n  20-21", 1, "lib/c.rs:20-21"),
+        ("a path is the same path, however it is written", [ran(0, "nl -ba ./lib//c.rs", nl(old))], "./lib//c.rs:4", 0, "lib/c.rs:4\n  " + same),
+        ("a line beyond all files is none", [whole], "lib/c.rs:3-18446744073709551615", 0, "No answer here names a line of a file that is here or was read"),
+    ] + [(f"`{bad}` is not made into another reference", [whole], f"lib/c.rs:{bad}", 0, "No answer here names a line") for bad in ("0-2", "2-0", "2-foo", "1-3-5", "9-3")]
+    for name, steps, text, code, words in cases:
+        got = thread(steps, f"See {text}")
+        ok(name, got[0] == code and words in got[1], got)
+    write("c.rs", ["// new"] + old)
+    thread([ran(0, "nl -ba lib/c.rs | sed -n '1,8p'", nl(old, 1, 8))], "See `lib/c.rs:7` and `lib/c.rs:9`. Then `lib/c.rs:8`.")
+    m = T(100, 30, f"real {f}", env=f"cd {folder};")
+    m.key("Right", "Enter", "Right")
+    ok("certain for one place, and nothing is added", re.search(r"lib/c.rs:8 came up once\n", m.screen()), m.screen())
+    m.key("Left", "Down", "Right")
+    ok("certain for one place, by number for another: both are said", "lib/c.rs:9 came up once, and once by its number only" in m.screen() and "of another it cannot be told" in m.screen(), m.screen())
+    # What the model saw, with a cut in the middle: 3 and 6 stand beside it, 4 and 5 were left out.
+    thread([ran(0, "nl -ba lib/c.rs", nl([l.replace("does", "did") for l in old], 1, 3) + "[90 bytes omitted]\n" + nl(old, 6, 9))], "See `lib/c.rs:2-7`.")
+    g = T(100, 30, f"real {f}", env=f"cd {folder};")
+    g.key("Right", "Enter")
+    ok("what lies between: left out, or perhaps shown", re.search(r"lines 3-6 not all certainly shown", g.screen()) and "lines 3-6 not shown" not in g.screen(), g.screen())
+    g.close()
+    # At line 8, where the reference led, with a mark of his own three lines above.
+    m.key("Left", "Up", "Up", "Up", "Up", "Tab", "Down", "Down", "Down")
+    before = " ".join(m.screen().split())
+    write("c.rs", ["// newer", "// new"] + old)
+    m.size(100, 31)
+    ok("what he has marked himself does not wander", "Ask about c.rs:5-8" in before and "Ask about c.rs:5-8" in " ".join(m.screen().split()), before + m.screen())
+    m.close()
+    write("c.rs", ["// late"] + old)
+    read = lambda i, lines: call(i, "read", {"path": "lib/c.rs"}, {"path": "lib/c.rs", "truncated": False, "content": "\n".join(lines)})
+    code, out = thread([read(0, old), read(1, ["// late"] + old)], "See `lib/c.rs:7`.")
+    ok("read twice: the last reading before the answer counts", code == 0 and same in out, out)
+    part = lambda i, lines: call(i, "read", {"path": "lib/c.rs:2-9"}, {"truncated": False, "content": "\n".join(lines[1:9])})
+    write("c.rs", ["// late"] + [l.replace("does", "did") for l in old])
+    thread([part(0, old), part(1, open(folder + "/lib/c.rs").read().split("\n"))], "Nothing to see.")
+    m = T(100, 30, f"real {f}", env=f"cd {folder};")
+    m.key("Right")
+    first = m.screen()
+    m.key("Down")
+    ok("two readings in one row: each name leads to its own", "Enter shows what the model saw of lib/c.rs:2" in first and "Enter opens lib/c.rs at 2" in m.screen(), first + m.screen())
+    m.close()
+    shutil.rmtree(folder)
+
+
 def typing():
     t = T(60, 24, "desk")
     t.paste("first line\nsecond line\nthird")
@@ -622,7 +791,7 @@ def real(files):
 
 
 if __name__ == "__main__":
-    for part in (reading, talking, leaving, deciding, finding, refusing, hostile, goose, dismissing, typing, sizes, looks, terminal, swarm):
+    for part in (reading, talking, leaving, deciding, finding, refusing, hostile, goose, dismissing, following, typing, sizes, looks, terminal, swarm):
         part()
     real(sys.argv[1:])
     print(f"\n{len(failed)} failed" if failed else "\nall passed")

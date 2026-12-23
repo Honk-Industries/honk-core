@@ -1,6 +1,8 @@
 //! What is known, folded from events. Nothing here is guessed: every state has an event behind it.
 
-use crate::engine::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Ms, Question, World};
+use crate::cited::Evidence;
+use crate::engine::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
+pub use crate::engine::Ms;
 use std::collections::HashMap;
 
 /// A fetch or a model call without any sign for this long is called silent.
@@ -145,9 +147,15 @@ pub struct Agent {
     pub timed: bool,
     /// Grows with every event of the assignment. Turns the spindle, which nothing else does.
     pub pulse: u32,
+    /// What its outputs showed of which file. Read only when a reference is looked at.
+    evidence: std::cell::OnceCell<Evidence>,
 }
 
 impl Agent {
+    pub fn evidence(&self) -> &Evidence {
+        self.evidence.get_or_init(|| Evidence::of(&self.entries))
+    }
+
     pub fn is_worker(&self) -> bool {
         self.who.contains('/')
     }
@@ -300,6 +308,7 @@ impl Model {
                 yarn,
                 timed: true,
                 pulse: 0,
+                evidence: Default::default(),
             });
             return;
         }

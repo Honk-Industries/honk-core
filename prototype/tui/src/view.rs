@@ -1,6 +1,8 @@
 //! What things look like. Pure functions from the model to rows, used by the interface and by
 //! the commands alike. Column 1 belongs to Skein; text from anyone else is indented.
 
+use crate::cited::{follow, Seen, Stands};
+use crate::code::Ref;
 use crate::engine::{Ask, Ms};
 use crate::model::{Agent, Entry, Model, Spend, State};
 use crate::text::{cut, one_line, pad, prose, prose_and_code, row_width, spread, width, wrap_row, Row, S};
@@ -17,8 +19,8 @@ pub enum Target {
     Worker(String),
     Question(usize),
     Detail(usize),
-    /// A file, and the lines of interest.
-    Code(String, usize, usize),
+    /// A file, the lines of interest, and the entry that names them, if one does.
+    Code(String, usize, usize, Option<usize>),
     /// A line of the file on the screen.
     Line(usize),
     /// A piece of a conversation, by its first entry.
@@ -295,8 +297,8 @@ fn bytes(n: u64) -> String {
 
 /// The number under which the output of a command can be opened.
 pub fn detail_no(a: &Agent, idx: usize) -> Option<usize> {
-    // Also a command too long to show in full.
-    let has = |e: &Entry| matches!(e, Entry::Tool { out, arg, .. } if !out.is_empty() || width(arg) > 50);
+    // Also a command too long to show in full. Files that were read open from their names.
+    let has = |e: &Entry| matches!(e, Entry::Tool { out, arg, .. } if !quiet(e) && (!out.is_empty() || width(arg) > 50));
     has(&a.entries[idx].1).then(|| a.entries[..=idx].iter().filter(|(_, e)| has(e)).count())
 }
 
@@ -316,9 +318,12 @@ fn you_rows(text: &str, yarn: u8, w: usize) -> Vec<Row> {
     out
 }
 
+fn quiet(e: &Entry) -> bool {
+    matches!(e, Entry::Tool { verb, end: Some((_, true)), cut: 0, .. } if verb == "read")
+}
+
 /// How many entries from here on are drawn as one: files read one after another are one step.
 pub fn span(a: &Agent, idx: usize) -> usize {
-    let quiet = |e: &Entry| matches!(e, Entry::Tool { verb, end: Some((_, true)), cut: 0, .. } if verb == "read");
     a.entries[idx..].iter().take_while(|(_, e)| quiet(e)).count().max(1)
 }
 
@@ -1064,6 +1069,7 @@ pub fn help(verbs: &[crate::Verb], w: usize) -> Page {
     for (k, t) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now"),
         ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines"),
+        ("│ ┊", "beside a line of source: it came up in this conversation. Broken: only its number did, and nothing shows that it is the same line"),
         ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the desk"),
         ("↑ ↓", "choose, or scroll; in a conversation, what you typed before"),
         ("Ctrl-F", "find anything while you type: what was said, workers, files, lines of the open file"),
@@ -1094,9 +1100,206 @@ pub fn help(verbs: &[crate::Verb], w: usize) -> Page {
 
 // ---- a conversation, closer ----
 
+/// A reference, and what can be said about it now.
+#[derive(Clone, Debug)]
+pub struct Cite {
+    pub line: usize,
+    pub end: usize,
+    pub stands: Stands,
+    /// Those of its lines that had been shown when it was written, by their numbers then. `stands`
+    /// speaks of these and of no others.
+    pub seen: Vec<usize>,
+    /// How many had not, and of how many that cannot be told. Only a model's own claims are held
+    /// to that.
+    pub unseen: usize,
+    pub vague: usize,
+    /// When the lines were last shown.
+    pub when: Option<Ms>,
+}
+
+/// The entry before which something must have been shown to count.
+fn until(a: &Agent, by: usize) -> usize {
+    match a.entries.get(by) {
+        // The owner points at lines, and they are read after that.
+        Some((_, Entry::You { .. })) => a.turns().into_iter().find(|&t| t > by).unwrap_or(a.entries.len()),
+        Some((_, Entry::Tool { .. })) => by + 1,
+        _ => by,
+    }
+}
+
+pub fn cite(a: &Agent, path: &str, line: usize, end: usize, by: usize) -> Cite {
+    let line = line.min(crate::cited::MOST_LINES);
+    let end = end.clamp(line, crate::cited::MOST_LINES);
+    let (around, last) = a.evidence().before(path, line, end, until(a, by));
+    let seen: Vec<usize> = around.range(line..=end).map(|x| *x.0).collect();
+    let stands = match crate::code::read(path) {
+        _ if seen.is_empty() => Stands::Unseen,
+        Some(now) => match follow(&around, line, end, &now) {
+            // Read once more after that, and nobody can tell what stood there then.
+            Stands::Changed if last.is_some_and(|l| a.evidence().reread(path, (line, end), l, until(a, by))) => Stands::Unsure,
+            stands => stands,
+        },
+        None => Stands::Absent,
+    };
+    let claim = matches!(a.entries.get(by), Some((_, Entry::Prose(_))));
+    let missing = if claim || seen.is_empty() { (end + 1).saturating_sub(line).saturating_sub(seen.len()) } else { 0 };
+    let vague = a.evidence().vague(path, (line, end), &seen, missing, until(a, by));
+    let when = last.filter(|_| a.timed).map(|i| a.entries[i].0);
+    Cite { line, end, stands, seen, unseen: missing - vague, vague, when }
+}
+
+impl Cite {
+    /// Where the lines that were shown stand now, first and last.
+    pub fn now(&self) -> Option<(usize, usize)> {
+        let Stands::Here(by) = self.stands else { return None };
+        Some((self.seen.first()?.checked_add_signed(by)?, self.seen.last()?.checked_add_signed(by)?))
+    }
+
+    fn whole(&self) -> bool {
+        self.seen.len() == (self.end + 1).saturating_sub(self.line)
+    }
+
+    /// Whether it meant the line that stands at `no` now. Nothing, if it did not.
+    fn means(&self, no: usize) -> Option<bool> {
+        let then = match self.stands {
+            Stands::Here(by) => no.checked_add_signed(-by)?,
+            Stands::Unsure | Stands::Unseen => no,
+            Stands::Changed | Stands::Absent => return None,
+        };
+        (self.line..=self.end).contains(&then).then(|| matches!(self.stands, Stands::Here(_)) && self.seen.binary_search(&then).is_ok())
+    }
+}
+
+fn at_lines(line: usize, end: usize) -> String {
+    if end > line { format!("lines {line}-{end}") } else { format!("line {line}") }
+}
+
+/// What to say about a reference. Nothing, if it stands where it was and was shown in full.
+pub fn cite_words(c: &Cite, now: Ms) -> Vec<String> {
+    let (it, was) = (at_lines(c.line, c.end), c.when.map_or("when the model read it".into(), |t| format!("at {}", clock(t, now))));
+    let mut out = Vec::new();
+    match c.stands {
+        Stands::Here(0) => {}
+        Stands::Here(_) => {
+            let (from, to) = c.now().unwrap_or((c.line, c.end));
+            out.push(if c.whole() { format!("This was {it} {was}. The same text is now at {}.", at_lines(from, to)) } else { format!("What was shown of {it} is now at {}.", at_lines(from, to)) });
+        }
+        Stands::Changed => out.push(format!("What stood at {it} {was} is not in this file any more as it was shown.")),
+        Stands::Unsure => out.push(format!("Cannot tell whether this is still what {it} meant. This is only the number.")),
+        Stands::Unseen if c.vague > 0 => out.push(format!("It cannot be told from the outputs here whether they show {it}, so there is nothing to compare. This is only the number.")),
+        Stands::Unseen => out.push(format!("No output here shows {it}, so there is nothing to compare. This is only the number.")),
+        Stands::Absent => out.push("This file is not here, so there is nothing to compare.".into()),
+    }
+    if c.stands != Stands::Unseen {
+        let all = c.end - c.line + 1;
+        if c.unseen > 0 {
+            out.push(format!("{} of these {all} lines {} never shown to the model.", c.unseen, if c.unseen == 1 { "was" } else { "were" }));
+        }
+        if c.vague > 0 {
+            out.push(format!("Whether the model was shown {} of these {all} lines cannot be told from the outputs.", c.vague));
+        }
+    }
+    out
+}
+
+pub fn cite_rows(c: &Cite, now: Ms, w: usize) -> Vec<Row> {
+    let style = if matches!(c.stands, Stands::Here(_)) && c.unseen + c.vague == 0 { S::Dim } else { S::Bold };
+    cite_words(c, now).iter().flat_map(|t| prose(t, style, 2, w.min(PROSE))).collect()
+}
+
+/// What Enter does with a place that a text names.
+pub fn opens(a: Option<&Agent>, path: &str, line: usize, end: usize, by: Option<usize>) -> String {
+    let c = a.zip(by).map(|(a, by)| cite(a, path, line, end, by));
+    match c {
+        Some(Cite { stands: Stands::Changed | Stands::Absent, .. }) => format!("Enter shows what the model saw of {path}:{line}"),
+        Some(_) if crate::code::read(path).is_none() => format!("Enter says what is known of {path}:{line}"),
+        Some(c) => match (c.now(), c.seen.first()) {
+            (Some((to, _)), Some(&from)) if to != from => format!("Enter opens {path} at {to}, where {from} is now"),
+            (Some((to, _)), _) => format!("Enter opens {path} at {to}"),
+            _ => format!("Enter opens {path} at {line}"),
+        },
+        None if line > 1 => format!("Enter opens {path} at {line}"),
+        None => format!("Enter opens {path}"),
+    }
+}
+
+/// Every place in a file that this conversation names, and what is known of each.
+fn named(a: &Agent, path: &str) -> Vec<(usize, Ref, Cite)> {
+    let mut out = Vec::new();
+    for (i, (_, e)) in a.entries.iter().enumerate() {
+        let (Entry::Prose(t) | Entry::You { text: t, .. }) = e else { continue };
+        // Its last part, however the rest is written.
+        if !t.contains(path.rsplit('/').next().unwrap_or(path)) {
+            continue;
+        }
+        for r in crate::code::refs(t).into_iter().filter(|r| r.path == path && !r.file) {
+            let c = cite(a, path, r.line, r.end, i);
+            out.push((i, r, c));
+        }
+    }
+    out
+}
+
+/// All references of a conversation as text, and whether each was found again.
+pub fn refs_page(a: &Agent, now: Ms, w: usize) -> (Page, bool) {
+    let (mut page, mut sound, mut n) = (Page::new(), true, 0);
+    for (i, (_, e)) in a.entries.iter().enumerate() {
+        let Entry::Prose(t) = e else { continue };
+        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
+            let c = cite(a, &r.path, r.line, r.end, i);
+            sound &= matches!(c.stands, Stands::Here(_)) && c.unseen + c.vague == 0;
+            n += 1;
+            let words = cite_words(&c, now);
+            let lines = if r.end > r.line { format!("{}-{}", r.line, r.end) } else { r.line.to_string() };
+            put(&mut page, vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]]);
+            put(&mut page, prose(&if words.is_empty() { "The same text stands there.".into() } else { words.join(" ") }, S::Plain, 2, w));
+        }
+    }
+    if n == 0 {
+        put(&mut page, vec![vec![p(S::Plain, "No answer here names a line of a file that is here or was read.")]]);
+    } else if !sound && !a.timed {
+        gap(&mut page);
+        put(&mut page, prose("A recorded thread does not say which folder it read. Start this where it was, or files of the same name are compared.", S::Dim, 0, w));
+    }
+    (page, sound)
+}
+
+/// What the model was shown of some lines, for when the file does not have them any more.
+pub fn saw(a: &Agent, path: &str, line: usize, end: usize, by: usize, now: Ms, w: usize) -> Page {
+    let c = cite(a, path, line, end, by);
+    let (seen, _): (Seen, _) = a.evidence().before(path, line, end, until(a, by));
+    let mut page = Page::new();
+    put(&mut page, spread(vec![p(S::Plain, "  "), p(S::Bold, format!("{path}:{}", if end > line { format!("{line}-{end}") } else { line.to_string() }))], vec![p(S::Dim, "what the model was shown")], w.min(130)));
+    put(&mut page, cite_rows(&c, now, w));
+    if !a.timed && c.stands == Stands::Changed {
+        put(&mut page, prose("A recorded thread does not say which folder it read. This may be another file of that name.", S::Dim, 2, w.min(PROSE)));
+    }
+    gap(&mut page);
+    if c.seen.is_empty() {
+        return page;
+    }
+    let digits = seen.keys().last().map_or(1, |n| n.to_string().len());
+    let mut last = None;
+    for (n, t) in &seen {
+        if last.is_some_and(|l| n - l > 1) {
+            let (from, to) = (last.unwrap_or(0) + 1, n - 1);
+            let vague = a.evidence().vague(path, (from, to), &[], to + 1 - from, until(a, by)) > 0;
+            put(&mut page, vec![vec![p(S::Dim, format!("  {} not {}shown", at_lines(from, to), if vague { "all certainly " } else { "" }))]]);
+        }
+        last = Some(*n);
+        let bar = if (line..=end).contains(n) { p(S::Yarn(a.yarn), "│") } else { p(S::Plain, " ") };
+        for (i, r) in wrap_row(&vec![(S::Plain, t.clone())], w.min(130).saturating_sub(digits + 6)).into_iter().enumerate() {
+            let num = if i == 0 { format!(" {n:>digits$}  ") } else { " ".repeat(digits + 5) };
+            put(&mut page, vec![[vec![bar.clone(), p(S::Dim, num)], r].concat()]);
+        }
+    }
+    page
+}
+
 /// Makes the places a text names, and the numbered outputs beside its steps, open where they stand.
-/// A link can only show something. Nothing that a model writes can become an action.
-fn come_alive(page: &mut Page, a: &Agent) {
+/// A link can only show something. Nothing that a model writes can become an action. `from`: the
+/// entry each row belongs to.
+fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
     let mut named: Vec<Target> = Vec::new();
     let mut link = |t: Target| {
         // The n-th time this very place is named: it stays the same when others appear around it.
@@ -1104,21 +1307,41 @@ fn come_alive(page: &mut Page, a: &Agent) {
         named.push(t.clone());
         Target::Link(n, Box::new(t))
     };
-    for line in page.iter_mut() {
+    let refs_at = |t: &str| crate::code::refs_at(t, |p| a.evidence().knows(p));
+    // Files read one after another stand in one row. Each name belongs to its own step.
+    let mut taken = std::collections::HashSet::new();
+    let mut step = |by: usize, r: &Ref| {
+        let own = |j: &usize| matches!(&a.entries[*j].1, Entry::Tool { arg, .. } if crate::code::refs_in(arg, |p| a.evidence().knows(p)).contains(r));
+        let mut steps = (by..by + span(a, by)).filter(own);
+        let j = steps.clone().find(|j| !taken.contains(j)).or(steps.next()).unwrap_or(by);
+        taken.insert(j);
+        j
+    };
+    // A list of lines that goes on in the next row: `a.rs:3-5,` and there `9-12`.
+    let mut open: Option<(String, usize)> = None;
+    for (line, &by) in page.iter_mut().zip(from) {
         let mut out = Row::new();
         for (s, t) in std::mem::take(&mut line.row) {
-            let mut rest = t.as_str();
-            for r in crate::code::refs(&t) {
-                // As it is written, which may name several lines.
-                let Some(at) = rest.find(&r.path) else { continue };
-                let tail = &rest[at + r.path.len()..];
-                let len = tail.find(|c: char| !(c.is_ascii_digit() || ":,-–".contains(c))).unwrap_or(tail.len());
-                let end = at + r.path.len() + tail[..len].trim_end_matches([':', ',', '-', '–']).len();
-                out.push((s, rest[..at].to_string()));
-                line.links.push((out.len(), link(Target::Code(r.path.clone(), r.line, r.end))));
-                out.push((S::Link(a.yarn), rest[at..end].to_string()));
-                rest = &rest[end..];
+            let mut done = 0;
+            let mut refs = refs_at(&t);
+            if !t.trim().is_empty() {
+                if let Some((path, _)) = open.take().filter(|o| o.1 == by) {
+                    let (start, first) = (t.len() - t.trim_start().len(), format!("{path}:1, "));
+                    let more = refs_at(&format!("{first}{}", t.trim_start()));
+                    let more = more.into_iter().skip(1).take_while(|(r, at)| r.path == path && !t[start + at.start - first.len()..].starts_with(&path));
+                    refs.splice(0..0, more.map(|(r, at)| (r, at.start - first.len() + start..at.end - first.len() + start)));
+                }
+                open = refs.last().filter(|(r, at)| !r.file && t[at.end..].trim_end() == ",").map(|(r, _)| (r.path.clone(), by));
             }
+            for (r, at) in refs {
+                out.push((s, t[done..at.start].to_string()));
+                // A file named without a line is only a file.
+                let by = (!r.file).then(|| if quiet(&a.entries[by].1) { step(by, &r) } else { by });
+                line.links.push((out.len(), link(Target::Code(r.path, r.line, r.end, by))));
+                out.push((S::Link(a.yarn), t[at.clone()].to_string()));
+                done = at.end;
+            }
+            let rest = &t[done..];
             // ` · /3` at the right of a step.
             let output = rest.rfind("· /").and_then(|at| Some((at + "· ".len(), rest[at + "· /".len()..].parse::<usize>().ok()?)));
             if let Some((at, i)) = output.and_then(|(at, no)| Some((at, detail(a, no)?))) {
@@ -1133,23 +1356,28 @@ fn come_alive(page: &mut Page, a: &Agent) {
     }
 }
 
-/// A file. The strand runs beside the lines this conversation has touched.
-pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, w: usize) -> Page {
+/// A file. The strand runs beside the lines this conversation has touched, where they stand now.
+/// It is broken where only the number says so.
+pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Option<&Cite>, now: Ms, w: usize) -> Page {
     let w = w.min(130);
     let Some(lines) = crate::code::read(path) else {
         return vec![Line { row: vec![p(S::Bad, format!("{path} cannot be read"))], ..Line::default() }];
     };
-    let mut touched = std::collections::HashSet::new();
-    for (_, e) in &a.entries {
-        if let Entry::Prose(t) | Entry::You { text: t, .. } = e {
-            for r in crate::code::refs(t).into_iter().filter(|r| r.path == path && r.line > 1) {
-                touched.extend(r.line..=r.end.min(r.line + 400));
+    let mut touched = std::collections::HashMap::new();
+    for (_, r, c) in named(a, path) {
+        let by = if let Stands::Here(by) = c.stands { by } else { 0 };
+        for no in (r.line..=r.end.min(r.line + 400)).filter_map(|n| n.checked_add_signed(by)) {
+            if let Some(sure) = c.means(no) {
+                *touched.entry(no).or_insert(false) |= sure;
             }
         }
     }
     let mut page = Page::new();
     let n = lines.len();
     put(&mut page, spread(vec![p(S::Plain, "  "), p(S::Bold, path.to_string())], vec![p(S::Dim, format!("{} · as it is now", plural(n, "line")))], w));
+    if let Some(c) = cited {
+        put(&mut page, cite_rows(c, now, w));
+    }
     gap(&mut page);
     let digits = n.to_string().len();
     let hash = [".py", ".sh", ".toml", ".rb"].iter().any(|k| path.ends_with(k));
@@ -1157,7 +1385,11 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, w: usize) -
         let no = i + 1;
         let t = l.trim_start();
         let style = if t.starts_with("//") || (hash && t.starts_with('#')) { S::Dim } else { S::Plain };
-        let bar = if touched.contains(&no) { p(S::Yarn(a.yarn), "│") } else { p(S::Plain, " ") };
+        let bar = match touched.get(&no) {
+            Some(true) => p(S::Yarn(a.yarn), "│"),
+            Some(false) => p(S::Yarn(a.yarn), "┊"),
+            None => p(S::Plain, " "),
+        };
         let inside = marked.is_some_and(|(from, to)| (from..=to).contains(&no));
         let indent = (l.len() - t.len()).min(24) + 2;
         let room = w.saturating_sub(digits + 4);
@@ -1180,14 +1412,22 @@ pub fn turns(a: &Agent, now: Ms, w: usize, only: Option<(&str, usize)>) -> Page 
     let starts = a.turns();
     let about = only.map(|(path, line)| about_line(a, path, line));
     let what = match (&about, only) {
-        (Some(v), Some((path, line))) => format!("  {path}:{line} came up {}", if v.len() == 1 { "once".into() } else { format!("{} times", v.len()) }),
+        (Some(v), Some((path, line))) => {
+            let times = |n: usize| if n == 1 { "once".to_string() } else { format!("{n} times") };
+            match (v.iter().filter(|x| x.sure).count(), v.iter().filter(|x| x.doubt).count()) {
+                (sure, 0) => format!("  {path}:{line} came up {}", times(sure)),
+                (0, n) => format!("  {path}:{line} came up {}, by its number only", times(n)),
+                (sure, n) => format!("  {path}:{line} came up {}, and {} by its number only", times(sure), times(n)),
+            }
+        }
         _ => format!("  {}", plural(starts.len(), "turn")),
     };
     put(&mut page, vec![vec![p(S::YarnBold(a.yarn), a.name.clone()), p(S::Plain, what)]]);
     gap(&mut page);
     for (k, &i) in starts.iter().enumerate() {
         let (at, Entry::You { text, .. }) = &a.entries[i] else { continue };
-        if about.as_ref().is_some_and(|v| !v.contains(&i)) {
+        let came = about.as_ref().map(|v| v.iter().find(|x| x.turn == i));
+        if matches!(came, Some(None)) {
             continue;
         }
         let end = starts.get(k + 1).copied().unwrap_or(a.entries.len());
@@ -1202,6 +1442,11 @@ pub fn turns(a: &Agent, now: Ms, w: usize, only: Option<(&str, usize)>) -> Page 
         let head = vec![p(S::Plain, "  "), p(S::Dim, time.clone())];
         let room = w.saturating_sub(row_width(&head));
         let says = a.entries[i..end].iter().rev().find_map(|(_, e)| if let Entry::Prose(t) = e { Some(first_words(t)) } else { None }).unwrap_or_default();
+        let says = match came.flatten() {
+            Some(x) if !x.sure => format!("cannot tell whether it meant this line · {says}"),
+            Some(x) if x.doubt => format!("one place meant this line, of another it cannot be told · {says}"),
+            _ => says,
+        };
         let rows = vec![[head, vec![p(S::Bold, cut(&one_line(text), room))]].concat(), vec![p(S::Plain, " ".repeat(2 + width(&time))), p(S::Dim, cut(&says, room))]];
         link(&mut page, rows, Target::Turn(i));
     }
@@ -1213,10 +1458,16 @@ pub fn one_turn(a: &Agent, from: usize, w: usize) -> Page {
     let turns = a.turns();
     let at = turns.iter().position(|&t| t == from).unwrap_or(0);
     let to = turns.get(at + 1).copied().unwrap_or(a.entries.len());
-    let mut page = Page::new();
-    put(&mut page, rows_between(a, from, to, w));
+    let (mut page, mut belongs, mut i) = (Page::new(), Vec::new(), from);
+    while i < to {
+        let n = span(a, i).min(to - i);
+        put(&mut page, entry_rows(a, i, w));
+        belongs.resize(page.len(), i);
+        i += n;
+    }
     page.remove(0);
-    come_alive(&mut page, a);
+    belongs.remove(0);
+    come_alive(&mut page, a, &belongs);
     gap(&mut page);
     // Neighbours, for reading on without going back.
     let near = |i: usize, word: &str| -> (Vec<Row>, Target) {
@@ -1234,11 +1485,26 @@ pub fn one_turn(a: &Agent, from: usize, w: usize) -> Page {
     page
 }
 
-/// The turns in which a line of source came up.
-pub fn about_line(a: &Agent, path: &str, line: usize) -> Vec<usize> {
+/// A turn in which a line came up: for certain, by its number only, or both.
+pub struct Came {
+    pub turn: usize,
+    pub sure: bool,
+    pub doubt: bool,
+}
+
+/// The turns in which a line came up, as it stands now.
+pub fn about_line(a: &Agent, path: &str, line: usize) -> Vec<Came> {
     let turns = a.turns();
-    let names = |e: &Entry| matches!(e, Entry::Prose(t) | Entry::You { text: t, .. } if crate::code::refs(t).iter().any(|r| r.path == path && r.line > 1 && (r.line..=r.end).contains(&line)));
-    turns.iter().enumerate().filter(|(k, &t)| a.entries[t..turns.get(k + 1).copied().unwrap_or(a.entries.len())].iter().any(|(_, e)| names(e))).map(|x| *x.1).collect()
+    let mut out: Vec<Came> = Vec::new();
+    for (i, _, c) in named(a, path) {
+        let Some(sure) = c.means(line) else { continue };
+        let Some(&turn) = turns.iter().rev().find(|&&t| t <= i) else { continue };
+        match out.iter_mut().find(|x| x.turn == turn) {
+            Some(x) => (x.sure, x.doubt) = (x.sure | sure, x.doubt | !sure),
+            None => out.push(Came { turn, sure, doubt: !sure }),
+        }
+    }
+    out
 }
 
 /// The conversation he was last in, for going on with.
@@ -1278,7 +1544,7 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
     };
     if let Some(path) = file {
         for (i, l) in crate::code::read(path).unwrap_or_default().iter().enumerate().filter(|(_, l)| fits(l)) {
-            out.push((0, row(None, &format!("line {}", i + 1), l.trim()), Target::Code(path.into(), i + 1, i + 1)));
+            out.push((0, row(None, &format!("line {}", i + 1), l.trim()), Target::Code(path.into(), i + 1, i + 1, None)));
         }
     }
     let top = here.and_then(|h| h.split('/').next());
@@ -1310,7 +1576,7 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
         }
     }
     for f in crate::code::all().iter().filter(|f| fits(f)) {
-        out.push((4, row(None, f.rsplit('/').next().unwrap_or(f), f), Target::Code(f.clone(), 1, 1)));
+        out.push((4, row(None, f.rsplit('/').next().unwrap_or(f), f), Target::Code(f.clone(), 1, 1, None)));
     }
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|x| (x.1, x.2)).collect()

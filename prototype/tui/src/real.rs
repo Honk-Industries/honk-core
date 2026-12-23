@@ -128,7 +128,10 @@ pub fn events(text: &str, name: &str, play: Option<(u64, u64)>) -> Result<(Vec<E
                         let end = err.map(str::to_string).or(code.map(|c| format!("exit {c}"))).unwrap_or_else(|| "ok".into());
                         let text = ["stdout", "stderr", "output", "content"].iter().filter_map(|k| c[*k].as_str()).collect::<Vec<_>>().join("\n");
                         let out = text.lines().map(str::to_string).collect();
-                        push(at, Ev::ToolEnd { id, end, ok: err.is_none() && code.unwrap_or(0) == 0, out, cut: c["omitted_bytes"].as_u64().unwrap_or(0), ms });
+                        // Commands say how much was left out, a read says that it stopped.
+                        let left = c["file_size"].as_u64().unwrap_or(0).saturating_sub(c["bytes_read"].as_u64().unwrap_or(0)).max(1);
+                        let cut = c["omitted_bytes"].as_u64().unwrap_or(if c["truncated"] == true { left } else { 0 });
+                        push(at, Ev::ToolEnd { id, end, ok: err.is_none() && code.unwrap_or(0) == 0, out, cut, ms });
                     }
                     _ => {}
                 }
@@ -147,12 +150,23 @@ pub fn events(text: &str, name: &str, play: Option<(u64, u64)>) -> Result<(Vec<E
     Ok((out, v["tail"].as_str().unwrap_or("?").to_string()))
 }
 
-pub fn show(text: &str, w: usize) -> Result<Vec<Row>, String> {
+/// A moment after the last record, so that nothing counts as silent.
+fn model(text: &str) -> Result<(Model, String), String> {
     let (events, tail) = events(text, "thread", None)?;
     let at = events.last().map_or(0, |e| e.at);
     let world = World { dir: Default::default(), t0: 0, workers: 0, did: Vec::new(), recorded: Some(Vec::new()) };
-    // A moment after the last record, so that nothing counts as silent.
-    let m = Model::build(&world, &events, at);
+    Ok((Model::build(&world, &events, at), tail))
+}
+
+/// Its references, and whether each was found again.
+pub fn refs(text: &str, w: usize) -> Result<(Vec<Row>, bool), String> {
+    let (m, _) = model(text)?;
+    let (page, sound) = view::refs_page(m.get("thread").ok_or("nothing to show")?, m.now, w);
+    Ok((page.into_iter().map(|l| l.row).collect(), sound))
+}
+
+pub fn show(text: &str, w: usize) -> Result<Vec<Row>, String> {
+    let (m, tail) = model(text)?;
     let a = m.get("thread").ok_or("nothing to show")?;
     let mut rows: Vec<Row> = view::all(&m, a, w).into_iter().map(|l| l.row).collect();
     if tail != "clean" {

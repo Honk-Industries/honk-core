@@ -67,6 +67,8 @@ pub struct Found {
     pub command: String,
     pub result: String,
     pub output: String,
+    /// What it looked at more closely after that: places and their text.
+    pub reads: Vec<(String, String)>,
     pub answer: String,
 }
 
@@ -91,14 +93,15 @@ fn find(question: &str) -> Found {
         let lines = code::read(&r.path).unwrap_or_default();
         if r.line > lines.len() {
             let answer = format!("`{}` has {} lines, so there is no line {}.", r.path, lines.len(), r.line);
-            return Found { command: String::new(), result: "no such line".into(), output: r.path, answer };
+            return Found { command: String::new(), result: "no such line".into(), output: String::new(), reads: vec![(r.path, String::new())], answer };
         }
         let (from, to) = (r.line.saturating_sub(3).max(1), r.end.saturating_add(3).min(lines.len()));
         let shown = lines[from - 1..to].join("\n");
         return Found {
             command: String::new(),
             result: format!("{} lines", to + 1 - from),
-            output: format!("{}:{from}-{to}", r.path),
+            output: String::new(),
+            reads: vec![(format!("{}:{from}-{to}", r.path), shown.clone())],
             answer: format!(
                 "You are asking about `{}:{}`. Around it:\n\n```\n{shown}\n```\n\nThat is as far as I go: I am a stand-in without a model. A real one would now answer your question, and you would still be one → away from the line.",
                 r.path, r.line
@@ -108,7 +111,13 @@ fn find(question: &str) -> Found {
     let words = code::words(question);
     let (hits, total, files) = code::search(&words);
     let command = format!("rg -n '{}'", if words.is_empty() { ".".into() } else { words.join("|") });
-    let output = hits.iter().map(|h| format!("{}:{}: {}", h.path, h.line, h.text.trim())).collect::<Vec<_>>().join("\n");
+    let output = hits.iter().map(|h| format!("{}:{}:{}", h.path, h.line, h.text)).collect::<Vec<_>>().join("\n");
+    let around = |h: &code::Hit| {
+        let lines = code::read(&h.path).unwrap_or_default();
+        let (from, to) = (h.line.saturating_sub(crate::cited::REACH).max(1), (h.line + crate::cited::REACH).min(lines.len()));
+        (format!("{}:{from}-{to}", h.path), lines.get(from - 1..to).unwrap_or(&[]).join("\n"))
+    };
+    let reads = hits.iter().map(around).collect();
     let (read, skipped) = code::scope();
     let mut not = if skipped > 0 { format!(" I could not look into {}: too large, too many or unreadable.", crate::view::plural(skipped, "file")) } else { String::new() };
     if !code::named() {
@@ -124,5 +133,5 @@ fn find(question: &str) -> Found {
             if not.is_empty() { String::new() } else { format!("{}\n\n", not.trim()) }
         )
     };
-    Found { command, result: format!("{total} matches in {files} files"), output, answer }
+    Found { command, result: format!("{total} matches in {files} files"), output, reads, answer }
 }
