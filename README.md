@@ -10,7 +10,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 
 ## What it promises
 
-- **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact. (One known hole: a setting that marks a route as free is believed even for a remote address. It is on the list to fix.)
+- **A cost is billed or unknown.** You see what the provider charged, or the word "unknown". Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no background reviewers, no cache warmers, no quiet switch to another model. When there is no work, there is no process.
 - **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
