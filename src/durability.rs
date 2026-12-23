@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -141,6 +142,7 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
             .create(true)
             .truncate(true)
             .write(true)
+            .mode(0o600)
             .open(&tmp_path)?;
         f.write_all(bytes)?;
         durable_sync_file(&f)?;

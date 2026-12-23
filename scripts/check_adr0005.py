@@ -450,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
             "active_host_external_crates": deps["active_host_external_count"],
             "cargo_lock_external_crates": deps["cargo_lock_external_count"],
             "release_binary_bytes": bin_bytes,
-            "cli_subcommand_contracts": ["run", "inspect", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
+            "cli_subcommand_contracts": ["run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
             "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],

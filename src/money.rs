@@ -22,7 +22,7 @@ const DECIMALS: usize = 12;
 /// Serializes as an exact unsigned 64-bit integer when `<= u64::MAX` (~$18.44M) or as an
 /// exact base-10 integer string for larger `i128` values, avoiding `serde`'s internal
 /// `Content` `i128` limitation inside internally tagged enums (`LedgerEntry`, `BillingOutcome`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PicoUsd(i128);
 
 impl Serialize for PicoUsd {

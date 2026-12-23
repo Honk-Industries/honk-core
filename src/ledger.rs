@@ -13,15 +13,15 @@
 //!   `WrittenOff` WITHOUT restoring spending capacity under the unchanged cap (Astra B3).
 //! - Read-only `inspect_readonly`: strictly `O_RDONLY`, zero lockfile or filesystem mutation.
 
-use crate::durability::{durable_sync_dir, durable_sync_file, sha256_hex, ExclusiveLock};
+use crate::durability::ExclusiveLock;
+use crate::frame::{self, Layout, Log, Tail};
 use crate::money::{BillingOutcome, PicoUsd};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
-const GENESIS_PREV: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const LAYOUT: Layout = Layout { magic: "HLED1", meta: &[] };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -76,7 +76,7 @@ pub struct OpLedgerRecord {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerSummary {
     pub settled_picos: PicoUsd,
     pub in_flight_reserved_picos: PicoUsd,
@@ -115,275 +115,31 @@ fn ledger_lock_path(ledger_dir: &Path) -> PathBuf {
     ledger_dir.join("ledger.lock")
 }
 
-fn compute_ledger_hash(seq: u64, prev_sha: &str, json_bytes: &[u8]) -> String {
-    let mut preimage = Vec::with_capacity(128 + json_bytes.len());
-    preimage.extend_from_slice(format!("HLED1|{seq}|{prev_sha}|").as_bytes());
-    preimage.extend_from_slice(json_bytes);
-    sha256_hex(&preimage)
-}
-
-fn encode_ledger_frame(
-    seq: u64,
-    prev_sha: &str,
-    entry: &LedgerEntry,
-) -> Result<(Vec<u8>, String), String> {
+fn append(log: &mut Log, entry: &LedgerEntry) -> Result<(), String> {
     let payload = serde_json::to_vec(entry).map_err(|e| format!("encode ledger entry: {e}"))?;
-    let frame_sha = compute_ledger_hash(seq, prev_sha, &payload);
-    let mut out = Vec::with_capacity(200 + payload.len());
-    out.extend_from_slice(
-        format!(
-            "HLED1 {} {} {} {}\n",
-            seq,
-            payload.len(),
-            prev_sha,
-            frame_sha
-        )
-        .as_bytes(),
-    );
-    out.extend_from_slice(&payload);
-    out.push(b'\n');
-    out.extend_from_slice(format!("END {frame_sha}\n").as_bytes());
-    Ok((out, frame_sha))
+    log.append(&payload).map(|_| ()).map_err(|e| format!("ledger: {e}"))
 }
 
-enum LedgerParse {
-    Clean {
-        entries: Vec<LedgerEntry>,
-        last_sha: String,
-    },
-    TruncatedTail {
-        truncated_offset: u64,
-        detail: String,
-    },
-    Corrupt {
-        detail: String,
-    },
-}
-
-fn is_valid_ledger_truncated_header(prefix: &str, expected_seq: u64, expected_prev: &str) -> bool {
-    if prefix.is_empty()
-        || prefix
-            .bytes()
-            .any(|b| !b.is_ascii() || b.is_ascii_control())
-    {
-        return false;
-    }
-    if !prefix.contains(' ') {
-        return "HLED1".starts_with(prefix);
-    }
-    let tokens: Vec<&str> = prefix.split(' ').collect();
-    if tokens.len() > 5 || tokens[0] != "HLED1" {
-        return false;
-    }
-    let last_idx = tokens.len() - 1;
-    for (idx, &tok) in tokens.iter().enumerate().skip(1) {
-        let is_partial = idx == last_idx;
-        let ok = if is_partial && tok.is_empty() {
-            true
-        } else {
-            match idx {
-                1 => {
-                    let s = expected_seq.to_string();
-                    if is_partial {
-                        s.starts_with(tok)
-                    } else {
-                        tok == s
-                    }
-                }
-                2 => {
-                    !tok.is_empty()
-                        && tok.bytes().all(|b| b.is_ascii_digit())
-                        && tok.parse::<usize>().is_ok()
-                }
-                3 => {
-                    if is_partial {
-                        expected_prev.starts_with(tok)
-                    } else {
-                        tok == expected_prev
-                    }
-                }
-                4 => {
-                    !tok.is_empty() && tok.len() <= 64 && tok.bytes().all(|b| b.is_ascii_hexdigit())
-                }
-                _ => false,
-            }
-        };
-        if !ok {
-            return false;
+/// All entries, and the last frame. Refuses a torn or corrupt ledger.
+#[allow(clippy::type_complexity)]
+fn load(path: &Path) -> Result<(Vec<LedgerEntry>, Option<(u64, String)>), String> {
+    let raw = fs::read(path).map_err(|e| format!("read ledger.hlog failed: {e}"))?;
+    let (frames, tail) = frame::parse(&LAYOUT, &raw);
+    match tail {
+        Tail::Clean => {}
+        Tail::Torn { detail, .. } => {
+            return Err(format!("ledger_truncated_tail (run `honk recover`): {detail}"))
         }
+        Tail::Corrupt { detail, .. } => return Err(format!("ledger_corrupt: {detail}")),
     }
-    true
-}
-
-fn parse_ledger_bytes(raw: &[u8]) -> LedgerParse {
-    let mut entries = Vec::new();
-    let mut expected_seq: u64 = 1;
-    let mut expected_prev = GENESIS_PREV.to_string();
-    let mut pos: usize = 0;
-    let total = raw.len();
-
-    while pos < total {
-        let frame_start = pos;
-        let rem = &raw[pos..];
-        let header_nl = match rem.iter().position(|&b| b == b'\n') {
-            Some(i) => i,
-            None => {
-                let s = match std::str::from_utf8(rem) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        return LedgerParse::Corrupt {
-                            detail: format!("non-UTF8 ledger EOF at offset {frame_start}"),
-                        };
-                    }
-                };
-                if is_valid_ledger_truncated_header(s, expected_seq, &expected_prev) {
-                    return LedgerParse::TruncatedTail {
-                        truncated_offset: frame_start as u64,
-                        detail: format!("truncated ledger header at offset {frame_start}"),
-                    };
-                }
-                return LedgerParse::Corrupt {
-                    detail: format!("malformed ledger EOF at offset {frame_start}: {s:?}"),
-                };
-            }
-        };
-
-        let header = match std::str::from_utf8(&rem[..header_nl]) {
-            Ok(s) => s,
-            Err(_) => {
-                return LedgerParse::Corrupt {
-                    detail: format!("non-UTF8 ledger header at offset {frame_start}"),
-                };
-            }
-        };
-        let parts: Vec<&str> = header.split(' ').collect();
-        if parts.len() != 5 || parts[0] != "HLED1" {
-            return LedgerParse::Corrupt {
-                detail: format!("malformed ledger header fields at offset {frame_start}"),
-            };
-        }
-        let seq: u64 = match parts[1].parse() {
-            Ok(v) if v == expected_seq => v,
-            _ => {
-                return LedgerParse::Corrupt {
-                    detail: format!("ledger seq mismatch at offset {frame_start}"),
-                };
-            }
-        };
-        let payload_len: usize = match parts[2].parse() {
-            Ok(v) => v,
-            Err(_) => {
-                return LedgerParse::Corrupt {
-                    detail: format!("bad ledger payload_len at seq {seq}"),
-                };
-            }
-        };
-        let prev_sha = parts[3];
-        let claimed_sha = parts[4];
-        if prev_sha != expected_prev
-            || claimed_sha.len() != 64
-            || !claimed_sha.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return LedgerParse::Corrupt {
-                detail: format!("ledger hash chain mismatch at seq {seq}"),
-            };
-        }
-
-        let payload_start = frame_start + header_nl + 1;
-        let payload_end = match payload_start.checked_add(payload_len) {
-            Some(v) => v,
-            None => {
-                return LedgerParse::Corrupt {
-                    detail: format!("ledger payload_len overflow at seq {seq}"),
-                };
-            }
-        };
-        let trailer_expected = format!("END {claimed_sha}\n");
-        let frame_end = match payload_end
-            .checked_add(1)
-            .and_then(|v| v.checked_add(trailer_expected.len()))
-        {
-            Some(v) => v,
-            None => {
-                return LedgerParse::Corrupt {
-                    detail: format!("ledger frame_end overflow at seq {seq}"),
-                };
-            }
-        };
-
-        if frame_end > total {
-            // An intact trailer contradicts a torn payload. Never discard this
-            // frame (or later commits) based only on a damaged length field.
-            if payload_end >= total
-                && raw[payload_start..]
-                    .windows(trailer_expected.len())
-                    .any(|w| w == trailer_expected.as_bytes())
-            {
-                return LedgerParse::Corrupt {
-                    detail: format!("payload length contradicts complete trailer at seq {seq}"),
-                };
-            }
-            if payload_end < total {
-                if raw[payload_end] != b'\n' {
-                    return LedgerParse::Corrupt {
-                        detail: format!("missing ledger payload newline at seq {seq}"),
-                    };
-                }
-                let actual_sha =
-                    compute_ledger_hash(seq, prev_sha, &raw[payload_start..payload_end]);
-                if actual_sha != claimed_sha {
-                    return LedgerParse::Corrupt {
-                        detail: format!(
-                            "corrupt ledger payload before partial trailer at seq {seq}"
-                        ),
-                    };
-                }
-                let partial_trailer = &raw[(payload_end + 1)..];
-                if !trailer_expected.as_bytes().starts_with(partial_trailer) {
-                    return LedgerParse::Corrupt {
-                        detail: format!("corrupt ledger trailer prefix at seq {seq}"),
-                    };
-                }
-            }
-            return LedgerParse::TruncatedTail {
-                truncated_offset: frame_start as u64,
-                detail: format!("truncated ledger frame at seq {seq}"),
-            };
-        }
-
-        if raw[payload_end] != b'\n'
-            || &raw[(payload_end + 1)..frame_end] != trailer_expected.as_bytes()
-        {
-            return LedgerParse::Corrupt {
-                detail: format!("ledger delimiter/trailer mismatch at seq {seq}"),
-            };
-        }
-
-        let payload_bytes = &raw[payload_start..payload_end];
-        let actual_sha = compute_ledger_hash(seq, prev_sha, payload_bytes);
-        if actual_sha != claimed_sha {
-            return LedgerParse::Corrupt {
-                detail: format!("ledger SHA-256 mismatch at seq {seq}"),
-            };
-        }
-        let entry: LedgerEntry = match serde_json::from_slice(payload_bytes) {
-            Ok(e) => e,
-            Err(e) => {
-                return LedgerParse::Corrupt {
-                    detail: format!("ledger JSON decode error at seq {seq}: {e}"),
-                };
-            }
-        };
-        entries.push(entry);
-        expected_prev = actual_sha;
-        expected_seq += 1;
-        pos = frame_end;
-    }
-
-    LedgerParse::Clean {
-        entries,
-        last_sha: expected_prev,
-    }
+    let entries = frames
+        .iter()
+        .map(|f| {
+            serde_json::from_slice(f.payload)
+                .map_err(|e| format!("ledger_corrupt: entry {}: {e}", f.seq))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((entries, frames.last().map(|f| (f.seq, f.sha.to_string()))))
 }
 
 fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
@@ -540,37 +296,17 @@ fn fold_entries(entries: &[LedgerEntry]) -> Result<LedgerSummary, String> {
 pub fn inspect_readonly(ledger_dir: &Path) -> Result<LedgerSummary, String> {
     let lp = ledger_log_path(ledger_dir);
     if !lp.exists() {
-        return Ok(LedgerSummary {
-            settled_picos: PicoUsd::ZERO,
-            in_flight_reserved_picos: PicoUsd::ZERO,
-            unsettled_liability_picos: PicoUsd::ZERO,
-            written_off_liability_picos: PicoUsd::ZERO,
-            accounting_breach_picos: PicoUsd::ZERO,
-            total_committed_picos: PicoUsd::ZERO,
-            entry_count: 0,
-            ops: BTreeMap::new(),
-        });
+        return Ok(LedgerSummary::default());
     }
-    let mut f = File::open(&lp).map_err(|e| format!("open readonly ledger.hlog failed: {e}"))?;
-    let mut raw = Vec::new();
-    f.read_to_end(&mut raw)
-        .map_err(|e| format!("read ledger.hlog failed: {e}"))?;
-    match parse_ledger_bytes(&raw) {
-        LedgerParse::Clean { entries, .. } => fold_entries(&entries),
-        LedgerParse::TruncatedTail { detail, .. } => {
-            Err(format!("ledger_truncated_tail (run recovery): {detail}"))
-        }
-        LedgerParse::Corrupt { detail } => Err(format!("ledger_corrupt: {detail}")),
-    }
+    fold_entries(&load(&lp)?.0)
 }
 
-/// Open ledger exclusively under `flock` (acquires lock for one atomic operation and drops on exit).
+/// Run one operation under the ledger's blocking `flock`, so workers sharing a cap take turns.
 fn with_locked_ledger<T, F>(ledger_dir: &Path, op: F) -> Result<T, String>
 where
-    F: FnOnce(&mut File, u64, &str, &LedgerSummary) -> Result<T, String>,
+    F: FnOnce(&mut Log, &LedgerSummary) -> Result<T, String>,
 {
     fs::create_dir_all(ledger_dir).map_err(|e| format!("mkdir ledger_dir failed: {e}"))?;
-    // Blocking exclusive flock so concurrent workers sharing a cap serialize cleanly (never race!).
     let lock_f = OpenOptions::new()
         .create(true)
         .read(true)
@@ -579,70 +315,21 @@ where
         .map_err(|e| format!("open ledger.lock failed: {e}"))?;
     {
         use std::os::unix::io::AsRawFd;
-        let rc = unsafe { libc::flock(lock_f.as_raw_fd(), libc::LOCK_EX) };
-        if rc != 0 {
-            return Err(format!(
-                "flock ledger failed: {}",
-                std::io::Error::last_os_error()
-            ));
+        if unsafe { libc::flock(lock_f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+            return Err(format!("flock ledger failed: {}", std::io::Error::last_os_error()));
         }
     }
-
     let lp = ledger_log_path(ledger_dir);
-    let existed = lp.exists();
-    let (summary, last_seq, last_sha) = if existed {
-        let raw = fs::read(&lp).map_err(|e| format!("read ledger.hlog failed: {e}"))?;
-        match parse_ledger_bytes(&raw) {
-            LedgerParse::Clean { entries, last_sha } => {
-                let sum = fold_entries(&entries)?;
-                (sum, entries.len() as u64, last_sha)
-            }
-            LedgerParse::TruncatedTail { detail, .. } => {
-                return Err(format!(
-                    "refusing ledger write on truncated tail (run `honk recover`): {detail}"
-                ));
-            }
-            LedgerParse::Corrupt { detail } => {
-                return Err(format!("refusing ledger write on corrupt ledger: {detail}"));
-            }
-        }
-    } else {
-        (
-            LedgerSummary {
-                settled_picos: PicoUsd::ZERO,
-                in_flight_reserved_picos: PicoUsd::ZERO,
-                unsettled_liability_picos: PicoUsd::ZERO,
-                written_off_liability_picos: PicoUsd::ZERO,
-                accounting_breach_picos: PicoUsd::ZERO,
-                total_committed_picos: PicoUsd::ZERO,
-                entry_count: 0,
-                ops: BTreeMap::new(),
-            },
-            0,
-            GENESIS_PREV.to_string(),
-        )
-    };
-
-    let mut file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(&lp)
-        .map_err(|e| format!("open ledger.hlog for append failed: {e}"))?;
-    file.seek(SeekFrom::End(0))
-        .map_err(|e| format!("seek ledger end failed: {e}"))?;
-    if !existed {
-        durable_sync_file(&file).map_err(|e| format!("sync new ledger.hlog failed: {e}"))?;
-        durable_sync_dir(ledger_dir).map_err(|e| format!("sync ledger dir failed: {e}"))?;
-    }
-
-    let result = op(&mut file, last_seq, &last_sha, &summary);
+    let (entries, last) = if lp.exists() { load(&lp)? } else { (Vec::new(), None) };
+    let summary = fold_entries(&entries)?;
+    let mut log = Log::attach(&lp, &LAYOUT, last)?;
+    let result = op(&mut log, &summary);
     drop(lock_f);
     result
 }
 
-/// Validate that ledger operations belonging to this thread lineage are present in the current
-/// restored copy and not unresolved/breached. Call under ledger `flock` for authority checks.
+/// Refuse a stale copy of a thread: one that lacks an intent the ledger has already reserved for
+/// it (`I-10`). An unresolved reservation stays held against the cap, but blocks nothing else.
 pub fn validate_lineage_authority(
     summary: &LedgerSummary,
     lineage: &str,
@@ -650,29 +337,12 @@ pub fn validate_lineage_authority(
 ) -> Result<(), String> {
     let prefix = format!("{lineage}|");
     for rec in summary.ops.values() {
-        let Some(intent_digest) = rec.thread_ref.strip_prefix(&prefix) else {
-            continue;
-        };
-        if !present_intents.contains(intent_digest) {
+        let Some(intent) = rec.thread_ref.strip_prefix(&prefix) else { continue };
+        if !present_intents.contains(intent) {
             return Err(format!(
-                "stale_or_detached_thread: ledger op {} belongs to this thread lineage but its intent is absent from the restored copy; reconcile or use a fresh budget domain",
+                "stale_or_detached_thread: ledger op {} belongs to this thread but its intent is absent from this copy; reconcile or use a fresh budget domain",
                 rec.op_id
             ));
-        }
-        match rec.state {
-            OpLedgerState::InFlightReserved | OpLedgerState::UnsettledLiability => {
-                return Err(format!(
-                    "uncertain_external_effect: ledger op {} for this thread lineage is unresolved; reconcile before dispatch",
-                    rec.op_id
-                ));
-            }
-            OpLedgerState::AccountingBreach => {
-                return Err(format!(
-                    "accounting_breach_pending_reconciliation: ledger op {} requires reconciliation before dispatch",
-                    rec.op_id
-                ));
-            }
-            OpLedgerState::Settled | OpLedgerState::WrittenOffLiability => {}
         }
     }
     Ok(())
@@ -708,19 +378,9 @@ pub fn reserve_atomic_with_lineage(
     if cap_picos.is_zero() {
         return Err("strict cap must be strictly positive".to_string());
     }
-    with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
+    with_locked_ledger(ledger_dir, |log, summary| {
         if let Some((lineage, present_intents)) = lineage_authority {
             validate_lineage_authority(summary, lineage, present_intents)?;
-        }
-        if let Some(breach) = summary
-            .ops
-            .values()
-            .find(|r| r.state == OpLedgerState::AccountingBreach)
-        {
-            return Err(format!(
-                "accounting_breach_pending_reconciliation: op {} recorded exposure exceeds its reservation; further spend blocked",
-                breach.op_id
-            ));
         }
         if summary.ops.contains_key(op_id) {
             return Err(format!(
@@ -742,10 +402,7 @@ pub fn reserve_atomic_with_lineage(
             candidate_max_picos,
             cap_picos_at_reserve: cap_picos,
         };
-        let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
-        file.write_all(&frame)
-            .map_err(|e| format!("write ledger reserve failed: {e}"))?;
-        durable_sync_file(file).map_err(|e| format!("sync ledger reserve failed: {e}"))?;
+        append(log, &entry)?;
 
         let mut updated = summary.clone();
         updated.in_flight_reserved_picos = updated
@@ -775,7 +432,7 @@ pub fn settle_idempotent_with_breach(
     billing: &BillingOutcome,
     breach_reason: Option<&str>,
 ) -> Result<SettleResult, String> {
-    with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
+    with_locked_ledger(ledger_dir, |log, summary| {
         let rec = summary
             .ops
             .get(op_id)
@@ -827,10 +484,7 @@ pub fn settle_idempotent_with_breach(
                 reported_picos: reported,
                 reason,
             };
-            let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
-            file.write_all(&frame)
-                .map_err(|e| format!("write ledger breach failed: {e}"))?;
-            durable_sync_file(file).map_err(|e| format!("sync ledger breach failed: {e}"))?;
+            append(log, &entry)?;
             return Ok(SettleResult::AccountingBreach);
         }
 
@@ -841,10 +495,7 @@ pub fn settle_idempotent_with_breach(
             op_id: op_id.to_string(),
             billing: billing.clone(),
         };
-        let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
-        file.write_all(&frame)
-            .map_err(|e| format!("write ledger settle failed: {e}"))?;
-        durable_sync_file(file).map_err(|e| format!("sync ledger settle failed: {e}"))?;
+        append(log, &entry)?;
 
         match billing {
             BillingOutcome::Unknown { .. } => Ok(SettleResult::MarkedUnsettledUnknown),
@@ -857,7 +508,7 @@ pub fn settle_idempotent_with_breach(
 
 /// Transition an in-flight reservation to explicit `UnsettledLiability` (retains full reservation).
 pub fn mark_unsettled(ledger_dir: &Path, op_id: &str, reason: &str) -> Result<(), String> {
-    with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
+    with_locked_ledger(ledger_dir, |log, summary| {
         let rec = summary
             .ops
             .get(op_id)
@@ -880,10 +531,7 @@ pub fn mark_unsettled(ledger_dir: &Path, op_id: &str, reason: &str) -> Result<()
             op_id: op_id.to_string(),
             reason: reason.to_string(),
         };
-        let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
-        file.write_all(&frame)
-            .map_err(|e| format!("write ledger unsettled failed: {e}"))?;
-        durable_sync_file(file).map_err(|e| format!("sync ledger unsettled failed: {e}"))?;
+        append(log, &entry)?;
         Ok(())
     })
 }
@@ -902,7 +550,7 @@ pub fn audit_writeoff(
     if reason.trim().is_empty() {
         return Err("write-off requires a non-empty audit reason".to_string());
     }
-    with_locked_ledger(ledger_dir, |file, last_seq, last_sha, summary| {
+    with_locked_ledger(ledger_dir, |log, summary| {
         let rec = summary
             .ops
             .get(op_id)
@@ -921,10 +569,7 @@ pub fn audit_writeoff(
             op_id: op_id.to_string(),
             reason: reason.to_string(),
         };
-        let (frame, _) = encode_ledger_frame(last_seq + 1, last_sha, &entry)?;
-        file.write_all(&frame)
-            .map_err(|e| format!("write ledger writeoff failed: {e}"))?;
-        durable_sync_file(file).map_err(|e| format!("sync ledger writeoff failed: {e}"))?;
+        append(log, &entry)?;
         Ok(())
     })
 }
@@ -938,24 +583,5 @@ pub fn recover_ledger(ledger_dir: &Path) -> Result<u64, String> {
     if !lp.exists() {
         return Ok(0);
     }
-    let raw = fs::read(&lp).map_err(|e| format!("read ledger.hlog failed: {e}"))?;
-    let total_len = raw.len() as u64;
-    match parse_ledger_bytes(&raw) {
-        LedgerParse::Clean { .. } => Ok(0),
-        LedgerParse::TruncatedTail {
-            truncated_offset, ..
-        } => {
-            let f = OpenOptions::new()
-                .write(true)
-                .open(&lp)
-                .map_err(|e| format!("open ledger.hlog for truncate failed: {e}"))?;
-            f.set_len(truncated_offset)
-                .map_err(|e| format!("truncate ledger.hlog failed: {e}"))?;
-            durable_sync_file(&f).map_err(|e| format!("sync truncated ledger.hlog failed: {e}"))?;
-            Ok(total_len.saturating_sub(truncated_offset))
-        }
-        LedgerParse::Corrupt { detail } => {
-            Err(format!("refusing corrupt ledger recovery: {detail}"))
-        }
-    }
+    frame::repair_torn_tail(&lp, &LAYOUT).map_err(|e| format!("ledger: {e}"))
 }

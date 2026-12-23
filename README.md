@@ -22,7 +22,7 @@ Early. The foundation works. The agent on top of it mostly does not exist.
 **Works**
 
 - Single requests and multi-turn threads, with attributable cost.
-- A thread log and a spending ledger that survive being killed mid-write.
+- A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Hard spending caps on local routes.
 - One confined tool: reading a file, on macOS, with a local model.
 
@@ -30,7 +30,6 @@ Early. The foundation works. The agent on top of it mostly does not exist.
 
 - Tools on live providers, editing files, or running commands.
 - Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so honk refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
-- Continuing some interrupted threads. A timeout or a denied read can leave one stuck. This is the next thing to fix.
 - An interactive interface. What exists is [a set of drawings](honk-tui-golden/) with strong opinions.
 - Linux.
 
@@ -83,8 +82,14 @@ honk run --config route.json --prompt "Summarize RFC 9110 in one line" --no-stor
 honk run --config route.json --prompt "..." --thread ./threads/demo
 honk inspect --thread ./threads/demo
 
-# after a crash
+# after an interruption: go on from where it stopped
+honk run --config route.json --thread ./threads/demo
+
+# if the crash cut a record in half, remove that half first
 honk recover --thread ./threads/demo
+
+# everything in a thread, as JSON
+honk export --thread ./threads/demo
 
 # what a local budget has spent
 honk ledger status --ledger ./ledger

@@ -1,29 +1,26 @@
-//! B3 6-step execution engine: authority validation, cross-file durable intent -> atomic cap
-//! reservation -> single sync HTTP dispatch -> durable receipt -> idempotent ledger settlement.
+//! The run loop. It asks the journal what happens next, does it, and records it.
 //!
-//! Guarantees:
-//! - Blank single-shot (`--no-store`, no budget): `1 invoke = 1 HTTP request`, zero storage I/O.
-//! - `--no-store` with a configured strict budget cap STILL enforces atomic ledger reservations!
-//! - Ledger op IDs cannot be reused. A fresh ID is not proof that a restored thread is current.
-//! - Any crash between durable reservation and verified receipt retains reservation liability and
-//!   refuses automatic retry (`uncertain_external_effect`).
+//! Every model call follows the same steps: journal the intent, reserve under a strict cap,
+//! send once, journal the receipt, settle. Nothing is ever sent or run twice by Honk itself.
+//! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
 
-use crate::config::HonkConfig;
+use crate::config::{validate_no_duplicate_json_keys, HonkConfig, RunLimitsConfig};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
-    build_wire_request_with_tools, dispatch_once_with_timeout, ChatMessage, InferenceResponse,
+    dispatch, read_tool_wire_schema, request_body, request_params, ChatMessage, ModelReply,
+    ReplyStatus, ToolCall,
 };
+use crate::journal::{render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult};
 use crate::ledger::{self, OpLedgerState, SettleResult};
 use crate::money::{compute_candidate_max_picos, BillingOutcome, PicoUsd};
-use crate::store::{
-    self, DispatchErrorPayload, DispatchIntentPayload, DispatchReceiptPayload, ThreadEventKind,
-    ThreadInspectOutcome, ThreadWriter,
-};
+use crate::policy::{evaluate_read_policy, PolicyDecision};
+use crate::sandbox::execute_confined_read;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// Narrow test-only crash-injection points covering EVERY pair of B3 steps (1->2..5->6)
 /// plus Phase 2A tool execution boundaries.
@@ -102,51 +99,101 @@ pub struct ReconcileReport {
     pub uncertain_intents_without_receipt: Vec<String>,
 }
 
-/// Build deterministic message array from optional static system prompt + committed thread
-/// history + current user prompt. Identical inputs always serialize byte-for-byte identically.
-pub fn assemble_messages(
-    system_prompt: Option<&str>,
-    thread_events: &[store::StoredThreadEvent],
-    user_prompt: &str,
-) -> Vec<ChatMessage> {
-    let mut msgs = Vec::new();
-    if let Some(sp) = system_prompt {
-        if !sp.is_empty() {
-            msgs.push(ChatMessage::text("system", sp));
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// The first signal asks the run to stop at the next safe boundary. A second one ends the
+/// process at once; the journal then shows the interrupted effect as unknown.
+extern "C" fn handle_cancel_signal(sig: libc::c_int) {
+    if CANCEL_REQUESTED.swap(true, Ordering::SeqCst) {
+        unsafe { libc::_exit(128 + sig) };
+    }
+}
+
+/// Install POSIX SIGINT/SIGTERM handlers that request cancellation strictly at safe boundaries.
+/// Uses SA_RESTART so in-flight durable log writes finish cleanly before aborting at the boundary.
+pub fn install_signal_handlers() {
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handle_cancel_signal as *const () as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        let _ = libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+        let _ = libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+    }
+}
+
+pub fn reset_cancel_flag() {
+    CANCEL_REQUESTED.store(false, Ordering::SeqCst);
+}
+
+pub fn request_cancel() {
+    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub fn is_cancelled() -> bool {
+    CANCEL_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Narrow deterministic test hook for safe-boundary cancellation verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelBoundary {
+    None,
+    BeforeFirstRequest,
+    BeforeToolExec,
+    AfterToolBeforeFinalRequest,
+}
+
+impl CancelBoundary {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "none" => Ok(Self::None),
+            "before_first_request" => Ok(Self::BeforeFirstRequest),
+            "before_tool_exec" => Ok(Self::BeforeToolExec),
+            "after_tool_before_final_request" => Ok(Self::AfterToolBeforeFinalRequest),
+            other => Err(format!("unknown cancel boundary: {other}")),
         }
     }
-    for ev in thread_events {
-        match ev.kind {
-            ThreadEventKind::UserMessage => {
-                msgs.push(ChatMessage::text(
-                    "user",
-                    String::from_utf8_lossy(&ev.payload_bytes).into_owned(),
-                ));
-            }
-            ThreadEventKind::AssistantMessage => {
-                msgs.push(ChatMessage::text(
-                    "assistant",
-                    String::from_utf8_lossy(&ev.payload_bytes).into_owned(),
-                ));
-            }
-            ThreadEventKind::DispatchIntent
-            | ThreadEventKind::DispatchReceipt
-            | ThreadEventKind::DispatchError
-            | ThreadEventKind::ToolIntent
-            | ThreadEventKind::ToolReceipt => {}
-        }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadToolArgs {
+    path: String,
+}
+
+fn parse_read_tool_args(raw: &str) -> Result<ReadToolArgs, String> {
+    validate_no_duplicate_json_keys(raw)
+        .map_err(|e| format!("invalid_tool_arguments: duplicate/malformed JSON: {e}"))?;
+    serde_json::from_str::<ReadToolArgs>(raw)
+        .map_err(|e| format!("invalid_tool_arguments: expected {{\"path\":\"...\"}}: {e}"))
+}
+
+fn check_wall_remaining(start: Instant, max_wall: Duration) -> Result<Duration, String> {
+    let elapsed = start.elapsed();
+    if elapsed >= max_wall {
+        return Err(format!(
+            "wall_time_exceeded: elapsed {}ms >= limit {}ms",
+            elapsed.as_millis(),
+            max_wall.as_millis()
+        ));
     }
-    msgs.push(ChatMessage::text("user", user_prompt));
-    msgs
+    Ok(max_wall - elapsed)
+}
+
+fn check_cancel(current: CancelBoundary, hook: CancelBoundary, stage: &str) -> Result<(), String> {
+    if is_cancelled() || hook == current {
+        return Err(format!("cancelled_at_safe_boundary:{stage}"));
+    }
+    Ok(())
 }
 
 /// Local byte-level estimate only. It does not bound provider transformations or hidden fees.
-pub(crate) fn conservative_prompt_tokens_upper(messages: &[ChatMessage]) -> u64 {
+fn conservative_prompt_tokens_upper(messages: &[ChatMessage]) -> u64 {
     let total_bytes: usize = messages.iter().map(|m| m.approx_byte_len()).sum();
     (total_bytes as u64).saturating_add(64)
 }
 
-pub(crate) fn apply_prompt_transform_overhead(
+fn apply_prompt_transform_overhead(
     tokens: u64,
     overhead_bps: u32,
 ) -> Result<u64, String> {
@@ -158,36 +205,7 @@ pub(crate) fn apply_prompt_transform_overhead(
     u64::try_from(ceiled).map_err(|_| "prompt transformation bound overflow".to_string())
 }
 
-pub(crate) struct StepDispatchOutcome {
-    pub resp: InferenceResponse,
-    pub candidate_max_picos: PicoUsd,
-    pub wire_request_bytes: usize,
-    pub wire_request_sha256: String,
-}
-
-pub(crate) fn validate_thread_not_partial(history: &[store::StoredThreadEvent]) -> Result<(), String> {
-    if let Some(last) = history.last() {
-        let incomplete = match last.kind {
-            ThreadEventKind::UserMessage
-            | ThreadEventKind::ToolIntent
-            | ThreadEventKind::ToolReceipt => true,
-            ThreadEventKind::DispatchReceipt => {
-                let receipt: DispatchReceiptPayload =
-                    serde_json::from_slice(&last.payload_bytes)
-                        .map_err(|e| format!("invalid terminal receipt: {e}"))?;
-                receipt.http_status.is_some_and(|s| (200..300).contains(&s))
-                    && receipt.error_detail.is_none()
-            }
-            _ => false,
-        };
-        if incomplete {
-            return Err("incomplete_turn: refusing continuation after partial turn commit".into());
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn resolve_api_key(cfg: &HonkConfig) -> Result<Option<String>, String> {
+fn resolve_api_key(cfg: &HonkConfig) -> Result<Option<String>, String> {
     match cfg.route.api_key_env {
         Some(ref env_name) => {
             let val = std::env::var(env_name).map_err(|_| {
@@ -202,470 +220,421 @@ pub(crate) fn resolve_api_key(cfg: &HonkConfig) -> Result<Option<String>, String
     }
 }
 
-/// Single authoritative B3 6-step inference dispatch used by both Phase 1 single-shot and Phase 2A tool loops.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn dispatch_single_step(
+struct Step {
+    reply: ModelReply,
+    reserved: PicoUsd,
+    request_bytes: usize,
+    request_sha256: String,
+}
+
+/// The worst case a strict cap must cover.
+#[derive(Default)]
+struct Bound {
+    max: PicoUsd,
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+}
+
+fn strict_cap_bound(cfg: &HonkConfig, messages: &[ChatMessage]) -> Result<Bound, String> {
+    if cfg.budget.is_none() || cfg.route.verified_free_or_local {
+        return Ok(Bound::default());
+    }
+    let pb = cfg.validated_pricing_bound()?.ok_or("missing pricing_bound under strict cap")?;
+    let prompt = apply_prompt_transform_overhead(
+        conservative_prompt_tokens_upper(messages),
+        pb.prompt_transform_overhead_bps,
+    )?;
+    if prompt > pb.max_prompt_tokens {
+        return Err(format!(
+            "prompt_tokens_upper {prompt} exceeds pricing_bound.max_prompt_tokens {}",
+            pb.max_prompt_tokens
+        ));
+    }
+    let completion = cfg.route.max_tokens.ok_or("missing max_tokens under strict cap")?;
+    let max = compute_candidate_max_picos(
+        prompt,
+        completion,
+        pb.input_picos_per_1m,
+        pb.output_picos_per_1m,
+        pb.per_request_picos,
+        pb.safety_buffer_bps,
+    )?;
+    Ok(Bound { max, prompt_tokens: Some(prompt), completion_tokens: Some(completion) })
+}
+
+/// How a reply exceeded its reservation, if it did.
+fn find_breach(reply: &ModelReply, bound: &Bound) -> Option<String> {
+    let over = |what: &str, got: Option<u64>, max: Option<u64>, name: &str| match (got, max) {
+        (Some(g), Some(m)) if g > m => Some(format!("accounting_breach:{what}:{g} > {name}:{m}")),
+        _ => None,
+    };
+    let cost = reply.billing.reported_cost_picos().filter(|c| *c > bound.max).map(|c| {
+        format!(
+            "accounting_breach:reported_cost:{} > reserved:{}",
+            c.as_picos(),
+            bound.max.as_picos()
+        )
+    });
+    cost.or_else(|| {
+        over("reported_prompt_tokens", reply.prompt_tokens, bound.prompt_tokens, "upper")
+    })
+    .or_else(|| {
+        over("reported_completion_tokens", reply.completion_tokens, bound.completion_tokens, "bound")
+    })
+    .or_else(|| {
+        over("reported_reasoning_tokens", reply.reasoning_tokens, bound.completion_tokens, "bound")
+    })
+}
+
+/// Ties a ledger reservation to one intent of one thread.
+fn ledger_lineage(j: &Journal) -> (String, HashSet<String>) {
+    let t = j.thread();
+    let intents = t.records.iter().zip(&t.shas);
+    let present = intents
+        .filter(|(r, _)| matches!(r, Record::Intent { effect: Effect::Model(_), .. }))
+        .map(|(_, sha)| format!("intent:{sha}"))
+        .collect();
+    (format!("thread:{}", t.id()), present)
+}
+
+/// One model call, from intent to settled receipt. The only way Honk sends inference.
+fn call_model(
     cfg: &HonkConfig,
     api_key: Option<&str>,
-    op_id: &str,
-    intent_prompt: &str,
-    messages: &[ChatMessage],
-    tools: Option<&[Value]>,
-    thread_writer: &mut Option<ThreadWriter>,
+    id: &str,
+    tools: &[Value],
+    j: &mut Journal,
     crash_step: CrashStep,
     timeout: Duration,
-    commit_turn_messages: Option<&str>,
-) -> Result<StepDispatchOutcome, String> {
-    let ledger_dir_opt = cfg
-        .budget
-        .as_ref()
-        .map(|b| Path::new(b.ledger_dir.as_str()));
-    let (prior_lineage, present_intents): (Option<String>, HashSet<String>) =
-        if let Some(ref w) = thread_writer {
-            let history = w.events();
-            let lineage = history
-                .iter()
-                .find(|e| e.kind == ThreadEventKind::DispatchIntent)
-                .map(|e| format!("lineage-sha256:{}", sha256_hex(&e.payload_bytes)));
-            let intents = history
-                .iter()
-                .filter(|e| e.kind == ThreadEventKind::DispatchIntent)
-                .map(|e| format!("intent-sha256:{}", sha256_hex(&e.payload_bytes)))
-                .collect();
-            (lineage, intents)
-        } else {
-            (None, HashSet::new())
-        };
-    if let (Some(ref lineage), Some(ld)) = (&prior_lineage, ledger_dir_opt) {
-        let summary = ledger::inspect_readonly(ld)?;
-        ledger::validate_lineage_authority(&summary, lineage, &present_intents)?;
+) -> Result<Step, String> {
+    let messages = render(cfg.system_prompt.as_deref(), &j.thread().records);
+    let params = request_params(&cfg.route, tools);
+    let body = request_body(&params, &messages)?;
+    let request_sha256 = sha256_hex(&body);
+    let bound = strict_cap_bound(cfg, &messages)?;
+    let budget = match (&cfg.budget, cfg.validated_cap_picos()?) {
+        (Some(b), Some(cap)) => Some((Path::new(&b.ledger_dir), cap)),
+        _ => None,
+    };
+    let (lineage, earlier) = ledger_lineage(j);
+    if let Some((dir, _)) = budget {
+        ledger::validate_lineage_authority(&ledger::inspect_readonly(dir)?, &lineage, &earlier)?;
     }
 
-    let wire = build_wire_request_with_tools(&cfg.route, messages, tools)?;
-    let req_sha = sha256_hex(&wire.body_bytes);
-
-    let cap_opt = cfg.validated_cap_picos()?;
-    let mut prompt_tokens_upper: Option<u64> = None;
-    let mut max_completion_bound: Option<u64> = None;
-    let candidate_max_picos = if cap_opt.is_some() {
-        if cfg.route.verified_free_or_local {
-            PicoUsd::ZERO
-        } else {
-            let pb = cfg
-                .validated_pricing_bound()?
-                .ok_or_else(|| "missing pricing_bound under strict cap".to_string())?;
-            let local_upper = conservative_prompt_tokens_upper(messages);
-            let pt_upper =
-                apply_prompt_transform_overhead(local_upper, pb.prompt_transform_overhead_bps)?;
-            if pt_upper > pb.max_prompt_tokens {
-                return Err(format!(
-                    "prompt_tokens_upper {pt_upper} exceeds pricing_bound.max_prompt_tokens {}",
-                    pb.max_prompt_tokens
-                ));
-            }
-            let mt = cfg
-                .route
-                .max_tokens
-                .ok_or_else(|| "missing max_tokens under strict cap".to_string())?;
-            prompt_tokens_upper = Some(pt_upper);
-            max_completion_bound = Some(mt);
-            compute_candidate_max_picos(
-                pt_upper,
-                mt,
-                pb.input_picos_per_1m,
-                pb.output_picos_per_1m,
-                pb.per_request_picos,
-                pb.safety_buffer_bps,
-            )?
-        }
-    } else {
-        PicoUsd::ZERO
+    let request = ModelRequest {
+        base_url: cfg.route.base_url.clone(),
+        system: cfg.system_prompt.clone(),
+        params,
+        request_sha256: request_sha256.clone(),
+        reserved: bound.max,
     };
-
-    let max_sane_picos = if !candidate_max_picos.is_zero() {
-        PicoUsd::from_picos(candidate_max_picos.as_picos().saturating_mul(10)).ok()
-    } else {
-        PicoUsd::parse_decimal_str("1000.00", false).ok()
-    };
-
-    let mut thread_ref = None;
-    if let Some(ref mut w) = thread_writer {
-        use std::io::Read;
-        let mut nonce = [0u8; 16];
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut nonce))
-            .map_err(|e| format!("cannot identify dispatch attempt: {e}"))?;
-        let intent_payload = DispatchIntentPayload {
-            issued_at_unix_ns: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| e.to_string())?
-                .as_nanos()
-                .to_string(),
-            attempt_nonce: sha256_hex(&nonce),
-            op_id: op_id.to_string(),
-            model: cfg.route.model.clone(),
-            base_url: cfg.route.base_url.clone(),
-            candidate_max_picos,
-            request_sha256: req_sha.clone(),
-            user_prompt: intent_prompt.to_string(),
-        };
-        let bytes = serde_json::to_vec(&intent_payload)
-            .map_err(|e| format!("serialize DispatchIntent: {e}"))?;
-        let lineage = prior_lineage
-            .clone()
-            .unwrap_or_else(|| format!("lineage-sha256:{}", sha256_hex(&bytes)));
-        thread_ref = Some(format!("{lineage}|intent-sha256:{}", sha256_hex(&bytes)));
-        w.append(
-            &format!("{op_id}:intent"),
-            ThreadEventKind::DispatchIntent,
-            Some(op_id),
-            &bytes,
-        )?;
-        if crash_step == CrashStep::AfterIntentBeforeReserve {
-            trigger_sigkill();
-        }
+    j.append(Record::Intent { id: id.to_string(), effect: Effect::Model(request) })?;
+    if crash_step == CrashStep::AfterIntentBeforeReserve {
+        trigger_sigkill();
     }
 
-    if let (Some(ld), Some(cap)) = (ledger_dir_opt, cap_opt) {
-        let binding = thread_ref.as_deref().unwrap_or("stateless_no_store");
-        let reserve_result = match prior_lineage.as_deref() {
-            Some(lineage) => ledger::reserve_atomic_with_lineage(
-                ld,
-                op_id,
-                binding,
-                candidate_max_picos,
-                cap,
-                Some((lineage, &present_intents)),
-            ),
-            None => ledger::reserve_atomic(ld, op_id, binding, candidate_max_picos, cap),
+    let started = Instant::now();
+    let receipt = |reply: &ModelReply| Record::Receipt {
+        id: id.to_string(),
+        duration_ms: started.elapsed().as_millis() as u64,
+        outcome: Outcome::Model(reply.clone()),
+    };
+
+    if let Some((dir, cap)) = budget {
+        let stored = !j.thread().id().is_empty();
+        let binding = match j.thread().shas.last() {
+            Some(sha) if stored => format!("{lineage}|intent:{sha}"),
+            _ => "stateless_no_store".to_string(),
         };
-        if let Err(reserve_err) = reserve_result {
-            if let Some(ref mut w) = thread_writer {
-                let aborted = DispatchReceiptPayload {
-                    op_id: op_id.to_string(),
-                    http_status: None,
-                    response_provider: None,
-                    response_model: None,
-                    prompt_tokens: None,
-                    cached_tokens: None,
-                    completion_tokens: None,
-                    reasoning_tokens: None,
-                    billing: BillingOutcome::VerifiedZero {
-                        reason: "aborted_before_dispatch_cap_rejected".to_string(),
-                    },
-                    assistant_text: None,
-                    error_detail: Some(reserve_err.clone()),
-                };
-                match serde_json::to_vec(&aborted) {
-                    Ok(b) => {
-                        if let Err(append_err) = w.append(
-                            &format!("{op_id}:receipt"),
-                            ThreadEventKind::DispatchReceipt,
-                            Some(op_id),
-                            &b,
-                        ) {
-                            return Err(format!(
-                                "{reserve_err}; failed to persist cap-rejection receipt: {append_err}"
-                            ));
-                        }
-                    }
-                    Err(ser_err) => {
-                        return Err(format!(
-                            "{reserve_err}; failed to serialize cap-rejection receipt: {ser_err}"
-                        ));
-                    }
-                }
-            }
-            return Err(reserve_err);
+        let authority = stored.then_some((lineage.as_str(), &earlier));
+        if let Err(refused) =
+            ledger::reserve_atomic_with_lineage(dir, id, &binding, bound.max, cap, authority)
+        {
+            let billing = BillingOutcome::VerifiedZero {
+                reason: "aborted_before_dispatch_cap_rejected".to_string(),
+            };
+            let reply =
+                ModelReply::without_reply(ReplyStatus::NotSent, billing, refused.clone());
+            return Err(match j.append(receipt(&reply)) {
+                Ok(()) => refused,
+                Err(e) => format!("{refused}; failed to persist cap-rejection receipt: {e}"),
+            });
         }
         if crash_step == CrashStep::AfterReserveBeforeDispatch {
             trigger_sigkill();
         }
     }
 
-    let http_res = dispatch_once_with_timeout(&cfg.route, api_key, &wire, max_sane_picos, timeout);
+    let sane = if bound.max.is_zero() {
+        PicoUsd::parse_decimal_str("1000.00", false).ok()
+    } else {
+        PicoUsd::from_picos(bound.max.as_picos().saturating_mul(10)).ok()
+    };
+    let mut reply = dispatch(&cfg.route, api_key, &body, sane, timeout);
     if crash_step == CrashStep::AfterDispatchBeforeReceipt {
         trigger_sigkill();
     }
 
-    let resp = match http_res {
-        Err(transport_err) => {
-            let mut errs = vec![transport_err.clone()];
-            if let Some(ref mut w) = thread_writer {
-                let err_payload = DispatchErrorPayload {
-                    op_id: op_id.to_string(),
-                    error_detail: transport_err.clone(),
-                };
-                match serde_json::to_vec(&err_payload) {
-                    Ok(b) => {
-                        if let Err(append_err) = w.append(
-                            &format!("{op_id}:error"),
-                            ThreadEventKind::DispatchError,
-                            Some(op_id),
-                            &b,
-                        ) {
-                            errs.push(format!(
-                                "failed to persist post-dispatch transport error to thread: {append_err}"
-                            ));
-                        }
-                    }
-                    Err(ser_err) => {
-                        errs.push(format!(
-                            "failed to serialize post-dispatch transport error: {ser_err}"
-                        ));
-                    }
-                }
+    let mut escaped = false;
+    if reply.is_2xx() {
+        if let Some(want) = &cfg.route.expected_response_provider {
+            let got = reply.response_provider.as_deref();
+            escaped = !got.is_some_and(|g| g.eq_ignore_ascii_case(want));
+            if escaped {
+                reply.status = ReplyStatus::Failed;
+                reply.error = Some(format!("provider_escape: expected {want:?}, got {got:?}"));
             }
-            if let Some(ld) = ledger_dir_opt {
-                if let Err(ledger_err) = ledger::mark_unsettled(ld, op_id, &transport_err) {
-                    errs.push(format!(
-                        "failed to mark unsettled liability in ledger: {ledger_err}"
-                    ));
-                }
-            }
-            return Err(errs.join("; "));
         }
-        Ok(r) => r,
-    };
-
-    let is_2xx = (200..300).contains(&resp.http_status);
-    let mut provider_escape_err: Option<String> = None;
-    if is_2xx {
-        if let Some(ref exp) = cfg.route.expected_response_provider {
-            let ok = resp
-                .response_provider
-                .as_deref()
-                .map(|rp| rp.eq_ignore_ascii_case(exp))
-                .unwrap_or(false);
-            if !ok {
-                provider_escape_err = Some(format!(
-                    "provider_escape: expected {:?}, got {:?}",
-                    exp, resp.response_provider
-                ));
-            }
+        if tools.is_empty() && !reply.tool_calls.is_empty() && reply.error.is_none() {
+            reply.status = ReplyStatus::Failed;
+            reply.error = Some("reply asks for tools that were not offered".to_string());
         }
     }
-    let final_error = provider_escape_err
-        .clone()
-        .or_else(|| resp.raw_error.clone());
-    let mut breach_reason: Option<String> = None;
-    if cap_opt.is_some() && is_2xx {
-        if let Some(reported) = resp.billing.reported_cost_picos() {
-            if reported > candidate_max_picos {
-                breach_reason = Some(format!(
-                    "accounting_breach:reported_cost:{} > reserved:{}",
-                    reported.as_picos(),
-                    candidate_max_picos.as_picos()
-                ));
-            }
-        }
-        if breach_reason.is_none() && !cfg.route.verified_free_or_local {
-            if let (Some(pt), Some(upper)) = (resp.prompt_tokens, prompt_tokens_upper) {
-                if pt > upper {
-                    breach_reason = Some(format!(
-                        "accounting_breach:reported_prompt_tokens:{pt} > upper:{upper}"
-                    ));
-                }
-            }
-            if breach_reason.is_none() {
-                if let Some(mt) = max_completion_bound {
-                    if let Some(ct) = resp.completion_tokens {
-                        if ct > mt {
-                            breach_reason = Some(format!(
-                                "accounting_breach:reported_completion_tokens:{ct} > bound:{mt}"
-                            ));
-                        }
-                    }
-                    if breach_reason.is_none() {
-                        if let Some(rt) = resp.reasoning_tokens {
-                            if rt > mt {
-                                breach_reason = Some(format!(
-                                    "accounting_breach:reported_reasoning_tokens:{rt} > bound:{mt}"
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let breach = budget.and_then(|_| find_breach(&reply, &bound)).filter(|_| reply.is_2xx());
+    if let Some(b) = &breach {
+        reply.error = Some(match reply.error.take() {
+            Some(e) => format!("{e}; {b}"),
+            None => b.clone(),
+        });
     }
-    let receipt_error = match (final_error.clone(), breach_reason.clone()) {
-        (Some(e), Some(b)) => Some(format!("{e}; {b}")),
-        (Some(e), None) => Some(e),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    };
 
-    if let Some(ref mut w) = thread_writer {
-        let receipt_payload = DispatchReceiptPayload {
-            op_id: op_id.to_string(),
-            http_status: Some(resp.http_status),
-            response_provider: resp.response_provider.clone(),
-            response_model: resp.response_model.clone(),
-            prompt_tokens: resp.prompt_tokens,
-            cached_tokens: resp.cached_tokens,
-            completion_tokens: resp.completion_tokens,
-            reasoning_tokens: resp.reasoning_tokens,
-            billing: resp.billing.clone(),
-            assistant_text: if is_2xx && resp.tool_calls.is_empty() {
-                Some(resp.assistant_text.clone())
-            } else {
-                None
-            },
-            error_detail: receipt_error,
-        };
-        let bytes = serde_json::to_vec(&receipt_payload)
-            .map_err(|e| format!("serialize DispatchReceipt: {e}"))?;
-        w.append(
-            &format!("{op_id}:receipt"),
-            ThreadEventKind::DispatchReceipt,
-            Some(op_id),
-            &bytes,
-        )?;
-        if let Some(turn_user_prompt) = commit_turn_messages {
-            if is_2xx
-                && provider_escape_err.is_none()
-                && breach_reason.is_none()
-                && resp.tool_calls.is_empty()
+    let mut errors: Vec<String> = reply.error.iter().cloned().collect();
+    if let Some(http) = reply.http_status.filter(|_| reply.status == ReplyStatus::Refused) {
+        errors = vec![format!("upstream HTTP {http}: {}", errors.join("; "))];
+    }
+    if let Err(e) = j.append(receipt(&reply)) {
+        errors.push(format!("failed to persist receipt: {e}"));
+    }
+    if crash_step == CrashStep::AfterReceiptBeforeSettle {
+        trigger_sigkill();
+    }
+
+    if let Some((dir, _)) = budget {
+        if reply.is_2xx() && (!escaped || breach.is_some()) {
+            if let Err(e) =
+                ledger::settle_idempotent_with_breach(dir, id, &reply.billing, breach.as_deref())
             {
-                w.append(
-                    &format!("{op_id}:user"),
-                    ThreadEventKind::UserMessage,
-                    None,
-                    turn_user_prompt.as_bytes(),
-                )?;
-                w.append(
-                    &format!("{op_id}:assistant"),
-                    ThreadEventKind::AssistantMessage,
-                    None,
-                    resp.assistant_text.as_bytes(),
-                )?;
+                errors.push(format!("failed to settle in ledger: {e}"));
             }
-        }
-        if crash_step == CrashStep::AfterReceiptBeforeSettle {
-            trigger_sigkill();
-        }
-    }
-
-    let mut recorded_breach = false;
-    if let Some(ld) = ledger_dir_opt {
-        if is_2xx && (final_error.is_none() || breach_reason.is_some()) {
-            match ledger::settle_idempotent_with_breach(
-                ld,
-                op_id,
-                &resp.billing,
-                breach_reason.as_deref(),
-            )? {
-                SettleResult::AccountingBreach => recorded_breach = true,
-                _ => {}
-            }
-        } else {
-            let reason = format!(
-                "http_status_{}:{}",
-                resp.http_status,
-                final_error.as_deref().unwrap_or("")
-            );
-            ledger::mark_unsettled(ld, op_id, &reason)?;
+        } else if let Err(e) = ledger::mark_unsettled(dir, id, &errors.join("; ")) {
+            errors.push(format!("failed to mark unsettled liability in ledger: {e}"));
         }
     }
-
-    if let Some(esc) = provider_escape_err {
-        if let Some(br) = breach_reason {
-            return Err(format!("{esc}; {br}"));
-        }
-        return Err(esc);
+    if errors.is_empty() {
+        Ok(Step { reply, reserved: bound.max, request_bytes: body.len(), request_sha256 })
+    } else {
+        Err(errors.join("; "))
     }
-    if let Some(br) = breach_reason {
-        if !recorded_breach {
-            return Err(format!("{br} (no budget ledger configured)"));
-        }
-        return Err(format!(
-            "{br}; further spend blocked pending reconciliation"
-        ));
-    }
-    if !is_2xx {
-        return Err(format!(
-            "upstream HTTP {}: {}",
-            resp.http_status,
-            final_error.unwrap_or_default()
-        ));
-    }
-
-    Ok(StepDispatchOutcome {
-        resp,
-        candidate_max_picos,
-        wire_request_bytes: wire.body_bytes.len(),
-        wire_request_sha256: req_sha,
-    })
 }
 
-/// Execute one single-shot or multi-turn inference under the exact B3 6-step protocol.
+/// Run one tool call the model asked for. Whatever goes wrong becomes a result it can read.
+fn run_read(
+    cfg: &HonkConfig,
+    id: &str,
+    call: &ToolCall,
+    wall: Duration,
+) -> (ToolResult, Option<ToolExecutionSummary>) {
+    let refuse = |ran: bool, error: String| {
+        let content = json!({"error": error}).to_string();
+        (ToolResult { ran, error: Some(error), content }, None)
+    };
+    let (Some(read_cfg), Some(policy), Some(exec)) =
+        (cfg.tools.as_ref().and_then(|t| t.read.as_ref()), &cfg.policy, &cfg.execution)
+    else {
+        return refuse(false, "read is not enabled".to_string());
+    };
+    if call.function.name != "read" {
+        return refuse(
+            false,
+            format!("unsupported_tool_requested: {:?}; only read exists", call.function.name),
+        );
+    }
+    let args = match parse_read_tool_args(&call.function.arguments) {
+        Ok(a) => a,
+        Err(e) => return refuse(false, e),
+    };
+    let path = match evaluate_read_policy(policy, &args.path) {
+        PolicyDecision::Allow { canonical_path, .. } => canonical_path,
+        PolicyDecision::Ask { reason } => {
+            return refuse(
+                false,
+                format!("approval_unavailable: nobody can approve this read now ({reason})"),
+            )
+        }
+        PolicyDecision::Deny { reason } => return refuse(false, format!("policy_denied: {reason}")),
+        PolicyDecision::HardDeny { reason } => {
+            return refuse(false, format!("policy_hard_denied: {reason}"))
+        }
+    };
+    let out = match execute_confined_read(exec, read_cfg, &path, wall) {
+        Ok(o) => o,
+        Err(e) => return refuse(true, e),
+    };
+    let content = json!({
+        "path": args.path,
+        "bytes_read": out.bytes_read,
+        "file_size": out.file_size,
+        "truncated": out.truncated,
+        "content_sha256": out.content_sha256,
+        "content": out.content,
+    })
+    .to_string();
+    let summary = ToolExecutionSummary {
+        tool_op_id: id.to_string(),
+        call_id: call.id.clone(),
+        tool_name: "read".to_string(),
+        requested_path: args.path,
+        canonical_path: path.to_string_lossy().into_owned(),
+        policy_decision: "allow".to_string(),
+        backend: exec.backend.as_str().to_string(),
+        bytes_read: out.bytes_read,
+        file_size: out.file_size,
+        truncated: out.truncated,
+        content_sha256: out.content_sha256,
+    };
+    (ToolResult { ran: true, error: None, content }, Some(summary))
+}
+
+/// Run a thread until it needs the operator. `prompt` is the operator's next message; without
+/// one, an interrupted thread continues from its last record.
 pub fn execute_run(
     cfg: &HonkConfig,
     op_id: &str,
-    user_prompt: &str,
+    prompt: Option<&str>,
     thread_dir: Option<&Path>,
     crash_step: CrashStep,
+    cancel_at: CancelBoundary,
 ) -> Result<RunOutcome, String> {
+    let start = Instant::now();
+    // Until the thread is opened, a refusal leaves nothing behind.
     if !cfg.authority.allow_dispatch {
         return Err(
             "authority_revoked: cfg.authority.allow_dispatch=false blocks dispatch".to_string(),
         );
     }
     cfg.validate()?;
+    let with_tools = cfg.read_tool_enabled();
+    let tools = if with_tools { vec![read_tool_wire_schema()] } else { Vec::new() };
+    let limits = cfg.limits.clone().unwrap_or_else(RunLimitsConfig::default);
+    let (max_requests, max_wall) = if with_tools {
+        (limits.max_requests, Duration::from_secs(limits.max_wall_seconds))
+    } else {
+        (1, Duration::from_secs(cfg.route.timeout_seconds))
+    };
+    let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
+    check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
     let api_key = resolve_api_key(cfg)?;
 
-    let mut thread_writer: Option<ThreadWriter> = match thread_dir {
-        Some(td) => {
-            let w = ThreadWriter::open(td)?;
-            let unresolved = w.unresolved_intents();
-            if !unresolved.is_empty() {
-                return Err(format!(
-                    "uncertain_external_effect: thread has unresolved intent(s) {unresolved:?}; refusing automatic retry or continuation until reconciled"
-                ));
-            }
-            Some(w)
-        }
-        None => None,
+    let mut j = match thread_dir {
+        Some(dir) if prompt.is_none() => Journal::open_existing(dir)?,
+        Some(dir) => Journal::open(dir)?,
+        None => Journal::in_memory()?,
     };
+    if j.thread().has_effect(&model_id(1)) {
+        return Err(format!("duplicate op_id rejected: {op_id}"));
+    }
+    if let Some(text) = prompt {
+        j.append(Record::Say { text: text.to_string() })?;
+    }
 
-    let history = thread_writer.as_ref().map(|w| w.events()).unwrap_or(&[]);
-    validate_thread_not_partial(history)?;
-    let messages = assemble_messages(cfg.system_prompt.as_deref(), history, user_prompt);
-    let step = dispatch_single_step(
-        cfg,
-        api_key.as_deref(),
-        op_id,
-        user_prompt,
-        &messages,
-        None,
-        &mut thread_writer,
-        crash_step,
-        Duration::from_secs(cfg.route.timeout_seconds),
-        Some(user_prompt),
-    )?;
-
-    Ok(RunOutcome {
-        op_id: op_id.to_string(),
-        assistant_text: step.resp.assistant_text,
-        http_status: step.resp.http_status,
-        response_provider: step.resp.response_provider,
-        response_model: step.resp.response_model,
-        prompt_tokens: step.resp.prompt_tokens,
-        cached_tokens: step.resp.cached_tokens,
-        completion_tokens: step.resp.completion_tokens,
-        reasoning_tokens: step.resp.reasoning_tokens,
-        candidate_max_picos: step.candidate_max_picos,
-        billing: step.resp.billing,
-        wire_request_bytes: step.wire_request_bytes,
-        wire_request_sha256: step.wire_request_sha256,
-        requests_executed: None,
-        tool_executions: None,
-        total_billing_settled_picos: None,
-    })
+    let mut requests: u32 = 0;
+    let mut tool_calls: u32 = 0;
+    let mut summaries: Vec<ToolExecutionSummary> = Vec::new();
+    let mut settled = Some(PicoUsd::ZERO);
+    let mut last: Option<Step> = None;
+    loop {
+        match j.thread().next() {
+            Next::Wait => {
+                let step = last.ok_or("nothing to continue: this thread is waiting for a message")?;
+                let r = step.reply;
+                return Ok(RunOutcome {
+                    op_id: op_id.to_string(),
+                    assistant_text: r.text,
+                    http_status: r.http_status.unwrap_or(0),
+                    response_provider: r.response_provider,
+                    response_model: r.response_model,
+                    prompt_tokens: r.prompt_tokens,
+                    cached_tokens: r.cached_tokens,
+                    completion_tokens: r.completion_tokens,
+                    reasoning_tokens: r.reasoning_tokens,
+                    candidate_max_picos: step.reserved,
+                    billing: r.billing,
+                    wire_request_bytes: step.request_bytes,
+                    wire_request_sha256: step.request_sha256,
+                    requests_executed: with_tools.then_some(requests),
+                    tool_executions: with_tools.then_some(summaries),
+                    total_billing_settled_picos: settled.filter(|_| with_tools),
+                });
+            }
+            Next::CallModel => {
+                if tool_calls > 0 {
+                    check_cancel(
+                        CancelBoundary::AfterToolBeforeFinalRequest,
+                        cancel_at,
+                        "after_tool_before_final_request",
+                    )?;
+                }
+                if requests >= max_requests {
+                    return Err(format!(
+                        "request_limit_exceeded: reached limits.max_requests={max_requests}"
+                    ));
+                }
+                let timeout = Duration::from_secs(cfg.route.timeout_seconds)
+                    .min(check_wall_remaining(start, max_wall)?);
+                requests += 1;
+                let id = model_id(requests);
+                let step =
+                    call_model(cfg, api_key.as_deref(), &id, &tools, &mut j, crash_step, timeout)?;
+                settled = match (settled, &step.reply.billing) {
+                    (Some(sum), BillingOutcome::Settled { cost_picos }) => {
+                        Some(sum.checked_add(*cost_picos)?)
+                    }
+                    (sum, BillingOutcome::VerifiedZero { .. }) => sum,
+                    _ => None,
+                };
+                last = Some(step);
+            }
+            Next::RunTools(calls) => {
+                for call in calls {
+                    check_cancel(CancelBoundary::BeforeToolExec, cancel_at, "before_tool_exec")?;
+                    let wall = check_wall_remaining(start, max_wall)?;
+                    tool_calls += 1;
+                    let id = format!("{op_id}-t{tool_calls}");
+                    j.append(Record::Intent {
+                        id: id.clone(),
+                        effect: Effect::Tool(call.clone()),
+                    })?;
+                    if crash_step == CrashStep::AfterToolIntentBeforeExec {
+                        trigger_sigkill();
+                    }
+                    let began = Instant::now();
+                    let (result, summary) = if tool_calls > limits.max_tool_calls {
+                        let error = format!(
+                            "tool_call_limit_exceeded: this run allows {} tool call(s)",
+                            limits.max_tool_calls
+                        );
+                        let content = json!({"error": error}).to_string();
+                        (ToolResult { ran: false, error: Some(error), content }, None)
+                    } else {
+                        run_read(cfg, &id, &call, wall)
+                    };
+                    if crash_step == CrashStep::AfterToolExecBeforeReceipt {
+                        trigger_sigkill();
+                    }
+                    j.append(Record::Receipt {
+                        id,
+                        duration_ms: began.elapsed().as_millis() as u64,
+                        outcome: Outcome::Tool(result),
+                    })?;
+                    summaries.extend(summary);
+                }
+            }
+        }
+    }
 }
 
-/// Idempotently reconcile durable thread receipts into the workspace budget ledger without redispatch (B3).
+/// Settle ledger reservations from journal receipts, after a run died between the two.
+/// Sends nothing, and changes nothing when repeated.
 pub fn reconcile_thread_to_ledger(
     cfg: &HonkConfig,
     thread_dir: &Path,
@@ -676,117 +645,61 @@ pub fn reconcile_thread_to_ledger(
                 .to_string(),
         );
     }
-    let ledger_dir = cfg
+    let dir = cfg
         .budget
         .as_ref()
         .map(|b| Path::new(b.ledger_dir.as_str()))
-        .ok_or_else(|| "no budget.ledger_dir configured".to_string())?;
-
-    let _lock = store::lock_for_reconcile(thread_dir)?;
-    let (events, unresolved) = match store::inspect_readonly(thread_dir) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => (events, unresolved_intents),
-        other => {
-            return Err(format!(
-                "cannot reconcile non-clean thread (run `honk recover` first): {other:?}"
-            ));
-        }
+        .ok_or("no budget.ledger_dir configured")?;
+    let j = Journal::open_existing(thread_dir)?;
+    let t = j.thread();
+    let ledger_ops = ledger::inspect_readonly(dir)?.ops;
+    let mut report = ReconcileReport {
+        settled_from_receipts: Vec::new(),
+        unsettled_from_receipts: Vec::new(),
+        accounting_breaches: Vec::new(),
+        already_settled_idempotent: Vec::new(),
+        uncertain_intents_without_receipt: t.open_effects().iter().map(|s| s.to_string()).collect(),
     };
-
-    let ledger_summary = ledger::inspect_readonly(ledger_dir)?;
-    let mut settled_now = Vec::new();
-    let mut unsettled = Vec::new();
-    let mut breaches = Vec::new();
-    let mut already_settled = Vec::new();
-
-    for (index, ev) in events.iter().enumerate() {
-        if ev.kind != ThreadEventKind::DispatchReceipt {
-            continue;
-        }
-        let receipt: DispatchReceiptPayload = serde_json::from_slice(&ev.payload_bytes)
-            .map_err(|e| format!("decode DispatchReceipt seq {}: {e}", ev.seq))?;
-        if receipt.http_status.is_none() {
-            // An aborted duplicate attempt cannot change the original reservation.
-            continue;
-        }
-        let Some(rec) = ledger_summary.ops.get(&receipt.op_id) else {
+    let mut binding = String::new();
+    for (record, sha) in t.records.iter().zip(&t.shas) {
+        let (id, reply) = match record {
+            Record::Intent { effect: Effect::Model(_), .. } => {
+                binding = format!("thread:{}|intent:{sha}", t.id());
+                continue;
+            }
+            Record::Receipt { id, outcome: Outcome::Model(m), .. } => (id, m),
+            _ => continue,
+        };
+        // A call that was never sent cannot change a reservation.
+        let Some(op) = ledger_ops.get(id).filter(|_| reply.status != ReplyStatus::NotSent) else {
             continue;
         };
-        // A valid hash chain is not proof of authority. In particular, refuse
-        // legacy path-only reservations and unrelated/stateless attempts.
-        let intent = index
-            .checked_sub(1)
-            .and_then(|i| events.get(i))
-            .ok_or_else(|| "receipt missing preceding intent".to_string())?;
-        let lineage = events
-            .iter()
-            .find(|e| e.kind == ThreadEventKind::DispatchIntent)
-            .map(|e| format!("lineage-sha256:{}", sha256_hex(&e.payload_bytes)))
-            .ok_or_else(|| "receipt thread has no dispatch intent lineage".to_string())?;
-        let id = receipt.op_id.as_str();
-        if intent.kind != ThreadEventKind::DispatchIntent
-            || intent.intent_id.as_deref() != Some(id)
-            || ev.intent_id.as_deref() != Some(id)
-            || intent.op_id != format!("{id}:intent")
-            || ev.op_id != format!("{id}:receipt")
-            || rec.thread_ref
-                != format!(
-                    "{lineage}|intent-sha256:{}",
-                    sha256_hex(&intent.payload_bytes)
-                )
-        {
+        // A valid hash chain is not authority: the reservation must name this exact intent.
+        if op.thread_ref != binding {
             return Err(format!("receipt does not match reservation for {id}"));
         }
-        if rec.state == OpLedgerState::WrittenOffLiability {
-            continue;
-        }
-        if rec.state == OpLedgerState::AccountingBreach {
-            breaches.push(receipt.op_id);
-            continue;
-        }
-        let is_2xx = receipt
-            .http_status
-            .map(|s| (200..300).contains(&s))
-            .unwrap_or(false);
-        let breach_detail = receipt
-            .error_detail
-            .as_deref()
-            .filter(|s| s.contains("accounting_breach"));
-        if is_2xx && (receipt.error_detail.is_none() || breach_detail.is_some()) {
-            match ledger::settle_idempotent_with_breach(
-                ledger_dir,
-                &receipt.op_id,
-                &receipt.billing,
-                breach_detail,
-            )? {
-                SettleResult::MarkedUnsettledUnknown => unsettled.push(receipt.op_id),
-                SettleResult::SettledNow => {
-                    settled_now.push(receipt.op_id);
+        let breach = reply.error.as_deref().filter(|e| e.contains("accounting_breach"));
+        let escaped = reply.error.as_deref().is_some_and(|e| e.starts_with("provider_escape"));
+        let list = match op.state {
+            OpLedgerState::WrittenOffLiability => continue,
+            OpLedgerState::AccountingBreach => &mut report.accounting_breaches,
+            _ if reply.is_2xx() && (!escaped || breach.is_some()) => {
+                match ledger::settle_idempotent_with_breach(dir, id, &reply.billing, breach)? {
+                    SettleResult::MarkedUnsettledUnknown => &mut report.unsettled_from_receipts,
+                    SettleResult::SettledNow => &mut report.settled_from_receipts,
+                    SettleResult::AlreadySettledIdempotent => {
+                        &mut report.already_settled_idempotent
+                    }
+                    SettleResult::AccountingBreach => &mut report.accounting_breaches,
                 }
-                SettleResult::AlreadySettledIdempotent => {
-                    already_settled.push(receipt.op_id);
-                }
-                SettleResult::AccountingBreach => breaches.push(receipt.op_id),
             }
-        } else if rec.state == OpLedgerState::InFlightReserved {
-            ledger::mark_unsettled(
-                ledger_dir,
-                &receipt.op_id,
-                receipt.error_detail.as_deref().unwrap_or("non_2xx_receipt"),
-            )?;
-            unsettled.push(receipt.op_id);
-        } else if rec.state == OpLedgerState::UnsettledLiability {
-            unsettled.push(receipt.op_id);
-        }
+            _ => {
+                let why = reply.error.as_deref().unwrap_or("non_2xx_receipt");
+                ledger::mark_unsettled(dir, id, why)?;
+                &mut report.unsettled_from_receipts
+            }
+        };
+        list.push(id.clone());
     }
-
-    Ok(ReconcileReport {
-        settled_from_receipts: settled_now,
-        unsettled_from_receipts: unsettled,
-        accounting_breaches: breaches,
-        already_settled_idempotent: already_settled,
-        uncertain_intents_without_receipt: unresolved,
-    })
+    Ok(report)
 }

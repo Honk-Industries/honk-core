@@ -14,11 +14,9 @@ use honk::sandbox::{
     capability_matrix, ensure_backend_supported, resolve_home_params_with_env,
     run_confined_read_worker,
 };
-#[cfg(target_os = "macos")]
-use honk::store::ToolReceiptPayload;
-use honk::store::{
-    self, DispatchErrorPayload, ThreadEventKind, ThreadInspectOutcome, ThreadWriter,
-};
+use honk::frame::Tail;
+use honk::http_client::ReplyStatus;
+use honk::journal::{self, Journal, Outcome, Record, Thread};
 use serde_json::{json, Value};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -243,6 +241,12 @@ fn run_honk(args: &[&str]) -> Output {
         .unwrap()
 }
 
+fn read_thread(dir: &Path) -> Thread {
+    let (t, tail) = journal::read(dir).unwrap();
+    assert_eq!(tail, Tail::Clean);
+    t
+}
+
 fn write_cfg(dir: &TestDir, name: &str, val: Value) -> PathBuf {
     let p = dir.join(name);
     fs::write(&p, serde_json::to_string_pretty(&val).unwrap()).unwrap();
@@ -387,8 +391,8 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         "pre-intent refusal must not create thread files"
     );
 
-    // Part A: Post-dispatch transport error persists DispatchError to thread.hlog while
-    // keeping DispatchIntent OPEN (uncertain_external_effect) and ledger UnsettledLiability.
+    // Part A: a lost connection is recorded as a receipt with an unknown cost. The ledger keeps
+    // the liability, and the thread can go on.
     let srv = MockServer::start(|_, _| MockAction::DropConnection);
     let cfg_path = write_cfg(
         &dir,
@@ -425,23 +429,15 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("http_transport_error"), "stderr={stderr}");
 
-    match store::inspect_readonly(&thread_dir) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            assert_eq!(unresolved_intents, vec!["op-drop-1".to_string()]);
-            let err_events: Vec<_> = events
-                .iter()
-                .filter(|e| e.kind == ThreadEventKind::DispatchError)
-                .collect();
-            assert_eq!(err_events.len(), 1, "transport error must be persisted");
-            let payload: DispatchErrorPayload =
-                serde_json::from_slice(&err_events[0].payload_bytes).unwrap();
-            assert_eq!(payload.op_id, "op-drop-1");
-            assert!(payload.error_detail.contains("http_transport_error"));
+    let t = read_thread(&thread_dir);
+    assert!(t.open_effects().is_empty());
+    match t.records.last() {
+        Some(Record::Receipt { id, outcome: Outcome::Model(m), .. }) => {
+            assert_eq!(id, "op-drop-1");
+            assert_eq!(m.status, ReplyStatus::NoReply);
+            assert!(m.error.as_deref().unwrap().contains("http_transport_error"));
         }
-        other => panic!("expected clean inspect with open intent, got {other:?}"),
+        other => panic!("expected the transport error as a receipt, got {other:?}"),
     }
 
     let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
@@ -450,7 +446,8 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
         OpLedgerState::UnsettledLiability
     );
 
-    // Continuation MUST refuse because DispatchIntent remains open (I-9).
+    // The operator may send again. Honk never does so by itself.
+    assert_eq!(srv.captured_requests().len(), 1);
     let cont = run_honk(&[
         "run",
         "--config",
@@ -464,10 +461,11 @@ fn p1_defect_post_dispatch_transport_error_persisted_and_unsettled_failure_surfa
     ]);
     assert!(!cont.status.success());
     assert!(
-        String::from_utf8_lossy(&cont.stderr).contains("uncertain_external_effect"),
+        String::from_utf8_lossy(&cont.stderr).contains("http_transport_error"),
         "stderr={}",
         String::from_utf8_lossy(&cont.stderr)
     );
+    assert_eq!(srv.captured_requests().len(), 2, "the second message was really sent");
 
     // Part B: Defect #1 (mark_unsettled write error surfaced on stderr, never swallowed).
     let thread_dir_ro = dir.join("thread-ro");
@@ -555,8 +553,22 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
         }),
     );
 
-    // Set RLIMIT_FSIZE so DispatchIntent (~450 B) fits, while the subsequent cap-rejection
-    // DispatchReceipt append overflows RLIMIT_FSIZE (EFBIG) and must surface on stderr.
+    // Find where the receipt starts in an unrestricted run, then allow the file to grow just past
+    // that point. Writing the receipt must fail (EFBIG) and the failure must reach stderr.
+    let probe = dir.join("probe");
+    run_honk(&[
+        "run",
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--prompt",
+        "short",
+        "--op-id",
+        "op-fsize-cap",
+        "--thread",
+        probe.to_str().unwrap(),
+    ]);
+    let log = fs::read(probe.join("journal.hlog")).unwrap();
+    let limit = log.windows(8).position(|w| w == b"HJNL2 4 ").unwrap() as u64 + 20;
     let mut cmd = Command::new(honk_bin());
     cmd.args([
         "run",
@@ -572,12 +584,12 @@ fn p1_defect_cap_rejection_receipt_write_error_surfaced() {
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             // Ignore SIGXFSZ so write() returns EFBIG instead of terminating process with signal.
             libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
             let rl = libc::rlimit {
-                rlim_cur: 620,
-                rlim_max: 620,
+                rlim_cur: limit,
+                rlim_max: limit,
             };
             if libc::setrlimit(libc::RLIMIT_FSIZE, &rl) != 0 {
                 return Err(std::io::Error::last_os_error());
@@ -704,8 +716,8 @@ fn p2a_confined_readonly_tool_round_trip_end_to_end_and_accounting() {
     let backup_dir = dir.join("thread-backup");
     fs::create_dir_all(&backup_dir).unwrap();
     fs::copy(
-        thread_dir.join("thread.hlog"),
-        backup_dir.join("thread.hlog"),
+        thread_dir.join("journal.hlog"),
+        backup_dir.join("journal.hlog"),
     )
     .unwrap();
 
@@ -1018,7 +1030,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     let canon_hard_denied = fs::canonicalize(&hard_denied).unwrap();
 
     // Helper running one single tool-call scenario via real `honk run`.
-    let run_case = |case_name: &str, tool_name: &str, args_json: &str| -> Output {
+    let run_case = |case_name: &str, tool_name: &str, args_json: &str| -> (Output, Vec<MockRequest>) {
         let cname = case_name.to_string();
         let tname = tool_name.to_string();
         let ajson = args_json.to_string();
@@ -1033,7 +1045,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
         cfg_val["policy"]["read_ask"] = json!([ask_file.to_str().unwrap()]);
         let cfg_path = write_cfg(&dir, &format!("cfg-{case_name}.json"), cfg_val);
         let td = dir.join(&format!("thread-{case_name}"));
-        run_honk(&[
+        let out = run_honk(&[
             "run",
             "--config",
             cfg_path.to_str().unwrap(),
@@ -1043,7 +1055,8 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
             &format!("op-{case_name}"),
             "--thread",
             td.to_str().unwrap(),
-        ])
+        ]);
+        (out, srv.captured_requests())
     };
 
     // Denied/refused cases:
@@ -1141,36 +1154,30 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     ];
 
     for (name, tool, args, expected) in cases {
-        let out = run_case(name, tool, &args);
+        let (out, requests) = run_case(name, tool, &args);
         assert!(
-            !out.status.success(),
-            "case {name} must fail closed, stdout={}",
-            String::from_utf8_lossy(&out.stdout)
+            out.status.success(),
+            "case {name}: a refused read must not end the run: {}",
+            String::from_utf8_lossy(&out.stderr)
         );
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            err.contains(expected),
-            "case {name}: expected {expected:?}, got stderr={err:?}"
-        );
+        // The model is told why, and never sees the content.
+        let told = String::from_utf8_lossy(&requests[1].body).into_owned();
+        assert!(told.contains(expected), "case {name}: expected {expected:?} in {told}");
+        for secret in ["SECRET=1", "hard-secret", "glob-secret", "needs-human", "outside-secret"] {
+            assert!(!told.contains(secret), "case {name} leaked {secret:?}");
+        }
+        let outcome: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(outcome["tool_executions"], json!([]), "case {name} must not count as a read");
     }
 
-    // Verify denied tool wrote non-executed ToolReceipt audit entry to thread.hlog.
-    match store::inspect_readonly(&dir.join("thread-builtin_env_hard_deny")) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            assert!(unresolved_intents.is_empty());
-            let tr = events
-                .iter()
-                .find(|e| e.kind == ThreadEventKind::ToolReceipt)
-                .expect("policy denial must record ToolReceipt");
-            let payload: ToolReceiptPayload = serde_json::from_slice(&tr.payload_bytes).unwrap();
-            assert!(!payload.executed);
-            assert_eq!(payload.policy_decision, "hard_deny");
-        }
-        other => panic!("expected clean thread inspect, got {other:?}"),
-    }
+    // The refusal is on record, as a call that never ran.
+    let t = read_thread(&dir.join("thread-builtin_env_hard_deny"));
+    assert!(t.open_effects().is_empty());
+    let refused = t.records.iter().any(|r| {
+        matches!(r, Record::Receipt { outcome: Outcome::Tool(t), .. }
+            if !t.ran && t.error.as_deref().is_some_and(|e| e.contains("policy_hard_denied")))
+    });
+    assert!(refused, "policy denial must be journaled");
 
     // Oracle Blocker #1 regression: wildcard hard_deny under symlinked parent prefix (/var -> /private/var)
     // and Unicode case-folding on macOS APFS.
@@ -1212,7 +1219,7 @@ fn p2a_policy_traversal_symlink_nonregular_and_size_output_bounds() {
     );
 
     // Positive output-bound truncation test (valid UTF-8 prefix <= 1024 bytes, truncated == true).
-    let trunc_out = run_case(
+    let (trunc_out, _) = run_case(
         "utf8_truncation",
         "read",
         &json!({"path": trunc_file.to_str().unwrap()}).to_string(),
@@ -1269,7 +1276,11 @@ fn p2a_bounds_requests_tools_spend_and_wall_time() {
     let cfg_tc = write_cfg(&dir, "tc.json", base_p2a_config(&srv_tc.base_url(), &ws, None));
     let out_tc = run_honk(&["run", "--config", cfg_tc.to_str().unwrap(), "--prompt", "hi", "--no-store"]);
     assert!(!out_tc.status.success());
-    assert!(String::from_utf8_lossy(&out_tc.stderr).contains("tool_call_limit_exceeded"));
+    assert!(String::from_utf8_lossy(&out_tc.stderr).contains("request_limit_exceeded"));
+    let told = srv_tc.captured_requests();
+    assert_eq!(told.len(), 2);
+    let told = String::from_utf8_lossy(&told[1].body).into_owned();
+    assert!(told.contains("hello") && told.contains("tool_call_limit_exceeded"), "{told}");
 
     // 2. max_requests = 1 refuses Request 2 after tool completes.
     let f2 = f_str.clone();
@@ -1349,7 +1360,8 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
     fs::write(&f, "durable-check").unwrap();
     let f_str = f.to_str().unwrap().to_string();
 
-    // Part A: SIGKILL at both tool boundaries leaves unresolved ToolIntent and blocks auto-replay.
+    // Part A: SIGKILL at both tool boundaries leaves the call unknown. The model is told, and the
+    // call is never repeated.
     for (step_name, suffix) in [
         ("after_tool_intent_before_exec", "pre"),
         ("after_tool_exec_before_receipt", "post"),
@@ -1360,6 +1372,7 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
                 200,
                 tool_call_resp("c1", "read", &json!({"path": f_cb}).to_string(), "0.00005"),
             ),
+            2 => MockAction::Json(200, final_text_resp("understood", "0.00005")),
             _ => panic!("must not reach req #{idx}"),
         });
         let td = dir.join(&format!("thread-kill-{suffix}"));
@@ -1391,21 +1404,28 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
         let insp_json: Value = serde_json::from_slice(&insp.stdout).unwrap();
         assert_eq!(insp_json["unresolved_intents"], json!([format!("{op_id}-t1")]));
 
-        // Attempting to resume MUST fail closed with uncertain_external_effect (zero auto-replay).
         let resume = run_honk(&[
             "run",
             "--config",
             cfg_path.to_str().unwrap(),
             "--prompt",
-            "retry?",
+            "go on",
             "--op-id",
-            &format!("{op_id}-retry"),
+            &format!("{op_id}-next"),
             "--thread",
             td.to_str().unwrap(),
         ]);
-        assert!(!resume.status.success());
-        assert!(String::from_utf8_lossy(&resume.stderr).contains("uncertain_external_effect"));
-        assert_eq!(srv.captured_requests().len(), 1, "zero auto-replay on resume");
+        assert!(resume.status.success(), "{}", String::from_utf8_lossy(&resume.stderr));
+        let requests = srv.captured_requests();
+        assert_eq!(requests.len(), 2);
+        let told = String::from_utf8_lossy(&requests[1].body).into_owned();
+        assert!(told.contains("outcome_unknown"), "{told}");
+        let t = read_thread(&td);
+        assert_eq!(t.open_effects(), [format!("{op_id}-t1")], "history keeps the unknown call");
+        let tool_calls = t.records.iter().filter(|r| {
+            matches!(r, Record::Intent { effect: journal::Effect::Tool(_), .. })
+        });
+        assert_eq!(tool_calls.count(), 1, "never repeated");
     }
 
     // Part B: Deterministic safe-boundary cancellation hooks.
@@ -1464,16 +1484,10 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
     assert!(String::from_utf8_lossy(&c2.stderr)
         .contains("cancelled_at_safe_boundary:after_tool_before_final_request"));
     assert_eq!(srv_c.captured_requests().len(), 1);
-    match store::inspect_readonly(&td2) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            assert!(unresolved_intents.is_empty());
-            assert_eq!(events.len(), 4); // r1:intent, r1:receipt, t1:intent, t1:receipt
-        }
-        other => panic!("expected clean thread after safe-boundary cancel, got {other:?}"),
-    }
+    let t2 = read_thread(&td2);
+    assert!(t2.open_effects().is_empty());
+    assert_eq!(t2.records.len(), 6); // open, say, model call and tool call with receipts
+    assert_eq!(t2.next(), journal::Next::CallModel);
 
     // Part C: Real POSIX SIGTERM delivered mid-Request-1 settles Request 1 cleanly and aborts
     // at safe boundary before tool execution (zero tool exec, zero Request 2, zero unsettled).
@@ -1536,16 +1550,11 @@ fn p2a_durable_tool_intent_sigkill_no_autoreplay_and_safe_boundary_cancel() {
         "expected safe-boundary cancel before tool exec, got stderr={sig_stderr}"
     );
     assert_eq!(srv_sig.captured_requests().len(), 1);
-    match store::inspect_readonly(&td_sig) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            assert!(unresolved_intents.is_empty());
-            assert_eq!(events.len(), 2, "only r1 intent + receipt; zero tool events");
-        }
-        other => panic!("expected clean thread after SIGTERM cancel, got {other:?}"),
-    }
+    let t = read_thread(&td_sig);
+    assert!(t.open_effects().is_empty());
+    assert_eq!(t.records.len(), 4, "open, say, model intent and receipt; no tool ran");
+    assert!(matches!(t.next(), journal::Next::RunTools(calls) if calls.len() == 1));
+
     let sig_sum = ledger::inspect_readonly(&ld_sig).unwrap();
     assert_eq!(sig_sum.settled_picos.as_picos(), 50_000_000);
     assert_eq!(sig_sum.in_flight_reserved_picos.as_picos(), 0);
@@ -2022,64 +2031,30 @@ fn p2a_home_params_resist_mutable_env_state() {
     assert!(resolve_home_params_with_env(Some(OsStr::new("/tmp/bad\nhome"))).is_err());
 }
 
-/// Blocker #2 regression: torn/truncated headers for Phase 2A event kinds
-/// (`dispatch_error`, `tool_intent`, `tool_receipt`) must be classified as `TruncatedTail`
-/// and cleanly repaired by `honk recover`, never misclassified as `InteriorCorruption`.
+/// A header cut off mid-write is an unfinished record: reported, repaired by `honk recover`,
+/// and never mistaken for corruption.
 #[test]
-fn p2a_recover_truncated_header_for_phase2a_event_kinds() {
-    let dir = TestDir::new("recover-p2a-kinds");
+fn p2a_recover_truncated_header() {
+    let dir = TestDir::new("recover-torn-header");
+    for (i, torn) in ["H", "HJNL2", "HJNL2 ", "HJNL2 3", "HJNL2 3 12", "HJNL2 3 120 "].iter().enumerate() {
+        let td = dir.join(&format!("case-{i}"));
+        Journal::open(&td).unwrap().append(Record::Say { text: "hello".into() }).unwrap();
+        let mut f = OpenOptions::new().append(true).open(td.join("journal.hlog")).unwrap();
+        f.write_all(torn.as_bytes()).unwrap();
+        f.sync_all().unwrap();
 
-    for (case_name, torn_header) in [
-        ("dispatch_error_partial", "HLOG1 2 op-1:error dispatch_er"),
-        ("dispatch_error_full", "HLOG1 2 op-1:error dispatch_error op-1 - 0"),
-        ("tool_intent_partial", "HLOG1 2 op-1-t1:intent tool_in"),
-        ("tool_intent_full", "HLOG1 2 op-1-t1:intent tool_intent op-1-t1 - 0"),
-        ("tool_receipt_partial", "HLOG1 2 op-1-t1:receipt tool_rec"),
-        ("tool_receipt_full", "HLOG1 2 op-1-t1:receipt tool_receipt op-1-t1 - 0"),
-    ] {
-        let td = dir.join(case_name);
-        {
-            let mut w = ThreadWriter::open(&td).unwrap();
-            w.append("op-1:user", ThreadEventKind::UserMessage, None, b"hello")
-                .unwrap();
-        }
-        {
-            let mut f = OpenOptions::new()
-                .append(true)
-                .open(td.join("thread.hlog"))
-                .unwrap();
-            f.write_all(torn_header.as_bytes()).unwrap();
-            f.sync_all().unwrap();
-        }
-
-        match store::inspect_readonly(&td) {
-            ThreadInspectOutcome::RefusedTruncatedTail {
-                valid_prefix_count, ..
-            } => {
-                assert_eq!(valid_prefix_count, 1, "case {case_name}");
-            }
-            other => panic!(
-                "case {case_name}: expected RefusedTruncatedTail, got {other:?}"
-            ),
-        }
+        let (t, tail) = journal::read(&td).unwrap();
+        assert_eq!(t.records.len(), 2, "{torn:?}");
+        assert!(matches!(tail, Tail::Torn { .. }), "{torn:?}: {tail:?}");
+        assert!(Journal::open(&td).is_err(), "{torn:?}: a writer needs an explicit repair");
 
         let rec = run_honk(&["recover", "--thread", td.to_str().unwrap()]);
-        assert!(
-            rec.status.success(),
-            "case {case_name}: recover failed: {}",
-            String::from_utf8_lossy(&rec.stderr)
-        );
-        let rec_json: Value = serde_json::from_slice(&rec.stdout).unwrap();
-        assert_eq!(
-            rec_json["thread"]["status"], "repaired_trailing_truncate",
-            "case {case_name}"
-        );
-        assert_eq!(rec_json["thread"]["event_count"], 1, "case {case_name}");
-        assert_eq!(
-            rec_json["thread"]["truncated_bytes"],
-            torn_header.len() as u64,
-            "case {case_name}"
-        );
+        assert!(rec.status.success(), "{torn:?}: {}", String::from_utf8_lossy(&rec.stderr));
+        let json: Value = serde_json::from_slice(&rec.stdout).unwrap();
+        assert_eq!(json["thread"]["status"], "repaired_trailing_truncate", "{torn:?}");
+        assert_eq!(json["thread"]["event_count"], 2, "{torn:?}");
+        assert_eq!(json["thread"]["truncated_bytes"], torn.len() as u64, "{torn:?}");
+        assert!(Journal::open(&td).is_ok(), "{torn:?}");
     }
 }
 

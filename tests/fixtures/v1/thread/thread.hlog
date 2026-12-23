@@ -1,0 +1,36 @@
+HLOG1 1 one-r1:intent dispatch_intent one-r1 - 0 344 0000000000000000000000000000000000000000000000000000000000000000 f9c1ed0a3c866f56b200fa7f31c55a3a3d5b6f93f38a99887bd77d91e6ac4b6b
+{"issued_at_unix_ns":"1798015405193281000","attempt_nonce":"c616db5ab3d7b7e46af48992c080a256882704aa4583ce717775cc672d1a2abb","op_id":"one-r1","model":"mock","base_url":"http://127.0.0.1:60738/v1","candidate_max_picos":259900000,"request_sha256":"a834f3244902fb4545b721e51a42804e2c7357155a1b3f086d24ea236840666b","user_prompt":"read the notes"}
+END f9c1ed0a3c866f56b200fa7f31c55a3a3d5b6f93f38a99887bd77d91e6ac4b6b
+HLOG1 2 one-r1:receipt dispatch_receipt one-r1 - 0 269 f9c1ed0a3c866f56b200fa7f31c55a3a3d5b6f93f38a99887bd77d91e6ac4b6b c39f23f65f3600131967fe75239cffe4d97c9c7fdb1b0b022cedc1e008a77a6c
+{"op_id":"one-r1","http_status":200,"response_provider":"Mock","response_model":"mock","prompt_tokens":10,"cached_tokens":null,"completion_tokens":5,"reasoning_tokens":null,"billing":{"status":"settled","cost_picos":100000000},"assistant_text":null,"error_detail":null}
+END c39f23f65f3600131967fe75239cffe4d97c9c7fdb1b0b022cedc1e008a77a6c
+HLOG1 3 one-t1:intent tool_intent one-t1 - 0 226 c39f23f65f3600131967fe75239cffe4d97c9c7fdb1b0b022cedc1e008a77a6c e74042f154ff52e64bf6f97c883d07f4b7fb74c02211534aba3563f83b8c6677
+{"tool_op_id":"one-t1","call_id":"c1","tool_name":"read","requested_path":"/private/tmp/honk-v1-fixture/ws/notes.txt","canonical_path":"/private/tmp/honk-v1-fixture/ws/notes.txt","backend":"seatbelt","policy_decision":"allow"}
+END e74042f154ff52e64bf6f97c883d07f4b7fb74c02211534aba3563f83b8c6677
+HLOG1 4 one-t1:receipt tool_receipt one-t1 - 0 334 e74042f154ff52e64bf6f97c883d07f4b7fb74c02211534aba3563f83b8c6677 063ec40bd548dde990d94fd5112dd2e62cb40baf918648f53f88bd6be38c495e
+{"tool_op_id":"one-t1","call_id":"c1","tool_name":"read","requested_path":"/private/tmp/honk-v1-fixture/ws/notes.txt","executed":true,"policy_decision":"allow","backend":"seatbelt","bytes_read":10,"file_size":10,"truncated":false,"content_sha256":"3a0995af8316bca3b555be990b0f759ed9539f0211d3095e11d939252003cb82","error_detail":null}
+END 063ec40bd548dde990d94fd5112dd2e62cb40baf918648f53f88bd6be38c495e
+HLOG1 5 one-r2:intent dispatch_intent one-r2 - 0 354 063ec40bd548dde990d94fd5112dd2e62cb40baf918648f53f88bd6be38c495e 28f7003871f3ff254049f5fb60c256be7a00839a138cc943115578f7da391454
+{"issued_at_unix_ns":"1798015405372733000","attempt_nonce":"fcd0658ccfad328995a23aecb9dcf548b7b570c41324bca4f279c2270660b9db","op_id":"one-r2","model":"mock","base_url":"http://127.0.0.1:60738/v1","candidate_max_picos":700350000,"request_sha256":"219dcb9ba999596f52ded47ec6f5a1feab8be8c7f7db5c202f237f64eb184ebf","user_prompt":"[tool_round_trip_step_2]"}
+END 28f7003871f3ff254049f5fb60c256be7a00839a138cc943115578f7da391454
+HLOG1 6 one-r2:receipt dispatch_receipt one-r2 - 0 275 28f7003871f3ff254049f5fb60c256be7a00839a138cc943115578f7da391454 b0631aa8bbbe219a6124fd5f7e92220ce76dd091a4a0583938dfaf793efdbd8a
+{"op_id":"one-r2","http_status":200,"response_provider":"Mock","response_model":"mock","prompt_tokens":10,"cached_tokens":null,"completion_tokens":5,"reasoning_tokens":null,"billing":{"status":"settled","cost_picos":100000000},"assistant_text":"answer 2","error_detail":null}
+END b0631aa8bbbe219a6124fd5f7e92220ce76dd091a4a0583938dfaf793efdbd8a
+HLOG1 7 one:user user_message - - 0 14 b0631aa8bbbe219a6124fd5f7e92220ce76dd091a4a0583938dfaf793efdbd8a dbb3bc1715aa9842cdb42d7e9d2d8d08c56d686c1bf0891a1bbe9af6ffcf5050
+read the notes
+END dbb3bc1715aa9842cdb42d7e9d2d8d08c56d686c1bf0891a1bbe9af6ffcf5050
+HLOG1 8 one:assistant assistant_message - - 0 8 dbb3bc1715aa9842cdb42d7e9d2d8d08c56d686c1bf0891a1bbe9af6ffcf5050 ca3c33763790d2b6f555949b602fa9b2b884c84dc980e7d4bed5c0aa1b07a44c
+answer 2
+END ca3c33763790d2b6f555949b602fa9b2b884c84dc980e7d4bed5c0aa1b07a44c
+HLOG1 9 two-r1:intent dispatch_intent two-r1 17f27dd6fd2cfa592248be5cacbc0082ed1347d0866a506a1125471e220682fe 36332 0 ca3c33763790d2b6f555949b602fa9b2b884c84dc980e7d4bed5c0aa1b07a44c 167e3275aaad1e290c0bd683d944c23de2185ba0ab5a900c4e478a2935e98e8b
+
+END 167e3275aaad1e290c0bd683d944c23de2185ba0ab5a900c4e478a2935e98e8b
+HLOG1 10 two-r1:receipt dispatch_receipt two-r1 - 0 275 167e3275aaad1e290c0bd683d944c23de2185ba0ab5a900c4e478a2935e98e8b 7cd609067dec3d7e90aa4aa67a54fc20e86cd139e5578cd377d67d89443c3f63
+{"op_id":"two-r1","http_status":200,"response_provider":"Mock","response_model":"mock","prompt_tokens":10,"cached_tokens":null,"completion_tokens":5,"reasoning_tokens":null,"billing":{"status":"settled","cost_picos":100000000},"assistant_text":"answer 3","error_detail":null}
+END 7cd609067dec3d7e90aa4aa67a54fc20e86cd139e5578cd377d67d89443c3f63
+HLOG1 11 two:user user_message - 4297e283db3058d6bf29ac9933a4ec953a60abdfb469b4aa5c3cc3db56881979 36000 0 7cd609067dec3d7e90aa4aa67a54fc20e86cd139e5578cd377d67d89443c3f63 cb7aac76f30a5114dfb394754f1e8a076dfae6595485f888351f46ce7305b5ca
+
+END cb7aac76f30a5114dfb394754f1e8a076dfae6595485f888351f46ce7305b5ca
+HLOG1 12 two:assistant assistant_message - - 0 8 cb7aac76f30a5114dfb394754f1e8a076dfae6595485f888351f46ce7305b5ca 28bf3e77a5ffdc4f23e4a70c372537f5a17814eced1e10850b4143be6b103b30
+answer 3
+END 28bf3e77a5ffdc4f23e4a70c372537f5a17814eced1e10850b4143be6b103b30

@@ -1,0 +1,405 @@
+//! The journal: one append-only record of a thread, and the only authority over it (`I-8`).
+//!
+//! Four record kinds. An intent is written before an effect and a receipt after it (`I-9`).
+//! An assistant message is the receipt of a model call. Everything else is derived: what the
+//! model sees (`render`), what happens next (`next`) and which effects are open.
+
+use crate::durability::{publish_blob, sha256_hex, verify_blob_readonly, ExclusiveLock};
+use crate::frame::{self, Layout, Log, Tail};
+use crate::http_client::{request_body, ChatMessage, ModelReply, ReplyStatus, ToolCall};
+use crate::money::PicoUsd;
+use crate::v1;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::fs::{self, DirBuilder};
+use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const FILE: &str = "journal.hlog";
+const LOCK: &str = "writer.lock";
+const LAYOUT: Layout = Layout { magic: "HJNL2", meta: &[] };
+/// Changes whenever `render` would turn old records into different messages.
+const RENDERER: u32 = 1;
+/// Records at least this large are stored as a blob, with a reference in the log.
+const BLOB_THRESHOLD: usize = 32 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Record {
+    Open { thread: String, renderer: u32, unix_ms: u64 },
+    Say { text: String },
+    Intent { id: String, effect: Effect },
+    Receipt { id: String, duration_ms: u64, outcome: Outcome },
+}
+
+/// An action whose outcome Honk must learn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "effect", rename_all = "snake_case")]
+pub enum Effect {
+    Model(ModelRequest),
+    Tool(ToolCall),
+}
+
+/// Everything needed, with the earlier records, to rebuild the request byte for byte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelRequest {
+    pub base_url: String,
+    pub system: Option<String>,
+    /// The request body without its messages.
+    pub params: Value,
+    pub request_sha256: String,
+    pub reserved: PicoUsd,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Outcome {
+    Model(ModelReply),
+    Tool(ToolResult),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolResult {
+    /// False when Honk refused the call before running anything.
+    pub ran: bool,
+    pub error: Option<String>,
+    /// Exactly what the model is shown.
+    pub content: String,
+}
+
+/// What the thread needs in order to go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// The operator's next message.
+    Wait,
+    CallModel,
+    /// Calls the model asked for that were never started.
+    RunTools(Vec<ToolCall>),
+}
+
+/// The stored form of a record too large for the log.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlobRef {
+    blob: String,
+    len: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct Thread {
+    pub records: Vec<Record>,
+    /// The frame hash of each record. Empty for a thread that is not stored.
+    pub shas: Vec<String>,
+    /// Effect id to (is a model call, has a receipt).
+    effects: HashMap<String, (bool, bool)>,
+}
+
+impl Thread {
+    /// Accept a record only if it fits what came before.
+    fn admit(&mut self, r: Record) -> Result<(), String> {
+        match &r {
+            Record::Open { renderer, .. } if self.records.is_empty() => {
+                if *renderer != RENDERER {
+                    return Err(format!("unsupported renderer version {renderer}"));
+                }
+            }
+            _ if self.records.is_empty() => return Err("journal does not start with open".into()),
+            Record::Open { .. } => return Err("second open record".into()),
+            Record::Say { .. } => {}
+            Record::Intent { id, effect } => {
+                if self.effects.contains_key(id) {
+                    return Err(format!("duplicate effect id rejected: {id}"));
+                }
+                self.effects.insert(id.clone(), (matches!(effect, Effect::Model(_)), false));
+            }
+            Record::Receipt { id, outcome, .. } => match self.effects.get_mut(id) {
+                Some((model, done)) if !*done && *model == matches!(outcome, Outcome::Model(_)) => {
+                    *done = true;
+                }
+                _ => return Err(format!("receipt without a matching open intent: {id}")),
+            },
+        }
+        self.records.push(r);
+        Ok(())
+    }
+
+    pub fn id(&self) -> &str {
+        match self.records.first() {
+            Some(Record::Open { thread, .. }) => thread,
+            _ => "",
+        }
+    }
+
+    pub fn has_effect(&self, id: &str) -> bool {
+        self.effects.contains_key(id)
+    }
+
+    /// Effects with an intent and no receipt: their outcome is unknown.
+    pub fn open_effects(&self) -> Vec<&str> {
+        self.records
+            .iter()
+            .filter_map(|r| match r {
+                Record::Intent { id, .. } if !self.effects[id].1 => Some(id.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn next(&self) -> Next {
+        for (i, r) in self.records.iter().enumerate().rev() {
+            match r {
+                Record::Say { .. } => return Next::CallModel,
+                Record::Receipt { outcome: Outcome::Model(reply), .. }
+                    if reply.status == ReplyStatus::Completed =>
+                {
+                    if reply.tool_calls.is_empty() {
+                        return Next::Wait;
+                    }
+                    let pending: Vec<ToolCall> = reply
+                        .tool_calls
+                        .iter()
+                        .filter(|c| tool_intent(&self.records[i + 1..], &c.id).is_none())
+                        .cloned()
+                        .collect();
+                    return if pending.is_empty() {
+                        Next::CallModel
+                    } else {
+                        Next::RunTools(pending)
+                    };
+                }
+                _ => {}
+            }
+        }
+        Next::Wait
+    }
+}
+
+/// The records that can answer a reply's tool calls: up to the next message or reply.
+fn answers(after: &[Record]) -> impl Iterator<Item = &Record> {
+    after.iter().take_while(|r| match r {
+        Record::Say { .. } => false,
+        Record::Receipt { outcome: Outcome::Model(m), .. } => m.status != ReplyStatus::Completed,
+        _ => true,
+    })
+}
+
+fn tool_intent<'a>(after: &'a [Record], call_id: &str) -> Option<&'a str> {
+    answers(after).find_map(|r| match r {
+        Record::Intent { id, effect: Effect::Tool(c) } if c.id == call_id => Some(id.as_str()),
+        _ => None,
+    })
+}
+
+fn tool_answer(after: &[Record], call_id: &str) -> String {
+    let Some(intent) = tool_intent(after, call_id) else {
+        return json!({"error": "not_run: the run stopped before this call"}).to_string();
+    };
+    answers(after)
+        .find_map(|r| match r {
+            Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => {
+                Some(t.content.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            json!({"error": "outcome_unknown: the run stopped during this call; it was not repeated"})
+                .to_string()
+        })
+}
+
+/// The messages the model sees. The same records always give the same bytes.
+pub fn render(system: Option<&str>, records: &[Record]) -> Vec<ChatMessage> {
+    let mut out = Vec::new();
+    if let Some(s) = system.filter(|s| !s.is_empty()) {
+        out.push(ChatMessage::text("system", s));
+    }
+    for (i, r) in records.iter().enumerate() {
+        match r {
+            Record::Say { text } => out.push(ChatMessage::text("user", text)),
+            Record::Receipt { outcome: Outcome::Model(m), .. }
+                if m.status == ReplyStatus::Completed =>
+            {
+                if m.tool_calls.is_empty() {
+                    out.push(ChatMessage::text("assistant", &m.text));
+                    continue;
+                }
+                let text = (!m.text.is_empty()).then(|| m.text.clone());
+                out.push(ChatMessage::assistant_tool_calls(text, m.tool_calls.clone()));
+                for c in &m.tool_calls {
+                    let answer = tool_answer(&records[i + 1..], &c.id);
+                    out.push(ChatMessage::tool_result(&c.id, &c.function.name, answer));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Rebuild the exact request body behind the model intent at `index`.
+pub fn rebuild_request(records: &[Record], index: usize) -> Result<Vec<u8>, String> {
+    match records.get(index) {
+        Some(Record::Intent { effect: Effect::Model(m), .. }) => {
+            request_body(&m.params, &render(m.system.as_deref(), &records[..index]))
+        }
+        _ => Err(format!("record {index} is not a model intent")),
+    }
+}
+
+/// Read a thread without writing, locking or creating anything (`I-11`).
+pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
+    let raw = fs::read(dir.join(FILE)).map_err(|e| format!("read {FILE}: {e}"))?;
+    let (frames, tail) = frame::parse(&LAYOUT, &raw);
+    let mut t = Thread::default();
+    for f in frames {
+        let bad = |e: String| format!("refused_corruption: record {}: {e}", f.seq);
+        let stored;
+        let bytes = match serde_json::from_slice::<BlobRef>(f.payload) {
+            Ok(b) => {
+                stored = verify_blob_readonly(dir, &b.blob, b.len)
+                    .map_err(|e| format!("refused_dangling_blob (seq={}): {e}", f.seq))?;
+                stored.as_slice()
+            }
+            Err(_) => f.payload,
+        };
+        t.admit(serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?).map_err(bad)?;
+        t.shas.push(f.sha.to_string());
+    }
+    Ok((t, tail))
+}
+
+fn random_id() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| format!("read /dev/urandom: {e}"))?;
+    Ok(crate::durability::hex_encode(&b))
+}
+
+fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
+    ExclusiveLock::try_acquire(&dir.join(LOCK))
+        .map_err(|e| format!("flock error: {e}"))?
+        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())
+}
+
+/// The single writer of a thread, or a thread kept only in memory.
+pub struct Journal {
+    thread: Thread,
+    store: Option<(PathBuf, Log, ExclusiveLock)>,
+}
+
+impl Journal {
+    /// Nothing is read, written or created.
+    pub fn in_memory() -> Result<Self, String> {
+        let mut j = Self { thread: Thread::default(), store: None };
+        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0 })?;
+        Ok(j)
+    }
+
+    /// Open a thread for writing, creating it if it does not exist.
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        if v1::exists(dir) {
+            return Err("this thread uses the old read-only format: `honk export` still reads it; \
+                        start a new thread to continue"
+                .to_string());
+        }
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("create thread directory: {e}"))?;
+        let held = lock(dir)?;
+        let path = dir.join(FILE);
+        let thread = if path.exists() {
+            let (t, tail) = read(dir)?;
+            match tail {
+                Tail::Clean => t,
+                Tail::Torn { detail, .. } => {
+                    return Err(format!("unfinished last record (run `honk recover`): {detail}"))
+                }
+                Tail::Corrupt { detail, .. } => return Err(format!("refused_corruption: {detail}")),
+            }
+        } else {
+            Thread::default()
+        };
+        let last = thread.shas.last().map(|s| (thread.shas.len() as u64, s.clone()));
+        let log = Log::attach(&path, &LAYOUT, last)?;
+        let mut j = Self { thread, store: Some((dir.to_path_buf(), log, held)) };
+        if j.thread.records.is_empty() {
+            let unix_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            j.append(Record::Open { thread: random_id()?, renderer: RENDERER, unix_ms })?;
+        }
+        Ok(j)
+    }
+
+    /// Open a thread that must already exist, and finish any sync a killed writer missed.
+    pub fn open_existing(dir: &Path) -> Result<Self, String> {
+        if !dir.join(FILE).is_file() || !dir.join(LOCK).is_file() {
+            return Err("not a live thread: journal or writer lock is missing".to_string());
+        }
+        let j = Self::open(dir)?;
+        if let Some((_, log, _)) = &j.store {
+            log.sync()?;
+        }
+        Ok(j)
+    }
+
+    pub fn thread(&self) -> &Thread {
+        &self.thread
+    }
+
+    /// Append one record durably. A record that does not fit the thread is refused unwritten.
+    pub fn append(&mut self, r: Record) -> Result<(), String> {
+        let bytes = serde_json::to_vec(&r).map_err(|e| format!("encode record: {e}"))?;
+        self.thread.admit(r)?;
+        let Some((dir, log, _)) = &mut self.store else {
+            self.thread.shas.push(sha256_hex(&bytes));
+            return Ok(());
+        };
+        let sha = if bytes.len() >= BLOB_THRESHOLD {
+            let (blob, len) = publish_blob(dir, &bytes).map_err(|e| format!("store blob: {e}"))?;
+            let reference = serde_json::to_vec(&BlobRef { blob, len }).map_err(|e| e.to_string())?;
+            log.append(&reference)?
+        } else {
+            log.append(&bytes)?
+        };
+        self.thread.shas.push(sha.to_string());
+        Ok(())
+    }
+}
+
+/// Remove an unfinished last record. Returns the number of bytes removed.
+pub fn recover(dir: &Path) -> Result<u64, String> {
+    if v1::exists(dir) {
+        return Err("old-format threads are read-only: `honk export` reads up to the damage".into());
+    }
+    if !dir.join(FILE).is_file() {
+        return Err(format!("no {FILE} in {}", dir.display()));
+    }
+    let _held = lock(dir)?;
+    frame::repair_torn_tail(&dir.join(FILE), &LAYOUT)
+}
+
+/// A whole thread as JSON, in either format (`I-15`). Read-only.
+pub fn export(dir: &Path) -> Result<Value, String> {
+    let (format, records, tail) = if v1::exists(dir) {
+        let (events, tail) = v1::read(dir)?;
+        (1, json!(events), tail)
+    } else {
+        let (t, tail) = read(dir)?;
+        (2, serde_json::to_value(&t.records).map_err(|e| e.to_string())?, tail)
+    };
+    let tail = match tail {
+        Tail::Clean => "clean".to_string(),
+        Tail::Torn { detail, .. } => format!("torn: {detail}"),
+        Tail::Corrupt { detail, .. } => format!("corrupt: {detail}"),
+    };
+    Ok(json!({"honk_export": 1, "format": format, "tail": tail, "records": records}))
+}

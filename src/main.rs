@@ -4,20 +4,25 @@
 //! duplicate, or conflicting flags.
 //!
 //! Subcommands:
-//!   honk run --config <path> --prompt <text> [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
+//!   honk run --config <path> [--prompt <text>] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
+//!       Without --prompt, an interrupted thread continues from its last record.
 //!   honk inspect --thread <dir>
+//!   honk export --thread <dir>
 //!   honk recover --thread <dir> [--ledger <dir>]
 //!   honk ledger status --ledger <dir> [--cap-usd <dec>]
 //!   honk ledger reconcile --config <path> --thread <dir>
 //!   honk ledger writeoff --config <path> --op-id <id> --reason <text>
 
 use honk::config::HonkConfig;
-use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
+use honk::engine::{
+    execute_run, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep,
+};
+use honk::frame::Tail;
+use honk::journal::{self, Next};
 use honk::ledger;
 use honk::money::PicoUsd;
 use honk::sandbox::run_confined_read_worker;
-use honk::store::{self, ThreadInspectOutcome, ThreadRecoveryOutcome};
-use honk::tool_loop::{execute_tool_run, install_signal_handlers, CancelBoundary};
+use honk::v1;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -66,12 +71,13 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: honk <run|inspect|recover|ledger> [options]");
+        eprintln!("Usage: honk <run|inspect|export|recover|ledger> [options]");
         std::process::exit(2);
     }
     let res = match args[1].as_str() {
         "run" => cmd_run(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
+        "export" => cmd_export(&args[2..]),
         "recover" => cmd_recover(&args[2..]),
         "ledger" => cmd_ledger(&args[2..]),
         "__confined-read" => cmd_confined_read(&args[2..]),
@@ -130,9 +136,7 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     let cfg_path = vals
         .get("--config")
         .ok_or_else(|| "missing required --config <path>".to_string())?;
-    let prompt = vals
-        .get("--prompt")
-        .ok_or_else(|| "missing required --prompt <text>".to_string())?;
+    let prompt = vals.get("--prompt").map(String::as_str);
     let op_id = vals.get("--op-id").cloned().unwrap_or_else(default_op_id);
     let crash_step = match vals.get("--crash-step") {
         Some(s) => CrashStep::parse(s)?,
@@ -142,24 +146,18 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         Some(s) => CancelBoundary::parse(s)?,
         None => CancelBoundary::None,
     };
-    let thread_dir = if bools.contains("--no-store") {
-        None
-    } else {
-        vals.get("--thread").map(Path::new)
-    };
+    let thread_dir = vals.get("--thread").map(Path::new);
+    if prompt.is_none() && thread_dir.is_none() {
+        return Err("missing required --prompt <text>".to_string());
+    }
 
     let cfg = HonkConfig::load_from_path(Path::new(cfg_path))?;
-    let outcome = if cfg.read_tool_enabled() {
+    if cfg.read_tool_enabled() {
         install_signal_handlers();
-        execute_tool_run(&cfg, &op_id, prompt, thread_dir, crash_step, cancel_boundary)?
-    } else {
-        if cancel_boundary != CancelBoundary::None {
-            return Err(
-                "invalid_flag: --cancel-at is only valid when tools are enabled".to_string(),
-            );
-        }
-        execute_run(&cfg, &op_id, prompt, thread_dir, crash_step)?
-    };
+    } else if cancel_boundary != CancelBoundary::None {
+        return Err("invalid_flag: --cancel-at is only valid when tools are enabled".to_string());
+    }
+    let outcome = execute_run(&cfg, &op_id, prompt, thread_dir, crash_step, cancel_boundary)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())?
@@ -167,45 +165,57 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_inspect(args: &[String]) -> Result<(), String> {
-    let (vals, _) = parse_flags(args, &["--thread"], &[])?;
-    let td = vals
-        .get("--thread")
-        .ok_or_else(|| "missing required --thread <dir>".to_string())?;
-    match store::inspect_readonly(Path::new(td)) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "status": "clean",
-                    "event_count": events.len(),
-                    "unresolved_intents": unresolved_intents,
-                }))
-                .map_err(|e| e.to_string())?
-            );
-            Ok(())
+fn thread_arg(args: &[String]) -> Result<String, String> {
+    let (mut vals, _) = parse_flags(args, &["--thread"], &[])?;
+    vals.remove("--thread").ok_or_else(|| "missing required --thread <dir>".to_string())
+}
+
+fn print_json(v: &serde_json::Value) -> Result<(), String> {
+    println!("{}", serde_json::to_string_pretty(v).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn refuse_damaged(tail: Tail, valid: usize) -> Result<(), String> {
+    match tail {
+        Tail::Clean => Ok(()),
+        Tail::Torn { offset, detail } => {
+            Err(format!("refused_truncated_tail (valid={valid}, offset={offset}): {detail}"))
         }
-        ThreadInspectOutcome::RefusedTruncatedTail {
-            valid_prefix_count,
-            truncated_offset,
-            detail,
-        } => Err(format!(
-            "refused_truncated_tail (valid={valid_prefix_count}, offset={truncated_offset}): {detail}"
-        )),
-        ThreadInspectOutcome::RefusedCorruption { detail } => {
-            Err(format!("refused_corruption: {detail}"))
-        }
-        ThreadInspectOutcome::RefusedDanglingBlob {
-            seq,
-            sha256,
-            detail,
-        } => Err(format!(
-            "refused_dangling_blob (seq={seq}, sha={sha256}): {detail}"
-        )),
+        Tail::Corrupt { detail, .. } => Err(format!("refused_corruption: {detail}")),
     }
+}
+
+fn cmd_inspect(args: &[String]) -> Result<(), String> {
+    let dir = thread_arg(args)?;
+    let dir = Path::new(&dir);
+    if v1::exists(dir) {
+        let (events, tail) = v1::read(dir)?;
+        refuse_damaged(tail, events.len())?;
+        return print_json(&json!({
+            "status": "clean",
+            "format": 1,
+            "event_count": events.len(),
+            "next": "read-only: export it, or start a new thread",
+        }));
+    }
+    let (t, tail) = journal::read(dir)?;
+    refuse_damaged(tail, t.records.len())?;
+    let next = match t.next() {
+        Next::Wait => "your message".to_string(),
+        Next::CallModel => "a model call".to_string(),
+        Next::RunTools(calls) => format!("{} tool call(s)", calls.len()),
+    };
+    print_json(&json!({
+        "status": "clean",
+        "format": 2,
+        "event_count": t.records.len(),
+        "unresolved_intents": t.open_effects(),
+        "next": next,
+    }))
+}
+
+fn cmd_export(args: &[String]) -> Result<(), String> {
+    print_json(&journal::export(Path::new(&thread_arg(args)?))?)
 }
 
 fn cmd_recover(args: &[String]) -> Result<(), String> {
@@ -215,36 +225,14 @@ fn cmd_recover(args: &[String]) -> Result<(), String> {
     }
     let mut thread_status = serde_json::Value::Null;
     if let Some(td) = vals.get("--thread") {
-        match store::recover_writer(Path::new(td))? {
-            ThreadRecoveryOutcome::Clean {
-                events,
-                unresolved_intents,
-            } => {
-                thread_status = json!({
-                    "status": "clean",
-                    "event_count": events.len(),
-                    "unresolved_intents": unresolved_intents,
-                });
-            }
-            ThreadRecoveryOutcome::RepairedTrailingTruncate {
-                events,
-                unresolved_intents,
-                truncated_bytes,
-            } => {
-                thread_status = json!({
-                    "status": "repaired_trailing_truncate",
-                    "event_count": events.len(),
-                    "unresolved_intents": unresolved_intents,
-                    "truncated_bytes": truncated_bytes,
-                });
-            }
-            ThreadRecoveryOutcome::RefusedInteriorCorruption { detail } => {
-                return Err(format!("refused_interior_corruption: {detail}"));
-            }
-            ThreadRecoveryOutcome::RefusedDanglingBlob { detail } => {
-                return Err(format!("refused_dangling_blob: {detail}"));
-            }
-        }
+        let removed = journal::recover(Path::new(td))?;
+        let (t, _) = journal::read(Path::new(td))?;
+        thread_status = json!({
+            "status": if removed > 0 { "repaired_trailing_truncate" } else { "clean" },
+            "event_count": t.records.len(),
+            "unresolved_intents": t.open_effects(),
+            "truncated_bytes": removed,
+        });
     }
     let mut ledger_truncated = serde_json::Value::Null;
     if let Some(ld) = vals.get("--ledger") {

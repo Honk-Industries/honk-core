@@ -39,16 +39,16 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 
 | Area | Today | Target |
 |---|---|---|
-| Framing | Two near-identical parsers in `src/store.rs` and `src/ledger.rs` | One `src/frame.rs` |
-| Journal | Thread log without tool content | Records `open`, `say`, `intent`, `receipt`; later `mark` and `resolve`. Tool output and raw replies stored, so every request can be rebuilt byte for byte |
-| Loop | `src/tool_loop.rs` ends the run on a denial or tool error | Errors return to the model as results |
-| Route | New HTTP agent per request; response id discarded | One agent per turn; model and provider both checked; id kept |
+| Framing | One parser, `src/frame.rs` | Done |
+| Journal | `src/journal.rs`: records `open`, `say`, `intent`, `receipt`. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in M2 |
+| Loop | One loop in `src/engine.rs`, driven by the journal. Denials and tool errors return to the model as results | Done |
+| Route | New HTTP agent per request; response id kept, model not compared | One agent per turn; model and provider both checked; id kept |
 | Tools | `read`, loopback routes only | `read`, `edit`, `exec`, inside the view |
 | Permission | Path globs in `src/policy.rs` | The view. Asking happens only to widen it |
 | Credentials | Environment variable | File with mode `0600`, denied by every view |
 | Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription quota kept apart from money (`ADR-0009`); settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
 | Stale copies | Checked only with a budget | Anchor outside the thread (`I-10`) |
-| Recovery | Uncertain threads stay blocked | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
+| Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
 | Front end | JSON output only | `honk chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
 | Remote hosts | None | `honk hand` over ssh |
 

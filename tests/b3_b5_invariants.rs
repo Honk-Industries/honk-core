@@ -9,7 +9,10 @@ use honk::durability::snapshot_dir_tree;
 use honk::http_client::parse_usage_and_billing;
 use honk::ledger::{self, OpLedgerState};
 use honk::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
-use honk::store::{self, DispatchReceiptPayload, ThreadEventKind, ThreadInspectOutcome};
+use honk::engine::{CancelBoundary, RunOutcome};
+use honk::frame::Tail;
+use honk::http_client::ReplyStatus;
+use honk::journal::{self, Effect, Journal, Outcome, Record};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
@@ -322,17 +325,32 @@ fn run_honk_in(args: &[&str], cwd: Option<&Path>) -> CmdResult {
     output_to_result(out)
 }
 
-fn inspect_thread_clean(path: &Path) -> (usize, Vec<String>, Vec<ThreadEventKind>) {
-    match store::inspect_readonly(path) {
-        ThreadInspectOutcome::Clean {
-            events,
-            unresolved_intents,
-        } => {
-            let kinds = events.iter().map(|e| e.kind).collect();
-            (events.len(), unresolved_intents, kinds)
-        }
-        other => panic!("expected clean thread, got {other:?}"),
+fn kind(r: &Record) -> &'static str {
+    match r {
+        Record::Open { .. } => "open",
+        Record::Say { .. } => "say",
+        Record::Intent { effect: Effect::Model(_), .. } => "model_intent",
+        Record::Intent { effect: Effect::Tool(_), .. } => "tool_intent",
+        Record::Receipt { outcome: Outcome::Model(_), .. } => "model_receipt",
+        Record::Receipt { outcome: Outcome::Tool(_), .. } => "tool_receipt",
     }
+}
+
+fn inspect_thread_clean(path: &Path) -> (usize, Vec<String>, Vec<&'static str>) {
+    let (t, tail) = journal::read(path).unwrap();
+    assert_eq!(tail, Tail::Clean);
+    let open = t.open_effects().iter().map(|s| s.to_string()).collect();
+    (t.records.len(), open, t.records.iter().map(kind).collect())
+}
+
+fn execute_run(
+    cfg: &HonkConfig,
+    op_id: &str,
+    prompt: &str,
+    thread: Option<&Path>,
+    crash: honk::engine::CrashStep,
+) -> Result<RunOutcome, String> {
+    honk::engine::execute_run(cfg, op_id, Some(prompt), thread, crash, CancelBoundary::None)
 }
 
 fn copy_dir_tree(src: &Path, dst: &Path) {
@@ -393,10 +411,9 @@ fn exit_unknown_replay_preserves_ledger_bytes() {
 fn exit_corrupt_length_cannot_erase_committed_frames() {
     let dir = TestDir::new("bad-length");
     let cap = PicoUsd::from_picos(100).unwrap();
-    let mut w = store::ThreadWriter::open(&dir.path).unwrap();
+    let mut w = Journal::open(&dir.path).unwrap();
     for op in ["one", "two"] {
-        w.append(op, ThreadEventKind::UserMessage, None, &[b'a'; 120])
-            .unwrap();
+        w.append(Record::Say { text: op.repeat(40) }).unwrap();
         ledger::reserve_atomic(
             &dir.path,
             op,
@@ -407,7 +424,7 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
         .unwrap();
     }
     drop(w);
-    for (name, field) in [("ledger.hlog", 2), ("thread.hlog", 7)] {
+    for (name, field) in [("ledger.hlog", 2), ("journal.hlog", 2)] {
         let path = dir.join(name);
         let mut bytes = fs::read(&path).unwrap();
         let pos = bytes
@@ -418,15 +435,12 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
             .unwrap()
             .0
             + 1;
-        bytes[pos] = b'9';
+        bytes[pos] = if bytes[pos] == b'9' { b'8' } else { b'9' };
         fs::write(&path, &bytes).unwrap();
-        let refused = if field == 2 {
+        let refused = if name == "ledger.hlog" {
             ledger::recover_ledger(&dir.path).is_err()
         } else {
-            matches!(
-                store::recover_writer(&dir.path).unwrap(),
-                store::ThreadRecoveryOutcome::RefusedInteriorCorruption { .. }
-            )
+            journal::recover(&dir.path).is_err()
         };
         assert!(
             refused && bytes == fs::read(&path).unwrap(),
@@ -437,7 +451,7 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
 
 #[test]
 fn exit_foreign_receipt_cannot_settle_matching_op_id() {
-    use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
+    use honk::engine::{reconcile_thread_to_ledger, CrashStep};
     let dir = TestDir::new("foreign-receipt");
     let mock =
         MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
@@ -479,7 +493,7 @@ fn exit_ambiguous_wire_cost_must_not_settle() {
     )
     .unwrap();
     let out =
-        honk::engine::execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None).unwrap();
+        execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None).unwrap();
     assert!(
         matches!(out.billing, BillingOutcome::Unknown { .. }),
         "{:?}",
@@ -494,7 +508,7 @@ fn exit_ambiguous_wire_cost_must_not_settle() {
 }
 
 #[test]
-fn exit_incomplete_response_retains_full_reservation() {
+fn exit_incomplete_response_retains_full_reservation_and_known_cost() {
     let chunk = r#"data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"cost":0.0001}}"#;
     for raw in [
         chunk.to_string(),
@@ -504,6 +518,7 @@ fn exit_incomplete_response_retains_full_reservation() {
         "data: [DONE]\n".to_string(),
         String::new(),
     ] {
+        let complete = raw.is_empty();
         let dir = TestDir::new("partial-response");
         let ld = dir.join("ledger");
         let mock = MockServer::start(move |_, _| {
@@ -519,20 +534,22 @@ fn exit_incomplete_response_retains_full_reservation() {
         .unwrap();
         cfg.route.stream = true;
         let result =
-            honk::engine::execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None);
+            execute_run(&cfg, "x", "hello", None, honk::engine::CrashStep::None);
         assert!(result.is_err(), "{result:?}");
         let sum = ledger::inspect_readonly(&ld).unwrap();
-        assert_eq!(
-            sum.unsettled_liability_picos,
-            sum.ops["x"].candidate_max_picos
-        );
+        if complete {
+            // The reply is useless, but its cost is real: keep it (`I-6`).
+            assert_eq!(sum.settled_picos.as_picos(), 100_000_000);
+        } else {
+            assert_eq!(sum.unsettled_liability_picos, sum.ops["x"].candidate_max_picos);
+        }
         assert_eq!(mock.request_count(), 1);
     }
 }
 
 #[test]
-fn exit_partial_turn_cannot_silently_resume() {
-    use honk::engine::{execute_run, CrashStep};
+fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
+    use honk::engine::CrashStep;
     let dir = TestDir::new("partial-turn");
     let mock =
         MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
@@ -542,23 +559,31 @@ fn exit_partial_turn_cannot_silently_resume() {
     .unwrap();
     let thread = dir.join("thread");
     execute_run(&cfg, "one", "hello", Some(&thread), CrashStep::None).unwrap();
-    let path = thread.join("thread.hlog");
+    let path = thread.join("journal.hlog");
     let bytes = fs::read(&path).unwrap();
-    for (i, cut) in ["HLOG1 3 ", "HLOG1 4 "].iter().enumerate() {
-        let prefix = &bytes[..find_subslice(&bytes, cut.as_bytes()).unwrap()];
+    let cut_before = |frame: &str| {
+        let prefix = &bytes[..find_subslice(&bytes, frame.as_bytes()).unwrap()];
         fs::write(&path, prefix).unwrap();
-        let err = execute_run(
-            &cfg,
-            &format!("next{i}"),
-            "continue",
-            Some(&thread),
-            CrashStep::None,
-        )
-        .unwrap_err();
-        assert!(err.contains("incomplete_turn"), "{err}");
-        assert!(fs::read(&path).unwrap() == prefix);
-        assert_eq!(mock.request_count(), 1);
-    }
+        prefix.to_vec()
+    };
+
+    // The receipt is missing: the outcome is unknown, and the thread goes on.
+    let prefix = cut_before("HJNL2 4 ");
+    execute_run(&cfg, "next", "continue", Some(&thread), CrashStep::None).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(&prefix), "history is only appended to");
+    assert_eq!(mock.request_count(), 2);
+    let (_, open, _) = inspect_thread_clean(&thread);
+    assert_eq!(open, ["one"], "the interrupted call stays recorded as unknown");
+    let sent: Value = serde_json::from_slice(&mock.requests()[1].body).unwrap();
+    assert_eq!(sent["messages"].as_array().unwrap().len(), 2, "both messages, no invented reply");
+
+    // The intent is missing too: that is an older copy, and it may not spend (`I-10`).
+    let prefix = cut_before("HJNL2 3 ");
+    let err =
+        execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
+    assert!(err.contains("stale_or_detached_thread"), "{err}");
+    assert!(fs::read(&path).unwrap().starts_with(&prefix));
+    assert_eq!(mock.request_count(), 2);
 }
 
 #[test]
@@ -572,7 +597,7 @@ fn exit_reservation_summary_matches_replay() {
 
 #[test]
 fn exit_unverified_receipt_is_not_reported_as_settled() {
-    use honk::engine::{execute_run, reconcile_thread_to_ledger, CrashStep};
+    use honk::engine::{reconcile_thread_to_ledger, CrashStep};
     for escaped in [false, true] {
         let dir = TestDir::new("unknown-receipt");
         let mock = MockServer::start(move |_, _| {
@@ -636,7 +661,7 @@ fn exit_reconcile_refuses_active_writer() {
     )
     .unwrap();
     let thread = dir.join("thread");
-    let _writer = store::ThreadWriter::open(&thread).unwrap();
+    let _writer = Journal::open(&thread).unwrap();
     let err = honk::engine::reconcile_thread_to_ledger(&cfg, &thread).unwrap_err();
     assert!(err.contains("writer_locked"), "{err}");
     assert!(!dir.join("ledger").exists());
@@ -754,7 +779,7 @@ fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
     let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let out = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let out = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
         .unwrap_err();
     assert!(out.contains("accounting_breach"), "{out}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -764,9 +789,9 @@ fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
     assert_eq!(rec.reported_picos.unwrap().as_picos(), 100_000_000);
     assert_eq!(sum.accounting_breach_picos.as_picos(), 100_000_000);
     assert_eq!(sum.total_committed_picos.as_picos(), 100_000_000);
-    let next = honk::engine::execute_run(&cfg, "y", "hi", None, honk::engine::CrashStep::None)
+    let next = execute_run(&cfg, "y", "hi", None, honk::engine::CrashStep::None)
         .unwrap_err();
-    assert!(next.contains("accounting_breach_pending_reconciliation"), "{next}");
+    assert!(next.contains("budget_cap_exceeded"), "the breach counts against the cap: {next}");
     assert_eq!(mock.request_count(), 1);
 }
 
@@ -800,7 +825,7 @@ fn exit_excessive_reported_cost_preserves_actual_exposure() {
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
     let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let err = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
         .unwrap_err();
     assert!(err.contains("accounting_breach"), "{err}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -871,7 +896,7 @@ fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
         "authority": {"allow_dispatch": true, "allow_reconcile": true}
     });
     let cfg = HonkConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = honk::engine::execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
+    let err = execute_run(&cfg, "x", "hi", None, honk::engine::CrashStep::None)
         .unwrap_err();
     assert!(err.contains("accounting_breach"), "{err}");
     let sum = ledger::inspect_readonly(&ld).unwrap();
@@ -1197,17 +1222,14 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert_eq!(res.status.signal(), Some(9), "{step}: expected SIGKILL (9)");
     };
 
-    let assert_uncertain_refusal = |res: &CmdResult, step: &str| {
-        assert!(
-            !res.status.success(),
-            "{step}: follow-up run must be refused, stdout={}",
-            res.stdout
-        );
-        assert!(
-            res.stderr.contains("uncertain_external_effect"),
-            "{step}: stderr missing uncertain_external_effect: {}",
-            res.stderr
-        );
+    // The follow-up goes through, the interrupted call stays unknown, and its money stays held.
+    let assert_continues = |res: &CmdResult, step: &str, thread: &Path, ledger: &Path, op: &str| {
+        assert!(res.status.success(), "{step}: follow-up must continue: {}", res.stderr);
+        let (_, open, _) = inspect_thread_clean(thread);
+        assert_eq!(open, [op], "{step}");
+        if let Some(rec) = ledger::inspect_readonly(ledger).unwrap().ops.get(op) {
+            assert_eq!(rec.state, OpLedgerState::InFlightReserved, "{step}");
+        }
     };
 
     let crash_run = |cfg: &Path, thread: &Path, op_id: &str, step: &str| -> CmdResult {
@@ -1259,7 +1281,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         assert!(sum.ops.is_empty());
 
         let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-intent".to_string()]);
 
         let follow = run_honk(&[
@@ -1273,12 +1295,8 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
             "--thread",
             thread_dir.to_str().unwrap(),
         ]);
-        assert_uncertain_refusal(&follow, "after_intent_before_reserve");
-        assert_eq!(
-            mock.request_count(),
-            0,
-            "refused follow-up must not dispatch"
-        );
+        assert_continues(&follow, "after_intent_before_reserve", &thread_dir, &ledger_dir, "op-intent");
+        assert_eq!(mock.request_count(), 1, "only the follow-up is sent");
     }
 
     // --- Step pair 2->3: after_reserve_before_dispatch ---
@@ -1316,7 +1334,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         );
 
         let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-reserve".to_string()]);
 
         let follow = run_honk(&[
@@ -1330,8 +1348,8 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
             "--thread",
             thread_dir.to_str().unwrap(),
         ]);
-        assert_uncertain_refusal(&follow, "after_reserve_before_dispatch");
-        assert_eq!(mock.request_count(), 0);
+        assert_continues(&follow, "after_reserve_before_dispatch", &thread_dir, &ledger_dir, "op-reserve");
+        assert_eq!(mock.request_count(), 1, "only the follow-up is sent");
     }
 
     // --- Step pair 3->4: after_dispatch_before_receipt ---
@@ -1365,7 +1383,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         );
 
         let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, vec![ThreadEventKind::DispatchIntent]);
+        assert_eq!(kinds, ["open", "say", "model_intent"]);
         assert_eq!(unresolved, vec!["op-dispatch".to_string()]);
 
         let follow = run_honk(&[
@@ -1379,12 +1397,8 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
             "--thread",
             thread_dir.to_str().unwrap(),
         ]);
-        assert_uncertain_refusal(&follow, "after_dispatch_before_receipt");
-        assert_eq!(
-            mock.request_count(),
-            1,
-            "zero auto-retry: follow-up must not redispatch"
-        );
+        assert_continues(&follow, "after_dispatch_before_receipt", &thread_dir, &ledger_dir, "op-dispatch");
+        assert_eq!(mock.request_count(), 2, "one follow-up; the lost call is never resent");
     }
 
     // --- Step pair 4->5/5->6: after_receipt_before_settle + idempotent reconcile ---
@@ -1411,18 +1425,7 @@ fn test_b3_six_step_real_sigkill_crash_matrix() {
         // Durable receipt exists in thread store while ledger is still InFlightReserved.
         let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
         assert!(unresolved.is_empty());
-        assert!(kinds.contains(&ThreadEventKind::DispatchIntent));
-        assert!(kinds.contains(&ThreadEventKind::DispatchReceipt));
-        assert!(kinds.contains(&ThreadEventKind::AssistantMessage));
-        assert_eq!(
-            kinds,
-            vec![
-                ThreadEventKind::DispatchIntent,
-                ThreadEventKind::DispatchReceipt,
-                ThreadEventKind::UserMessage,
-                ThreadEventKind::AssistantMessage,
-            ]
-        );
+        assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
 
         let sum_before = ledger::inspect_readonly(&ledger_dir).unwrap();
         let rec_before = sum_before.ops.get("op-receipt").unwrap();
@@ -2225,37 +2228,17 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
 
         let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
         assert!(unresolved.is_empty());
-        assert!(
-            !kinds.contains(&ThreadEventKind::AssistantMessage),
-            "escaped response must not append assistant message: {kinds:?}"
-        );
-        assert!(
-            !kinds.contains(&ThreadEventKind::UserMessage),
-            "escaped response must not commit conversation turns: {kinds:?}"
-        );
-        assert_eq!(
-            kinds,
-            vec![
-                ThreadEventKind::DispatchIntent,
-                ThreadEventKind::DispatchReceipt
-            ]
-        );
-
-        let events = match store::inspect_readonly(&thread_dir) {
-            ThreadInspectOutcome::Clean { events, .. } => events,
-            other => panic!("expected clean thread, got {other:?}"),
+        assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
+        let (t, _) = journal::read(&thread_dir).unwrap();
+        let Some(Record::Receipt { outcome: Outcome::Model(reply), .. }) = t.records.last() else {
+            panic!("model receipt expected");
         };
-        let receipt_event = events
-            .iter()
-            .find(|e| e.kind == ThreadEventKind::DispatchReceipt)
-            .expect("dispatch receipt present");
-        let receipt: DispatchReceiptPayload =
-            serde_json::from_slice(&receipt_event.payload_bytes).unwrap();
-        assert!(receipt
-            .error_detail
-            .as_deref()
-            .unwrap_or("")
-            .contains("provider_escape"));
+        assert_eq!(reply.status, ReplyStatus::Failed);
+        assert!(reply.error.as_deref().unwrap().contains("provider_escape"));
+        assert!(
+            journal::render(None, &t.records).iter().all(|m| m.role != "assistant"),
+            "an escaped reply is never shown to the model again"
+        );
     }
 
     // --- Strict config rejection (library + binary path) ---

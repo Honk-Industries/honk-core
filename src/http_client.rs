@@ -11,7 +11,7 @@ use crate::config::RouteConfig;
 use crate::money::{BillingOutcome, PicoUsd};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,26 +96,71 @@ impl ChatMessage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WireRequest {
-    pub url: String,
-    pub body_bytes: Vec<u8>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyStatus {
+    /// A usable reply. The only status the model sees again later.
+    Completed,
+    /// The provider answered, but the reply cannot be used.
+    Failed,
+    /// The provider refused the request.
+    Refused,
+    /// The reply stopped before its end.
+    Incomplete,
+    /// Nothing came back.
+    NoReply,
+    /// Honk stopped before sending.
+    NotSent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InferenceResponse {
-    pub http_status: u16,
-    pub assistant_text: String,
-    pub tool_calls: Vec<ToolCall>,
+/// What came back from one model call, whatever it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelReply {
+    pub status: ReplyStatus,
+    pub http_status: Option<u16>,
     pub response_provider: Option<String>,
     pub response_model: Option<String>,
+    pub response_id: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
     pub billing: BillingOutcome,
-    pub raw_error: Option<String>,
+    pub text: String,
+    pub tool_calls: Vec<ToolCall>,
+    /// The reply as received.
+    pub raw: String,
+    pub error: Option<String>,
 }
+
+impl ModelReply {
+    pub fn without_reply(status: ReplyStatus, billing: BillingOutcome, error: String) -> Self {
+        Self {
+            status,
+            http_status: None,
+            response_provider: None,
+            response_model: None,
+            response_id: None,
+            prompt_tokens: None,
+            cached_tokens: None,
+            completion_tokens: None,
+            reasoning_tokens: None,
+            billing,
+            text: String::new(),
+            tool_calls: Vec::new(),
+            raw: String::new(),
+            error: Some(error),
+        }
+    }
+
+    pub fn is_2xx(&self) -> bool {
+        self.http_status.is_some_and(|s| (200..300).contains(&s))
+    }
+}
+
+/// Largest reply Honk will read.
+const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Canonical Phase 2A read-only tool schema sent ONLY when `tools.read.enabled == true`.
 pub fn read_tool_wire_schema() -> Value {
@@ -136,53 +181,29 @@ pub fn read_tool_wire_schema() -> Value {
     })
 }
 
-/// Build the canonical deterministic chat-completions wire request.
-/// Identical `(route, messages)` always produces byte-identical JSON (`L-13` prefix stability).
-pub fn build_wire_request(
-    route: &RouteConfig,
-    messages: &[ChatMessage],
-) -> Result<WireRequest, String> {
-    build_wire_request_with_tools(route, messages, None)
-}
-
-pub fn build_wire_request_with_tools(
-    route: &RouteConfig,
-    messages: &[ChatMessage],
-    tools: Option<&[Value]>,
-) -> Result<WireRequest, String> {
-    let mut payload = serde_json::Map::new();
-    payload.insert("model".to_string(), json!(route.model));
-    payload.insert(
-        "messages".to_string(),
-        serde_json::to_value(messages).map_err(|e| format!("serialize messages: {e}"))?,
-    );
-    if let Some(tool_defs) = tools {
-        if !tool_defs.is_empty() {
-            payload.insert("tools".to_string(), Value::Array(tool_defs.to_vec()));
-        }
+/// The request body without its messages. Identical input always gives identical JSON (`L-13`).
+pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
+    let mut p = json!({"model": route.model, "stream": route.stream});
+    if !tools.is_empty() {
+        p["tools"] = json!(tools);
     }
-    payload.insert("stream".to_string(), json!(route.stream));
     if route.stream {
-        payload.insert("stream_options".to_string(), json!({"include_usage": true}));
+        p["stream_options"] = json!({"include_usage": true});
     }
     if let Some(mt) = route.max_tokens {
-        payload.insert("max_tokens".to_string(), json!(mt));
+        p["max_tokens"] = json!(mt);
     }
     if !route.provider_only.is_empty() {
-        payload.insert(
-            "provider".to_string(),
-            json!({
-                "only": route.provider_only,
-                "allow_fallbacks": route.allow_fallbacks,
-            }),
-        );
+        p["provider"] =
+            json!({"only": route.provider_only, "allow_fallbacks": route.allow_fallbacks});
     }
+    p
+}
 
-    let body_bytes =
-        serde_json::to_vec(&Value::Object(payload)).map_err(|e| format!("encode request: {e}"))?;
-    let base = route.base_url.trim_end_matches('/');
-    let url = format!("{base}/chat/completions");
-    Ok(WireRequest { url, body_bytes })
+pub fn request_body(params: &Value, messages: &[ChatMessage]) -> Result<Vec<u8>, String> {
+    let mut body = params.as_object().ok_or("request parameters are not an object")?.clone();
+    body.insert("messages".to_string(), json!(messages));
+    serde_json::to_vec(&Value::Object(body)).map_err(|e| format!("encode request: {e}"))
 }
 
 /// Extract token counts and exact `BillingOutcome` from an OpenAI/OpenRouter `usage` object (`B5`).
@@ -317,95 +338,78 @@ pub fn parse_usage_and_billing(
     )
 }
 
-/// Dispatch ONE synchronous HTTP/1.1 chat-completion request (zero retries, zero redirects).
-pub fn dispatch_once(
+/// Send ONE request and wait for its reply: no retry, no redirect, no proxy.
+/// Every failure is a reply too, so the caller always has something to record.
+pub fn dispatch(
     route: &RouteConfig,
     api_key: Option<&str>,
-    wire: &WireRequest,
-    max_sane_picos: Option<PicoUsd>,
-) -> Result<InferenceResponse, String> {
-    dispatch_once_with_timeout(
-        route,
-        api_key,
-        wire,
-        max_sane_picos,
-        Duration::from_secs(route.timeout_seconds),
-    )
-}
-
-pub fn dispatch_once_with_timeout(
-    route: &RouteConfig,
-    api_key: Option<&str>,
-    wire: &WireRequest,
+    body: &[u8],
     max_sane_picos: Option<PicoUsd>,
     timeout: Duration,
-) -> Result<InferenceResponse, String> {
+) -> ModelReply {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .try_proxy_from_env(false)
         .timeout(timeout)
         .build();
-
+    let accept = if route.stream { "text/event-stream" } else { "application/json" };
     let mut req = agent
-        .post(&wire.url)
+        .post(&format!("{}/chat/completions", route.base_url.trim_end_matches('/')))
         .set("Content-Type", "application/json")
-        .set(
-            "Accept",
-            if route.stream {
-                "text/event-stream"
-            } else {
-                "application/json"
-            },
-        )
+        .set("Accept", accept)
         .set("User-Agent", "honk/0.1.0");
-    if let Some(key) = api_key {
-        if !key.is_empty() {
-            req = req.set("Authorization", &format!("Bearer {key}"));
-        }
+    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+        req = req.set("Authorization", &format!("Bearer {key}"));
     }
     if route.disable_provider_cache {
         req = req.set("X-OpenRouter-Cache", "false");
     }
 
-    match req.send_bytes(&wire.body_bytes) {
+    let unknown = |reason: String| BillingOutcome::Unknown { reason, reported_cost_picos: None };
+    match req.send_bytes(body) {
         Ok(resp) => {
             let status = resp.status();
-            let content_type = resp.content_type().to_ascii_lowercase();
-            if route.stream && content_type.contains("text/event-stream") {
-                parse_sse_response(
-                    status,
-                    resp.into_reader(),
-                    route.verified_free_or_local,
-                    max_sane_picos,
-                )
-            } else {
-                let raw = resp
-                    .into_string()
-                    .map_err(|e| format!("read HTTP response body failed: {e}"))?;
-                parse_json_response(status, &raw, route.verified_free_or_local, max_sane_picos)
-            }
+            let sse = route.stream
+                && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
+            let (raw, cut) = read_reply(resp.into_reader(), sse);
+            let mut reply = parse_reply(&raw, sse, cut, route.verified_free_or_local, max_sane_picos);
+            reply.http_status = Some(status);
+            reply.raw = raw;
+            reply
         }
         Err(ureq::Error::Status(status, resp)) => {
-            let body = resp.into_string().unwrap_or_default();
-            Ok(InferenceResponse {
-                http_status: status,
-                assistant_text: String::new(),
-                tool_calls: Vec::new(),
-                response_provider: None,
-                response_model: None,
-                prompt_tokens: None,
-                cached_tokens: None,
-                completion_tokens: None,
-                reasoning_tokens: None,
-                billing: BillingOutcome::Unknown {
-                    reason: format!("http_error_{status}"),
-                    reported_cost_picos: None,
-                },
-                raw_error: Some(body.chars().take(400).collect()),
-            })
+            let (raw, _) = read_reply(resp.into_reader(), false);
+            let error = raw.chars().take(400).collect();
+            let billing = unknown(format!("http_error_{status}"));
+            let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
+            reply.http_status = Some(status);
+            reply.raw = raw;
+            reply
         }
-        Err(ureq::Error::Transport(t)) => Err(format!("http_transport_error: {t}")),
+        Err(ureq::Error::Transport(t)) => {
+            let error = format!("http_transport_error: {t}");
+            ModelReply::without_reply(ReplyStatus::NoReply, unknown(error.clone()), error)
+        }
     }
+}
+
+/// Read a reply to its end, or to `[DONE]` for a stream. Keeps what arrived before an error.
+fn read_reply(reader: impl Read, sse: bool) -> (String, Option<String>) {
+    let mut lines = BufReader::new(reader.take(MAX_REPLY_BYTES));
+    let mut raw = Vec::new();
+    let cut = loop {
+        let start = raw.len();
+        match lines.read_until(b'\n', &mut raw) {
+            Ok(0) => break None,
+            Ok(_) if sse && raw[start..].trim_ascii() == b"data: [DONE]" => break None,
+            Ok(_) => {}
+            Err(e) => break Some(format!("reply interrupted: {e}")),
+        }
+    };
+    let cut = cut.or_else(|| {
+        (raw.len() as u64 >= MAX_REPLY_BYTES).then(|| "reply exceeds 16 MiB".to_string())
+    });
+    (String::from_utf8_lossy(&raw).into_owned(), cut)
 }
 
 fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, String> {
@@ -466,7 +470,7 @@ fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<ToolCall>, St
 
 // Preserve the decimal token on the wire: a Value round-trip through f64
 // can turn a sub-pico remainder into an apparently exact settled amount.
-fn response_object(raw: &str) -> Result<Value, String> {
+fn reply_object(raw: &str) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct Envelope<'a> {
         #[serde(borrow)]
@@ -480,134 +484,124 @@ fn response_object(raw: &str) -> Result<Value, String> {
     crate::config::validate_no_duplicate_json_keys(raw)
         .map_err(|e| format!("invalid provider JSON: {e}"))?;
     let mut val: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    if !val.is_object() || val.get("error").is_some_and(|e| !e.is_null()) {
-        return Err("invalid provider response or in-band error".into());
+    if !val.is_object() {
+        return Err("invalid provider JSON: not an object".into());
     }
     if val["usage"]["cost"].is_number() {
         let envelope: Envelope = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        let cost = envelope
-            .usage
-            .and_then(|u| u.cost)
-            .ok_or("missing numeric cost")?;
+        let cost = envelope.usage.and_then(|u| u.cost).ok_or("missing numeric cost")?;
         val["usage"]["cost"] = Value::String(cost.get().to_owned());
     }
     Ok(val)
 }
 
-fn parse_json_response(
-    status: u16,
-    raw: &str,
-    verified_free_or_local: bool,
-    max_sane_picos: Option<PicoUsd>,
-) -> Result<InferenceResponse, String> {
-    let val = response_object(raw)?;
-    let response_provider = val
-        .get("provider")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let response_model = val
-        .get("model")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let msg = val
-        .get("choices")
-        .and_then(|c| c.get(0))
-        .and_then(|c0| c0.get("message"))
-        .ok_or("missing assistant message")?;
-    let tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
-    let assistant_text = match msg.get("content") {
-        Some(Value::String(s)) => s.clone(),
-        None | Some(Value::Null) if !tool_calls.is_empty() => String::new(),
-        _ => return Err("missing assistant content".to_string()),
-    };
-
-    let (pt, ct_cache, ct, rt, billing) =
-        parse_usage_and_billing(val.get("usage"), verified_free_or_local, max_sane_picos);
-
-    Ok(InferenceResponse {
-        http_status: status,
-        assistant_text,
-        tool_calls,
-        response_provider,
-        response_model,
-        prompt_tokens: pt,
-        cached_tokens: ct_cache,
-        completion_tokens: ct,
-        reasoning_tokens: rt,
-        billing,
-        raw_error: None,
-    })
+/// The parts of a reply, from one JSON object or from the chunks of a stream.
+#[derive(Default)]
+struct Parts {
+    provider: Option<String>,
+    model: Option<String>,
+    id: Option<String>,
+    usage: Option<Value>,
+    text: Option<String>,
+    tool_calls: Vec<ToolCall>,
 }
 
-fn parse_sse_response<R: std::io::Read>(
-    status: u16,
-    reader: R,
-    verified_free_or_local: bool,
-    max_sane_picos: Option<PicoUsd>,
-) -> Result<InferenceResponse, String> {
-    let br = BufReader::new(reader);
-    let mut text = String::new();
-    let mut response_provider: Option<String> = None;
-    let mut response_model: Option<String> = None;
-    let mut last_usage: Option<Value> = None;
-    let mut done = false;
-    let mut saw_content = false;
-
-    for line_res in br.lines() {
-        let line = line_res.map_err(|e| format!("read SSE stream failed: {e}"))?;
-        let trimmed = line.trim();
-        let Some(data) = trimmed.strip_prefix("data:") else {
-            continue;
-        };
-        let payload = data.trim();
-        if payload == "[DONE]" {
-            done = true;
-            break;
-        }
-        let obj = response_object(payload)?;
-        if let Some(p) = obj.get("provider").and_then(|v| v.as_str()) {
-            response_provider = Some(p.to_string());
-        }
-        if let Some(m) = obj.get("model").and_then(|v| v.as_str()) {
-            response_model = Some(m.to_string());
-        }
-        if let Some(delta) = obj
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c0| c0.get("delta"))
-            .and_then(|d| d.get("content"))
-            .and_then(|s| s.as_str())
+impl Parts {
+    /// Take the fields that any reply object can carry. Reports an error sent inside a 200.
+    fn absorb(&mut self, obj: &Value) -> Result<(), String> {
+        for (key, slot) in
+            [("provider", &mut self.provider), ("model", &mut self.model), ("id", &mut self.id)]
         {
-            saw_content = true;
-            text.push_str(delta);
-        }
-        if let Some(u) = obj.get("usage") {
-            if !u.is_null() {
-                if !u.is_object() || last_usage.is_some() {
-                    return Err("ambiguous SSE usage".into());
-                }
-                last_usage = Some(u.clone());
+            if let Some(s) = obj[key].as_str() {
+                *slot = Some(s.to_string());
             }
         }
+        match &obj["usage"] {
+            Value::Null => {}
+            u if u.is_object() && self.usage.is_none() => self.usage = Some(u.clone()),
+            _ => {
+                self.usage = None;
+                return Err("ambiguous usage".into());
+            }
+        }
+        match obj.get("error").filter(|e| !e.is_null()) {
+            Some(e) => Err(format!("provider error in reply: {e}")),
+            None => Ok(()),
+        }
     }
 
-    if !done || !saw_content {
-        return Err("incomplete SSE response".into());
+    fn read_json(&mut self, raw: &str) -> Result<(), String> {
+        let val = reply_object(raw)?;
+        self.absorb(&val)?;
+        let msg = val.pointer("/choices/0/message").ok_or("missing assistant message")?;
+        self.tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
+        self.text = match &msg["content"] {
+            Value::String(s) => Some(s.clone()),
+            Value::Null => None,
+            _ => return Err("assistant content is not text".into()),
+        };
+        Ok(())
     }
-    let (pt, ct_cache, ct, rt, billing) =
-        parse_usage_and_billing(last_usage.as_ref(), verified_free_or_local, max_sane_picos);
 
-    Ok(InferenceResponse {
-        http_status: status,
-        assistant_text: text,
-        tool_calls: Vec::new(),
-        response_provider,
-        response_model,
-        prompt_tokens: pt,
-        cached_tokens: ct_cache,
-        completion_tokens: ct,
-        reasoning_tokens: rt,
+    /// Returns whether the stream reached `[DONE]`.
+    fn read_sse(&mut self, raw: &str) -> Result<bool, String> {
+        for line in raw.lines() {
+            let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else { continue };
+            if data == "[DONE]" {
+                return Ok(true);
+            }
+            let obj = reply_object(data)?;
+            self.absorb(&obj)?;
+            if let Some(d) = obj.pointer("/choices/0/delta/content").and_then(Value::as_str) {
+                self.text.get_or_insert_default().push_str(d);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn parse_reply(
+    raw: &str,
+    sse: bool,
+    cut: Option<String>,
+    verified_free_or_local: bool,
+    max_sane_picos: Option<PicoUsd>,
+) -> ModelReply {
+    let mut p = Parts::default();
+    let read = if sse { p.read_sse(raw) } else { p.read_json(raw).map(|()| true) };
+    // Trust a cost only from a reply that was read to its proper end.
+    let whole = cut.is_none() && (matches!(read, Ok(true)) || (!sse && p.usage.is_some()));
+    let (status, error) = match (cut, read) {
+        (Some(e), _) => (ReplyStatus::Incomplete, Some(e)),
+        (None, Ok(false)) => (ReplyStatus::Incomplete, Some("incomplete SSE response".into())),
+        (None, Err(e)) => (ReplyStatus::Failed, Some(e)),
+        (None, Ok(true)) if p.text.is_none() && p.tool_calls.is_empty() => {
+            (ReplyStatus::Failed, Some("reply has no content".into()))
+        }
+        (None, Ok(true)) => (ReplyStatus::Completed, None),
+    };
+    let (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, mut billing) =
+        parse_usage_and_billing(p.usage.as_ref(), verified_free_or_local, max_sane_picos);
+    if !whole && !verified_free_or_local && billing.reported_cost_picos().is_some() {
+        billing = BillingOutcome::Unknown {
+            reason: "incomplete_reply".into(),
+            reported_cost_picos: billing.reported_cost_picos(),
+        };
+    }
+    ModelReply {
+        status,
+        http_status: None,
+        response_provider: p.provider,
+        response_model: p.model,
+        response_id: p.id,
+        prompt_tokens,
+        cached_tokens,
+        completion_tokens,
+        reasoning_tokens,
         billing,
-        raw_error: None,
-    })
+        text: p.text.unwrap_or_default(),
+        tool_calls: p.tool_calls,
+        raw: String::new(),
+        error,
+    }
 }

@@ -13,7 +13,7 @@
 - **TUI design spec (2026-12-20, design only):** Golden terminal transcripts and a mock viewer in `honk-tui-golden/` (`48141e1`) define the first-party TUI's appearance and are intended as its future snapshot tests. No TUI code exists; starting the TUI remains an owner decision after Phase 2A. Design lessons recorded as `RESEARCH.md` L-15.
 - **Phase 2A (Confined Read-Only Tool Round Trip):** **COMPLETE & `@oracle` PASS (0 blocking findings)** merged into `main` from `phase2/m2a-readonly-tool`, frozen corrective commit `e2364f349f20ac5ad9fdec672977886a261aa71f` (preserving reviewed historical evidence `459b3ba` / `f29bc01`; base `main` `950aa2b`; `$0.00` offline spend, zero new dependencies). macOS `arm64`/APFS `34/34` tests PASS; FreeBSD 15.2 `amd64`/ZFS (Lando2) `29/29` portable tests PASS (all unsupported/disabled confinement backends fail closed); `ADR-0005` PASS on both hosts (`6,627 / 10,000` core LOC; `src/ledger.rs` `961`, `src/store.rs` `947`, `src/sandbox.rs` `870`).
 - **Architecture (`ADR-0008`, 2026-12-23):** Formally approved by the owner, with the M1 to M5 roadmap, as Honk's authoritative direction. It replaces the Phase 2B to 4 plan with milestones M1 to M5 (`ARCHITECTURE.md` §5). Implementation starts with Journal v2.
-- **Authorized (2026-12-23):** Journal v2 and the work toward M1, within the agreed design. **Still needs the owner:** further live inference, metered spending, new dependencies, and M2.
+- **Authorized (2026-12-23):** Work toward M1, within the agreed design. Journal v2 is built (section 3, item 5). **Still needs the owner:** further live inference, metered spending, new dependencies, and M2.
 
 ---
 
@@ -106,8 +106,8 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    - **Independent `@oracle` review (`e2364f3`, plus historical `459b3ba`):** **`PASS` (`0` blocking findings)** across hardlink fail-closed enforcement, filesystem TOCTOU, unbounded `posix_spawn` descriptor isolation, authoritative passwd+env home exclusions, safe-boundary cancellation, and crash recovery. Non-blocking boundaries retained: link+unlink single-link (`nlink == 1`) copy-equivalent, concurrent rename/growth TOCTOU window inside `read_allow` (output/memory strictly bounded; Seatbelt blocks non-`system.sb` symlink-dir swaps), `(import "system.sb")` allows `/etc/passwd`, `CANCEL_REQUESTED` requires `reset_cancel_flag()` for library reuse, and FreeBSD/Linux OS confinement + hardware power-loss durability remain unimplemented/unverified (`I-12`, `I-13`).
 5. **Next steps under `ADR-0008` (steps 1 to 5 are authorized; live inference is not):**
    1. **Gate: built.** `python3 scripts/check_adr0005.py` runs every test Cargo discovers, plus the size and dependency checks. It fails on a failed, ignored or filtered test, on a test binary that reports no result, on an empty run, or if a dedicated zero-tolerance test did not pass. The Phase 1 mock server now makes accepted sockets blocking; before that, 9 of 120 full runs failed. Its limits are listed at the top of the script.
-   2. **Agree the `Effect` and `Receipt` types** in one small commit.
-   3. **Journal v2:** `src/frame.rs` for framing, `src/journal.rs` for the records `open`, `say`, `intent` and `receipt`. Errors return to the model. Tool output and raw replies are stored. Old threads and ledgers stay readable and exportable. Blobs stay inside their thread. No live tools, no `exec`, no new dependency.
+   2. **`Effect` and `Receipt` types: done,** in `src/journal.rs`.
+   3. **Journal v2: built.** One framing parser (`src/frame.rs`), the journal (`src/journal.rs`), and one run loop (`src/engine.rs`) replace `src/store.rs` and `src/tool_loop.rs`. The core went from 6,627 to about 5,400 lines. `honk run` without `--prompt` continues an interrupted thread. `honk export` reads both formats. A second Ctrl-C ends a stuck call at once. Threads in the old format are read-only. `tests/journal_v2.rs` cuts a journal after every record and at every byte of the last one.
    4. **Beside it:** route repairs, and the read-only `exec` view with escape probes as tests.
    5. **M1:** `honk ask` on a live route. The owner prefers GPT-6 Luna on his ChatGPT subscription, with DeepSeek through Cloudflare as the metered reference for later comparison. No metered fallback without his authorization. Design: `ADR-0009`. The live experiment is complete: the route works, and its findings are in that ADR. Its ten authorized requests are used, and its sign-in was revoked.
 6. **Known gaps between the code and the amended invariants:**
@@ -116,14 +116,11 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    |---|---|---|
    | `I-2` | System certificates are loaded even for plain `http` routes | Route repairs |
    | `I-5` | Pinning is optional; the response model is not compared | Route repairs |
-   | `I-6` | `verified_free_or_local` is accepted on remote URLs; a known cost is lost when a reply has no content | Route repairs |
+   | `I-6` | `verified_free_or_local` is accepted on remote URLs | Route repairs |
    | `I-7` | No stop line on live routes; a strict cap resets if its ledger is deleted, restored or resolved from another directory | M1; removal of the ledger as an authority |
-   | `I-8` | Tool output is not stored, so tool turns cannot be rebuilt. Blobs are already kept per thread and must stay so | Journal v2 |
-   | `I-9`, `I-19` | Timeouts, interrupts, denials and missing files can end a thread with no way out; an accounting breach blocks the whole ledger | Journal v2 |
    | `I-10` | The stale-copy check runs only with a budget | M1 |
    | `I-13` | A confined process can read the key from the parent's environment; harmless with the current one-file reader, a blocker for `exec` | Before `exec`: key file, removal of the environment-variable setting, and an escape probe kept as a test |
    | `I-14` | Delegation does not exist yet | M3 |
-   | `I-15` | No export command | Journal v2 |
    | `I-16` | No release process | Not scheduled |
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
