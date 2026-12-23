@@ -34,6 +34,45 @@ pub struct SkeinConfig {
     pub execution: Option<ExecutionConfig>,
     #[serde(default)]
     pub limits: Option<RunLimitsConfig>,
+    /// When to stop spending on a remote metered route (default: warn at $1, stop at $5).
+    #[serde(default)]
+    pub stop: Option<StopConfig>,
+}
+
+/// A heuristic brake per thread, not a cap (`I-7`). Only the provider's own key limit is one.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopConfig {
+    #[serde(default = "default_warn_usd")]
+    pub warn_usd: String,
+    #[serde(default = "default_stop_usd")]
+    pub stop_usd: String,
+}
+
+fn default_warn_usd() -> String {
+    "1.00".to_string()
+}
+
+fn default_stop_usd() -> String {
+    "5.00".to_string()
+}
+
+impl Default for StopConfig {
+    fn default() -> Self {
+        Self { warn_usd: default_warn_usd(), stop_usd: default_stop_usd() }
+    }
+}
+
+impl StopConfig {
+    /// The warning and the stop line.
+    pub fn amounts(&self) -> Result<(PicoUsd, PicoUsd), String> {
+        let warn = PicoUsd::parse_decimal_str(&self.warn_usd, false)?;
+        let stop = PicoUsd::parse_decimal_str(&self.stop_usd, false)?;
+        if stop.is_zero() || warn > stop {
+            return Err("stop.stop_usd must be positive and not below stop.warn_usd".to_string());
+        }
+        Ok((warn, stop))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -161,13 +200,13 @@ fn default_tool_timeout_s() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunLimitsConfig {
-    /// Max HTTP inference requests in one run (default 2; 1..=8).
+    /// Max HTTP inference requests in one run (default 2; 1..=200).
     #[serde(default = "default_max_requests")]
     pub max_requests: u32,
-    /// Max confined tool executions in one run (default 1; 1..=4).
+    /// Max confined tool executions in one run (default 1; 1..=500).
     #[serde(default = "default_max_tool_calls")]
     pub max_tool_calls: u32,
-    /// Max total wall-clock seconds for the run (default 30; 1..=600).
+    /// Max total wall-clock seconds for the run (default 30; 1..=1800).
     #[serde(default = "default_max_wall_seconds")]
     pub max_wall_seconds: u64,
 }
@@ -559,6 +598,12 @@ impl SkeinConfig {
             let _ = parse_pricing_bound(pb)?;
         }
         self.route.validate_destination()?;
+        if let Some(stop) = &self.stop {
+            stop.amounts()?;
+            if !self.spends_money() {
+                return Err("stop is about money, and this route spends none; use limits".to_string());
+            }
+        }
 
         if let Some(ref tools) = self.tools {
             if let Some(ref r) = tools.read {
@@ -588,21 +633,21 @@ impl SkeinConfig {
             }
         }
         if let Some(ref lim) = self.limits {
-            if lim.max_requests == 0 || lim.max_requests > 8 {
+            if lim.max_requests == 0 || lim.max_requests > 200 {
                 return Err(format!(
-                    "limits.max_requests out of bounds (1..=8): {}",
+                    "limits.max_requests out of bounds (1..=200): {}",
                     lim.max_requests
                 ));
             }
-            if lim.max_tool_calls == 0 || lim.max_tool_calls > 4 {
+            if lim.max_tool_calls == 0 || lim.max_tool_calls > 500 {
                 return Err(format!(
-                    "limits.max_tool_calls out of bounds (1..=4): {}",
+                    "limits.max_tool_calls out of bounds (1..=500): {}",
                     lim.max_tool_calls
                 ));
             }
-            if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 600 {
+            if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 1800 {
                 return Err(format!(
-                    "limits.max_wall_seconds out of bounds (1..=600): {}",
+                    "limits.max_wall_seconds out of bounds (1..=1800): {}",
                     lim.max_wall_seconds
                 ));
             }
@@ -610,18 +655,6 @@ impl SkeinConfig {
 
         if let Some(view) = &self.view {
             view.validate()?;
-        }
-        if self.tools_enabled() {
-            // Plan routes are limited by requests and time. A stop line for money comes first
-            // on metered ones.
-            if !is_loopback_base_url(&self.route.base_url)
-                && self.route.billing != Billing::Subscription
-            {
-                return Err(
-                    "phase2a_tools_require_loopback_route: Phase 2A tools permit local loopback inference only"
-                        .to_string(),
-                );
-            }
         }
         if self.read_tool_enabled() {
             if self.policy.is_none() {
@@ -637,6 +670,11 @@ impl SkeinConfig {
             crate::sandbox::ensure_backend_supported(ex.backend)?;
         }
         Ok(())
+    }
+
+    /// Whether requests can cost money at a provider.
+    pub fn spends_money(&self) -> bool {
+        self.route.billing == Billing::Metered && !is_loopback_base_url(&self.route.base_url)
     }
 
     /// Whether the model may run anything on this computer.

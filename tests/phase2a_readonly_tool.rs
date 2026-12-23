@@ -869,15 +869,6 @@ fn p2a_blank_disabled_tools_and_fail_closed_backends() {
     // All fail-closed config cases (zero HTTP requests sent).
     let bad_configs: Vec<(&str, Value, &str)> = vec![
         (
-            "non_loopback",
-            {
-                let mut v = base_p2a_config("https://provider.example/v1", &ws, None);
-                v["route"]["credential_file"] = json!("/nonexistent/key");
-                v
-            },
-            "phase2a_tools_require_loopback_route",
-        ),
-        (
             "missing_policy",
             json!({
                 "route": { "base_url": srv.base_url(), "model": "m", "billing": "metered" },

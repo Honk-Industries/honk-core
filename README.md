@@ -27,12 +27,12 @@ Early. The foundation works. The agent on top of it mostly does not exist.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Hard spending caps on local routes.
 - A model on your ChatGPT plan, signed in through your browser.
-- Two confined tools, on macOS, with a local model or your ChatGPT plan: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
+- Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
 
 **Does not work yet**
 
-- Tools on paid providers, editing files, or running commands that change anything.
-- Spending limits on live providers. A hard cap needs a guaranteed maximum price, and no provider offers one, so Skein refuses to pretend. A stop line is planned. It will be a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
+- Editing files, or running commands that change anything.
+- A hard spending cap on live providers. It needs a guaranteed maximum price, and no provider offers one, so Skein refuses to pretend. The stop line is a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
 - An interactive interface. What exists is [a set of drawings](skein-tui-golden/) with strong opinions.
 - Linux.
 
@@ -76,6 +76,45 @@ Settings live in one JSON file. The key is read only from the file you name, whi
   }
 }
 ```
+
+### Ask a question
+
+`skein ask` needs two small files in `~/.config/skein`. A **route** is one way to reach one model, and a **role** says what the model is told, what it may read and which routes may see it:
+
+`routes/luna.json`, for your ChatGPT plan. Sign in once first with `login/skein-login`:
+
+```json
+{
+  "base_url": "https://api.openai.com/v1",
+  "model": "gpt-6-luna",
+  "billing": "subscription",
+  "stream": true,
+  "credential_file": "/absolute/path/to/.config/skein/chatgpt.json",
+  "credits_blocked_on": "the date you checked, as YYYY-MM-DD"
+}
+```
+
+`roles/look.json`:
+
+```json
+{
+  "routes": ["luna"],
+  "system_prompt": "Answer from the files, and name the file and line for each claim.",
+  "view": {"read": ["."]},
+  "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}
+}
+```
+
+```sh
+cd some/project
+skein ask "Where are timeouts handled?"
+skein ask --thread 1f2e3d4c "And who calls that?"   # go on with a thread
+skein ask --thread 1f2e3d4c                         # finish one that was interrupted
+```
+
+The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees. On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
+
+### Settings in one file
 
 To use your ChatGPT plan instead of a paid key, sign in once with `login/skein-login`. It opens your browser, saves the sign-in in a file only you can read, and prints the route settings to use. Skein records those requests as "not metered", never as free.
 

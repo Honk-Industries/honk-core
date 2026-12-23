@@ -11,12 +11,13 @@ use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
 };
-use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult};
+use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult, Watch};
 use crate::ledger::{self, OpLedgerState, SettleResult};
 use crate::money::{compute_candidate_max_picos, BillingOutcome, PicoUsd};
 use crate::plan;
 use crate::policy::{evaluate_read_policy, PolicyDecision};
 use crate::sandbox::execute_confined_read;
+use crate::spend::Spend;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -572,7 +573,16 @@ pub enum Go<'a> {
     Resend,
 }
 
-/// Run a thread until it needs the operator.
+/// What a caller may add to a run.
+#[derive(Default)]
+pub struct Extras<'a> {
+    /// Where anchors are kept, to notice an old copy of a thread.
+    pub anchors: Option<&'a Path>,
+    /// The operator accepts, for this run, earlier costs that nobody can estimate.
+    pub accept_unknown_cost: bool,
+    pub watch: Option<Watch>,
+}
+
 pub fn execute_run(
     cfg: &SkeinConfig,
     op_id: &str,
@@ -580,6 +590,19 @@ pub fn execute_run(
     thread_dir: Option<&Path>,
     crash_step: CrashStep,
     cancel_at: CancelBoundary,
+) -> Result<RunOutcome, String> {
+    execute(cfg, op_id, go, thread_dir, crash_step, cancel_at, Extras::default())
+}
+
+/// Run a thread until it needs the operator.
+pub fn execute(
+    cfg: &SkeinConfig,
+    op_id: &str,
+    go: Go,
+    thread_dir: Option<&Path>,
+    crash_step: CrashStep,
+    cancel_at: CancelBoundary,
+    extras: Extras,
 ) -> Result<RunOutcome, String> {
     let start = Instant::now();
     // Until the thread is opened, a refusal leaves nothing behind.
@@ -619,6 +642,12 @@ pub fn execute_run(
         Some(dir) => Journal::open(dir)?,
         None => Journal::in_memory()?,
     };
+    if let Some(anchors) = extras.anchors {
+        j.anchor(anchors)?;
+    }
+    if let Some(watch) = extras.watch {
+        j.watch(watch);
+    }
     // A run that got as far as a renewal has already recorded its message.
     if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
@@ -675,6 +704,9 @@ pub fn execute_run(
                         cancel_at,
                         "after_tool_before_final_request",
                     )?;
+                }
+                if cfg.spends_money() {
+                    Spend::of(j.thread())?.may_go_on(&cfg.stop.clone().unwrap_or_default(), extras.accept_unknown_cost)?;
                 }
                 if requests >= max_requests {
                     return Err(format!(

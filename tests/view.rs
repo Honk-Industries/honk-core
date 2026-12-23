@@ -422,8 +422,13 @@ fn settings_are_checked() {
     remote["view"] = json!({"read": ["/usr/share"]});
     remote["route"] = json!({"base_url": "https://provider.example/v1", "model": "m",
         "billing": "metered", "credential_file": "/k"});
-    let err = SkeinConfig::parse_strict_json(&remote.to_string()).unwrap_err();
-    assert!(err.contains("loopback"), "no commands on a paid route before the stop line: {err}");
+    let load_remote = |v: &Value| SkeinConfig::parse_strict_json(&v.to_string());
+    assert!(load_remote(&remote).unwrap().spends_money(), "a paid route has the stop line");
+    remote["stop"] = json!({"warn_usd": "6.00"});
+    assert!(load_remote(&remote).unwrap_err().contains("not below"));
+    remote["route"] = base["route"].clone();
+    remote["stop"] = json!({});
+    assert!(load_remote(&remote).unwrap_err().contains("spends none"));
 }
 
 /// A mock model that answers with each reply in turn.

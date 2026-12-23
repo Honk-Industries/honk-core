@@ -4,6 +4,7 @@
 //! duplicate, or conflicting flags.
 //!
 //! Subcommands:
+//!   skein ask, skein fork: see `ask.rs`
 //!   skein run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
 //!       Without --prompt, an interrupted thread continues from its last record. If that would
 //!       repeat a model call that may have been billed, it stops; --resend allows it.
@@ -14,6 +15,8 @@
 //!   skein ledger status --ledger <dir> [--cap-usd <dec>]
 //!   skein ledger reconcile --config <path> --thread <dir>
 //!   skein ledger writeoff --config <path> --op-id <id> --reason <text>
+
+mod ask;
 
 use skein::config::SkeinConfig;
 use skein::engine::{
@@ -73,10 +76,12 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: skein <run|inspect|export|recover|ledger> [options]");
+        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|ledger>, see README.md", ask::USAGE);
         std::process::exit(2);
     }
     let res = match args[1].as_str() {
+        "ask" => ask::ask(&args[2..]),
+        "fork" => ask::fork(&args[2..]),
         "run" => cmd_run(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
         "export" => cmd_export(&args[2..]),

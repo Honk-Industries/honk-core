@@ -11,7 +11,9 @@ pub mod money;
 pub mod plan;
 pub mod policy;
 pub mod responses;
+pub mod role;
 pub mod sandbox;
 #[cfg(target_os = "macos")]
 mod spawn;
+pub mod spend;
 pub mod v1;

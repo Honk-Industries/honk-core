@@ -152,6 +152,10 @@ impl Thread {
         }
     }
 
+    pub fn is_open(&self, id: &str) -> bool {
+        self.effects.get(id).is_some_and(|(_, done)| !done)
+    }
+
     pub fn has_effect(&self, id: &str) -> bool {
         self.effects.contains_key(id)
     }
@@ -343,12 +347,18 @@ fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
 pub struct Journal {
     thread: Thread,
     store: Option<(PathBuf, Log, ExclusiveLock)>,
+    /// Outside the thread: the last effect this computer started in it.
+    anchor: Option<PathBuf>,
+    watch: Option<Watch>,
 }
+
+/// Sees every record once it is stored.
+pub type Watch = Box<dyn FnMut(&Record)>;
 
 impl Journal {
     /// Nothing is read, written or created.
     pub fn in_memory() -> Result<Self, String> {
-        let mut j = Self { thread: Thread::default(), store: None };
+        let mut j = Self { thread: Thread::default(), store: None, anchor: None, watch: None };
         j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0 })?;
         Ok(j)
     }
@@ -381,7 +391,7 @@ impl Journal {
         };
         let last = thread.shas.last().map(|s| (thread.shas.len() as u64, s.clone()));
         let log = Log::attach(&path, &LAYOUT, last)?;
-        let mut j = Self { thread, store: Some((dir.to_path_buf(), log, held)) };
+        let mut j = Self { thread, store: Some((dir.to_path_buf(), log, held)), anchor: None, watch: None };
         if j.thread.records.is_empty() {
             let unix_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -407,12 +417,50 @@ impl Journal {
         &self.thread
     }
 
+    pub fn watch(&mut self, watch: Watch) {
+        self.watch = Some(watch);
+    }
+
+    /// Refuse a copy that lacks an effect this computer already started, such as one restored
+    /// from a backup (`I-10`). Restoring the whole computer restores the anchor too, and nothing
+    /// here can notice that.
+    pub fn anchor(&mut self, anchors: &Path) -> Result<(), String> {
+        let file = anchors.join(self.thread.id());
+        match fs::read_to_string(&file) {
+            Ok(last) => {
+                if !self.thread.shas.iter().any(|sha| sha == last.trim()) {
+                    return Err("this is an old or different copy of the thread: it lacks something \
+                                already started. `skein fork` continues from it as a new thread"
+                        .to_string());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("read anchor: {e}")),
+        }
+        self.anchor = Some(file);
+        Ok(())
+    }
+
+    /// Copy a thread's records into a new thread with an identity of its own.
+    pub fn fork(from: &Path, to: &Path) -> Result<(), String> {
+        let (t, tail) = read(from)?;
+        if tail != Tail::Clean {
+            return Err(format!("the thread is damaged; run `skein recover` first: {tail:?}"));
+        }
+        if to.join(FILE).exists() {
+            return Err("the new thread already exists".to_string());
+        }
+        let mut new = Self::open(to)?;
+        t.records.into_iter().skip(1).try_for_each(|r| new.append(r))
+    }
+
     /// Append one record durably. A record that does not fit the thread is refused unwritten.
     pub fn append(&mut self, r: Record) -> Result<(), String> {
         let bytes = serde_json::to_vec(&r).map_err(|e| format!("encode record: {e}"))?;
         self.thread.admit(r)?;
         let Some((dir, log, _)) = &mut self.store else {
             self.thread.shas.push(sha256_hex(&bytes));
+            self.stored();
             return Ok(());
         };
         let sha = if bytes.len() >= BLOB_THRESHOLD {
@@ -423,7 +471,21 @@ impl Journal {
             log.append(&bytes)?
         };
         self.thread.shas.push(sha.to_string());
+        if let (Some(anchor), Some(Record::Intent { .. })) = (&self.anchor, self.thread.records.last()) {
+            // Before the effect starts. Not synced: losing it only makes detection weaker.
+            let new = anchor.with_extension("new");
+            fs::write(&new, self.thread.shas.last().map_or("", |s| s))
+                .and_then(|()| fs::rename(&new, anchor))
+                .map_err(|e| format!("write anchor: {e}"))?;
+        }
+        self.stored();
         Ok(())
+    }
+
+    fn stored(&mut self) {
+        if let (Some(watch), Some(r)) = (&mut self.watch, self.thread.records.last()) {
+            watch(r);
+        }
     }
 }
 
