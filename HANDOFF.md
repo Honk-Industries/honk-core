@@ -1,7 +1,14 @@
 # Skein Session Handoff
 
 **Date:** 2026-12-23
-**Current status:**
+**Current status: paused at a stopping point, by the owner's instruction (2026-12-23).** Nothing is running and no work is in progress.
+
+- **Where it stopped:** everything M1 needs is built, reviewed and on `main`. **M1 is not complete**, because no real question has gone through `skein ask` on a live route. Last code change: `38967f6`. Gate there: 96 Rust tests, 13 sign-in tests, 7,657 core lines, 5 direct dependencies, all on macOS arm64.
+- **`skein ask` review:** independent, four rounds, ended in PASS. It found, among others, that two copies of a thread could both send a request; that is fixed and tested. Two minor points were left: the advice for a thread of another role is vague, and a refused fork can leave an empty private folder.
+- **To resume M1, the owner needs to:** (1) allow more Luna requests, about 30, since all five for the live check are used; (2) create `routes/luna.json` and `roles/look.json` in `~/.config/skein` from the README, or allow it; (3) choose the second task, from outside Skein.
+- **Then:** ask one real question about this repository and check every reference; kill a run and resume it; do the second task. M2 needs separate approval.
+
+**History:**
 - **Discovery & ADRs (`ADR/0001`–`0007`):** Accepted on `main` (`a703f4237d885fac7af67896570854967816b614`); Milestone 1A provisional, Phase 1 cross-platform storage-admission, Phase 1 exit-review, and 2026-12-20 doc-reconciliation amendments (D-1 `ADR/0003`, D-2 `ADR/0005`, D2/route-pin `ADR/0001`/`0002`, D3 `ADR/0006`, D8 pointers `ADR/0007`) recorded.
 - **Phase 0 (S0 / S1 / S2):** **CLOSED (`GO`)** per independent `gpt-6.3-astra` review (`reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md`). Full-precision Phase 0 ledger totals: `$0.0363940875` settled (`S1 $0.025455225` + `S2 $0.0109388625`) + `$0.35670853` retained historical S1 liability (`s1-9fa58c7b2ff44ffe`) = `$0.3931026175` committed vs `$3.00` ceiling.
 - **Phase 1 Milestone 1A (Round A Storage Spike):** **OWNER ACCEPTED CROSS-PLATFORM ADMISSION**: Candidate 1 is canonical storage on tested **macOS arm64/APFS** and **FreeBSD 15.2 amd64/ZFS** within demonstrated correctness/durability scope; Candidate 4 remains frozen comparative evidence; no Round B or additional storage optimization. macOS APFS v1/v2 and FreeBSD ZFS v2 each `11/11` B1/B2 checks; FreeBSD `@oracle` CONDITIONAL PASS (0 blocking). Physical power-loss durability remains unverified on both platforms; Linux unverified.
@@ -13,8 +20,8 @@
 - **TUI design spec (2026-12-20, design only):** Golden terminal transcripts and a mock viewer in `skein-tui-golden/` (`48141e1`) define the first-party TUI's appearance and are intended as its future snapshot tests. No TUI code exists; starting the TUI remains an owner decision after Phase 2A. Design lessons recorded as `RESEARCH.md` L-15.
 - **Phase 2A (Confined Read-Only Tool Round Trip):** **COMPLETE & `@oracle` PASS (0 blocking findings)** merged into `main` from `phase2/m2a-readonly-tool`, frozen corrective commit `e2364f349f20ac5ad9fdec672977886a261aa71f` (preserving reviewed historical evidence `459b3ba` / `f29bc01`; base `main` `950aa2b`; `$0.00` offline spend, zero new dependencies). macOS `arm64`/APFS `34/34` tests PASS; FreeBSD 15.2 `amd64`/ZFS (Lando2) `29/29` portable tests PASS (all unsupported/disabled confinement backends fail closed); `ADR-0005` PASS on both hosts (`6,627 / 10,000` core LOC; `src/ledger.rs` `961`, `src/store.rs` `947`, `src/sandbox.rs` `870`).
 - **Renamed from honk-core to Skein (2026-12-23):** the repository, package, command and documents. `bench/`, `reviews/`, old branch names and hashed binaries keep the name they were recorded under, and "Honk" alone still means the workstation. File formats (`HJNL2`, `HLOG1`, `HLED1`) did not change, so existing threads and ledgers open. `bench/phase1/certify_m1c.py` expects the old command name; it is frozen evidence. The ChatGPT app is still registered as "honk": the next sign-in registers it as Skein, and its app limit must then be set again.
-- **Architecture (`ADR-0008`, 2026-12-23):** Formally approved by the owner, with the M1 to M5 roadmap, as Skein's authoritative direction. It replaces the Phase 2B to 4 plan with milestones M1 to M5 (`ARCHITECTURE.md` §5). Implementation starts with Journal v2.
-- **Authorized (2026-12-23):** Work toward M1, within the agreed design. Journal v2 is built (section 3, item 5). **Still needs the owner:** further live inference, metered spending, new dependencies, and M2.
+- **Architecture (`ADR-0008`, 2026-12-23):** Formally approved by the owner, with the M1 to M5 roadmap, as Skein's authoritative direction. It replaces the Phase 2B to 4 plan with milestones M1 to M5 (`ARCHITECTURE.md` §5).
+- **Authorized (2026-12-23):** Work toward M1, within the agreed design. All of it is built (section 3, item 5). **Still needs the owner:** further live inference, metered spending, new dependencies, and M2.
 
 ---
 
@@ -105,7 +112,7 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
      - **Authoritative home exclusions (`src/sandbox.rs`):** `resolve_home_params_with_env` anchors Seatbelt credential denies to `getpwuid_r(getuid())` (`PW_HOME`/`PW_CANON_HOME`) unioned with validated/normalized `HOME` env (`ENV_HOME`/`ENV_CANON_HOME`), failing closed on passwd lookup errors or malformed `HOME`. Verified by `p2a_home_params_resist_mutable_env_state` (macOS + FreeBSD) and Seatbelt distinct-home credential deny tests.
    - **Phase 1 minor defects fixed & regression-tested:** `src/engine.rs` surfaces write/serialization errors for cap-rejection receipts and `mark_unsettled` (non-zero exit), and persists post-dispatch transport errors (`ThreadEventKind::DispatchError`) without resolving `DispatchIntent`; pre-intent refusals remain side-effect-free.
    - **Independent `@oracle` review (`e2364f3`, plus historical `459b3ba`):** **`PASS` (`0` blocking findings)** across hardlink fail-closed enforcement, filesystem TOCTOU, unbounded `posix_spawn` descriptor isolation, authoritative passwd+env home exclusions, safe-boundary cancellation, and crash recovery. Non-blocking boundaries retained: link+unlink single-link (`nlink == 1`) copy-equivalent, concurrent rename/growth TOCTOU window inside `read_allow` (output/memory strictly bounded; Seatbelt blocks non-`system.sb` symlink-dir swaps), `(import "system.sb")` allows `/etc/passwd`, `CANCEL_REQUESTED` requires `reset_cancel_flag()` for library reuse, and FreeBSD/Linux OS confinement + hardware power-loss durability remain unimplemented/unverified (`I-12`, `I-13`).
-5. **Next steps under `ADR-0008` (steps 1 to 5 are authorized; live inference is not):**
+5. **Work under `ADR-0008` (steps 1 to 4 are done; step 5 waits for the owner):**
    1. **Gate: built.** `python3 scripts/check_adr0005.py` runs every test Cargo discovers, plus the size and dependency checks. It fails on a failed, ignored or filtered test, on a test binary that reports no result, on an empty run, or if a dedicated zero-tolerance test did not pass. The Phase 1 mock server now makes accepted sockets blocking; before that, 9 of 120 full runs failed. Its limits are listed at the top of the script.
    2. **`Effect` and `Receipt` types: done,** in `src/journal.rs`.
    3. **Journal v2: built.** One framing parser (`src/frame.rs`), the journal (`src/journal.rs`), and one run loop (`src/engine.rs`) replace `src/store.rs` and `src/tool_loop.rs`. The core went from 6,627 to about 5,400 lines. `skein run` without `--prompt` continues an interrupted thread. If that would repeat a model call that may have been billed, it stops until you pass `--resend` or a new `--prompt`. `skein export` reads both formats. A second Ctrl-C ends a stuck call at once. Threads in the old format are read-only. `tests/journal_v2.rs` cuts a journal after every record and at every byte of the last one.
@@ -124,16 +131,19 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
    | Invariant | Gap | Closed by |
    |---|---|---|
    | `I-7` | A strict cap on loopback resets if its ledger is deleted, restored or resolved from another directory | Removal of the ledger as an authority |
+   | `I-10` | Only `skein ask` keeps an anchor. A restored copy of a `skein run` thread can still act | An anchor for every stored thread; not scheduled |
    | `I-13` | A command can read the environment and arguments of the operator's other programs (`L-17`). Skein's key is never there, which `tests/view.rs` checks, but other secrets may be | No sandbox rule prevents it. Keep secrets out of environments |
    | `I-14` | Delegation does not exist yet | M3 |
    | `I-16` | No release process | Not scheduled |
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
+   Also not built: one HTTP agent per turn, planned with the route repairs. Skein still opens a new connection for each request; the cost is unmeasured.
+
 7. **Evidence correction owed:** `s0_native_validation.json` and its manifest were edited in both `c9b6f9a` and `6e46e48`; section 2 describes one amendment. Restore the original bytes from `950aa2b` and record corrections in a separate file.
 8. **Owner decision, 2026-12-23:** the $5 experimental budget is cumulative across all metered experiments and enforced by a dedicated provider-limited key, which does not exist yet. Subscription usage is accounted for separately.
 9. **Research ideas without a home yet** (none blocks M1 or reopens a decision): rewinding files and conversation together, with a short note on what failed (`RESEARCH.md` §5.1 item 5; consider with M2); simulated power loss over short storage sequences (item 4); structured task envelopes (item 10; consider with M3).
    **Owner decision, 2026-12-23, on the original objectives:** energy efficiency is a first-class objective. `ARCHITECTURE.md` section 5 now has an Energy milestone that must finish before M4 is judged, and M4 reports dollars, joules and seconds separately, with prompt tokens as evidence only. `BENCHMARK.md` section 5 says what may be claimed. Experiment B has never been run, and receipts record no energy yet.
-   **Original intent, checked 2026-12-23:** the approved architecture covers it, with two gaps to consider later. Approval fatigue is a reason to reject the design (`PRD.md`), but nothing counts how often a task interrupts the operator. Native portability is required, but nothing since Phase 1 has been built on FreeBSD, and nothing has been built on Linux.
+   **Original intent, checked 2026-12-23:** the approved architecture covers it, with two gaps to consider later. Approval fatigue is a reason to reject the design (`PRD.md`), but nothing counts how often a task interrupts the operator. Native portability is required, but nothing since Phase 2A has been built on FreeBSD, and nothing has been built on Linux.
 10. **Open owner decisions:** the second task, from outside Skein; the FreeBSD account before M5; the point at which to stop and adopt another agent.
 
 ---

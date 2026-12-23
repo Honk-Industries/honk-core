@@ -1,6 +1,6 @@
 # Skein Architecture
 
-The accepted architecture as of `ADR-0008` (2026-12-23). It describes the target. **The code still has the Phase 2A structure;** the table in section 2 shows what changes, and `HANDOFF.md` tracks progress.
+The accepted architecture as of `ADR-0008` (2026-12-23). It describes the target. The code has the journal, the loop, the routes, a read-only view and `skein ask`; the table in section 2 shows what is left, and `HANDOFF.md` tracks progress.
 
 See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
 
@@ -42,14 +42,14 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Framing | One parser, `src/frame.rs` | Done |
 | Journal | `src/journal.rs`: records `open`, `say`, `intent`, `receipt`. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in M2 |
 | Loop | One loop in `src/engine.rs`, driven by the journal. Denials and tool errors return to the model as results | Done |
-| Route | New HTTP agent per request; response id kept, model not compared | One agent per turn; model and provider both checked; id kept |
-| Tools | `read`, loopback routes only | `read`, `edit`, `exec`, inside the view |
-| Permission | Path globs in `src/policy.rs` | The view. Asking happens only to widen it |
-| Credentials | Environment variable | File with mode `0600`, denied by every view |
-| Spending | Strict cap on loopback, none on live routes | Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription quota kept apart from money (`ADR-0009`); settled cost, open liability and estimate kept apart; receipts authoritative (`I-7`) |
-| Stale copies | Checked only with a budget | Anchor outside the thread (`I-10`) |
+| Route | Chat Completions and Responses, streamed or not. Exact model match, OpenRouter pinned, response id kept. A new HTTP agent per request | One agent per turn, to reuse the connection. Not built, and its benefit is unmeasured |
+| Tools | `read`, and `exec` that can only read, on any route | `read`, `edit`, `exec`, inside the view |
+| Permission | `exec`: the view. `read`: path globs in `src/policy.rs` | The view. Asking happens only to widen it |
+| Credentials | Private file with mode `0600`, denied by the view. No environment setting | Done; every later view must deny it too |
+| Spending | Strict cap on loopback. Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription use kept apart from money (`ADR-0009`) | Receipts authoritative and the ledger no longer an authority (`I-7`) |
+| Stale copies | Anchor outside the thread for `skein ask`, with `skein fork` as the way on. `skein run` has none | Anchor for every stored thread (`I-10`) |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
-| Front end | JSON output only | `skein chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
+| Front end | `skein ask` in the terminal; `skein run` prints JSON | `skein chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
 | Remote hosts | None | `skein hand` over ssh |
 
 ### Recovery
@@ -66,7 +66,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 
 | Platform | Mechanism | State |
 |---|---|---|
-| macOS | Seatbelt through `sandbox-exec` | One-file read implemented; `exec` view next |
+| macOS | Seatbelt through `sandbox-exec` | One-file read and read-only `exec` implemented; a view that can write comes with M2 |
 | Linux | `bwrap` as an external program | Not implemented; refuses |
 | FreeBSD | Dedicated low-privilege account over ssh | Not implemented; refuses |
 

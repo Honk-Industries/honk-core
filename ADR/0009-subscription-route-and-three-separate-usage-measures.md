@@ -203,6 +203,8 @@ Run on 2026-12-23 with Skein itself at `5c4884f`, one account, after a new sign-
 
 `accepted; the route, the sign-in and the renewal are built and checked live. Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
 
+Luna has made two tool calls through Skein and has not yet answered a real question, so whether it is good enough for M1 is still open. All five requests allowed for the live check are used.
+
 ## Revisit this decision if
 
 - OpenAI provides a supported way to read quota. Then report it, still separately from money.

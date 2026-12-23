@@ -19,13 +19,14 @@ These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code doe
 
 ## Where it is today
 
-Early. The foundation works. The agent on top of it mostly does not exist.
+Early, and paused at a stopping point on 2026-12-23. The foundation works. The first agent on top of it, `skein ask`, is built and tested against a mock server, but it has not yet answered a real question.
 
 **Works**
 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
-- Hard spending caps on local routes.
+- Questions about a folder, with `skein ask`. Follow-ups, interruptions and copies are handled.
+- Hard spending caps on local routes, and a stop line by estimate on paid ones.
 - A model on your ChatGPT plan, signed in through your browser.
 - Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
 
@@ -49,13 +50,13 @@ The next design has four parts:
 | **Loop** | Reads the journal and picks the next step |
 | **Route** | Reaches one model, the one you chose |
 
-The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. skein will ask only when a command needs to reach further than you already allowed.
+The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. Skein will ask only when a command needs to reach further than you already allowed.
 
-It is approved and being built. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+It is approved. The journal, the loop, the routes and a read-only view are built; a view that can write is next. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Try it
 
-Written in Rust, with five direct dependencies. Tested with Rust 1.98.1 on macOS (arm64) and FreeBSD (amd64).
+Written in Rust, with five direct dependencies. Tested with Rust 1.98.1 on macOS (arm64). It was last tested on FreeBSD (amd64) before the journal was rewritten, so the current version is unverified there.
 
 ```sh
 cargo build --release --locked
@@ -157,7 +158,7 @@ One blank request to a local mock server, median, on an arm64 Mac:
 | A minimal Python client | 178 ms | 171 ms |
 | A stripped-down full agent (Hermes) | 1,815 ms | 1,823 ms |
 
-Skein ran in a separate session, hours after the others, which is probably why its warm result is slower than its cold one. This measures overhead, not usefulness. **Nothing here shows that skein completes real work better or cheaper than anything else.** That has not been tested. When it is, the result goes here either way. ([skein's results](bench/phase1/results/2026-12-20-m1c-macos-r2/), [the others](bench/phase0/results/2026-12-20-s0-native-time-supplement/))
+These are from 2026-12-20, before the journal and the routes were rewritten, and have not been measured again. Skein ran in a separate session, hours after the others, which is probably why its warm result is slower than its cold one. This measures overhead, not usefulness. **Nothing here shows that skein completes real work better or cheaper than anything else.** That has not been tested. When it is, the result goes here either way. ([skein's results](bench/phase1/results/2026-12-20-m1c-macos-r2/), [the others](bench/phase0/results/2026-12-20-s0-native-time-supplement/))
 
 ## What it will not become
 
