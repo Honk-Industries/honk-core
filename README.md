@@ -32,7 +32,7 @@ A capability gets in when evidence shows it is worth its permanent cost. How far
 
 ## Status
 
-Early. Phase 1 is complete: the single-request client, multi-turn threads, crash-safe storage and the spending ledger. Phase 2 (tools and sandboxed execution) has not started. Current state and the next gate are in [`HANDOFF.md`](HANDOFF.md), the only document that tracks live status.
+Early. Phase 1 is complete: the single-request client, multi-turn threads, crash-safe storage and the spending ledger. Phase 2A (one confined read-only tool round trip) is complete and merged; Phase 2B requires explicit owner start. Current state and the next gate are in [`HANDOFF.md`](HANDOFF.md), the only document that tracks live status.
 
 **Works today**
 
@@ -42,7 +42,7 @@ Early. Phase 1 is complete: the single-request client, multi-turn threads, crash
 
 **Not yet**
 
-- Tools, sandboxed execution, an interactive TUI (its design is specified in [`honk-tui-golden/`](honk-tui-golden/)), Linux support.
+- Write/edit/exec tools, sandboxed execution beyond the bounded read-only round trip, an interactive TUI (its design is specified in [`honk-tui-golden/`](honk-tui-golden/)), Linux support.
 - Strict caps on live provider routes. These are refused by design until a provider offers an enforceable upper bound on cost.
 
 ## Build

@@ -68,7 +68,7 @@
 
 ## 2. Phase 0 Closed Evidence Summary (Archived Reference Only)
 
-Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md` (immutable; do not rerun or reopen):
+Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-phase0-exit-review-gpt-6.3-astra.md` (immutable; do not rerun or reopen), except one documented metadata-only amendment (2026-12-23): the S0 `s0_native_validation.json` `containment_profile` path was made repo-relative and `s0_native_manifest.json` refreshed to match; the original artifact remains retrievable at `950aa2b`:
 - **Stage S0 (`2026-12-20-s0/`, `2026-12-20-s0-native-time-supplement/`, excluded `2026-12-20-s0-audit-supplement/`):** `9/9` arms (`135/135` trials PASS, `integrity_ok: true`), `2,100.04 s` idle (`0` idle egress), `1,560 s` warming positive control (`cache_ttl: "off"` disables warming). Admitted cold/warm native-time medians:
   - `CR-0`: `178.311 / 170.873 ms` wall, `30 / 35 ms` CPU
   - `Ref-Codex`: `177.651 / 165.807 ms` wall, `80 / 85 ms` CPU
