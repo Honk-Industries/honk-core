@@ -333,6 +333,8 @@ fn kind(r: &Record) -> &'static str {
         Record::Intent { effect: Effect::Tool(_), .. } => "tool_intent",
         Record::Receipt { outcome: Outcome::Model(_), .. } => "model_receipt",
         Record::Receipt { outcome: Outcome::Tool(_), .. } => "tool_receipt",
+        Record::Intent { effect: Effect::Renewal { .. }, .. } => "renewal_intent",
+        Record::Receipt { outcome: Outcome::Renewal { .. }, .. } => "renewal_receipt",
     }
 }
 

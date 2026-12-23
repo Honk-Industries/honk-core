@@ -376,6 +376,11 @@ pub fn parse_usage_and_billing(
     )
 }
 
+/// The only way Skein reaches the network: no redirect, no proxy, no retry.
+pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(false).timeout(timeout).build()
+}
+
 /// Send ONE request and wait for its reply: no retry, no redirect, no proxy.
 /// Every failure is a reply too, so the caller always has something to record.
 pub fn dispatch(
@@ -386,18 +391,13 @@ pub fn dispatch(
     max_sane_picos: Option<PicoUsd>,
     timeout: Duration,
 ) -> ModelReply {
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .try_proxy_from_env(false)
-        .timeout(timeout)
-        .build();
     let api = Api::of(route);
     let path = match api {
         Api::Chat => "chat/completions",
         Api::Responses => "responses",
     };
     let accept = if route.stream { "text/event-stream" } else { "application/json" };
-    let mut req = agent
+    let mut req = agent(timeout)
         .post(&format!("{}/{path}", route.base_url.trim_end_matches('/')))
         .set("Content-Type", "application/json")
         .set("Accept", accept)

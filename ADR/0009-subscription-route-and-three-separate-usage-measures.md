@@ -124,6 +124,7 @@ On screen: `plan · 41k in, 2k out · quota share unknown · API-equivalent est.
 - `skein-login` opens the browser and receives the callback on `127.0.0.1`, with fresh state, nonce and PKCE values for each attempt. The core never contains sign-in code.
 - It verifies the identity token and requires the granted scope `chatgpt.tokens.use.direct`. Signing in without that scope does not enable the route [2].
 - It creates one stable, opaque host id before the first sign-in, and keeps the client id OpenAI issues together with the verified identity [2].
+- It sends no `id_token_hint` and does not keep the identity token: the browser address is visible to other programs. A later sign-in may ask which account to use.
 - It writes one credential file with mode `0600`. The whole record is replaced atomically.
 - The core reads that file and renews the access token when it has expired, under a lock, before a request and never on a timer (`I-18`). Renewal is recorded as a network action and is not inference.
 - If a renewal's outcome is unknown, Skein asks for a new sign-in. It does not try the old token again.
@@ -178,7 +179,7 @@ This matters because each request resends the whole history. Without caching, a 
 
 ## Verification status
 
-`accepted; nothing implemented. Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
+`accepted; the route, sign-in and renewal are built and tested offline, not yet live (state: HANDOFF.md). Provider behavior is from OpenAI documentation and public GitHub issues read on 2026-12-23. The results under "Live experiment" are from ten live requests on one account that day. Prices are from public listings on that date.`
 
 ## Revisit this decision if
 

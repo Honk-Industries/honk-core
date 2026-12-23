@@ -7,6 +7,7 @@ pub mod http_client;
 pub mod journal;
 pub mod ledger;
 pub mod money;
+pub mod plan;
 pub mod policy;
 pub mod responses;
 pub mod sandbox;

@@ -2,12 +2,13 @@
 
 use serde_json::{json, Value};
 use skein::config::SkeinConfig;
-use skein::credential::read_plan_token;
+use skein::credential::is_credential;
 use skein::engine::{execute_run, CancelBoundary, CrashStep, Go, RunOutcome};
 use skein::http_client::{ModelReply, ReplyStatus};
 use skein::journal::{self, Effect, Outcome, Record};
 use skein::ledger;
 use skein::money::{BillingOutcome, PicoUsd};
+use skein::plan;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -199,16 +200,16 @@ fn a_plan_route_refuses_what_it_cannot_honour() {
 fn a_sign_in_file_and_a_key_file_are_not_interchangeable() {
     let dir = Dir::new();
     let minute = Duration::from_secs(60);
-    let read = |p: &Path, d| read_plan_token(p.to_str().unwrap(), d);
+    let read = |p: &Path, d| plan::read_token(p.to_str().unwrap(), d);
     let good = dir.sign_in();
-    assert_eq!(read(&good, minute).unwrap(), TOKEN);
+    assert_eq!(read(&good, minute).unwrap().as_deref(), Some(TOKEN));
     assert!(skein::credential::read_key(good.to_str().unwrap()).is_err());
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let soon = json!({"access_token": TOKEN, "expires_at": now + 30}).to_string();
     let soon = dir.private("soon.json", &soon);
-    assert!(read(&soon, Duration::from_secs(1)).is_ok());
-    assert!(read(&soon, minute).unwrap_err().contains("expired"), "must outlast the run");
+    assert!(read(&soon, Duration::from_secs(1)).unwrap().is_some());
+    assert_eq!(read(&soon, minute).unwrap(), None, "must outlast the run");
     for bad in ["sk-secret-key", "{}", r#"{"access_token": "short", "expires_at": 99999999999}"#] {
         let err = read(&dir.private("bad.json", bad), minute).unwrap_err();
         assert!(!err.contains("sk-secret") && !err.contains("short"), "{err}");
@@ -445,4 +446,166 @@ fn plan_requests_never_enter_a_ledger() {
     let err = ledger::settle_idempotent_with_breach(&dir.0, "op", &BillingOutcome::NotMetered, None);
     assert!(err.unwrap_err().contains("not metered"));
     assert_eq!(ledger::inspect_readonly(&dir.0).unwrap().in_flight_reserved_picos, one);
+}
+
+/// An expired sign-in with its refresh token.
+fn expired(dir: &Dir, name: &str) -> PathBuf {
+    let v = json!({"access_token": "old-access", "expires_at": 1, "refresh_token": "old-refresh",
+        "client_id": "app_1", "email": "a@example.com"});
+    dir.private(name, &v.to_string())
+}
+
+fn renewed() -> (u16, String) {
+    (200, json!({"access_token": TOKEN, "refresh_token": "new-refresh", "expires_in": 3600}).to_string())
+}
+
+fn saved(file: &Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+}
+
+#[test]
+fn an_expired_sign_in_is_renewed_once_and_recorded() {
+    let dir = Dir::new();
+    let (url, seen) = serve(vec![renewed(), answer("one"), answer("two")]);
+    let file = expired(&dir, "a.json");
+    let cfg = config(&url, &file);
+    let thread = dir.0.join("thread");
+    assert_eq!(ask(&cfg, "first", &thread).unwrap().assistant_text, "one");
+    assert_eq!(ask(&cfg, "second", &thread).unwrap().assistant_text, "two");
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "one renewal, two model calls");
+    let (head, form) = seen[0].split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /v1/oauth/token "), "{head}");
+    assert_eq!(header(head, "Authorization"), None);
+    assert_eq!(form, "grant_type=refresh_token&client_id=app_1&refresh_token=old-refresh\
+                      &resource=https%3A%2F%2Fapi.openai.com%2Fv1");
+    assert_eq!(header(split(&seen[1]).0, "Authorization"), Some(format!("Bearer {TOKEN}").as_str()));
+
+    let now = saved(&file);
+    assert_eq!((&now["access_token"], &now["refresh_token"]), (&json!(TOKEN), &json!("new-refresh")));
+    assert_eq!((&now["email"], &now["renewal_started"]), (&json!("a@example.com"), &Value::Null));
+    assert!(now["expires_at"].as_u64().unwrap() > 1_700_000_000);
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+
+    let (t, _) = journal::read(&thread).unwrap();
+    let count = |f: fn(&Record) -> bool| t.records.iter().filter(|r| f(r)).count();
+    assert_eq!(count(|r| matches!(r, Record::Intent { effect: Effect::Renewal { .. }, .. })), 1);
+    assert_eq!(count(|r| matches!(r, Record::Receipt { outcome: Outcome::Renewal { sent: true, error: None }, .. })), 1);
+    assert!(t.open_effects().is_empty());
+    let log = fs::read_to_string(thread.join(journal::FILE)).unwrap();
+    for secret in [TOKEN, "old-access", "old-refresh", "new-refresh"] {
+        assert!(!log.contains(secret), "{secret}");
+    }
+}
+
+#[test]
+fn nothing_is_renewed_without_a_request_that_needs_it() {
+    let dir = Dir::new();
+    let (url, seen) = serve(vec![answer("one")]);
+    let thread = dir.0.join("thread");
+    ask(&config(&url, &dir.sign_in()), "first", &thread).unwrap();
+    // This thread waits for a message, so continuing it sends nothing at all.
+    let run = parse(config(&url, &expired(&dir, "old.json"))).unwrap();
+    let idle = execute_run(&run, "c", Go::Continue, Some(&thread), CrashStep::None, CancelBoundary::None);
+    assert!(idle.unwrap_err().contains("waiting for a message"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_renewal_never_reuses_a_token_that_may_be_spent() {
+    let dir = Dir::new();
+    let thrown = json!({"error": {"code": "invalid_grant", "message": "old-refresh"}}).to_string();
+    let short = json!({"access_token": TOKEN, "expires_in": 3600}).to_string();
+    for (n, (reply, why, may_retry)) in [
+        ((400, thrown), "sign in again", false),
+        ((200, "<html>".to_string()), "outcome is unknown", false),
+        ((200, short), "outcome is unknown", false),
+        ((503, "{}".to_string()), "try again later", true),
+        ((302, "{}".to_string()), "try again later", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (url, seen) = serve(vec![reply, renewed(), answer("fine")]);
+        let file = expired(&dir, &format!("{n}.json"));
+        let cfg = config(&url, &file);
+        let thread = dir.0.join(format!("t{n}"));
+        let err = ask(&cfg, "first", &thread).unwrap_err();
+        assert!(err.contains(why) && !err.contains("old-refresh"), "{why}: {err}");
+        let second = ask(&cfg, "second", &thread);
+        if may_retry {
+            assert_eq!(second.unwrap().assistant_text, "fine");
+        } else {
+            assert!(second.unwrap_err().contains("sign in again"));
+            assert_eq!(seen.lock().unwrap().len(), 1, "{why}: the old token was sent once");
+        }
+    }
+    // Nobody listens here, so nothing was sent and the token is still good.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let file = expired(&dir, "unreachable.json");
+    let cfg = config(&format!("http://127.0.0.1:{port}/v1"), &file);
+    assert!(ask(&cfg, "a", &dir.0.join("u")).unwrap_err().contains("nothing was sent"));
+    assert_eq!(saved(&file)["refresh_token"], "old-refresh");
+    assert_eq!(saved(&file)["renewal_started"], Value::Null);
+}
+
+#[test]
+fn a_renewal_cut_off_by_a_crash_is_not_repeated() {
+    let dir = Dir::new();
+    // The server takes the request and never answers. The process dies while it waits.
+    let stuck = TcpListener::bind("127.0.0.1:0").unwrap();
+    let file = expired(&dir, "a.json");
+    let cfg = config(&format!("http://{}/v1", stuck.local_addr().unwrap()), &file);
+    let cfg_file = dir.private("cfg.json", &cfg.to_string());
+    let thread = dir.0.join("thread");
+    let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_skein"))
+        .args(["run", "--prompt", "hi", "--config"])
+        .arg(&cfg_file)
+        .arg("--thread")
+        .arg(&thread)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let (mut asked, _) = stuck.accept().unwrap();
+    assert!(asked.read(&mut [0u8; 512]).unwrap() > 0);
+    run.kill().unwrap();
+    run.wait().unwrap();
+
+    let (url, seen) = serve(vec![renewed(), answer("fine")]);
+    let cfg = config(&url, &file);
+    assert!(ask(&cfg, "second", &thread).unwrap_err().contains("never finished"));
+    assert!(seen.lock().unwrap().is_empty());
+    // A new sign-in replaces the file, and the thread goes on.
+    fs::rename(dir.sign_in(), &file).unwrap();
+    let (url, _) = serve(vec![answer("fine")]);
+    assert_eq!(ask(&config(&url, &file), "third", &thread).unwrap().assistant_text, "fine");
+}
+
+#[test]
+fn two_processes_renew_once() {
+    let dir = Dir::new();
+    let (url, seen) = serve(vec![renewed()]);
+    let file = expired(&dir, "a.json");
+    let runs: Vec<_> = (0..8)
+        .map(|_| {
+            let (path, url) = (file.to_str().unwrap().to_string(), plan::token_url(&url));
+            thread::spawn(move || plan::renew(&path, &url, Duration::from_secs(60)))
+        })
+        .collect();
+    let done: Vec<_> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+    assert!(done.iter().all(|r| r.token.as_deref() == Ok(TOKEN)));
+    assert_eq!(done.iter().filter(|r| r.sent).count(), 1);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn files_beside_the_sign_in_are_protected_too() {
+    let dir = Dir::new();
+    let file = dir.sign_in();
+    let file = file.to_str().unwrap();
+    for (name, protected) in [("chatgpt.json.new", true), ("chatgpt.json.lock", true), ("notes.txt", false)] {
+        assert_eq!(is_credential(file, &dir.private(name, "x")), protected, "{name}");
+    }
+    assert_eq!(plan::token_url("https://api.openai.com/v1"), "https://auth.openai.com/api/accounts/oauth/token");
 }

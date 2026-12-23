@@ -64,31 +64,40 @@ pub fn durable_sync_dir(dir: &Path) -> io::Result<DirSyncOutcome> {
     }
 }
 
-/// Exclusive non-blocking process lock (`flock(LOCK_EX | LOCK_NB)`) enforcing
-/// single-writer ownership across an entire logical operation.
+/// Exclusive process lock (`flock`) enforcing single ownership across a whole operation.
 pub struct ExclusiveLock {
     _file: File,
 }
 
 impl ExclusiveLock {
+    /// `None` if another process holds it.
     pub fn try_acquire(lock_path: &Path) -> io::Result<Option<Self>> {
+        match Self::lock(lock_path, libc::LOCK_EX | libc::LOCK_NB) {
+            Ok(held) => Ok(Some(held)),
+            Err(e) if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Wait for whoever holds it. Only for work that is itself bounded in time.
+    pub fn acquire(lock_path: &Path) -> io::Result<Self> {
+        Self::lock(lock_path, libc::LOCK_EX)
+    }
+
+    fn lock(lock_path: &Path, how: libc::c_int) -> io::Result<Self> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(lock_path)?;
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if rc == 0 {
-            return Ok(Some(Self { _file: file }));
+        match unsafe { libc::flock(file.as_raw_fd(), how) } {
+            0 => Ok(Self { _file: file }),
+            _ => Err(io::Error::last_os_error()),
         }
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-            return Ok(None);
-        }
-        Err(err)
     }
 }
 

@@ -5,7 +5,7 @@
 //! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
 
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLimitsConfig};
-use crate::credential::{is_credential, read_key, read_plan_token};
+use crate::credential::{is_credential, read_key};
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
@@ -13,6 +13,7 @@ use crate::http_client::{
 use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult};
 use crate::ledger::{self, OpLedgerState, SettleResult};
 use crate::money::{compute_candidate_max_picos, BillingOutcome, PicoUsd};
+use crate::plan;
 use crate::policy::{evaluate_read_policy, PolicyDecision};
 use crate::sandbox::execute_confined_read;
 use serde::{Deserialize, Serialize};
@@ -495,6 +496,26 @@ fn run_read(
     (ToolResult { ran: true, error: None, content }, Some(summary))
 }
 
+/// Renew an expired sign-in, recorded like every other effect.
+fn renew_sign_in(
+    cfg: &SkeinConfig,
+    file: &str,
+    op_id: &str,
+    j: &mut Journal,
+    needed_for: Duration,
+) -> Result<String, String> {
+    let (id, url) = (format!("{op_id}-renewal"), plan::token_url(&cfg.route.base_url));
+    j.append(Record::Intent { id: id.clone(), effect: Effect::Renewal { url: url.clone() } })?;
+    let began = Instant::now();
+    let done = plan::renew(file, &url, needed_for);
+    j.append(Record::Receipt {
+        id,
+        duration_ms: began.elapsed().as_millis() as u64,
+        outcome: Outcome::Renewal { sent: done.sent, error: done.token.as_ref().err().cloned() },
+    })?;
+    done.token
+}
+
 /// How the operator moves a thread forward.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Go<'a> {
@@ -532,9 +553,9 @@ pub fn execute_run(
     };
     let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
-    let api_key = match (cfg.route.credential_file.as_deref(), cfg.route.billing) {
+    let mut api_key = match (cfg.route.credential_file.as_deref(), cfg.route.billing) {
         (None, _) => None,
-        (Some(file), Billing::Subscription) => Some(read_plan_token(file, max_wall)?),
+        (Some(file), Billing::Subscription) => plan::read_token(file, max_wall)?,
         (Some(file), _) => Some(read_key(file)?),
     };
 
@@ -554,6 +575,12 @@ pub fn execute_run(
                 .to_string())
         }
         Go::Continue | Go::Resend => {}
+    }
+    if let Some(file) = cfg.route.credential_file.as_deref() {
+        // Only an expired ChatGPT sign-in gets here without a key.
+        if api_key.is_none() && j.thread().next() != Next::Wait {
+            api_key = Some(renew_sign_in(cfg, file, op_id, &mut j, max_wall)?);
+        }
     }
 
     let mut requests: u32 = 0;

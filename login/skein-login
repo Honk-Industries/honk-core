@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Sign in to ChatGPT, so that Skein can use your plan (ADR-0009, section 6).
+
+    skein-login [--file ~/.config/skein/chatgpt.json]
+
+Opens your browser at OpenAI, waits for it to come back to 127.0.0.1, checks who signed in, and
+saves the result in one file that only you can read. Then it exits. Skein renews the access token
+from that file when a request needs it; run this again only when Skein asks you to.
+
+Python 3 standard library only, written from OpenAI's public documentation:
+https://developers.openai.com/siwc/token-sharing-open-source/sign-in
+"""
+import argparse, base64, fcntl, hashlib, hmac, http.server, json, os, secrets, sys, time
+import urllib.error, urllib.parse, urllib.request, uuid, webbrowser
+
+ISSUER = "https://auth.openai.com"
+AUTHORIZE = ISSUER + "/api/accounts/authorize"
+TOKEN = ISSUER + "/api/accounts/oauth/token"
+JWKS = ISSUER + "/.well-known/jwks.json"
+RESOURCE = "https://api.openai.com/v1"
+PLAN_SCOPE = "chatgpt.tokens.use.direct"
+SCOPES = "openid profile email offline_access resource.invoke " + PLAN_SCOPE
+NEW_CLIENT = "dynamic_agent_client"
+CALLBACK = "/auth/callback"
+WAIT_SECONDS = 300
+MAX_REPLY = 1 << 20
+
+
+class Refused(Exception):
+    """Anything that ends the sign-in. The message never contains a token."""
+
+
+# ---------- network ----------
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def fetch(url, form=None):
+    """One request, no proxy, no redirect, no retry. Returns the JSON object."""
+    data = urllib.parse.urlencode(form).encode() if form else None
+    request = urllib.request.Request(url, data, {"Accept": "application/json", "User-Agent": "skein-login"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    try:
+        with opener.open(request, timeout=30) as reply:
+            found = json.loads(reply.read(MAX_REPLY))
+    except urllib.error.HTTPError as e:
+        raise Refused(f"OpenAI answered {e.code} ({error_code(e.read(MAX_REPLY))})") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise Refused(f"could not reach {urllib.parse.urlsplit(url).netloc}: {getattr(e, 'reason', e)}") from None
+    except ValueError:
+        raise Refused("OpenAI's answer was not JSON") from None
+    if not isinstance(found, dict):
+        raise Refused("OpenAI's answer was not an object")
+    return found
+
+
+def error_code(body):
+    try:
+        error = json.loads(body)["error"]
+        code = error["code"] if isinstance(error, dict) else error
+    except (ValueError, KeyError, TypeError):
+        code = ""
+    plain = isinstance(code, str) and 0 < len(code) <= 64 and code.replace("_", "").isalnum() and code.isascii()
+    return code if plain else "no error code"
+
+
+# ---------- identity token ----------
+
+def unb64(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def rs256_ok(signed, signature, key):
+    """RSASSA-PKCS1-v1_5 with SHA-256: build the one valid block and compare all of it."""
+    n, e = (int.from_bytes(unb64(key[k]), "big") for k in ("n", "e"))
+    size = (n.bit_length() + 7) // 8
+    if n.bit_length() < 2048 or e < 3 or e % 2 == 0 or len(signature) != size:
+        return False
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(signed).digest()
+    want = b"\x00\x01" + b"\xff" * (size - len(digest) - 3) + b"\x00" + digest
+    number = int.from_bytes(signature, "big")
+    return number < n and hmac.compare_digest(pow(number, e, n).to_bytes(size, "big"), want)
+
+
+def verified_identity(token, keys, client_id, nonce, now):
+    """Return the claims, or refuse. Nothing in the token is believed before its signature."""
+    try:
+        head, body, signature = token.split(".")
+        header = json.loads(unb64(head))
+        matching = [k for k in keys["keys"] if k.get("kid") == header["kid"] and k.get("kty") == "RSA"]
+        sound = (header["alg"] == "RS256" and len(matching) == 1
+                 and rs256_ok(f"{head}.{body}".encode(), unb64(signature), matching[0]))
+        claims = json.loads(unb64(body)) if sound else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        sound = False
+    if not sound:
+        raise Refused("the identity token's signature is not valid")
+    audience = claims.get("aud")
+    audience = audience if isinstance(audience, list) else [audience]
+    for ok, what in [
+        (claims.get("iss") == ISSUER, "issuer"),
+        (audience == [client_id], "audience"),
+        (isinstance(claims.get("exp"), (int, float)) and claims["exp"] > now - 5, "expiry"),
+        (isinstance(claims.get("nonce"), str) and hmac.compare_digest(claims["nonce"].encode(), nonce.encode()), "nonce"),
+        (isinstance(claims.get("sub"), str) and claims["sub"] != "", "subject"),
+    ]:
+        if not ok:
+            raise Refused(f"the identity token has the wrong {what}")
+    return claims
+
+
+# ---------- the browser comes back ----------
+
+def wait_for_callback(server, state, seconds):
+    """Serve until the one request with our state arrives. Everything else gets a 404."""
+    found = {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        timeout = 5
+
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            query = urllib.parse.parse_qs(url.query)
+            single = {k: v[0] for k, v in query.items() if len(v) == 1}
+            ours = (url.path == CALLBACK and len(single) == len(query)
+                    and hmac.compare_digest(single.get("state", "").encode(), state.encode()))
+            text = "Skein received the answer. You can close this tab." if ours else "Not found."
+            self.send_response(200 if ours else 404)
+            for name, value in [("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store"),
+                                ("Referrer-Policy", "no-referrer"), ("Content-Length", str(len(text)))]:
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(text.encode())
+            if ours:
+                found.update(single)
+
+        def log_message(self, *args):
+            pass  # The request line holds the code.
+
+    server.RequestHandlerClass = Handler
+    deadline = time.monotonic() + seconds
+    while not found:
+        server.timeout = deadline - time.monotonic()
+        if server.timeout <= 0:
+            raise Refused("no answer from the browser in time")
+        server.handle_request()
+    return found
+
+
+# ---------- the saved file ----------
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        raise Refused(f"{path} is not a sign-in file; move it away first") from None
+    if not isinstance(found, dict):
+        raise Refused(f"{path} is not a sign-in file; move it away first")
+    return found
+
+
+def save(path, record):
+    """Replace the whole file at once, readable by its owner only."""
+    new = path + ".new"
+    try:
+        os.unlink(new)
+    except FileNotFoundError:
+        pass
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        json.dump(record, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(new, path)
+
+
+class Locked:
+    """The same lock Skein holds while it renews the token."""
+
+    def __init__(self, path):
+        self.path = path + ".lock"
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+
+    def __exit__(self, *args):
+        os.close(self.fd)
+
+
+# ---------- sign in ----------
+
+def sign_in(path, open_browser, now=time.time, wait=WAIT_SECONDS):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    with Locked(path):
+        old = load(path)
+        if "ext_agent_host_id" not in old:
+            # Kept before the first attempt, so that a second one is the same host to OpenAI.
+            old["ext_agent_host_id"] = uuid.uuid4().urn
+            save(path, old)
+    known = old.get("client_id")
+
+    state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+    with http.server.HTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler) as server:
+        redirect = f"http://127.0.0.1:{server.server_port}{CALLBACK}"
+        ask = {"client_id": known or NEW_CLIENT, "ext_agent_host_id": old["ext_agent_host_id"],
+               "response_type": "code", "redirect_uri": redirect, "scope": SCOPES, "resource": RESOURCE,
+               "state": state, "nonce": nonce, "code_challenge_method": "S256",
+               "code_challenge": b64(hashlib.sha256(verifier.encode()).digest())}
+        if not known:
+            ask["agent_name_hint"] = "Skein"
+        # No id_token_hint: a browser's address is visible to other programs on this computer.
+        open_browser(f"{AUTHORIZE}?{urllib.parse.urlencode(ask)}")
+        answer = wait_for_callback(server, state, wait)
+
+    if "error" in answer or "code" not in answer:
+        raise Refused(f"sign-in was not completed ({error_code(json.dumps(answer))})")
+    client_id = answer.get("client_id", known)
+    if not client_id or client_id == NEW_CLIENT:
+        raise Refused("OpenAI did not issue a client id, so the registration is incomplete")
+    if known and client_id != known:
+        raise Refused("OpenAI answered for a different registration; the saved sign-in is unchanged")
+
+    started = int(now())
+    tokens = fetch(TOKEN, {"grant_type": "authorization_code", "client_id": client_id, "code": answer["code"],
+                           "code_verifier": verifier, "redirect_uri": redirect, "resource": RESOURCE})
+    claims = verified_identity(tokens.get("id_token"), fetch(JWKS), client_id, nonce, now())
+    if known and old.get("subject") not in (None, claims["sub"]):
+        raise Refused("a different ChatGPT account signed in; the saved sign-in is unchanged. "
+                      "To change accounts, use another --file")
+    scopes = str(tokens.get("scope", "")).split()
+    if PLAN_SCOPE not in scopes:
+        raise Refused("signed in, but without permission to use your ChatGPT plan; nothing was saved")
+    lifetime = tokens.get("expires_in")
+    if not (all(isinstance(tokens.get(k), str) and tokens[k] for k in ("access_token", "refresh_token"))
+            and isinstance(lifetime, int) and lifetime > 0):
+        raise Refused("OpenAI's answer has no usable tokens")
+
+    record = {"issuer": ISSUER, "subject": claims["sub"], "email": claims.get("email"), "client_id": client_id,
+              "ext_agent_host_id": old["ext_agent_host_id"], "scopes": scopes, "expires_at": started + lifetime,
+              "access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"]}
+    with Locked(path):
+        save(path, record)
+    return record
+
+
+def open_in_browser(url):
+    print("Opening your browser to sign in to ChatGPT. Waiting for up to five minutes.")
+    if not webbrowser.open(url):
+        print(f"No browser could be opened. Open this address yourself:\n\n{url}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Sign in to ChatGPT, so that Skein can use your plan.")
+    parser.add_argument("--file", default="~/.config/skein/chatgpt.json", help="where to save the sign-in")
+    path = os.path.realpath(os.path.expanduser(parser.parse_args().file))
+    try:
+        record = sign_in(path, open_in_browser)
+    except Refused as e:
+        sys.exit(f"skein-login: {e}")
+    except KeyboardInterrupt:
+        sys.exit("\nskein-login: stopped; nothing was saved")
+    print(f"""
+Signed in{' as ' + record['email'] if record['email'] else ''}. Saved to {path}
+
+Before Skein may use it, open https://chatgpt.com/settings/usage and make sure that
+  1. apps may not use credits,
+  2. this app's limit is below 100%,
+  3. automatic credit purchases are off.
+Skein cannot check these. Confirm them with today's date in your route:
+
+  "route": {{"base_url": "{RESOURCE}", "model": "gpt-6-luna", "billing": "subscription", "stream": true,
+            "credential_file": "{path}", "credits_blocked_on": "YYYY-MM-DD"}}""")
+
+
+if __name__ == "__main__":
+    main()

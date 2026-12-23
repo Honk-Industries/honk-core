@@ -76,6 +76,8 @@ Settings live in one JSON file. The key is read only from the file you name, whi
 }
 ```
 
+To use your ChatGPT plan instead of a paid key, sign in once with `login/skein-login`. It opens your browser, saves the sign-in in a file only you can read, and prints the route settings to use. Skein records those requests as "not metered", never as free. This part has not made a live request yet.
+
 ```sh
 # one request, nothing saved
 skein run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store

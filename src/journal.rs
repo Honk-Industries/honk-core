@@ -42,6 +42,18 @@ pub enum Record {
 pub enum Effect {
     Model(ModelRequest),
     Tool(ToolCall),
+    /// Renew the ChatGPT sign-in. A network request, but not inference.
+    Renewal { url: String },
+}
+
+impl Effect {
+    fn fitting_outcome(&self) -> fn(&Outcome) -> bool {
+        match self {
+            Self::Model(_) => |o| matches!(o, Outcome::Model(_)),
+            Self::Tool(_) => |o| matches!(o, Outcome::Tool(_)),
+            Self::Renewal { .. } => |o| matches!(o, Outcome::Renewal { .. }),
+        }
+    }
 }
 
 /// Everything needed, with the earlier records, to rebuild the request byte for byte.
@@ -63,6 +75,8 @@ pub struct ModelRequest {
 pub enum Outcome {
     Model(ModelReply),
     Tool(ToolResult),
+    /// `sent` is false if nothing left this machine.
+    Renewal { sent: bool, error: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,8 +112,8 @@ pub struct Thread {
     pub records: Vec<Record>,
     /// The frame hash of each record. Empty for a thread that is not stored.
     pub shas: Vec<String>,
-    /// Effect id to (is a model call, has a receipt).
-    effects: HashMap<String, (bool, bool)>,
+    /// Effect id to (the only outcome that fits it, has a receipt).
+    effects: HashMap<String, (fn(&Outcome) -> bool, bool)>,
 }
 
 impl Thread {
@@ -118,10 +132,10 @@ impl Thread {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
                 }
-                self.effects.insert(id.clone(), (matches!(effect, Effect::Model(_)), false));
+                self.effects.insert(id.clone(), (effect.fitting_outcome(), false));
             }
             Record::Receipt { id, outcome, .. } => match self.effects.get_mut(id) {
-                Some((model, done)) if !*done && *model == matches!(outcome, Outcome::Model(_)) => {
+                Some((fits, done)) if !*done && fits(outcome) => {
                     *done = true;
                 }
                 _ => return Err(format!("receipt without a matching open intent: {id}")),
