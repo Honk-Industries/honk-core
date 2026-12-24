@@ -91,7 +91,7 @@ pub fn own_file(path: &Path, how: &mut OpenOptions) -> io::Result<File> {
 /// On macOS and FreeBSD a `flock` is seen by `fcntl` from another process (flock(2), NOTES).
 #[cfg(not(target_os = "linux"))]
 pub fn is_locked(path: &Path) -> io::Result<bool> {
-    in_the_way(path).map(|l| l.is_some())
+    in_the_way(path, plain_file).map(|l| l.is_some())
 }
 
 /// All of a file, for one writer.
@@ -103,8 +103,8 @@ fn whole() -> libc::flock {
 }
 
 /// The lock that keeps this process from locking a file, if there is one.
-fn in_the_way(path: &Path) -> io::Result<Option<libc::flock>> {
-    let file = match own_file(path, OpenOptions::new().read(true)) {
+fn in_the_way(path: &Path, open: fn(&Path, &mut OpenOptions) -> io::Result<File>) -> io::Result<Option<libc::flock>> {
+    let file = match open(path, OpenOptions::new().read(true)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
@@ -126,7 +126,7 @@ pub fn hold(file: &File) -> io::Result<()> {
 
 /// The process that has taken it with `hold`. Never to be asked by that process itself.
 pub fn holder(path: &Path) -> io::Result<Option<libc::pid_t>> {
-    Ok(in_the_way(path)?.map(|l| l.l_pid).filter(|&p| p > 0))
+    Ok(in_the_way(path, own_file)?.map(|l| l.l_pid).filter(|&p| p > 0))
 }
 
 /// Linux keeps the two kinds of locks apart, but lists both.

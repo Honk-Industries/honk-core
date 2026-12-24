@@ -67,7 +67,7 @@ cargo build --release --locked     # two programs, skein and skein-app; keep the
 python3 scripts/check_adr0005.py   # the gate: every test, size and dependency limits. Needs tmux
 ```
 
-Settings live in one JSON file. The key is read only from the file you name, which must be yours alone (`chmod 600`):
+Settings live in one JSON file. The key is read only from the file you name, which must be yours alone (`chmod 600`). `~/.config/skein` is a good place, because no command can read anything there:
 
 ```json
 {

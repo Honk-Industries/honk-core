@@ -257,7 +257,7 @@ pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
     // ends, and a later run by the same number is not the one that is meant.
     let queue = Queue::new()?;
     let there = queue.add(pid as usize, EXIT, NOTE_EXIT).is_ok();
-    if !there || worker(dir)? != Some(pid) || !journal::in_use(dir)? {
+    if !there || worker(dir)? != Some(pid) {
         return Ok(None);
     }
     match unsafe { libc::kill(pid, libc::SIGTERM) } {
@@ -359,7 +359,8 @@ impl Waiter {
                 watch(&self.queue, f)?;
             }
         }
-        let worker = worker(dir)?;
+        // Following needs no name. Without one it looks again from time to time.
+        let worker = worker(dir).unwrap_or(None);
         if worker != self.worker {
             // If that one is gone already there will be no news of it, so it is asked for again.
             self.worker = worker.filter(|&p| self.queue.add(p as usize, EXIT, NOTE_EXIT).is_ok());

@@ -29,8 +29,8 @@ pub struct View {
     folders: Vec<String>,
     /// Skein's own, which no command can read.
     own: Vec<String>,
-    /// No command can read a path that starts with this.
-    credential: Option<String>,
+    /// No command can read a path that starts with one of these.
+    keys: Vec<String>,
     timeout: Duration,
     max_output: usize,
 }
@@ -107,14 +107,18 @@ impl View {
             }
             folders.push(plain_path(&real)?);
         }
-        let credential = match credential_file {
-            Some(file) => Some(plain_path(&real_path("credential_file", file)?)?),
-            None => None,
-        };
+        let mut keys = Vec::new();
+        if let Some(file) = credential_file {
+            keys.push(plain_path(&real_path("credential_file", file)?)?);
+        }
+        // Those of other routes need not exist.
+        for file in cfg.keys.iter().filter(|f| Path::new(f).exists()) {
+            keys.push(plain_path(&real_path("credential_file", file)?)?);
+        }
         Ok(Self {
             folders,
             own,
-            credential,
+            keys,
             timeout: Duration::from_secs(cfg.timeout_seconds),
             max_output: cfg.max_output_bytes,
         })
@@ -148,10 +152,7 @@ impl View {
         let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
         let parents = params(&|i| format!(" (path-ancestors (param \"FOLDER{i}\"))"));
         let own: String = (0..self.own.len()).map(|i| format!(" (subpath (param \"OWN{i}\"))")).collect();
-        let credential = match self.credential {
-            Some(_) => "(deny file-read* file-test-existence file-write* (prefix (param \"CREDENTIAL\")))",
-            None => "",
-        };
+        let keys: String = (0..self.keys.len()).map(|i| format!(" (prefix (param \"KEY{i}\"))")).collect();
         format!(
             r#"{BASE}
 (allow file-read-metadata file-test-existence{parents} (path-ancestors (param "TMP")))
@@ -159,8 +160,7 @@ impl View {
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
 (deny file-write-flags)
 {SECRETS}
-(deny file-read* file-test-existence file-write*{own})
-{credential}
+(deny file-read* file-test-existence file-write*{own}{keys})
 "#
         )
     }
@@ -329,8 +329,8 @@ impl View {
             define(format!("OWN{i}"), folder);
         }
         define("TMP".into(), &tmp_path);
-        if let Some(credential) = &self.credential {
-            define("CREDENTIAL".into(), credential);
+        for (i, file) in self.keys.iter().enumerate() {
+            define(format!("KEY{i}"), file);
         }
         argv.extend(["--", "/bin/sh", "-c", START, "sh"].map(String::from));
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);

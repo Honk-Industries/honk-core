@@ -363,7 +363,7 @@ fn is_foreign(t: &Thread, after: u64) -> bool {
 /// What went wrong, as far as it decides what to do next.
 #[derive(Clone, Copy, PartialEq)]
 enum Why {
-    /// The run after this record. Skein's own errors say what they are.
+    /// The run after this record. Skein's own errors say at their beginning what they are.
     Run { after: u64 },
     /// It quotes the thread, so what it says decides nothing.
     Quoted,
@@ -388,18 +388,20 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str, why: Why) -> String {
         Why::Run { after } if read.as_ref().is_ok_and(|(t, _)| !is_foreign(t, after)) => error,
         Why::Run { .. } | Why::Quoted | Why::Terms(Way::Settings) => "",
     };
-    if error.contains("skein fork") {
+    // Files that belong to a copy as well cannot be written, but they can be copied.
+    if error.starts_with("this is a copy of the thread") || error.starts_with("live: ") {
         return format!("skein fork{flag} --thread {name}");
     }
-    if error.contains("--accept-unknown-cost") {
+    let limit = error.starts_with("stopped: ");
+    if limit && error.contains("--accept-unknown-cost") {
         let unanswered = read.is_ok_and(|(t, _)| t.last_call_unanswered());
         let resend = if unanswered { " --resend" } else { "" };
         return format!("{ask}{resend} --accept-unknown-cost   (after checking the provider's record)");
     }
-    if error.contains("stop line") {
+    if limit && error.contains("stop line") {
         return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
     }
-    if error.contains("writer_locked") {
+    if error.starts_with("writer_locked") {
         return format!("skein watch {name}   (it is being worked on)\n   or: skein stop {name}");
     }
     let (t, tail) = match read {

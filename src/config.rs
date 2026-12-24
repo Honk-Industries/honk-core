@@ -86,6 +86,9 @@ pub struct ViewConfig {
     /// `read` holds paths as they really are. If one leads elsewhere by now, nothing is run.
     #[serde(skip)]
     pub resolved: bool,
+    /// The key files of other routes, which no command may read either.
+    #[serde(skip)]
+    pub keys: Vec<String>,
 }
 
 fn default_command_timeout_s() -> u64 {

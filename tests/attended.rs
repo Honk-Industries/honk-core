@@ -427,11 +427,16 @@ fn no_command_reads_what_skein_keeps() {
     assert!(o.status.success(), "{o:?}");
     let seen = m.body(1)["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
     assert!(seen.contains("readable") && !seen.contains("base_url") && !seen.contains("look\\n"), "{seen}");
+    // Nor the key of a route that is not in use, wherever it is.
+    fs::write(h.0.join("one/other-key"), "sk-other").unwrap();
+    h.write("routes/third.json", &json!({"base_url": m.url, "model": "mock", "billing": "metered", "credential_file": h.0.join("one/other-key")}));
+    assert!(h.skein("one", &["ask", "RUN cat other-key in-one; ls"]).status.success());
+    assert!(!m.body(3)["messages"].to_string().contains("sk-other"));
     // And nobody can make them the subject.
     h.role("Be brief.", &["."]);
     let o = h.skein(".config/skein/routes", &["ask", "RUN cat mock.json"]);
     assert!(!o.status.success() && text(&o.stderr).contains("where Skein keeps"), "{o:?}");
-    assert_eq!(m.asked(), 2);
+    assert_eq!(m.asked(), 4);
 }
 
 // ---- a command among others ----
@@ -822,6 +827,41 @@ fn a_planted_pipe_is_refused_and_not_waited_for() {
     }
     assert!(began.elapsed() < Duration::from_secs(5));
     assert_eq!(m.asked(), 1);
+}
+
+/// A backup that shares its files with the original can still be looked at, and says how to go on.
+#[test]
+fn a_thread_with_hard_links_can_be_read() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = name_in(&h.skein("one", &["ask", "hi"]));
+    for file in ["live", "writer.lock", journal::FILE] {
+        fs::hard_link(h.thread(&name).join(file), h.0.join(file)).unwrap();
+    }
+    assert_eq!(h.state(&name)["state"], "finished");
+    let o = h.skein("one", &["watch", &name]);
+    assert!(o.status.success() && text(&o.stdout).contains(PIECE), "{o:?}");
+    let e = text(&h.skein("one", &["ask", "--thread", &name, "more"]).stderr);
+    assert!(e.contains(&format!("Next: skein fork --thread {name}")), "{e}");
+    let o = h.skein("one", &["fork", "--thread", &name]);
+    assert!(o.status.success(), "{o:?}");
+}
+
+/// A worker takes his name first and the thread second. A stop in between reaches him.
+#[test]
+fn a_worker_that_is_just_starting_can_be_stopped() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = name_in(&h.skein("one", &["ask", "hi"]));
+    let other = h.leave(&["HANG"]);
+    let pid = h.worker(&other);
+    // As it is in between: a name, and nobody writes in the thread.
+    fs::remove_file(h.thread(&name).join("live")).unwrap();
+    fs::rename(h.thread(&other).join("live"), h.thread(&name).join("live")).unwrap();
+    assert_eq!(h.worker(&name), pid);
+    let o = h.skein("one", &["stop", &name]);
+    assert!(o.status.success() && text(&o.stderr).contains("has stopped"), "{o:?}");
+    assert_eq!(h.state(&other)["state"], "stopped");
 }
 
 /// Its reader was slow, and other work began before he had read to the end.

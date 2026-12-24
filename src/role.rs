@@ -47,6 +47,24 @@ fn load<T: DeserializeOwned>(folder: &Path, kind: &str, name: &str) -> Result<T,
     serde_json::from_str(&raw).map_err(|e| bad(e.to_string()))
 }
 
+/// The key files of all routes, wherever they are. A route that cannot be read could name one, so
+/// that is an error and not left out.
+fn keys(folder: &Path) -> Result<Vec<String>, String> {
+    let folder = folder.join("routes");
+    let bad = |at: &Path, e: String| format!("which files hold keys cannot be told: {}: {e}", at.display());
+    let mut keys = Vec::new();
+    for entry in fs::read_dir(&folder).map_err(|e| bad(&folder, e.to_string()))? {
+        let file = entry.map_err(|e| bad(&folder, e.to_string()))?.path();
+        // As the file system compares names.
+        if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+            let raw = fs::read_to_string(&file).map_err(|e| bad(&file, e.to_string()))?;
+            let route: serde_json::Value = serde_json::from_str(&raw).map_err(|e| bad(&file, e.to_string()))?;
+            keys.extend(route["credential_file"].as_str().map(str::to_string));
+        }
+    }
+    Ok(keys)
+}
+
 /// The settings for one run: a role, on one of its routes, for the folder `here`. Also the name of
 /// that route.
 pub fn settings(
@@ -71,6 +89,9 @@ pub fn settings(
     let mut view = file.view;
     for f in view.iter_mut().flat_map(|v| &mut v.read).filter(|f| *f == ".") {
         *f = here.to_str().ok_or("this folder's path is not plain text")?.to_string();
+    }
+    if let Some(view) = &mut view {
+        view.keys = keys(folder)?;
     }
     let mut cfg = SkeinConfig {
         stop: file.stop,
