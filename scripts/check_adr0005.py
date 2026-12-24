@@ -9,6 +9,8 @@ Checks:
 3. One run of every test Cargo discovers. Fails on a failed, ignored or filtered test,
    on a test binary that reports no result, on an empty run, or if a dedicated
    zero-tolerance test (ADR-0005 section 9) did not pass.
+4. The application (ADR-0016): its own line limit and dependencies, and its two checks in a real
+   terminal. They need `tmux`; without it the gate fails.
 
 Limits: it guards against accidents, not a hostile author.
 - A doc example marked `no_run` is only compiled, yet counts as passed.
@@ -40,6 +42,9 @@ ALLOWED_DIRECT_DEPS = frozenset({
     "sha2",
     "ureq",
 })
+
+MAX_APP_LOC = 9_000
+ALLOWED_APP_DEPS = frozenset({"libc", "serde_json", "unicode-segmentation", "unicode-width"})
 
 BANNED_CRATES = frozenset({
     "tokio",
@@ -260,7 +265,7 @@ def check_dependencies_and_spdx(repo_root: Path) -> dict[str, Any]:
             for pkg in metadata["packages"]:
                 if not isinstance(pkg, dict):
                     continue
-                if pkg.get("id") == root_id:
+                if pkg.get("id") == root_id or pkg.get("id") in metadata.get("workspace_members", []):
                     continue
                 name, ver = pkg.get("name"), pkg.get("version")
                 if not isinstance(name, str) or not isinstance(ver, str):
@@ -428,6 +433,42 @@ def run_all_tests(repo_root: Path) -> dict[str, Any]:
     }
 
 
+def check_app(repo_root: Path) -> dict[str, Any]:
+    """The application's size and dependencies, and what it does in a terminal."""
+    violations: list[str] = []
+    lines = sum(len(f.read_text(encoding="utf-8").splitlines()) for f in (repo_root / "app/src").rglob("*.rs"))
+    if not 0 < lines < MAX_APP_LOC:
+        violations.append(f"application: {lines} lines, limit {MAX_APP_LOC}")
+    metadata, err = load_cargo_metadata(repo_root)
+    own = [p for p in (metadata or {}).get("packages", []) if p.get("name") == "skein-app"]
+    deps = sorted({d["name"] for p in own for d in p["dependencies"]})
+    if err or len(own) != 1:
+        violations.append(err or "cargo metadata does not contain the application")
+    if set(deps) - ALLOWED_APP_DEPS or any(not d.get("source") for p in own for d in p["dependencies"]):
+        violations.append(f"application: dependencies not allowed: {deps}")
+
+    # Always what stands in the tree now, and never where CARGO_TARGET_DIR points.
+    env = {**os.environ, "CARGO_TARGET_DIR": str(repo_root / "target")}
+    build = ["cargo", "build", "--release", "--offline", "--locked"]
+    steps = [
+        (build, env),
+        ([*build, "-p", "skein-app", "--features", "pretend"], {**env, "CARGO_TARGET_DIR": str(repo_root / "target/pretend")}),
+        ([sys.executable, "-B", str(repo_root / "app/tests/check.py")], env),
+        ([sys.executable, "-B", str(repo_root / "app/tests/real.py")], env),
+    ]
+    passed, tail = 0, ""
+    for cmd, e in steps:
+        proc = subprocess.run(cmd, cwd=repo_root, env=e, capture_output=True, text=True, check=False, timeout=1800)
+        ok = len(re.findall(r"(?m)^ok ", proc.stdout))
+        passed += ok
+        is_check = cmd[0] == sys.executable
+        if proc.returncode or (is_check and (ok == 0 or not proc.stdout.rstrip().endswith("all passed"))):
+            violations.append(f"application: {' '.join(cmd[-2:])} failed (exit {proc.returncode})")
+            tail += "\n".join(l for l in (proc.stdout + proc.stderr).splitlines() if not l.startswith("ok "))[-6000:]
+            break
+    return {"passed": not violations, "lines": lines, "limit": MAX_APP_LOC, "direct_dependencies": deps, "checks_passed": passed, "violations": violations, "output_tail": tail}
+
+
 def run_login_tests(repo_root: Path) -> dict[str, Any]:
     """Run every test of the sign-in program, which lives outside the core."""
     proc = subprocess.run(
@@ -454,22 +495,24 @@ def main(argv: list[str] | None = None) -> int:
     deps = check_dependencies_and_spdx(REPO_ROOT)
     invs = run_all_tests(REPO_ROOT)
     login = run_login_tests(REPO_ROOT)
+    app = check_app(REPO_ROOT)
 
     bin_path = REPO_ROOT / "target" / "release" / "skein"
     bin_bytes = bin_path.stat().st_size if bin_path.exists() else None
 
     report = {
-        "all_passed": bool(loc["passed"] and deps["passed"] and invs["passed"] and login["passed"]),
+        "all_passed": bool(loc["passed"] and deps["passed"] and invs["passed"] and login["passed"] and app["passed"]),
         "loc_check": loc,
         "dependency_and_spdx_check": deps,
         "zero_tolerance_invariant_suites": invs,
         "login_tests": login,
+        "application": app,
         "whole_system_maintenance_metrics": {
             "core_physical_loc": loc["total_physical_lines"],
             "active_host_external_crates": deps["active_host_external_count"],
             "cargo_lock_external_crates": deps["cargo_lock_external_count"],
             "release_binary_bytes": bin_bytes,
-            "cli_subcommand_contracts": ["run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
+            "cli_subcommand_contracts": ["desk --json", "open --json", "run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
             "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],
@@ -487,13 +530,16 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8")
     print(text)
-    for violation in loc["violations"] + deps["violations"] + invs["violations"] + login["violations"]:
+    for violation in loc["violations"] + deps["violations"] + invs["violations"] + login["violations"] + app["violations"]:
         print(f"gate: {violation}", file=sys.stderr)
     if invs["tests_not_ok"]:
         print(f"gate: not ok: {', '.join(invs['tests_not_ok'])}", file=sys.stderr)
+    if app["output_tail"]:
+        print(app["output_tail"], file=sys.stderr)
     print(
         f"gate: {'PASS' if report['all_passed'] else 'FAIL'}: "
-        f"{invs['tests_passed']} tests passed, {login['tests_passed']} login tests passed, {loc['total_physical_lines']} core lines, "
+        f"{invs['tests_passed']} tests passed, {login['tests_passed']} login tests passed, {app['checks_passed']} checks of the application passed, "
+        f"{loc['total_physical_lines']} core lines, {app['lines']} in the application, "
         f"{len(deps['direct_dependencies'])} direct dependencies",
         file=sys.stderr,
     )

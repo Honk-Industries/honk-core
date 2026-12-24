@@ -1,0 +1,232 @@
+# Three hours with one agent, about a real defect in this repository (HANDOFF.md, section 3).
+# Both voices are invented. The code, the line numbers and the measurements are real:
+# check.py compares every quoted line with the source.
+#
+# === MIN     what the owner says, MIN minutes after the beginning
+# --- read PATH | RESULT
+# --- ran COMMAND | RESULT | MS       output follows
+# --- steer | the owner says this while the agent works
+# --- stop | the owner says this and does not want to wait
+# --- route ROUTE
+# --- say     what the agent answers
+
+=== 0
+cargo test dies under skein exec after about 8 seconds. the limit is 60. why?
+--- read src/exec.rs | 303 lines
+--- read src/spawn.rs | 291 lines
+--- read src/config.rs | 823 lines
+--- say
+Two places enforce that number, and I suspect the first.
+
+1. The deadline in `src/spawn.rs:230`. It counts elapsed time. If the whole run had only 8 seconds left, the command gets those 8, because `src/exec.rs:271` takes the smaller of the two.
+2. `ulimit` in `src/exec.rs:258`, inside the shell that starts the command.
+
+How did it end? If Skein says `timed_out`, it is the first.
+
+=== 3
+no, it says signal 24
+--- say
+Then I was wrong, and it is the second.
+
+Skein's own stop is SIGKILL, sent to the whole group (`src/spawn.rs:201`), and it is reported as timed out. **24 is SIGXCPU: the process used up its processor time.** That limit is set here:
+
+```
+ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null
+```
+
+and `$1` is the same 60 seconds (`src/exec.rs:282`). One number, two different clocks.
+
+=== 6
+it ran for 8 seconds though. how is that 60?
+--- say
+Processor time adds up over threads. Eight seconds with eight busy threads is 64 seconds of it, and `rustc` is happy to use every core you have.
+
+So the busier a command is, the earlier it dies. A `sleep 59` is fine. A parallel build is not.
+
+=== 9
+prove it. small, don't build anything
+--- steer
+4 seconds is enough as a limit
+--- ran for n in 1 2 4 8; do (ulimit -t 4; time python3 burn.py $n); done | exit 0 | 7600
+1 threads: ended after 4.0 s, status -24
+2 threads: ended after 2.0 s, status -24
+4 threads: ended after 1.0 s, status -24
+8 threads: ended after 0.5 s, status -24
+--- say
+Same limit, `ulimit -t 4`, and a script that does nothing but hash:
+
+| Busy threads | Ended after | By |
+|---|---|---|
+| 1 | 4.0 s | signal 24 |
+| 2 | 2.0 s | signal 24 |
+| 4 | 1.0 s | signal 24 |
+| 8 | 0.5 s | signal 24 |
+
+It divides exactly. On this machine, with 15 cores, a command limited to 60 seconds can be gone after 4.
+
+=== 15
+why is that line there at all? the deadline already does the job
+--- read src/exec.rs:7-15 | 9 lines
+--- say
+Almost. The comment at the top says what it is for (`src/exec.rs:10`):
+
+```
+//! - A command that puts a process in a group of its own can leave it running, still confined and
+//!   limited in processor time.
+```
+
+The deadline ends the *group*. A process that left the group survives that, and then this limit is the only thing that will ever stop it. Remove the line and a runaway can spin until you reboot.
+
+So it is not redundant. It is only counting the wrong thing for everyone else.
+
+=== 19
+show me how something leaves the group
+--- say
+One call is enough:
+
+```
+python3 -c 'import os; os.setsid(); os.execlp("sleep", "sleep", "600")' &
+```
+
+Skein starts the command as leader of a new group (`src/spawn.rs:159`) and later kills that group by its number, `-self.pid` (`src/spawn.rs:201`). After `setsid` the sleeper belongs to another one, and the signal passes it by.
+
+=== 24
+unrelated: why does watch() compute the time left itself instead of just letting kevent time out
+--- read src/spawn.rs:257-290 | 34 lines
+--- say
+Because `kevent` returns for every piece of output, not only at the end. Each call would start a fresh wait, and a command that prints once a second would never time out.
+
+So the deadline is fixed once (`src/spawn.rs:230`) and each round waits only for what is left (`src/spawn.rs:262`). When the wait does run out, `0 => continue` goes back up to the check that ends it (`src/spawn.rs:263`).
+
+I like this function. It never wakes without a reason.
+
+=== 31
+do we have a test for the time limit?
+--- ran rg -n 'End::TimedOut' src | exit 0 | 40
+src/engine.rs:465:        End::TimedOut => Some("timed_out: the command was stopped at its time limit".to_string()),
+src/spawn.rs:264:            return Ok(Some(End::TimedOut));
+--- say
+No. Nothing tests it.
+
+=== 32
+look in tests/
+--- ran rg -n 'timed_out|timeout_seconds' tests/view.rs | exit 0 | 40
+417:        (json!({"read": ["/a"], "timeout_seconds": 0}), "timeout_seconds"),
+507:        "view": {"read": [dir.inside(), probe()], "timeout_seconds": 1},
+544:    assert!(third[2]["error"].as_str().unwrap().starts_with("timed_out"), "{}", third[2]);
+--- say
+You are right, I had only searched `src` and should have said so. There is one: `tests/view.rs:507` sets the limit to 1 second and `tests/view.rs:544` expects `timed_out`.
+
+It explains why nobody noticed. The command it runs is a `sleep` (`tests/view.rs:501`), which uses no processor time at all. The test only ever sees the clock that works.
+
+=== 36
+ok. options
+--- say
+| Option | Good | Bad |
+|---|---|---|
+| Remove `-t` | Simplest | A runaway that left the group is never stopped |
+| A fixed, generous number | One line | Too low for someone, too high for everyone else |
+| Limit × number of cores | Cannot be reached before the deadline | A runaway with one thread lives 15 times longer than now |
+
+I would take the third. In 60 seconds, 15 cores cannot hand out more than 15 × 60 seconds of processor time, so inside the group the deadline always comes first. The limit goes back to being what the comment says it is: the last net.
+
+=== 41
+third. physical cores or what macos says is available right now?
+--- say
+Whichever is larger, and that is not a close call. If the number is too small, honest builds die again. If it is too large, a runaway lives a little longer.
+
+Here both are 15. `std::thread::available_parallelism()` is good enough and needs no new code. I have not checked what it returns in low power mode.
+
+=== 44
+write the change, i'll apply it
+--- say
+In `src/exec.rs:282`:
+
+```diff
+-        argv.extend([limit.as_secs().max(1).to_string(), command.to_string()]);
++        // Processor time adds up over threads, so every core can use all of `limit` at once.
++        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
++        argv.extend([(limit.as_secs().max(1) * cores).to_string(), command.to_string()]);
+```
+
+Untested: my view of this folder is read-only.
+
+=== 97
+back. where were we
+--- say
+You have the change for `src/exec.rs:282` and said you would apply it. Still open: a test that fails without it.
+
+=== 99
+write that test. no sleeps in it
+--- read tests/view.rs:480-551 | 72 lines
+--- say
+The old test sleeps and burns nothing. This one burns and never sleeps: with a limit of 2 seconds, four busy threads must still be ended by the *deadline*.
+
+```rust
+#[test]
+fn a_busy_command_gets_its_whole_time() {
+    // Four threads use up 2 seconds of processor time in half a second.
+    let burn = "import hashlib,threading\n\
+                f=lambda:[hashlib.sha256(bytes(1<<26)) for _ in iter(int,1)]\n\
+                [threading.Thread(target=f).start() for _ in range(4)]";
+    let done = view(2).run(&format!("python3 -c '{burn}'"), Duration::from_secs(2), || false);
+    assert_eq!(done.unwrap().end, End::TimedOut);
+}
+```
+
+Without the change it should end as `Signalled(24)`. `view(2)` is a helper you would have to write: the ones in this file take a folder.
+
+=== 112
+does freebsd have the same problem? ask someone better
+--- route gpt-6.3-astra, your ChatGPT plan
+--- say
+The same rule, but not the same code.
+
+`RLIMIT_CPU` is defined for the whole process, all threads together, on FreeBSD and Linux as on macOS. A parallel compiler would die early there too.
+
+But Skein refuses to run `exec` anywhere except macOS (`src/exec.rs:301`), so today nobody can hit it. It belongs in the notes for the milestone that adds those systems, not in this change.
+
+I have not run anything on either system.
+
+=== 119
+good. back to deepseek. does anything else in there use one number for two things?
+--- route deepseek-v4.1-flash, paid per request
+--- ran rg -n 'limit|max_' src | exit 0 | 60
+(172 lines)
+--- read src/config.rs | 823 lines
+--- read src/engine.rs | 844 lines
+--- stop
+only exec.rs and spawn.rs
+--- ran /bin/sh -c 'ulimit -f 4; dd if=/dev/zero of=$TMPDIR/f bs=512 count=100'; ls -l $TMPDIR/f | exit 0 | 90
+-rw-r--r--  1 sein  staff  4096 f
+--- say
+In those two, one thing worth a comment and no second defect.
+
+`-f 131072` in `src/exec.rs:258` has no unit. I measured it: `ulimit -f 4` stopped a file at 4,096 bytes, so this shell counts in blocks of 1,024, and 131,072 of them are 128 MB. Other shells count in blocks of 512. If the line ever moves to one, the limit halves and nothing tells you.
+
+`max_output` is used for the head and the tail together (`src/exec.rs:62`), which is what its name says.
+
+=== 151
+commit message
+--- say
+```
+exec: give busy commands their whole time
+
+The time limit was also passed to `ulimit -t`, which counts processor
+time over all threads. A parallel build with 8 busy threads was ended
+after an eighth of its limit, by signal 24 instead of a timeout.
+
+Multiply it by the number of cores. Inside the group the deadline now
+always comes first; the limit still ends a process that left the group.
+```
+
+=== 173
+anything in all this you're not sure about?
+--- say
+Three things.
+
+- **I never ran the change or the test.** I can only read here.
+- What `available_parallelism()` returns in low power mode. If it reports fewer cores, builds could still die early, though much later than now.
+- FreeBSD and Linux: that is from documentation, not from a run.
+
+Everything else I either measured or quoted.

@@ -15,7 +15,7 @@ When it doesn't know something, it says so. That turns out to be the unusual par
 - **Nothing happens twice by accident.** In a saved thread, every request is recorded before it is sent. If the reply is lost, Skein says the outcome is unknown. It does not try again and hope. An old or second copy of a thread is refused too, as long as both are run with the same home folder and Skein's note of who owns the thread is still in it. Don't count on Skein to notice a copy that is run under another `HOME`, by another account or on another computer.
 - **If it can't enforce a rule, it refuses.** An unknown setting or an unsupported sandbox stops the run. It does not carry on with less protection and a cheerful tone.
 
-These are four of the 19 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 19 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
+These are four of the 20 rules in [`INVARIANTS.md`](INVARIANTS.md). The code does not meet all 20 yet. The known gaps are listed in [`HANDOFF.md`](HANDOFF.md).
 
 ## Where it is today
 
@@ -26,6 +26,7 @@ Early. The foundation works, and the first agent on top of it, `skein ask`, has 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused within the same home folder.
+- An application to look at all of that: `skein`. It shows every assignment as it stands, opens the conversations, the outputs and the files they rest on, and says when a line is no longer the line that was meant. For now it only looks.
 - Hard spending caps on local routes, and a stop line by estimate on paid ones.
 - A model on your ChatGPT plan, signed in through your browser.
 - Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
@@ -34,8 +35,8 @@ Early. The foundation works, and the first agent on top of it, `skein ask`, has 
 
 - Editing files, or running commands that change anything.
 - A hard spending cap on live providers. It needs a guaranteed maximum price, and no provider offers one, so Skein refuses to pretend. The stop line is a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
-- An interactive interface. What exists is [a set of drawings](skein-tui-golden/) with strong opinions.
-- Linux.
+- Asking from the application. Questions still start in the shell, with `skein ask`.
+- Linux. FreeBSD is parked.
 
 If you want an agent for this afternoon, use a different one. There are several good ones, and [`RESEARCH.md`](RESEARCH.md) compares eight.
 
@@ -50,17 +51,19 @@ The next design has four parts:
 | **Loop** | Reads the journal and picks the next step |
 | **Route** | Reaches one model, the one you chose |
 
+You reach them through an application and through the shell, with the same words. The application comes first now, in five steps: open, steer, change, delegate, further. Each ends when it has been used for real work, and not when its tests pass.
+
 The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. Skein will ask only when a command needs to reach further than you already allowed.
 
-It is approved. The journal, the loop, the routes and a read-only view are built; a view that can write is next. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), and the milestones are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+It is approved. The journal, the loop, the routes and a read-only view are built; the application can look. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md) and [`ADR-0016`](ADR/0016-the-application-comes-first.md), and the steps are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Try it
 
-Written in Rust, with five direct dependencies. Tested with Rust 1.98.1 on macOS (arm64). It was last tested on FreeBSD (amd64) before the journal was rewritten, so the current version is unverified there.
+Written in Rust. The core has five direct dependencies, and the application adds two small Unicode tables. Tested with Rust 1.98.1 on macOS (arm64). FreeBSD is parked: an older version ran there, the current one is untested.
 
 ```sh
-cargo build --release --locked
-python3 scripts/check_adr0005.py   # the gate: every Rust test, plus size and dependency limits
+cargo build --release --locked     # two programs, skein and skein-app; keep them in one folder
+python3 scripts/check_adr0005.py   # the gate: every test, size and dependency limits. Needs tmux
 ```
 
 Settings live in one JSON file. The key is read only from the file you name, which must be yours alone (`chmod 600`):
@@ -117,6 +120,21 @@ skein fork --thread 1f2e3d4c                        # continue a copy as a new t
 If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed.
 
 The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees. On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
+
+### Look at it
+
+```sh
+skein                            # opens the application: ← and → go out and in, ? helps
+skein desk                       # the same assignments as text
+skein open 1f2e                  # one conversation; the beginning of a name is enough
+skein open 1f2e | less           # as text. all, turns, cost, refs and copy work alike
+skein find "journal lock"
+skein desk --json                # what the application itself is given
+```
+
+Start it in the folder a conversation was about, and the files it names open where they stand. It never writes to a thread, starts no request and does nothing while you do nothing. What another window is working on is shown as it was when you came; Ctrl-L looks again.
+
+A goose may be asleep on your desk. `/goose` sends her away, and she stays away.
 
 ### Settings in one file
 

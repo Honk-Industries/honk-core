@@ -1,0 +1,32 @@
+# The application: a client of `skein` that knows only what `skein` prints (ADR-0016). It has limits
+# of its own in the gate. The two Unicode tables are here and not in the core: a table written by
+# hand was wrong for 15,664 code points.
+[package]
+name = "skein-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[features]
+pretend = []
+
+[lib]
+name = "skein_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "skein-app"
+path = "src/main.rs"
+
+# A pretend world for the checks. Never built with the application.
+[[bin]]
+name = "skein-pretend"
+path = "pretend/main.rs"
+required-features = ["pretend"]
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+unicode-segmentation = "1.13"
+unicode-width = "0.2.3"

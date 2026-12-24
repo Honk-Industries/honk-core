@@ -1,8 +1,8 @@
 # Skein Architecture
 
-The accepted architecture as of `ADR-0008` (2026-12-23). It describes the target. The code has the journal, the loop, the routes, a read-only view and `skein ask`; the table in section 2 shows what is left, and `HANDOFF.md` tracks progress.
+The accepted architecture as of `ADR-0008` (2026-12-23), with the order of work of `ADR-0016` (2026-12-23). It describes the target. The code has the journal, the loop, the routes, a read-only view and `skein ask`; the table in section 2 shows what is left, and `HANDOFF.md` tracks progress.
 
-See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
+See `INVARIANTS.md` for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
 
 ---
 
@@ -11,7 +11,7 @@ See `INVARIANTS.md` (`I-1`–`I-19`) for binding contracts, `PRD.md` for product
 One engine process runs one turn and exits. It reads the thread's **journal**, uses the **loop** to choose the next **effect**, records the intent, and performs it through a **route** or inside a **view**.
 
 ```text
- front ends          skein ask    skein chat    scripts, ssh        no key, no authority
+ front ends          skein ask    skein (app)   scripts, ssh        no key, no authority
                          |           |             |
                          +-----------+-------------+
                                      | events out, control in
@@ -40,7 +40,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Area | Today | Target |
 |---|---|---|
 | Framing | One parser, `src/frame.rs` | Done |
-| Journal | `src/journal.rs`: records `open`, `say`, `intent`, `receipt`. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in M2 |
+| Journal | `src/journal.rs`: records `open`, `say`, `intent`, `receipt`. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in Change |
 | Loop | One loop in `src/engine.rs`, driven by the journal. Denials and tool errors return to the model as results | Done |
 | Route | Chat Completions and Responses, streamed or not. Exact model match, OpenRouter pinned, response id kept. A new HTTP agent per request | One agent per turn, to reuse the connection. Not built, and its benefit is unmeasured |
 | Tools | `read`, and `exec` that can only read, on any route | `read`, `edit`, `exec`, inside the view |
@@ -49,7 +49,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Spending | Strict cap on loopback. Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription use kept apart from money (`ADR-0009`) | Receipts authoritative and the ledger no longer an authority (`I-7`) |
 | Stale copies | Anchor outside the thread, for every stored thread, in the operator's home folder. The engine will not run one without it. `skein fork` is the way on | Done. That folder is the one ownership registry `I-10` covers (`ADR-0010`) |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
-| Front end | `skein ask` in the terminal; `skein run` prints JSON | `skein chat`, a separate program in this repository, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7 |
+| Front end | `skein ask` in the terminal; `skein run` prints JSON. `skein` alone opens the application in `app/`, which shows the real assignments and cannot act on them yet; `skein desk` and `skein open` say the same as text | The application is a client that knows only what the shell can know, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7. The same words after a slash and in the shell |
 | Remote hosts | None | `skein hand` over ssh |
 
 ### Recovery
@@ -66,9 +66,9 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 
 | Platform | Mechanism | State |
 |---|---|---|
-| macOS | Seatbelt through `sandbox-exec` | One-file read and read-only `exec` implemented; a view that can write comes with M2 |
+| macOS | Seatbelt through `sandbox-exec` | One-file read and read-only `exec` implemented; a view that can write comes with Change |
 | Linux | `bwrap` as an external program | Not implemented; refuses |
-| FreeBSD | Dedicated low-privilege account over ssh | Not implemented; refuses |
+| FreeBSD | Dedicated low-privilege account over ssh | Parked (`ADR-0016`). Not implemented; refuses |
 
 Unsupported confinement refuses to run (`I-4`). Apple Container stays an optional later host for Linux-only or untrusted work, under the constraints in `ADR-0006` decision 5.
 
@@ -121,16 +121,26 @@ Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and 
 
 ## 5. Roadmap
 
-*(Live status and stop gates are in `HANDOFF.md`. Phases 0, 1 and 2A are complete. This table replaces Phases 2B to 4.)*
+*(Live status and stop gates are in `HANDOFF.md`. Phases 0, 1 and 2A, the gate and M1 are complete. The steps have names because M2 to M5 mean something else in older documents: `ADR-0016`.)*
 
-| Milestone | Delivers | Done when |
+Nothing enters the runtime without the interaction that needs it, except facts that vanish if nobody writes them down. What a step adds to the screen it adds to the shell, under the same word. A step ends with use, and what that teaches comes before the rest of this table.
+
+| Step | He can | It is done when |
 |---|---|---|
-| **Gate** | One command that runs every test and the dependency check; the flaky mock server fixed | Repeated full runs pass |
-| **M1 Ask** (accepted 2026-12-23) | Journal v2, errors returned to the model, read-only `exec`, tools on live streams, key file, limits, anchor. Role `look` | A real question about this repository is answered with valid references, and a killed run resumes. Then a second task from outside Skein |
-| **M2 Change** | `edit`, network, read-only macOS tools, snapshots, undo, checks. Roles `dev`, `research`, `host` | Three reviewed changes merged, one outside Skein |
-| **M3 Live in it** | `skein chat`, interrupt, resume, child agents, model choice per task | Ten sessions with no manual state repair. **The owner decides whether to continue** |
-| **Energy** | Measured local energy (J) for each task, from the system's own counters. Needs M2's checks, to know which tasks passed; must finish before M4 is judged | Every M4 task, failed attempts included, reports joules for Skein, the commands it runs and any local model server, each with its scope and coverage. Repeating the same task shows how large the noise is. Anything that cannot be measured reads `unavailable`. Energy used at the provider reads `not observable`: never zero, never estimated |
-| **M4 Long haul** | Context stubs, explicit handoff to a fresh thread | No loss in pass rate, with dollars, joules and seconds per completed task each reported on its own against the same tasks without the change. At least one falls beyond the noise, and any that rises is stated. Prompt tokens are evidence for why, never the success criterion |
-| **M5 Reach** | `skein hand` over ssh to Mini, then Lando2, then Linux | A real FreeBSD diagnosis finishes with no provider key on that host |
+| **Open** | Type `skein`. See his real assignments, read an answer while it is written, look closer at any output or source, find an old conversation, choose the model, see what it cost, stop it. Close the window or lose the connection, and the work goes on | For a week his questions about code and texts go to Skein and not to another tool. He has closed it three times in the middle of an answer and found the answer finished |
+| **Steer** | Speak while it works, now or for later; take it back; be asked without being stopped; read on the phone what happened, and answer there | A long investigation in which he has redirected the work, answered a question later, and gone on from the phone. No message is lost when the process is killed at any step |
+| **Change** | Let it edit, test, commit and push, within a reach he gave; read the changes; take them back; show it a picture; hand the work over to a fresh thread, with what it needs, explicitly | Three reviewed changes merged, one outside Skein. Ten sessions without repair by hand. **The owner decides whether to continue** |
+| **Delegate** | Give parts to helpers, then to many; see answers by question and by source; one budget | One investigation with at least eight workers, its lead killed once. Copies of one source are not counted as several |
+| **Further** | See the energy of a task; work on other computers; longer contexts | See below |
 
-Energy is a first-class objective, not an optional optimization (owner decision, 2026-12-23). M5's first step may come before M4. The journal is the critical path; the route and the view can proceed beside it once `Effect` and `Receipt` are agreed.
+**Open comes in slices that can each be used:** his real assignments, to read; then asking, with live text and work that goes on without the window; then models. Whether the `read` tool, the strict cap and its ledger then leave is decided by the owner at its end; their tests move first, and old ledgers stay readable (`I-15`). The application never holds the work: it starts an assignment and only follows it.
+
+**Change also brings** what M2 had: network for commands, read-only macOS tools, snapshots and undo, checks, and the roles `dev`, `research` and `host`. How a command gets the network is still open.
+
+**Anthropic's own API is an optional route** (`ADR-0016`). No step waits for it.
+
+**Further, in this order:**
+
+- **Energy** follows Change, whose checks say which tasks passed, and comes before shorter contexts are judged. It is a first-class objective, not an optional optimization (owner decision, 2026-12-23). Measured local energy (J) for each task, from the system's own counters. Done when every task compared, failed attempts included, reports joules for Skein, the commands it runs and any local model server, each with its scope and coverage. Repeating the same task shows how large the noise is. Anything that cannot be measured reads `unavailable`. Energy used at the provider reads `not observable`: never zero, never estimated.
+- **Longer contexts:** stubs in place of old outputs. Done when there is no loss in pass rate, with dollars, joules and seconds per completed task each reported on its own against the same tasks without the change. At least one falls beyond the noise, and any that rises is stated. Prompt tokens are evidence for why, never the success criterion.
+- **Other computers:** `skein hand` over ssh to Mini, then Linux. Done when a real diagnosis of another computer finishes with no provider key on that host. FreeBSD (Lando2) is parked. Its first step may come earlier.

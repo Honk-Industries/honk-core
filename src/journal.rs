@@ -4,7 +4,7 @@
 //! An assistant message is the receipt of a model call. Everything else is derived: what the
 //! model sees (`render`), what happens next (`next`) and which effects are open.
 
-use crate::durability::{publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
+use crate::durability::{is_locked, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
@@ -359,6 +359,11 @@ pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
     Ok((t, tail))
 }
 
+/// Whether a process works on this thread. Asks without taking the lock or creating it (`I-11`).
+pub fn in_use(dir: &Path) -> Result<bool, String> {
+    is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
+}
+
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
     ExclusiveLock::try_acquire(&dir.join(LOCK))
         .map_err(|e| format!("flock error: {e}"))?
@@ -566,10 +571,15 @@ pub fn export(dir: &Path) -> Result<Value, String> {
         let (t, tail) = read(dir)?;
         (2, serde_json::to_value(&t.records).map_err(|e| e.to_string())?, tail)
     };
+    Ok(exported(format, records, tail))
+}
+
+/// The export of a thread that was read already.
+pub fn exported(format: u32, records: Value, tail: Tail) -> Value {
     let tail = match tail {
         Tail::Clean => "clean".to_string(),
         Tail::Torn { detail, .. } => format!("torn: {detail}"),
         Tail::Corrupt { detail, .. } => format!("corrupt: {detail}"),
     };
-    Ok(json!({"skein_export": 1, "format": format, "tail": tail, "records": records}))
+    json!({"skein_export": 1, "format": format, "tail": tail, "records": records})
 }

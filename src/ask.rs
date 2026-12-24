@@ -27,6 +27,11 @@ Usage: skein ask [options] \"question\"
   --resend          allow repeating a request that may already have been paid for
   --accept-unknown-cost   go on although an earlier cost is unknown and cannot be estimated
 
+  skein                 open the application
+  skein desk            every assignment and how it stands          --json: as data
+  skein open <name>     a conversation; without a terminal, as text   --json: as data
+  skein all | turns | cost | refs | copy <name>, skein find <words>, skein help
+
   skein fork --thread <name> [--role <name>]     continue a copy of a thread as a new one
   skein fork --thread <folder> --to <new folder>   the same, for threads of `skein run`
 
@@ -37,9 +42,13 @@ fn home() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home.ok_or("HOME is not set to a folder")?))
 }
 
+pub fn state_folder() -> Result<PathBuf, String> {
+    Ok(home()?.join(".local/state/skein"))
+}
+
 /// One folder for every stored thread, whichever command runs it.
 pub fn anchors() -> Result<PathBuf, String> {
-    Ok(home()?.join(".local/state/skein/anchors"))
+    Ok(state_folder()?.join("anchors"))
 }
 
 struct Places {
@@ -54,7 +63,7 @@ impl Places {
         let home = home()?;
         let places = Self {
             config: home.join(".config/skein"),
-            threads: home.join(".local/state/skein/threads").join(role),
+            threads: state_folder()?.join("threads").join(role),
             anchors: anchors()?,
         };
         DirBuilder::new()
@@ -240,10 +249,10 @@ fn footer(t: &Totals, cfg: &SkeinConfig, spend: Option<Spend>, seconds: f32) -> 
 
 /// What the operator can do after a failure, from what the thread and the error say.
 fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
-    let role = if role == "look" { String::new() } else { format!(" --role {role}") };
-    let ask = format!("skein ask{role} --thread {name}");
+    let flag = role_flag(role);
+    let ask = format!("skein ask{flag} --thread {name}");
     if error.contains("skein fork") {
-        return format!("skein fork{role} --thread {name}");
+        return format!("skein fork{flag} --thread {name}");
     }
     if error.contains("--accept-unknown-cost") {
         let unanswered = journal::read(dir).is_ok_and(|(t, _)| t.last_call_unanswered());
@@ -256,16 +265,25 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
     if error.contains("stop line") {
         return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
     }
-    match journal::read(dir) {
-        Ok((_, Tail::Torn { .. })) => format!("skein recover --thread {}", dir.display()),
-        Err(_) | Ok((_, Tail::Corrupt { .. })) => {
-            format!("the thread is damaged; see what is left: skein export --thread {}", dir.display())
-        }
-        Ok((t, _)) if t.last_call_unanswered() => {
-            format!("{ask} --resend   (repeats the request, which may already count)\n   or: {ask} \"...\"")
-        }
-        Ok((t, _)) if t.next() == Next::Wait => format!("{ask} \"...\""),
-        Ok(_) => ask,
+    let ways = next_step(name, dir, role, &journal::read(dir));
+    let lines = ways.iter().map(|(way, note)| if note.is_empty() { way.clone() } else { format!("{way}   ({note})") });
+    lines.collect::<Vec<_>>().join("\n   or: ")
+}
+
+fn role_flag(role: &str) -> String {
+    if role == "look" { String::new() } else { format!(" --role {role}") }
+}
+
+/// The commands that go on with a thread as it stands, each with what has to be known about it.
+pub fn next_step(name: &str, dir: &Path, role: &str, read: &Result<(journal::Thread, Tail), String>) -> Vec<(String, &'static str)> {
+    let ask = format!("skein ask{} --thread {name}", role_flag(role));
+    let say = (format!("{ask} \"...\""), "");
+    match read {
+        Ok((_, Tail::Torn { .. })) => vec![(format!("skein recover --thread {}", dir.display()), "removes the unfinished last record")],
+        Err(_) | Ok((_, Tail::Corrupt { .. })) => vec![(format!("skein export --thread {}", dir.display()), "the thread is damaged; this shows what is left")],
+        Ok((t, _)) if t.last_call_unanswered() => vec![(format!("{ask} --resend"), "repeats the request, which may already count"), say],
+        Ok((t, _)) if t.next() == Next::Wait => vec![say],
+        Ok(_) => vec![(ask, "")],
     }
 }
 

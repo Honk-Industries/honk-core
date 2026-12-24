@@ -64,6 +64,57 @@ pub fn durable_sync_dir(dir: &Path) -> io::Result<DirSyncOutcome> {
     }
 }
 
+/// Whether some process holds the `flock` of a file, without taking it or creating the file. A file
+/// that is not there is free. An error means that it cannot be told, which is not the same.
+///
+/// On macOS and FreeBSD a `flock` is seen by `fcntl` from another process (flock(2), NOTES).
+#[cfg(not(target_os = "linux"))]
+pub fn is_locked(path: &Path) -> io::Result<bool> {
+    let file = match File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    unsafe {
+        let mut ask: libc::flock = std::mem::zeroed();
+        ask.l_type = libc::F_WRLCK as libc::c_short;
+        ask.l_whence = libc::SEEK_SET as libc::c_short;
+        match libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut ask) {
+            0 => Ok(ask.l_type != libc::F_UNLCK as libc::c_short),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+/// Linux keeps the two kinds of locks apart, but lists both.
+#[cfg(target_os = "linux")]
+pub fn is_locked(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let m = match fs::metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        other => other?,
+    };
+    listed(&fs::read_to_string("/proc/locks")?, libc::major(m.dev()), libc::minor(m.dev()), m.ino())
+}
+
+/// `1: FLOCK  ADVISORY  WRITE 1234 08:01:5678 0 EOF`. Some file systems report another device here
+/// than to `stat`, so the right file on another device is no answer.
+#[cfg(any(test, target_os = "linux"))]
+fn listed(locks: &str, major: u32, minor: u32, inode: u64) -> io::Result<bool> {
+    let mut elsewhere = false;
+    for line in locks.lines().filter(|l| l.contains(" FLOCK ")) {
+        let Some(file) = line.split_whitespace().find(|w| w.matches(':').count() == 2) else { continue };
+        let mut parts = file.split(':');
+        let device = [parts.next(), parts.next()].map(|p| p.and_then(|p| u32::from_str_radix(p, 16).ok()));
+        if parts.next().and_then(|p| p.parse().ok()) == Some(inode) {
+            if device == [Some(major), Some(minor)] {
+                return Ok(true);
+            }
+            elsewhere = true;
+        }
+    }
+    if elsewhere { Err(io::Error::other("a lock on a file of this number is listed for another device")) } else { Ok(false) }
+}
+
 /// Exclusive process lock (`flock`) enforcing single ownership across a whole operation.
 pub struct ExclusiveLock {
     _file: File,
@@ -243,4 +294,18 @@ fn collect_dir_tree(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed;
+
+    #[test]
+    fn a_listed_lock_belongs_to_one_file_on_one_device() {
+        let list = "1: POSIX  ADVISORY  WRITE 11 08:01:77 0 EOF\n2: FLOCK  ADVISORY  WRITE 12 fd:0a:5678 0 EOF\n";
+        assert!(listed(list, 0xfd, 0x0a, 5678).unwrap());
+        assert!(!listed(list, 0x08, 0x01, 77).unwrap(), "another kind of lock");
+        assert!(!listed(list, 0xfd, 0x0a, 567).unwrap());
+        assert!(listed(list, 0x08, 0x01, 5678).is_err(), "it cannot be told");
+    }
 }

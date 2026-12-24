@@ -1,0 +1,210 @@
+//! What happens to an assignment, as the interface is told it, and what the owner can do. Skein does
+//! not send all of these events yet; the pretend world of the checks does.
+
+use std::path::PathBuf;
+
+pub type Ms = u64;
+
+pub fn now() -> Ms {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ms)
+}
+
+/// What a reply cost, as recorded. In trillionths of a dollar, as Skein keeps it.
+/// How a step ended of which nothing was recorded, neither its end nor how long it took.
+pub const UNKNOWN_END: &str = "outcome unknown";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cost {
+    Settled(u64),
+    NotMetered,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// More reach. Only a numbered choice can grant it (I-13).
+    Reach,
+    /// Something was sent and no receipt came back (I-9).
+    Unknown,
+    /// The owner's preference. Words are as good as a number.
+    Choice,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub id: String,
+    pub kind: Kind,
+    pub title: String,
+    /// Label and full text. Never shortened anywhere.
+    pub facts: Vec<(String, String)>,
+    /// What the choice is called, and what it does.
+    pub choices: Vec<(String, String)>,
+    /// What waits for this, and what does not.
+    pub waits: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Question {
+    pub text: String,
+    /// Answers the lead said it would tell apart. A worker picks one or says "none of these".
+    pub positions: Vec<String>,
+}
+
+/// What a worker hands back. All of it is written by the worker itself: showing it costs no request.
+#[derive(Clone, Debug, Default)]
+pub struct Back {
+    pub answer: String,
+    pub position: Option<usize>,
+    pub sources: Vec<String>,
+    pub doubt: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Ev {
+    /// `question` ties a worker to one of its lead's questions.
+    /// `timed`: whether the times of what follows are when it happened.
+    Open { title: String, role: String, route: String, reach: String, question: Option<usize>, timed: bool },
+    /// Begins a piece of work: `Open`, or a later message from the owner.
+    Turn,
+    Plan(Vec<Question>),
+    Limits { warn: u64, stop: u64 },
+    /// The owner's words arrived at Skein. `after` waits for the end of the work.
+    Queued { id: String, text: String, after: bool },
+    /// The agent has been given them.
+    Heard { id: String, text: String },
+    /// Not in the journal yet. May vanish.
+    Partial(String),
+    /// Only in a recording: what the owner is typing.
+    Draft(String),
+    /// From here on another model answers.
+    Route(String),
+    Text(String),
+    Tool { id: String, verb: String, arg: String },
+    ToolEnd { id: String, end: String, ok: bool, out: Vec<String>, cut: u64, ms: Ms },
+    Request { id: String, hold: u64 },
+    /// `None`: nobody reported how much text it was.
+    Reply { id: String, cost: Cost, tin: Option<u64>, cached: Option<u64>, tout: Option<u64> },
+    /// Sent, and nothing came back. Not repeated by Skein.
+    Lost(String),
+    /// In the queue of a limit; the text says whose.
+    Waiting(String),
+    /// Decided without the owner, for later review.
+    Judged { what: String, why: String, back: String },
+    Refused { what: String, why: String },
+    Ask(Ask),
+    Answered { id: String, text: String, granted: Option<String> },
+    Withdrawn { id: String, why: String },
+    Handed(Back),
+    Check { cmd: String, ok: bool },
+    Failed { why: String, way: String },
+    Stopped(String),
+    Done,
+}
+
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub at: Ms,
+    /// `heat-pumps` or `heat-pumps/quotes-north`.
+    pub who: String,
+    pub ev: Ev,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Start { name: String, text: String },
+    Tell { who: String, text: String, after: bool },
+    Untell { id: String },
+    /// Do not finish the step: read what I said now.
+    Hurry { who: String },
+    Route { who: String, route: String },
+    Stop { who: String },
+    Again { who: String },
+    Answer { id: String, pick: Option<usize>, words: String },
+    /// Looked at. Quiets an alert, resolves nothing.
+    Seen { who: String },
+    Name { who: String, name: String },
+    PutAway { who: String },
+}
+
+#[derive(Clone, Debug)]
+pub struct Did {
+    pub at: Ms,
+    /// Chosen by the client. The same id never takes effect twice.
+    pub id: String,
+    pub act: Act,
+}
+
+/// What Skein itself says about an assignment. Where there is none, its events say it all.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fact {
+    pub state: String,
+    pub detail: String,
+    /// The commands that go on with it, and what to know about each. None while something works on it.
+    pub go_on: Vec<(String, String)>,
+    pub changed: Ms,
+    /// When Skein was asked.
+    pub asked: Ms,
+}
+
+/// Where assignments come from and where what the owner does goes to.
+pub trait World {
+    /// Everything that is known to have happened, in the order of time.
+    fn events(&self) -> Vec<Event>;
+    fn act(&mut self, act: Act) -> Result<Did, String>;
+
+    fn did(&self) -> &[Did] {
+        &[]
+    }
+    fn fact(&self, _who: &str) -> Option<&Fact> {
+        None
+    }
+    /// A file that grows when something new has happened.
+    fn log(&self) -> Option<PathBuf> {
+        None
+    }
+    /// It has grown, or something that was asked for has come.
+    fn wake(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Ask how everything stands now. For a world that does not say it by itself.
+    fn look(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    /// When it was asked. `None`: it says by itself when something happens.
+    fn looked(&self) -> Option<Ms> {
+        None
+    }
+    /// All of one conversation is about to be shown. With `anew`, as it is now.
+    fn need(&mut self, _who: &str, _anew: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// All of all conversations is about to be searched. Wakes the interface when it is there.
+    fn need_all(&mut self) {}
+    fn is_reading(&self) -> bool {
+        false
+    }
+    /// How many conversations a search cannot look into.
+    fn unread(&self) -> usize {
+        0
+    }
+    /// Why an act cannot be done here at all, and what can.
+    fn refuses(&self, _act: &Act) -> Option<String> {
+        None
+    }
+    /// Whether a word of `VERBS` does something here.
+    fn knows(&self, _verb: &str) -> bool {
+        true
+    }
+    /// Whether words can be sent from here.
+    fn listens(&self) -> bool {
+        true
+    }
+    /// The models a role allows.
+    fn routes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// From when on a report tells, if no interface was closed before.
+    fn since(&self) -> Ms {
+        0
+    }
+}

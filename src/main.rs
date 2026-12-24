@@ -5,6 +5,7 @@
 //!
 //! Subcommands:
 //!   skein ask, skein fork: see `ask.rs`
+//!   skein, skein desk, skein open: see `desk.rs`
 //!   skein run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
 //!       Without --prompt, an interrupted thread continues from its last record. If that would
 //!       repeat a model call that may have been billed, it stops; --resend allows it.
@@ -17,6 +18,7 @@
 //!   skein ledger writeoff --config <path> --op-id <id> --reason <text>
 
 mod ask;
+mod desk;
 
 use skein::config::SkeinConfig;
 use skein::engine::{
@@ -75,11 +77,15 @@ fn default_op_id() -> String {
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
+    if args.len() < 2 && !desk::is_for_a_person() {
         eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|ledger>, see README.md", ask::USAGE);
         std::process::exit(2);
     }
-    let res = match args[1].as_str() {
+    let word = args.get(1).map_or("", String::as_str);
+    let res = match word {
+        "" | "desk" | "open" | "all" | "turns" | "cost" | "refs" | "find" | "copy" | "goose" | "help" => {
+            desk::data(&args[1..]).unwrap_or_else(|| desk::app(&args[1..]))
+        }
         "ask" => ask::ask(&args[2..]),
         "fork" => ask::fork(&args[2..]),
         "run" => cmd_run(&args[2..]),
