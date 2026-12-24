@@ -1,13 +1,14 @@
 # Skein Session Handoff
 
-**Date:** 2026-12-23
+**Date:** 2026-12-24
 **Current status: the step Open has begun** (`ADR-0016`, `ARCHITECTURE.md` section 5). M1 was accepted on 2026-12-23.
 
 - **Authorized by the owner (2026-12-23):** the five steps in their order, the prototype as the application with its two Unicode libraries, and the changes to `I-5`, `I-6`, `I-7` and `I-20`. Then the first slice of Open: `skein` shows the real assignments, read-only. **What he learns from using it decides what comes next.** The other proposals of the [capability audit](reviews/2026-12-23-capability-audit.md) wait until an interaction needs them.
-- **Not authorized:** paid requests, to Anthropic or anyone else, until he has set an allowance.
+- **Not authorized:** paid requests by agents or tests, to anyone, until he has set an allowance. His own use does not count against the allowance for tests (owner, 2026-12-24).
 - **FreeBSD is parked (owner, 2026-12-23):** no compatibility for now, to be revisited when he says so (`ADR-0016`). The evidence in sections 1 to 3 is history. Nothing waits for it.
 - **Built, first slice of Open:** `skein desk` and `skein open` in the core (`src/desk.rs`), the application in `app/` (its README has the parts and the known limits). It only looks: the desk, conversations, outputs, sources, references, search and cost, on the screen and as text. It says when it was asked, because nothing tells it yet that something has changed. The front end grew from the prototype; `proto/tui` stays as the record of it. Gate: 119 Rust tests, 13 sign-in tests, 268 checks of the application, 8,005 core lines, 7,576 in the application, on macOS arm64. Review: `reviews/2026-12-23-open-first-slice-review.md`.
-- **Next, after he has used it:** asking from the application, with work that outlives the window (the second slice). It needs parts of the draft `ADR-0011`, which is not decided.
+- **Built, second slice of Open, "ask, leave, come back" (2026-12-24):** asking, going on and stopping from the application and the shell; work that outlives its window; live text; threads that keep their folder, prompt and route; events instead of raw records for front ends (`src/events.rs`). Lifecycle and deletions: `ADR-0017`. Review: `reviews/2026-12-24-ask-leave-come-back-review.md`.
+- **Now: a week of his real use decides what comes next.** The gate: in 7 days, 10 real questions about at least 2 folders, at least half not about Skein, 3 answers left in the middle, and a line noted whenever he goes to another tool. At least 7 stayed, or were left only to edit: a narrow Change, provisionally before Steer. Wrong answers: a better model. Could not redirect it: Steer. Fewer than 5 questions: think again.
 
 - **What the acceptance covers:** useful investigative work, live inference, confined execution and recovery. It does not say that Skein or Luna completes tasks correctly: the task from outside Skein has no fully correct answer yet.
 - **Interface work, offline (2026-12-23):** the owner approved three things and they are done: `/goose` stays gone (branch `proto/tui`), the reference experiment (`reviews/2026-12-23-reference-experiment.md`) and `INTERFACE.md`. References followed by their text are built in the prototype (owner's go-ahead, same day), to be judged in daily use; they are in the application now. The desk exercise with about forty assignments is separate and not begun.
@@ -149,18 +150,14 @@ Authoritative archives live in `bench/phase0/results/` and `reviews/2026-12-20-p
 
    | Invariant | Gap | Closed by |
    |---|---|---|
-   | `I-7` | A strict cap on loopback resets if its ledger is deleted, restored or resolved from another directory | Removal of the ledger as an authority |
    | `I-13` | A command can read the environment and arguments of the operator's other programs (`L-17`). Skein's key is never there, which `tests/view.rs` checks, but other secrets may be | No sandbox rule prevents it. Keep secrets out of environments |
-   | `I-5` | A service tier is neither sent nor checked. Effort can be set only on subscription routes. A data policy cannot be named. The journal does not tell what was requested from what was reported | Open, with the choice of models |
+   | `I-5` | A service tier is neither sent nor checked. Effort can be set on subscription and OpenRouter routes. A data policy cannot be named. The journal does not tell what was requested from what was reported | Open, with the choice of models |
    | `I-6`, `I-7` | No computed cost: a metered route whose provider reports none is recorded as unknown | With the first such route |
    | `I-14` | Delegation does not exist yet | Delegate |
-   | `I-20` | A message is recorded without its origin. Today only `skein ask` and `skein run` write one, from their arguments | Open, with asking from the application |
    | `I-16` | No release process | Not scheduled |
    | `I-17` | The gate is run by hand, not by CI. It names dedicated tests for five of the six zero-tolerance suites in `BENCHMARK.md`; the storage suite's tests run but are not named | Not scheduled |
 
-   **Found by the capability audit (2026-12-23), each to be closed in Open:** `skein ask` ignores piped text without a word; a closed pipe ends it with a panic; every failure has the same exit code; a lost window ends the run; a model chosen with `--route` is forgotten at the next question; an edited role changes the prompt of threads that already run.
-
-   **Defect, to correct before Change:** `src/exec.rs` passes a command's time limit to `ulimit -t` as well, which limits CPU time, not elapsed time. CPU time adds up over threads, so a parallel compiler can be killed long before its limit. Shown with the same `ulimit` call: under a 4-second limit, a process with 1 busy thread ended after 4.0 seconds and one with 8 after 0.6. The default limit is 60 seconds.
+   **Found by the capability audit (2026-12-23):** piped text, closed pipes, exit codes, lost windows, forgotten routes and changed prompts are closed.
 
    Also not built: one HTTP agent per turn, planned with the route repairs. Skein still opens a new connection for each request. `RESEARCH.md` section 3.3 found no case for changing that.
 

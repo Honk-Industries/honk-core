@@ -2,8 +2,7 @@
 //!
 //! Scale: 1 USD = 1_000_000_000_000 pico-dollars (`PICO_PER_USD = 10^12`).
 //! Every monetary calculation uses checked `i128` arithmetic — zero floating-point
-//! rounding drift across aggregation, and conservative upward (ceiling) rounding
-//! for pre-dispatch spending reservations.
+//! rounding drift across aggregation, and conservative upward (ceiling) rounding.
 //!
 //! Strictly distinguishes:
 //! - `BillingStatus::VerifiedZero`: explicitly verified $0.00 (free/local/100%-cache-free route).

@@ -26,16 +26,17 @@ Early. The foundation works, and the first agent on top of it, `skein ask`, has 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused within the same home folder.
-- An application to look at all of that: `skein`. It shows every assignment as it stands, opens the conversations, the outputs and the files they rest on, and says when a line is no longer the line that was meant. For now it only looks.
-- Hard spending caps on local routes, and a stop line by estimate on paid ones.
+- An application for all of that: `skein`. It asks, goes on and stops, shows the answer while it is written, opens the outputs and the files an answer rests on, and says when a line is no longer the line that was meant.
+- Work that goes on when its window closes. Come back to it from any window, with its folder, prompt and route as they were.
+- A stop line by estimate for each thread on paid routes.
 - A model on your ChatGPT plan, signed in through your browser.
-- Two confined tools, on macOS, with any route: reading a file, and running shell commands that can read the folders you name but change nothing and reach no network.
+- Shell commands, on macOS, with any route. They can read the folders you name but change nothing and reach no network.
 
 **Does not work yet**
 
 - Editing files, or running commands that change anything.
 - A hard spending cap on live providers. It needs a guaranteed maximum price, and no provider offers one, so Skein refuses to pretend. The stop line is a good brake and not a wall: when a cost is unknown, the real total can exceed the estimate.
-- Asking from the application. Questions still start in the shell, with `skein ask`.
+- Telling it something while it works. Words typed meanwhile wait in the line, and it says so.
 - Linux. FreeBSD is parked.
 
 If you want an agent for this afternoon, use a different one. There are several good ones, and [`RESEARCH.md`](RESEARCH.md) compares eight.
@@ -55,7 +56,7 @@ You reach them through an application and through the shell, with the same words
 
 The view carries most of the weight. Most agents ask permission for each command, and people learn to press yes. Skein will ask only when a command needs to reach further than you already allowed.
 
-It is approved. The journal, the loop, the routes and a read-only view are built; the application can look. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md) and [`ADR-0016`](ADR/0016-the-application-comes-first.md), and the steps are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+It is approved. The journal, the loop, the routes and a read-only view are built, and the application can ask. The reasoning is in [`ADR-0008`](ADR/0008-journal-view-loop-route-and-effect-recovery.md), [`ADR-0016`](ADR/0016-the-application-comes-first.md) and [`ADR-0017`](ADR/0017-the-operating-system-carries-the-lifecycle.md), and the steps are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Try it
 
@@ -115,13 +116,20 @@ skein ask "Where are timeouts handled?"
 skein ask --thread 1f2e3d4c "And who calls that?"   # go on with a thread
 skein ask --thread 1f2e3d4c                         # finish one that was interrupted
 skein fork --thread 1f2e3d4c                        # continue a copy as a new thread
+git diff | skein ask "What could break?"            # piped text goes along, marked as piped
+
+skein new "..."                                     # the same as ask, without staying to watch
+skein watch 1f2e                                    # follow it; leaving does not stop it
+skein stop 1f2e                                     # ends it. What is done is kept
 ```
+
+In a terminal the work goes on if the window closes; Ctrl-C stops it. A thread stays with the folder, the prompt and the route it began with. If one of them cannot be used any more, Skein refuses and names the flag that says what you mean: `--here` or `--route`.
 
 If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed.
 
 The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees. On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
 
-### Look at it
+### Or in the application
 
 ```sh
 skein                            # opens the application: ← and → go out and in, ? helps
@@ -132,7 +140,7 @@ skein find "journal lock"
 skein desk --json                # what the application itself is given
 ```
 
-Start it in the folder a conversation was about, and the files it names open where they stand. It never writes to a thread, starts no request and does nothing while you do nothing. What another window is working on is shown as it was when you came; Ctrl-L looks again.
+What you type begins an assignment about the folder you started it in. Files that an answer names open from the folder the conversation is about, wherever you are. The open conversation follows by itself; the desk is as it was when you came, and Ctrl-L looks again. It does nothing while you do nothing.
 
 A goose may be asleep on your desk. `/goose` sends her away, and she stays away.
 
@@ -162,9 +170,6 @@ skein recover --thread ./threads/demo
 
 # everything in a thread, as JSON
 skein export --thread ./threads/demo
-
-# what a local budget has spent
-skein ledger status --ledger ./ledger
 ```
 
 `skein run` prints JSON, including whether the cost was settled, verified as zero, or unknown.

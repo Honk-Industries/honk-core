@@ -4,7 +4,7 @@
 - Date: 2026-12-23
 - Deciders: Sein
 - Supersedes: in part, `ADR-0001` (four-layer structure), `ADR-0002` (the five axes as binding structure, kept as vocabulary; the capability router), `ADR-0005` (rule 7, for FreeBSD confinement of arbitrary commands only), `ADR-0006` (decision 4 for live routes; the shared `ExecutionBackend` contract in decision 5, whose Apple Container constraints remain; the separate front-end repository in decision 6), `ADR-0007` (blocking on every uncertain effect; the ledger as a second authority for cost)
-- Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only); `ADR-0010` in part (section 4: stale copies are detected within one ownership registry, not on the whole machine)
+- Superseded by: `ADR-0009` in part (section 5: the stop line and its defaults cover metered routes only); `ADR-0010` in part (section 4: stale copies are detected within one ownership registry, not on the whole machine); `ADR-0017` in part (section 5, strict caps; section 7, request ids)
 
 The owner formally approved this design on 2026-12-23, together with the M1 to M5 roadmap (`ARCHITECTURE.md` section 5). It is Skein's authoritative design. It changes only through later evidence and documented decisions. Authorization to start work is tracked in `HANDOFF.md`.
 

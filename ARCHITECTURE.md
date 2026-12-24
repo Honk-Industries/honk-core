@@ -1,6 +1,6 @@
 # Skein Architecture
 
-The accepted architecture as of `ADR-0008` (2026-12-23), with the order of work of `ADR-0016` (2026-12-23). It describes the target. The code has the journal, the loop, the routes, a read-only view and `skein ask`; the table in section 2 shows what is left, and `HANDOFF.md` tracks progress.
+The accepted architecture as of `ADR-0008` (2026-12-23), with the order of work of `ADR-0016` (2026-12-23) and the lifecycle of `ADR-0017` (2026-12-24). It describes the target. The code has the journal, the loop, the routes, a read-only view and `skein ask`; the table in section 2 shows what is left, and `HANDOFF.md` tracks progress.
 
 See `INVARIANTS.md` for binding contracts, `PRD.md` for product requirements, `ADR/` for decisions and their reasons, and `RESEARCH.md` for sources.
 
@@ -40,16 +40,17 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Area | Today | Target |
 |---|---|---|
 | Framing | One parser, `src/frame.rs` | Done |
-| Journal | `src/journal.rs`: records `open`, `say`, `intent`, `receipt`. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in Change |
+| Journal | `src/journal.rs`: records `open`, `terms`, `say`, `intent`, `receipt`, `end`, each with its time. A thread keeps the folder, prompt, readable folders and route it began with until the owner says otherwise. Tool output and raw replies stored, so every request can be rebuilt byte for byte. Older threads are read-only (`src/v1.rs`) | Add `mark` and `resolve` in Change |
 | Loop | One loop in `src/engine.rs`, driven by the journal. Denials and tool errors return to the model as results | Done |
 | Route | Chat Completions and Responses, streamed or not. Exact model match, OpenRouter pinned, response id kept. A new HTTP agent per request | One agent per turn, to reuse the connection. Not built, and its benefit is unmeasured |
-| Tools | `read`, and `exec` that can only read, on any route | `read`, `edit`, `exec`, inside the view |
-| Permission | `exec`: the view. `read`: path globs in `src/policy.rs` | The view. Asking happens only to widen it |
+| Tools | `exec` that can only read, on any route | `read`, `edit`, `exec`, inside the view |
+| Permission | The view | Asking happens only to widen it |
 | Credentials | Private file with mode `0600`, denied by the view. No environment setting | Done; every later view must deny it too |
-| Spending | Strict cap on loopback. Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription use kept apart from money (`ADR-0009`) | Receipts authoritative and the ledger no longer an authority (`I-7`) |
+| Spending | Each thread's own record is the only account. Stop line on estimated exposure for metered live routes, with no guaranteed bound; subscription use kept apart from money (`ADR-0009`) | Done |
+| Lifecycle | Work is a forked child that outlives its window; the system names it, a signal stops it, a kqueue wakes whoever follows (`ADR-0017`, `src/follow.rs`) | The same on Linux |
 | Stale copies | Anchor outside the thread, for every stored thread, in the operator's home folder. The engine will not run one without it. `skein fork` is the way on | Done. That folder is the one ownership registry `I-10` covers (`ADR-0010`) |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
-| Front end | `skein ask` in the terminal; `skein run` prints JSON. `skein` alone opens the application in `app/`, which shows the real assignments and cannot act on them yet; `skein desk` and `skein open` say the same as text | The application is a client that knows only what the shell can know, using the versioned, replayable event/RPC protocol of `ADR-0008` section 7. The same words after a slash and in the shell |
+| Front end | `skein ask` in the terminal; `skein run` prints JSON. `skein` alone opens the application in `app/`: it asks, goes on, stops, and follows the open conversation. It is a client of versioned events (`src/events.rs`) and knows only what the shell can know | The rest of the words of `INTERFACE.md`: steer, name, put away, models |
 | Remote hosts | None | `skein hand` over ssh |
 
 ### Recovery
@@ -66,7 +67,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 
 | Platform | Mechanism | State |
 |---|---|---|
-| macOS | Seatbelt through `sandbox-exec` | One-file read and read-only `exec` implemented; a view that can write comes with Change |
+| macOS | Seatbelt through `sandbox-exec` | Read-only `exec` implemented; a view that can write comes with Change |
 | Linux | `bwrap` as an external program | Not implemented; refuses |
 | FreeBSD | Dedicated low-privilege account over ssh | Parked (`ADR-0016`). Not implemented; refuses |
 
@@ -115,7 +116,7 @@ Recorded before `ADR-0008`. Veto hooks, `allow | ask | deny` command rules, and 
 | **Resident `skein-node` daemon** | Deferred (`ADR-0008`) | Confined commands over ssh cover the known need without a listener, an inbox or a provider key on the far host. |
 | **Capsicum for arbitrary commands** | Rejected (`ADR-0008`) | It removes global namespaces that ordinary programs need even to fork and exec. A dedicated account is used instead. |
 | **Command-pattern approval** | Rejected (`ADR-0008`) | Flags carry almost no information about shell scripts, and approvals become automatic. |
-| **Strict caps on live routes** | Rejected (`ADR-0008`) | No provider offers an enforceable complete bound, and worst-case reservations exceed real spend by orders of magnitude. |
+| **Strict caps** | Rejected (`ADR-0008`, `ADR-0017`) | No provider offers an enforceable complete bound, and worst-case reservations exceed real spend by orders of magnitude. |
 
 ---
 
@@ -133,7 +134,7 @@ Nothing enters the runtime without the interaction that needs it, except facts t
 | **Delegate** | Give parts to helpers, then to many; see answers by question and by source; one budget | One investigation with at least eight workers, its lead killed once. Copies of one source are not counted as several |
 | **Further** | See the energy of a task; work on other computers; longer contexts | See below |
 
-**Open comes in slices that can each be used:** his real assignments, to read; then asking, with live text and work that goes on without the window; then models. Whether the `read` tool, the strict cap and its ledger then leave is decided by the owner at its end; their tests move first, and old ledgers stay readable (`I-15`). The application never holds the work: it starts an assignment and only follows it.
+**Open comes in slices that can each be used:** his real assignments, to read; then asking, with live text and work that goes on without the window; then models. The `read` tool, the strict cap and its ledger have left (`ADR-0017`). The application never holds the work: it starts an assignment and only follows it.
 
 **Change also brings** what M2 had: network for commands, read-only macOS tools, snapshots and undo, checks, and the roles `dev`, `research` and `host`. How a command gets the network is still open.
 

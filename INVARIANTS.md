@@ -2,7 +2,7 @@
 
 Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
 
-`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. `ADR-0010` narrowed `I-10` the same day. `ADR-0016` amended `I-5`, `I-6` and `I-7` and added `I-20` on 2026-12-23. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
+`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. `ADR-0010` narrowed `I-10` the same day. `ADR-0016` amended `I-5`, `I-6` and `I-7` and added `I-20` on 2026-12-23. `ADR-0017` amended `I-7`, `I-8`, `I-9`, `I-15` and `I-17` on 2026-12-24. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
 
 ## EXECUTION
 
@@ -20,13 +20,13 @@ Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant
 
 **I-6 Honest billing:** Recorded cost is provider-settled, computed from reported tokens and a dated price list (metered routes that report no cost), verified zero with a reason, not metered (subscription routes only), or unknown. The states are never merged or passed off for one another, and never added up as spending; only the stop line of `I-7` adds them, as an exposure that is called an estimate. What was actually spent, what tokens would cost at API prices and what a plan was used for are three measures, and each is named wherever it appears. Computed costs and estimates are never actual expenditure; missing cost is never zero. Subscription quota is never expressed as money, and quota the provider does not report is unknown.
 
-**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost, plus computed cost, plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Skein says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
+**I-7 Enforceable limits:** Only a limit that can be enforced is called a cap, and today only the provider's own limit on a key is one. Metered live routes use a stop line on estimated exposure: settled cost, plus computed cost, plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Skein says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Overrides explicitly raise a limit, never erase liability.
 
 ## STATE AND RECOVERY
 
-**I-8 One truth per thread:** Each thread has one authoritative, append-only, sequenced, single-writer store. Derived indexes and caches are disposable and rebuildable. The thread's receipts are authoritative for its cost; spend totals are such an index, except for reservations under a strict cap. Stored content is never shared between threads.
+**I-8 One truth per thread:** Each thread has one authoritative, append-only, sequenced, single-writer store. Derived indexes and caches are disposable and rebuildable. The thread's receipts are authoritative for its cost; spend totals are such an index. Stored content is never shared between threads.
 
-**I-9 External effects:** Persist intent before dispatch and receipt afterward. A missing receipt means the outcome is unknown; it is reported as unknown and never automatically retried. An external effect with an unknown outcome blocks other external effects until the operator answers. Any held reservation stays held, and authority is rechecked on resume.
+**I-9 External effects:** Persist intent before dispatch and receipt afterward. A missing receipt means the outcome is unknown; it is reported as unknown and never automatically retried. An external effect with an unknown outcome blocks other external effects until the operator answers. Authority is rechecked on resume.
 
 **I-10 Backups are not execution authority:** Restored copies can be independently inspected and exported, but cannot spend or act without reconciliation and exclusive ownership, or an explicitly authorized new epoch and budget. This covers threads that have an anchor in one ownership registry, the anchors folder in the operator's home folder. Copies run against another registry (normally: another `HOME`, account or computer), restores that take the registry back together with the thread, and copies of a thread without an anchor are not covered and not claimed (`ADR-0010`).
 
@@ -44,11 +44,11 @@ Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant
 
 ## LONG-TERM
 
-**I-15 User-owned data:** Old conversations and ledgers remain readable through documented formats and offline migrations. Destructive changes require explicit owner authorization.
+**I-15 User-owned data:** Old conversations remain readable through documented formats and offline migrations. Old ledgers are kept as they are, and nothing reads them any more (`ADR-0017`). Destructive changes require explicit owner authorization.
 
 **I-16 Release integrity:** Binaries and artifacts require authenticated SHA-256 digests checked out of band. No self-updater.
 
-**I-17 Earned complexity:** External first, one authoritative mechanism per responsibility, remove what is replaced. Core line budgets and dependency allowlists are machine-enforced.
+**I-17 Earned complexity:** External first, one authoritative mechanism per responsibility, remove what is replaced. Dependency allowlists are machine-enforced. Line counts are reported, and above a threshold they ask for a review, never for less readable code.
 
 **I-18 Idle means idle:** No inference, unsolicited network activity, polling, cache warming, periodic timers or idle redraws. Waiting for work is event-driven.
 
