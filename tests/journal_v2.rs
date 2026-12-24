@@ -212,7 +212,7 @@ fn cut_after_any_record_the_thread_goes_on() {
             assert_eq!(seen.lock().unwrap().len(), before, "stopping sends nothing");
         }
         if unanswered {
-            assert!(resumed.unwrap_err().contains("--resend"));
+            assert!(resumed.unwrap_err().contains("only on request"));
             go(&cfg, "resend", Go::Resend, &cut).unwrap();
             assert!(seen.lock().unwrap().len() > before);
         }
@@ -312,7 +312,7 @@ fn a_useless_reply_keeps_its_cost_and_the_thread_goes_on() {
         assert_eq!(m.status, ReplyStatus::Failed);
         assert_eq!(m.raw, reply, "the reply is kept as received");
         assert_eq!(matches!(m.billing, BillingOutcome::Settled { .. }), known, "{:?}", m.billing);
-        assert!(go(&cfg, "c", Go::Continue, &thread).unwrap_err().contains("--resend"));
+        assert!(go(&cfg, "c", Go::Continue, &thread).unwrap_err().contains("only on request"));
         assert_eq!(run(&cfg, "b", "again", &thread).unwrap(), "fine now");
     }
 }
@@ -404,7 +404,11 @@ fn old_threads_are_read_only() {
     assert_eq!(records[1]["payload"]["billing"]["kind"], records[5]["payload"]["billing"]["kind"]);
 
     let refused = Journal::open(&thread).err().unwrap();
-    assert!(refused.contains("skein export"), "{refused}");
+    assert!(refused.contains("can only be read"), "{refused}");
+    let skein = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_skein")).args(args).arg(&thread).env("HOME", &dir.0).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&skein(&["show", "-j"]).stdout).unwrap(), out, "and the shell shows the same");
+    let text = skein(&["show"]);
+    assert!(text.status.code() == Some(2) && String::from_utf8_lossy(&text.stderr).contains("try: skein show -j /"), "{text:?}");
     assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
 
     // A torn old thread still gives up everything before the damage.

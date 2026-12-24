@@ -469,7 +469,7 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
     let prefix = cut_before("HJNL2 3 ");
     let err =
         execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
-    assert!(err.contains("skein fork"), "{err}");
+    assert!(err.contains("copy of the thread"), "{err}");
     assert!(fs::read(&path).unwrap().starts_with(&prefix));
     assert_eq!(mock.request_count(), 2);
 }
@@ -529,7 +529,7 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     ]);
     assert!(!stale.status.success(), "stale restored copy must not dispatch");
     assert!(
-        stale.stderr.contains("skein fork"),
+        stale.stderr.contains("copy of the thread"),
         "expected the anchor's refusal, got: {}",
         stale.stderr
     );
