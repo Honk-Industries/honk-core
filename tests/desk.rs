@@ -370,6 +370,25 @@ fn the_last_answer_is_an_answer_or_nothing() {
     }
 }
 
+/// A crash cut the next question short. What was answered before it is not the last answer.
+#[test]
+fn a_damaged_thread_is_never_quietly_half_read() {
+    let h = Home::new();
+    drop(h.thread("look", "torn", vec![say("q"), request("a"), answer("a", "Old needle."), say("r")]));
+    let file = h.dir("look", "torn").join(journal::FILE);
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, &whole[..whole.len() - 9]).unwrap();
+    for args in [["show", "-l", "torn"], ["show", "-fl", "torn"]] {
+        let o = h.skein(&args);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.code() == Some(1) && o.stdout.is_empty(), "{o:?}");
+        assert!(err.contains("damaged") && err.ends_with("; try: skein show torn\n") && err.lines().count() == 1, "{err}");
+    }
+    let o = h.skein(&["search", "needle"]);
+    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "torn: Old needle.\n"));
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("skein: only a part of torn could be searched: "), "{o:?}");
+}
+
 /// Threads of `skein run`, which is gone, and those in the first format can still be read (`I-15`).
 #[test]
 fn a_thread_that_lies_elsewhere_can_be_read() {

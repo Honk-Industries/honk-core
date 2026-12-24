@@ -189,7 +189,11 @@ fn stranger(t: &Thread, new: &Terms) -> Option<String> {
             _ => {}
         }
     }
-    let known = !knows.is_empty() && new.route.providers.iter().all(|p| knows.iter().any(|k| k.contains(p)));
+    // A route that names nobody was seen only by whoever answers for routes that name nobody.
+    let known = match new.route.providers.as_slice() {
+        [] => knows.iter().any(|k| k.is_empty()),
+        named => named.iter().all(|p| knows.iter().any(|k| k.contains(p))),
+    };
     let host = new.route.base_url.split('/').nth(2).unwrap_or(&new.route.base_url);
     let who = if new.route.providers.is_empty() { host.to_string() } else { format!("{} at {host}", new.route.providers.join(", ")) };
     (sent && !known).then_some(who)
@@ -552,7 +556,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
                 note(&format!("  the prompt of role {} has changed since; this thread keeps the one it began with", place.role));
             }
             if let Some(who) = &stranger {
-                note(&one_line(&format!("  {who} has not seen this thread and is sent all of it")));
+                note(&format!("  {} has not seen this thread and is sent all of it", one_line(who)));
             }
         }
     };

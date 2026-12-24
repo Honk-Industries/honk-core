@@ -344,6 +344,53 @@ fn a_route_that_another_account_pays_for_is_another_route() {
     assert!(o.status.success() && m.asked() == 2, "{o:?}");
 }
 
+/// He is told before anything is sent, also if he does not stay to watch, and told once.
+#[test]
+fn whoever_has_not_seen_the_thread_is_named_before_he_is_sent_it() {
+    let (m, far) = (Model::new(1, Duration::ZERO), Model::new(1, Duration::ZERO));
+    let h = Home::new(&m);
+    h.write("routes/other.json", &json!({"base_url": far.url, "model": "mock", "billing": "metered", "stream": true, "provider_only": ["one"]}));
+    let new = "has not seen this thread and is sent all of it";
+    let first = h.skein("one", &["ask", "-n", "x", "hi"]);
+    assert!(!text(&first.stderr).contains(new), "a new thread has nothing to show: {first:?}");
+    let o = h.skein("one", &["reply", "-d", "-m", "other", "x", "HANG"]);
+    let host = far.url.split('/').nth(2).unwrap();
+    assert!(text(&o.stderr).contains(&format!("  one at {host} {new}\n")), "{o:?}");
+    assert!(h.skein("one", &["stop", "x"]).status.success());
+    // A copy knows as much. The same address with another provider behind it does not.
+    assert_eq!(text(&h.skein("one", &["fork", "x"]).stdout), "x-2\n");
+    let again = |args: &[&str]| text(&h.skein("one", args).stderr).contains(new);
+    if far.asked() == 1 {
+        assert!(!again(&["reply", "x-2", "hi"]) && !again(&["reply", "-m", "mock", "x-2", "hi"]));
+    }
+    h.write("routes/other.json", &json!({"base_url": far.url, "model": "mock", "billing": "metered", "stream": true, "provider_only": ["two"]}));
+    assert!(again(&["reply", "-m", "other", "x-2", "hi"]));
+    // Nor is it known who answers once the route no longer says.
+    h.write("routes/other.json", &json!({"base_url": far.url, "model": "mock", "billing": "metered", "stream": true}));
+    assert!(again(&["reply", "-m", "other", "x-2", "hi"]) && !again(&["reply", "x-2", "hi"]));
+}
+
+/// The answer goes into a file whole, once, or not at all.
+#[test]
+fn whoever_waits_for_the_answer_gets_all_of_it_or_nothing() {
+    let m = Model::new(5, Duration::from_millis(60));
+    let h = Home::new(&m);
+    let wait = |name: &str| h.command("two", &["show", "-fl", name]).spawn().unwrap().wait_with_output().unwrap();
+    assert_eq!(h.leave(&["-n", "good", "hello"]), "good");
+    let o = wait("good");
+    assert_eq!((o.status.code(), text(&o.stdout)), (Some(0), format!("{}\n", whole(5).trim_end())), "{o:?}");
+    // Its next question fails: the answer to the one before is not passed off for it.
+    for (words, code) in [("FAIL", 1), ("HANG", 130)] {
+        assert!(h.skein("one", &["reply", "-d", "good", words]).status.success());
+        let w = h.command("two", &["show", "-fl", "good"]).spawn().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        h.skein("one", &["stop", "good"]);
+        let o = w.wait_with_output().unwrap();
+        assert!(o.status.code() == Some(code) && o.stdout.is_empty(), "{words}: {o:?}");
+        assert!(text(&o.stderr).ends_with("; try: skein retry good\n"), "{o:?}");
+    }
+}
+
 /// A key that arrives in pieces, and the reply ends in the middle of it.
 #[test]
 fn half_a_key_is_not_kept_either() {
@@ -1033,13 +1080,21 @@ fn whoever_holds_the_lock_looks_again_whether_it_was_asked() {
     let cfg = json!({"route": {"base_url": m.url, "model": "mock", "billing": "local", "stream": true}}).to_string();
     let cfg = skein::config::SkeinConfig::parse_strict_json(&cfg).unwrap();
     let (dir, anchors) = (h.0.join("t"), h.0.join("anchors"));
-    let ask = |op: &str, words: &str| {
+    let once = |op: &str, words: &str| {
         let extras = Extras { anchors: Some(&anchors), after: Some(0), ..Extras::default() };
         execute(&cfg, op, Go::Say(words), Some(&dir), CrashStep::None, CancelBoundary::None, extras).map(|_| ())
     };
+    // A program that another test starts holds a copy of every open lock of this process for a moment.
+    let ask = |op: &str, words: &str| loop {
+        match once(op, words) {
+            Err(e) if e.starts_with("writer_locked") => thread::sleep(Duration::from_millis(5)),
+            done => return done,
+        }
+    };
     assert_eq!(ask("a", "q"), Ok(()));
     assert_eq!(ask("b", "q"), Err(TAKEN_ALREADY.to_string()));
-    assert!(ask("c", "other").unwrap_err().contains("since you looked"));
+    let e = ask("c", "other").unwrap_err();
+    assert!(e.contains("since you looked"), "{e}");
     assert_eq!(m.asked(), 1);
 }
 

@@ -132,6 +132,14 @@ pub fn find(name: &str) -> Result<Place, Fail> {
     }
 }
 
+/// Why only the beginning of a thread could be read.
+fn part(tail: &Tail) -> Option<String> {
+    match tail {
+        Tail::Clean => None,
+        Tail::Torn { detail, .. } | Tail::Corrupt { detail, .. } => Some(detail.clone()),
+    }
+}
+
 fn changed(dir: &Path) -> u64 {
     let at = fs::metadata(dir.join(journal::FILE)).and_then(|m| m.modified()).ok();
     at.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
@@ -254,9 +262,15 @@ pub fn search(g: &Given) -> Result<i32, Fail> {
     for p in &places {
         let name = p.called_among(&places);
         let t = match journal::read(&p.dir) {
-            Ok((t, _)) => t,
+            Ok((t, tail)) => {
+                // While something works on it, a record can be half written.
+                if let Some(detail) = part(&tail).filter(|_| journal::in_use(&p.dir) != Ok(true)) {
+                    eprintln!("{}", Fail::from(format!("only a part of {name} could be searched: {detail}")));
+                }
+                t
+            }
             Err(e) => {
-                eprintln!("{}", Fail::from(format!("cannot read {name}: {e}")));
+                eprintln!("{}", Fail::from(format!("{name} could not be searched: {e}")));
                 continue;
             }
         };
@@ -346,6 +360,7 @@ fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
         words: String,
         ending: Option<Ending>,
         working: bool,
+        damage: Option<String>,
     }
     impl Listener for Ear {
         fn hear(&mut self, _: &Thread, news: News) -> Result<(), String> {
@@ -358,7 +373,7 @@ fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
                 }
                 News::State { working, tail } => {
                     self.working = working?;
-                    tail?;
+                    self.damage = part(&tail?).filter(|_| !self.working);
                 }
                 News::Partial { .. } => {}
             }
@@ -369,6 +384,10 @@ fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
     follow::follow(&place.dir, 0, wait, &mut ear).map_err(|e| kept(place, Fail::failed(e), false))?;
     if ear.working {
         return Err(Fail::failed("there is no answer yet").hint(format!("skein show -fl {}", place.typed())));
+    }
+    if let Some(detail) = ear.damage {
+        // Something came after what can be read, so what can be read is not the last.
+        return Err(Fail::failed(format!("the thread is damaged: {detail}")).hint(format!("skein show {}", place.typed())));
     }
     ended(place, &ear.ending.ok_or(Fail::failed("nothing was asked in this thread"))?)?;
     say(&format!("{}\n", clean(ear.words.trim_end())))?;
