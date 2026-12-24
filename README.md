@@ -99,6 +99,23 @@ Settings live in one JSON file. The key is read only from the file you name, whi
 }
 ```
 
+Claude over OpenRouter caches nothing unless it is asked to, and each step sends the whole conversation again. `"prompt_cache": true` asks for it:
+
+```json
+{
+  "base_url": "https://openrouter.ai/api/v1",
+  "model": "anthropic/claude-sonnet-5.6",
+  "provider_only": ["anthropic"],
+  "expected_response_provider": "Anthropic",
+  "billing": "metered",
+  "stream": true,
+  "prompt_cache": true,
+  "credential_file": "/absolute/path/to/key"
+}
+```
+
+What is new in a request then costs a quarter more than plain input, and what was sent within the last five minutes a twentieth of it (Sonnet's prices on 2026-12-24). So it pays in conversations of several steps and costs more for a single request. How much it saves in real use has not been measured.
+
 `roles/look.json`:
 
 ```json
@@ -125,9 +142,13 @@ skein stop 1f2e                                     # ends it. What is done is k
 
 In a terminal the work goes on if the window closes; Ctrl-C stops it. A thread stays with the folder, the prompt and the route it began with. If one of them cannot be used any more, Skein refuses and names the flag that says what you mean: `--here` or `--route`.
 
-If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed.
+If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed, and with `--accept-unknown-cost` if nobody can say what the thread has cost so far.
 
-The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees. On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
+The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees.
+
+Some files stay closed even there, because their names usually mean secrets: `.env` and `.env.*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. **This list is partial and goes by name alone.** A key in any other file can be read and sent to the provider, and so can one that was ever committed, through git. Don't ask about a folder that holds secrets you would mind sharing.
+
+On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
 
 ### Or in the application
 

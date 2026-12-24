@@ -200,6 +200,10 @@ pub struct RouteConfig {
     /// Send `X-OpenRouter-Cache: false` when true.
     #[serde(default)]
     pub disable_provider_cache: bool,
+    /// Ask the provider to cache the conversation. Claude over OpenRouter does not do it unasked.
+    /// Writing to the cache costs more than plain input, so a single request gets dearer.
+    #[serde(default)]
+    pub prompt_cache: bool,
     /// Per-request HTTP timeout in seconds (default 90).
     #[serde(default = "default_timeout_s")]
     pub timeout_seconds: u64,
@@ -297,6 +301,9 @@ impl RouteConfig {
         if self.reasoning_effort.is_some() && self.provider_only.is_empty() {
             return Err("reasoning_effort needs a subscription route, or an OpenRouter route with route.provider_only".into());
         }
+        if self.prompt_cache && self.provider_only.is_empty() {
+            return Err("prompt_cache is for an OpenRouter route with route.provider_only".into());
+        }
         if is_loopback_base_url(&self.base_url) {
             return Ok(());
         }
@@ -362,6 +369,7 @@ impl RouteConfig {
         for (set, name) in [
             (self.max_tokens.is_some(), "max_tokens"),
             (self.disable_provider_cache, "disable_provider_cache"),
+            (self.prompt_cache, "prompt_cache"),
             (!self.provider_only.is_empty(), "provider_only"),
             (self.expected_response_provider.is_some(), "expected_response_provider"),
         ] {

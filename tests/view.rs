@@ -129,14 +129,20 @@ fn only_the_named_folders_are_readable() {
     std::os::unix::fs::symlink("../secret.txt", inside.join("link")).unwrap();
     let key = inside.join("key.json");
     let secrets = [".env", ".env.local", ".netrc", "key.json", "key.json.new", "key.json.lock",
-        ".ssh/id", ".aws/id", ".gnupg/id", ".hermes/id", "Keychains/id"];
-    for file in secrets.iter().chain(&["notes"]) {
+        ".ssh/id", ".aws/id", ".gnupg/id", ".hermes/id", "Keychains/id",
+        ".envrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".git/config", ".git/modules/m/config",
+        ".docker/config.json", ".kube/config", "id_rsa", "id_ed25519", "tls/server.pem", "server.key", "a.p12", "a.PFX"];
+    // Names that only look like it.
+    let open_to_all = ["notes", "config", ".environment", "id_rsa.pub", "pem.txt", "monkey", ".docker/nginx.conf", ".git/refs/heads/config"];
+    for file in secrets.iter().chain(&open_to_all) {
         let file = inside.join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, "content").unwrap();
     }
     let view = open(&[&inside], Some(&key), 4096);
-    assert_eq!(sh(&view, "cat notes").1, "content");
+    for file in open_to_all {
+        assert_eq!(sh(&view, &format!("cat {file}")).1, "content", "{file}");
+    }
     for command in [
         "cat link",
         "cat ../secret.txt",
@@ -169,6 +175,30 @@ fn only_the_named_folders_are_readable() {
     assert!(!sh(&view, "df -a").1.contains("/Volumes"));
     // Case does not help on a file system that ignores it.
     assert_ne!(sh(&view, "cat .ENV || cat KEY.json").0, End::Exited(0));
+}
+
+/// The settings of a repository can hold a token in an address. Without them git still answers.
+#[test]
+fn git_works_without_showing_the_settings_of_the_repository() {
+    let dir = Dir::new();
+    let inside = dir.inside();
+    fs::write(inside.join("a.txt"), "one\n").unwrap();
+    let made = Command::new("/bin/sh").current_dir(&inside).env("HOME", &dir.0).args(["-ec",
+        "git init -q . && git add a.txt && git -c user.name=a -c user.email=a@b commit -qm first
+         git remote add origin https://planted-token@example.com/x && git branch config && echo two >> a.txt"]).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let view = dir.view(4096);
+    for (command, want) in [
+        ("git log --format=%s", "first"),
+        ("git log --format=%s config", "first"),
+        ("git status -s", "M a.txt"),
+        ("git diff | tail -1", "+two"),
+        ("git blame -s a.txt | wc -l | tr -d ' '", "2"),
+    ] {
+        assert_eq!(sh(&view, command), (End::Exited(0), want.to_string()), "{command}");
+    }
+    refused(&view, "git remote get-url origin", &inside);
+    refused(&view, "grep -r planted-token .git", &inside);
 }
 
 #[test]

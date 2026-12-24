@@ -125,7 +125,7 @@ pub enum ReplyStatus {
     Incomplete,
     /// Nothing came back.
     NoReply,
-    /// Skein stopped before sending.
+    /// Nothing was sent: Skein stopped before that, or there was no connection.
     NotSent,
 }
 
@@ -182,6 +182,11 @@ impl ModelReply {
         }
     }
 
+    /// What was never sent cost nothing.
+    pub fn not_sent(error: String) -> Self {
+        Self::without_reply(ReplyStatus::NotSent, BillingOutcome::VerifiedZero { reason: "not_sent".into() }, error)
+    }
+
     pub fn is_2xx(&self) -> bool {
         self.http_status.is_some_and(|s| (200..300).contains(&s))
     }
@@ -204,6 +209,10 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     }
     if !route.provider_only.is_empty() {
         p["provider"] = json!({"only": route.provider_only, "allow_fallbacks": false});
+    }
+    if route.prompt_cache {
+        // The provider moves the mark to the end of each longer conversation by itself.
+        p["cache_control"] = json!({"type": "ephemeral"});
     }
     if let Some(effort) = &route.reasoning_effort {
         p["reasoning"] = json!({"effort": effort});
@@ -438,10 +447,15 @@ pub fn dispatch(
             reply.raw = raw;
             reply
         }
-        Err(ureq::Error::Transport(t)) => {
-            let error = format!("http_transport_error: {t}");
-            ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(api, &error), error)
-        }
+        Err(ureq::Error::Transport(t)) => match t.kind() {
+            // No address, no connection or no TLS on it: the request had not begun. Every other
+            // failure, a timeout too, may have come after it.
+            ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => ModelReply::not_sent(format!("nothing was sent: {t}")),
+            _ => {
+                let error = format!("http_transport_error: {t}");
+                ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(api, &error), error)
+            }
+        },
     };
     match api_key {
         Some(key) if repeats_key(&reply, key) => ModelReply {

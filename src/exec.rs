@@ -11,6 +11,8 @@
 //!   limited in processor time.
 //! - If Skein is killed outright, the command ends with it but its temporary folder stays until
 //!   macOS clears old ones.
+//! - Files with secrets are known by their names only (`SECRETS`). A key in any other file can be
+//!   read, and so can one that was committed, through git.
 //! - The names of this computer and user, its main disk and what software it has are visible.
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
@@ -157,6 +159,7 @@ impl View {
             r#"{BASE}
 (allow file-read-metadata file-test-existence{parents} (path-ancestors (param "TMP")))
 (allow file-read* file-test-existence{folders})
+{GIT}
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
 (deny file-write-flags)
 {SECRETS}
@@ -255,11 +258,20 @@ const BASE: &str = r#"(version 1)
 /// Skein's own folders in a home: settings and keys of every route, and all threads.
 const OWN: [&str; 2] = [".config/skein", ".local/state/skein"];
 
-/// Names that hold secrets by convention, wherever they are.
+/// The settings of a repository can hold a token in an address. Refused, every git command would
+/// fail; as a file that is not there, git goes on without it. The temporary folder is exempt.
+const GIT: &str = r#"(deny (with errno ENOENT) file-read* file-test-existence
+  (regex #"/\.[gG][iI][tT]/([mM][oO][dD][uU][lL][eE][sS]/.*/)?[cC][oO][nN][fF][iI][gG]$"))"#;
+
+/// Names that hold secrets by convention, wherever they are. The README lists them.
 const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (subpath "/Library/Keychains")
-  (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC])(/|$)")
-  (regex #"/\.[eE][nN][vV]([./]|$)")
+  (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC]|[kK][uU][bB][eE])(/|$)")
+  (regex #"/\.([nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[pP][gG][pP][aA][sS][sS]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS])$")
+  (regex #"/\.[dD][oO][cC][kK][eE][rR]/[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]$")
+  (regex #"/[iI][dD]_([rR][sS][aA]|[dD][sS][aA]|[eE][cC][dD][sS][aA]|[eE][dD]25519)$")
+  (regex #"\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX])$")
+  (regex #"/\.[eE][nN][vV]([rR][cC])?([./]|$)")
   (regex #"/[kK][eE][yY][cC][hH][aA][iI][nN][sS](/|$)"))"#;
 
 /// A folder of its own for each command.

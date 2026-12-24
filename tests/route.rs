@@ -177,6 +177,7 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
         (vec![("credential_file", Value::Null)], "credential_file"),
         (vec![("credential_file", json!("keys/provider"))], "absolute"),
         (vec![("provider_only", Value::Null)], "provider_only"),
+        (vec![other("https://provider.example/v1"), ("provider_only", Value::Null), ("prompt_cache", json!(true))], "prompt_cache"),
         (vec![("expected_response_provider", Value::Null)], "expected_response_provider"),
         (vec![other("https://OpenRouter.ai:443/v1"), ("provider_only", Value::Null)], "provider_only"),
         (vec![other("https://openrouter.ai./v1"), ("provider_only", Value::Null)], "provider_only"),
@@ -388,6 +389,26 @@ fn tool_calls_arrive_whole_over_a_stream() {
         let m = messages.as_array().unwrap().iter().find(|m| m["tool_call_id"] == id).unwrap();
         assert!(m["content"].as_str().unwrap().contains(content), "{m}");
     }
+}
+
+/// Writing to the cache costs more than not using it, so only a route that says so asks for it.
+#[test]
+fn a_prompt_cache_is_asked_for_only_where_the_route_says_so() {
+    let dir = Dir::new();
+    let (url, seen) = serve(vec![reply("mock", "one")]);
+    let route = |more: Value| {
+        let mut r = json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["anthropic"]});
+        r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"route": r})
+    };
+    let thread = dir.0.join("t");
+    // It can be added to a route that a thread already uses.
+    ask(&route(json!({})), "a", &thread).unwrap();
+    ask(&route(json!({"prompt_cache": true})), "b", &thread).unwrap();
+    let bodies: Vec<Value> = seen.lock().unwrap().iter().map(|r| body_of(r)).collect();
+    assert_eq!(bodies[0].get("cache_control"), None);
+    assert_eq!(bodies[1]["cache_control"], json!({"type": "ephemeral"}));
+    assert!(!bodies[1]["messages"].to_string().contains("cache_control"));
 }
 
 /// Claude over OpenRouter: the effort is sent so that no provider can drop it in silence, and the

@@ -105,7 +105,7 @@ These are preferences and known failure modes from the owner's use of earlier to
 
 - **Optional Apple Container execution backend (`ADR-0006`, `I-4`, `I-13`, `I-16`):** Its constraints are retained by `ADR-0008`; implementation is deferred until empirically justified. When built, must enforce digest-pinned image + preflight existence check, `--cap-drop ALL`, `--network none` by default (recognizing that vmnet `default`/`nat`/`--internal` reach host Tailscale), `(st_dev, st_ino)` host root blocklist, normalized guest mount targets, durable pre-start record, post-teardown `O_NOFOLLOW` checksum-verified artifact promotion, deterministic container teardown, and zero implicit startup.
 - **Isolated compiler & hardware optimization experiments:** Permitted independently of demonstrated production benefit (e.g., LTO, PGO, `-mcpu=apple-m5`, native OS APIs), provided they are isolated, measurable, and reversible; require empirical justification before adoption as defaults without regressing correctness, security, or portable targets.
-- **Opt-in prompt-cache markers:** Strictly opt-in where benchmarks prove net cost reduction (`I-3`, `I-18`).
+- **Opt-in prompt-cache markers:** Strictly opt-in (`I-3`, `I-18`): `prompt_cache` on a route, at the owner's request (2026-12-24). The saving follows from the provider's prices and has not been measured.
 - **The-Lounge-style self-hosted web client OR adapted `hermes-native` macOS client** (post-TUI evaluation).
 
 ---

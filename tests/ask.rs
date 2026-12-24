@@ -55,6 +55,26 @@ impl Home {
     fn thread(&self, name: &str) -> PathBuf {
         self.0.join(".local/state/skein/threads/look").join(name)
     }
+    /// The only route is a paid one, at an address that cannot exist: whatever gets as far as
+    /// sending fails with a name error.
+    fn paid(&self) {
+        let key = self.0.join("key");
+        fs::write(&key, "sk-planted-key").unwrap();
+        fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        self.write("routes/paid.json", &json!({"base_url": "https://skein-test.invalid/v1", "model": "m",
+            "billing": "metered", "credential_file": key}));
+        self.write("roles/look.json", &json!({"routes": ["paid"]}));
+    }
+    /// The commands the desk offers for its only thread, as words after `skein`.
+    fn ways(&self) -> Vec<Vec<String>> {
+        let desk: Value = serde_json::from_slice(&self.skein(&["desk", "--json"]).stdout).unwrap();
+        let ways = desk["assignments"][0]["go_on"].as_array().unwrap().clone();
+        let words = |w: &Value| w["command"].as_str().unwrap().replace("\"...\"", "again").split(' ').skip(1).map(String::from).collect();
+        ways.iter().map(words).collect()
+    }
+    fn go(&self, words: &[String]) -> Output {
+        self.skein(&words.iter().map(String::as_str).collect::<Vec<_>>())
+    }
 }
 impl Drop for Home {
     fn drop(&mut self) {
@@ -486,17 +506,73 @@ fn the_stop_line_uses_an_estimate_and_never_hides_what_is_unknown() {
     assert_eq!(s, Spend::default());
 }
 
+/// Without a connection there was no request, so its cost is known and nothing is in doubt.
+#[test]
+fn a_request_that_never_left_costs_nothing_and_the_thread_goes_on() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    home.paid();
+    let failed = home.skein(&["ask", "hello"]);
+    assert!(failed.status.code() == Some(1) && text(&failed.stderr).contains("nothing was sent"), "{failed:?}");
+    let ways = home.ways();
+    assert_eq!(ways.len(), 2);
+    for way in ways.iter().chain([&advice(&failed)]) {
+        assert!(!way.iter().any(|w| w == "--resend" || w == "--accept-unknown-cost"), "{way:?}");
+        let err = text(&home.go(way).stderr);
+        assert!(err.contains("nothing was sent") && !err.contains("stopped:"), "{way:?}: {err}");
+    }
+
+    // Nobody listens, or whoever does cannot be spoken to in private.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
+    let plain = deaf.local_addr().unwrap();
+    thread::spawn(move || deaf.incoming().for_each(|s| drop(s.unwrap().write_all(b"HTTP/1.1 400 Bad\r\n\r\n"))));
+    for url in [format!("http://{closed}/v1"), format!("https://{plain}/v1")] {
+        let home = Home::new(&url);
+        home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "metered"}));
+        let failed = home.skein(&["ask", "hello"]);
+        let (t, _) = journal::read(&home.thread(&home.threads()[0])).unwrap();
+        assert!(!t.last_call_unanswered(), "{url}: {failed:?}");
+        assert_eq!(Spend::of(&t).unwrap(), Spend::default(), "{url}");
+    }
+}
+
+/// A rejected key, or a Ctrl-C during the first reply: nobody can say what it cost.
+#[test]
+fn an_unknown_cost_names_the_word_that_goes_on() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    home.paid();
+    home.skein(&["ask", "hello"]);
+    let name = home.threads().pop().unwrap();
+    let add = |id: &str, billing: BillingOutcome| {
+        let mut j = unlocked(|| Journal::open_existing(&home.thread(&name), Some("look"))).unwrap();
+        call(id, Api::Chat, Some(billing)).into_iter().for_each(|r| j.append(r).unwrap());
+    };
+    let flag = "--accept-unknown-cost".to_string();
+    add("lost", BillingOutcome::Unknown { reason: "http_error_401".into(), reported_cost_picos: None });
+
+    // Without the word it is refused, and the refusal names it.
+    let refused = home.skein(&["ask", "--thread", &name, "more"]);
+    assert!(refused.status.code() == Some(4) && text(&refused.stderr).contains("unknown cost"), "{refused:?}");
+    assert!(advice(&refused).contains(&flag), "{refused:?}");
+    add("lost too", BillingOutcome::Unknown { reason: "http_error_401".into(), reported_cost_picos: None });
+    let ways = home.ways();
+    assert!(ways.len() == 2 && ways[0].contains(&"--resend".to_string()), "{ways:?}");
+    for way in &ways {
+        assert!(way.contains(&flag), "{way:?}");
+        let err = text(&home.go(way).stderr);
+        assert!(err.contains("nothing was sent") && !err.contains("stopped:"), "it was let through: {way:?}: {err}");
+    }
+
+    // Once there is a cost to estimate by, nobody has to accept anything.
+    add("paid", BillingOutcome::Settled { cost_picos: PicoUsd::parse_decimal_str("0.01", false).unwrap() });
+    assert!(!home.ways().concat().contains(&flag));
+}
+
 /// The engine itself asks before every paid request, whoever calls it.
 #[test]
 fn a_paid_run_stops_at_the_line_before_sending() {
     let home = Home::new("http://127.0.0.1:9/v1");
-    let key = home.0.join("key");
-    fs::write(&key, "sk-planted-key").unwrap();
-    fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-    // An address that cannot exist: a request would fail with a name error, not with the line.
-    home.write("routes/paid.json", &json!({"base_url": "https://skein-test.invalid/v1", "model": "m",
-        "billing": "metered", "credential_file": key}));
-    home.write("roles/look.json", &json!({"routes": ["paid"]}));
+    home.paid();
     let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap().0;
     let dir = home.0.join("t");
     let mut j = Journal::open(&dir).unwrap();

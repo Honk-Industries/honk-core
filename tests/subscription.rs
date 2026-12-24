@@ -190,6 +190,7 @@ fn a_plan_route_refuses_what_it_cannot_honour() {
         ("provider_only", json!(["openai"]), "provider_only"),
         ("expected_response_provider", json!("OpenAI"), "expected_response_provider"),
         ("disable_provider_cache", json!(true), "disable_provider_cache"),
+        ("prompt_cache", json!(true), "prompt_cache"),
         ("reasoning_effort", json!("low\", \"x"), "reasoning_effort"),
         ("billing", json!("metered"), "for subscription routes"),
         ("billing", json!("local"), "for subscription routes"),

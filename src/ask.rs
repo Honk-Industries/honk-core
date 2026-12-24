@@ -15,7 +15,7 @@ use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Journal, Next, Outcome, Record, Speaker, Thread, Watch};
 use skein::role::check_name;
 use skein::spend::Spend;
-use skein::terms::{Settled, Terms, Way, Wish};
+use skein::terms::{Route, Settled, Terms, Way, Wish};
 use std::cell::RefCell;
 use std::fs::DirBuilder;
 use std::fs::File;
@@ -392,13 +392,7 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str, why: Why) -> String {
     if error.starts_with("this is a copy of the thread") || error.starts_with("live: ") {
         return format!("skein fork{flag} --thread {name}");
     }
-    let limit = error.starts_with("stopped: ");
-    if limit && error.contains("--accept-unknown-cost") {
-        let unanswered = read.is_ok_and(|(t, _)| t.last_call_unanswered());
-        let resend = if unanswered { " --resend" } else { "" };
-        return format!("{ask}{resend} --accept-unknown-cost   (after checking the provider's record)");
-    }
-    if limit && error.contains("stop line") {
+    if error.starts_with("stopped: ") && error.contains("stop line") {
         return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
     }
     if error.starts_with("writer_locked") {
@@ -425,17 +419,21 @@ fn role_flag(role: &str) -> String {
 
 /// The commands that go on with a thread as it stands, each with what has to be known about it.
 pub fn next_step(name: &str, dir: &Path, role: &str, t: &Thread, tail: &Result<Tail, String>) -> Vec<(String, &'static str)> {
-    let old = t.terms().is_none();
-    let here = if old { " --here" } else { "" };
-    let where_to = if old { "in the folder it is about: this thread is from before Skein recorded that" } else { "" };
-    let ask = format!("skein ask{}{here} --thread {name}", role_flag(role));
-    let more = (format!("{ask} \"...\""), where_to);
+    // Without the flag the engine would refuse (`Spend::may_go_on`).
+    let cannot_estimate = |route: &Route| route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None));
+    let (flag, first) = match t.terms() {
+        None => (" --here", "in the folder it is about: this thread is from before Skein recorded that"),
+        Some(terms) if cannot_estimate(&terms.route) => (" --accept-unknown-cost", "an earlier cost is unknown: check the provider's record first"),
+        Some(_) => ("", ""),
+    };
+    let ask = format!("skein ask{}{flag} --thread {name}", role_flag(role));
+    let more = (format!("{ask} \"...\""), first);
     match tail {
         Ok(Tail::Torn { .. }) => vec![(format!("skein recover --thread {}", dir.display()), "removes the unfinished last record")],
         Err(_) | Ok(Tail::Corrupt { .. }) => vec![(format!("skein export --thread {}", dir.display()), "the thread is damaged; this shows what is left")],
         Ok(Tail::Clean) if t.last_call_unanswered() => vec![(format!("{ask} --resend"), "repeats the request, which may already count"), more],
         Ok(Tail::Clean) if t.next() == Next::Wait => vec![more],
-        Ok(Tail::Clean) => vec![(ask, where_to), more],
+        Ok(Tail::Clean) => vec![(ask, first), more],
     }
 }
 

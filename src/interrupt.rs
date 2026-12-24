@@ -4,7 +4,7 @@ use crate::config::SkeinConfig;
 use crate::credential::begun;
 use crate::follow::Live;
 use crate::http_client::{dispatch, unknown_cost, Api, ModelReply, ReplyStatus};
-use crate::money::{BillingOutcome, PicoUsd};
+use crate::money::PicoUsd;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
@@ -58,15 +58,14 @@ pub fn is_cancelled() -> bool {
 /// Send a request and wait for the reply. If the operator asks to stop meanwhile, the rest of the
 /// reply is not waited for: what had arrived is kept, and the request counts as sent.
 pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &str, body: Vec<u8>, sane: Option<PicoUsd>, timeout: Duration, mut live: Live) -> ModelReply {
-    let not_sent = |error: String| ModelReply::without_reply(ReplyStatus::NotSent, BillingOutcome::VerifiedZero { reason: "not_sent".into() }, error);
     // The intent is on record by now, which takes a while.
     if is_cancelled() {
-        return not_sent("you stopped it before anything was sent".to_string());
+        return ModelReply::not_sent("you stopped it before anything was sent".to_string());
     }
     if WAKE[0].load(Ordering::SeqCst) < 0 {
         let mut fds = [0; 2];
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return not_sent(format!("nothing was sent: no pipe to wait on: {}", std::io::Error::last_os_error()));
+            return ModelReply::not_sent(format!("nothing was sent: no pipe to wait on: {}", std::io::Error::last_os_error()));
         }
         for (fd, slot) in fds.into_iter().zip(&WAKE) {
             unsafe {
