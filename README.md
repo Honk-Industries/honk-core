@@ -80,7 +80,7 @@ skein ask "Where are timeouts handled?"
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 
-A goose may be asleep on your desk. `/goose` sends her away, and she stays away.
+A goose may be asleep on your desk. `/goose` sends her away, and she stays away. She and the dogs have their portraits in [`art/`](art).
 
 ## More
 
