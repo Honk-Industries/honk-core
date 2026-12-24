@@ -3,12 +3,12 @@
 use crate::cited::Stands;
 use crate::code;
 use crate::dogs;
-use crate::goose;
 use crate::event::{now, Act, Event, Ms, World};
+use crate::goose;
 use crate::model::{words_settle, Agent, Entry, Model, State};
+use crate::name::slug;
 use crate::term::{Key, Term, Wake};
 use crate::text::{clean, clusters, cut, width, wrap_row, Row, S};
-use crate::name::slug;
 use crate::view::{self, Board, Page, Target, PROSE};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
@@ -40,7 +40,18 @@ impl Place {
     /// Who typed words go to here. Nobody: they start something new.
     fn who(&self) -> Option<&str> {
         match self {
-            Self::Talk(w) | Self::Workers(w) | Self::Worker(w) | Self::All(w) | Self::Detail(w, _) | Self::Cost(w) | Self::Refs(w) | Self::Code(w, _) | Self::Saw(w, ..) | Self::Turns(w) | Self::Lines(w, ..) | Self::Turn(w, _) => Some(w),
+            Self::Talk(w)
+            | Self::Workers(w)
+            | Self::Worker(w)
+            | Self::All(w)
+            | Self::Detail(w, _)
+            | Self::Cost(w)
+            | Self::Refs(w)
+            | Self::Code(w, _)
+            | Self::Saw(w, ..)
+            | Self::Turns(w)
+            | Self::Lines(w, ..)
+            | Self::Turn(w, _) => Some(w),
             _ => None,
         }
     }
@@ -164,7 +175,10 @@ enum Do {
 impl Do {
     /// Must have been on screen, unchanged, before Enter counts.
     fn careful(&self) -> bool {
-        matches!(self, Do::Act(Act::Answer { pick: Some(_), .. } | Act::Stop { .. } | Act::PutAway { .. } | Act::Route { .. }))
+        matches!(
+            self,
+            Do::Act(Act::Answer { pick: Some(_), .. } | Act::Stop { .. } | Act::PutAway { .. } | Act::Route { .. })
+        )
     }
 }
 
@@ -250,7 +264,16 @@ impl App {
             by_key: true,
             bell: std::env::var("SKEIN_BELL").as_deref() != Ok("0"),
             title: String::new(),
-            goose: Goose { here: std::env::var("SKEIN_GOOSE").as_deref() != Ok("0") && !goose::is_away(), opened: now(), key: now(), honk: 0, flourish: 0, next: None, dogs: None, busy: None },
+            goose: Goose {
+                here: std::env::var("SKEIN_GOOSE").as_deref() != Ok("0") && !goose::is_away(),
+                opened: now(),
+                key: now(),
+                honk: 0,
+                flourish: 0,
+                next: None,
+                dogs: None,
+                busy: None,
+            },
         };
         app.go(Place::Desk);
         app.go(match start {
@@ -360,7 +383,8 @@ impl App {
             self.term.bell();
         }
         let n = self.m.asks().len();
-        let title = if n > 0 { format!("skein: {n} need{} you", if n == 1 { "s" } else { "" }) } else { "skein".into() };
+        let title =
+            if n > 0 { format!("skein: {n} need{} you", if n == 1 { "s" } else { "" }) } else { "skein".into() };
         if title != self.title {
             self.term.title(&title);
             self.title = title;
@@ -404,11 +428,19 @@ impl App {
 
     /// What was printed stays printed, as far as it is still the same.
     fn changed(&mut self) {
-        let before: HashMap<String, Vec<String>> = self.printed.iter().filter_map(|(w, &n)| Some((w.clone(), self.m.get(w)?.entries.iter().take(n).map(|e| format!("{:?}", e.1)).collect()))).collect();
+        let before: HashMap<String, Vec<String>> = self
+            .printed
+            .iter()
+            .filter_map(|(w, &n)| {
+                Some((w.clone(), self.m.get(w)?.entries.iter().take(n).map(|e| format!("{:?}", e.1)).collect()))
+            })
+            .collect();
         self.events = self.world.events();
         self.refresh();
         for (w, old) in before {
-            let same = self.m.get(&w).map_or(0, |a| a.entries.iter().zip(&old).take_while(|(new, old)| format!("{:?}", new.1) == **old).count());
+            let same = self.m.get(&w).map_or(0, |a| {
+                a.entries.iter().zip(&old).take_while(|(new, old)| format!("{:?}", new.1) == **old).count()
+            });
             self.printed.insert(w, same);
         }
     }
@@ -462,7 +494,14 @@ impl App {
             if matches!(place, Place::Workers(_)) {
                 self.board = Board { open: None, more: false };
             }
-            self.stack.push(Screen { place: place.clone(), sel: None, scroll: 0, mark: None, cited: None, stood: None });
+            self.stack.push(Screen {
+                place: place.clone(),
+                sel: None,
+                scroll: 0,
+                mark: None,
+                cited: None,
+                stood: None,
+            });
         }
         self.stand();
         // In the middle of the screen, where the eye is.
@@ -534,7 +573,11 @@ impl App {
                         let mark = (to > from && c.seen.len() == end - line + 1).then_some(to);
                         self.open_file(w, path, from, mark, cited);
                     }
-                    (Some(c), None) if matches!(c.stands, Stands::Changed | Stands::Absent) || code::read(&path).is_none() => self.go(Place::Saw(w, path, line, end, by.unwrap_or(0))),
+                    (Some(c), None)
+                        if matches!(c.stands, Stands::Changed | Stands::Absent) || code::read(&path).is_none() =>
+                    {
+                        self.go(Place::Saw(w, path, line, end, by.unwrap_or(0)))
+                    }
                     // Only the number is known.
                     (Some(_), None) => self.open_file(w, path, line, None, cited),
                     (None, _) => self.open_file(w, path, line, (end > line).then_some(end), None),
@@ -544,10 +587,24 @@ impl App {
         }
     }
 
-    fn open_file(&mut self, who: String, path: String, line: usize, mark: Option<usize>, cited: Option<(usize, usize, usize)>) {
+    fn open_file(
+        &mut self,
+        who: String,
+        path: String,
+        line: usize,
+        mark: Option<usize>,
+        cited: Option<(usize, usize, usize)>,
+    ) {
         let place = Place::Code(who, path);
         self.stack.retain(|s| s.place != place);
-        self.stack.push(Screen { place: place.clone(), sel: Some(Target::Line(line)), scroll: 0, mark, cited, stood: Some((line, mark)) });
+        self.stack.push(Screen {
+            place: place.clone(),
+            sel: Some(Target::Line(line)),
+            scroll: 0,
+            mark,
+            cited,
+            stood: Some((line, mark)),
+        });
         self.go(place);
     }
 
@@ -584,11 +641,20 @@ impl App {
         Some(match self.place() {
             Place::Talk(_) | Place::Start => return None,
             // It went away while it was open.
-            Place::Code(a, path) if self.stack.last().is_some_and(|s| s.cited.is_some()) && code::read(path).is_none() => {
+            Place::Code(a, path)
+                if self.stack.last().is_some_and(|s| s.cited.is_some()) && code::read(path).is_none() =>
+            {
                 let (line, end, by) = self.stack.last()?.cited?;
                 view::saw(agent(a)?, path, line, end, by, self.m.now, w)
             }
-            Place::Code(a, path) => view::source(agent(a)?, path, self.marked().filter(|m| m.0 != m.1), self.cited().as_ref(), self.m.now, w),
+            Place::Code(a, path) => view::source(
+                agent(a)?,
+                path,
+                self.marked().filter(|m| m.0 != m.1),
+                self.cited().as_ref(),
+                self.m.now,
+                w,
+            ),
             Place::Saw(a, path, line, end, by) => view::saw(agent(a)?, path, *line, *end, *by, self.m.now, w),
             Place::Turns(a) => view::turns(agent(a)?, self.m.now, w, None),
             Place::Lines(a, path, n) => view::turns(agent(a)?, self.m.now, w, Some((path, *n))),
@@ -663,7 +729,10 @@ impl App {
             // Said, and not read yet: Enter once more does not wait for the step to end.
             if let (Some(a), Place::Talk(_)) = (agent, self.place()) {
                 if a.busy() && a.pending.iter().any(|p| !p.2) {
-                    return (Do::Act(Act::Hurry { who: a.who.clone() }), "Enter again: stop this step and read it now".into());
+                    return (
+                        Do::Act(Act::Hurry { who: a.who.clone() }),
+                        "Enter again: stop this step and read it now".into(),
+                    );
                 }
             }
             let sel = self.stack.last().and_then(|s| s.sel.clone()).filter(|t| !matches!(t, Target::Line(_)));
@@ -688,7 +757,9 @@ impl App {
                     (Do::Go(t), self.legend(&what))
                 }
                 (None, _) => match view::last_talk(&self.m).filter(|_| *self.place() == Place::Start) {
-                    Some(a) => (Do::Go(Target::Talk(a.who.clone())), self.legend(&format!("Enter goes on with {}", a.name))),
+                    Some(a) => {
+                        (Do::Go(Target::Talk(a.who.clone())), self.legend(&format!("Enter goes on with {}", a.name)))
+                    }
                     None => (Do::Nothing, self.legend("")),
                 },
             };
@@ -700,7 +771,9 @@ impl App {
         match line {
             "help" => return (Do::Nothing, "Not sent. /help shows the keys and commands.".into()),
             "quit" | "exit" => return (Do::Nothing, "Not sent. /quit leaves, and work goes on.".into()),
-            _ if line.len() > 1 && line.starts_with('-') && !line.contains(char::is_whitespace) => return (Do::Nothing, "Not sent, as it looks like an option. /help shows the commands.".into()),
+            _ if line.len() > 1 && line.starts_with('-') && !line.contains(char::is_whitespace) => {
+                return (Do::Nothing, "Not sent, as it looks like an option. /help shows the commands.".into())
+            }
             _ => {}
         }
         let Some(a) = agent else {
@@ -717,7 +790,10 @@ impl App {
                     return (Do::Nothing, format!("{} has a question. Open it first, then decide.", a.short()));
                 }
                 if !self.in_sight(a) {
-                    return (Do::Look(a.who.clone()), "Enter brings the whole question back first, so that you decide with it in sight".into());
+                    return (
+                        Do::Look(a.who.clone()),
+                        "Enter brings the whole question back first, so that you decide with it in sight".into(),
+                    );
                 }
                 if self.unread() {
                     return (Do::Nothing, "The question goes on below. Read it to the end first: Page Down.".into());
@@ -726,7 +802,11 @@ impl App {
                 return (Do::Act(act), format!("Enter answers {n}, {name}: {effect}"));
             }
             let act = Act::Answer { id: q.id.clone(), pick: None, words: line.into() };
-            let hint = if words_settle(q) { format!("Enter gives this answer to {}", a.short()) } else { format!("Enter says this to {}. It decides nothing; a number does.", a.short()) };
+            let hint = if words_settle(q) {
+                format!("Enter gives this answer to {}", a.short())
+            } else {
+                format!("Enter says this to {}. It decides nothing; a number does.", a.short())
+            };
             return (Do::Act(act), hint);
         }
         // Looking at a line of source, what he types is about that line.
@@ -737,7 +817,11 @@ impl App {
             return (tell(after && a.busy()), format!("Enter asks this about {r}"));
         }
         if a.busy() {
-            let hint = if after { format!("{} gets this when it is done", a.short()) } else { format!("Enter: {} gets this before its next step · Tab: when it is done", a.short()) };
+            let hint = if after {
+                format!("{} gets this when it is done", a.short())
+            } else {
+                format!("Enter: {} gets this before its next step · Tab: when it is done", a.short())
+            };
             (tell(after), hint)
         } else {
             (tell(false), format!("Enter sends this to {}, which goes on from there", a.short()))
@@ -747,7 +831,10 @@ impl App {
     fn start(&self, words: &str) -> (Do, String) {
         let name = self.new_name(words);
         let about = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
-        (Do::Act(Act::Start { name: name.clone(), text: words.into() }), format!("Enter starts this as a new thread{about}: {name}"))
+        (
+            Do::Act(Act::Start { name: name.clone(), text: words.into() }),
+            format!("Enter starts this as a new thread{about}: {name}"),
+        )
     }
 
     /// The keys worth knowing right here, and no others.
@@ -778,7 +865,11 @@ impl App {
                         t.push("→ where this came up".into());
                     }
                 }
-                t.push(if self.stack.last().is_some_and(|s| s.mark.is_some()) { "Tab unmarks".into() } else { "Tab marks from here".into() });
+                t.push(if self.stack.last().is_some_and(|s| s.mark.is_some()) {
+                    "Tab unmarks".into()
+                } else {
+                    "Tab marks from here".into()
+                });
             }
             _ => {}
         }
@@ -786,7 +877,10 @@ impl App {
             let asks = self.asks_from_here();
             if let Some(next) = asks.first() {
                 let name = next.rsplit('/').next().unwrap_or(next);
-                t.push(format!("Ctrl-N {name} needs you{}", if asks.len() > 1 { format!(", {} more", asks.len() - 1) } else { String::new() }));
+                t.push(format!(
+                    "Ctrl-N {name} needs you{}",
+                    if asks.len() > 1 { format!(", {} more", asks.len() - 1) } else { String::new() }
+                ));
             }
         }
         t.push("? help".into());
@@ -821,7 +915,8 @@ impl App {
         let top = here.split('/').next().unwrap_or("");
         let all: Vec<&Agent> = self.m.asks();
         let at = self.m.agents.iter().position(|a| a.who == top).unwrap_or(0);
-        let place = |a: &Agent| self.m.agents.iter().position(|x| Some(x.who.as_str()) == a.who.split('/').next()).unwrap_or(0);
+        let place =
+            |a: &Agent| self.m.agents.iter().position(|x| Some(x.who.as_str()) == a.who.split('/').next()).unwrap_or(0);
         let n = self.m.agents.len().max(1);
         let mut asks: Vec<&&Agent> = all.iter().filter(|a| a.who != here).collect();
         asks.sort_by_key(|a| if top.is_empty() { place(a) } else { (place(a) + n - at) % n });
@@ -831,7 +926,13 @@ impl App {
     fn next_ask(&mut self) {
         match self.asks_from_here().first() {
             Some(w) => self.go(if w.contains('/') { Place::Worker(w.clone()) } else { Place::Talk(w.clone()) }),
-            None => self.note = Some(if self.m.asks().is_empty() { "Nothing needs you.".into() } else { "This is the only one.".into() }),
+            None => {
+                self.note = Some(if self.m.asks().is_empty() {
+                    "Nothing needs you.".into()
+                } else {
+                    "This is the only one.".into()
+                })
+            }
         }
     }
 
@@ -1046,7 +1147,22 @@ impl App {
         let empty = self.line().is_empty();
         match k {
             // As in every pager, where there is something to read and nothing to choose.
-            Key::Text(t) if t == " " && empty && matches!(self.place(), Place::All(_) | Place::Detail(..) | Place::Saw(..) | Place::Help | Place::Report | Place::Refs(_) | Place::Worker(_)) => self.scroll(self.term.h as isize * 2 / 3),
+            Key::Text(t)
+                if t == " "
+                    && empty
+                    && matches!(
+                        self.place(),
+                        Place::All(_)
+                            | Place::Detail(..)
+                            | Place::Saw(..)
+                            | Place::Help
+                            | Place::Report
+                            | Place::Refs(_)
+                            | Place::Worker(_)
+                    ) =>
+            {
+                self.scroll(self.term.h as isize * 2 / 3)
+            }
             Key::Text(t) => self.editor().insert(&t),
             Key::Paste(t) => self.editor().insert(&t),
             Key::NewLine => self.editor().insert("\n"),
@@ -1097,7 +1213,12 @@ impl App {
             },
             Key::Ctrl('o') => {
                 let who = self.place().who().map(str::to_string);
-                let last = who.and_then(|w| self.m.get(&w)).and_then(|a| (0..a.entries.len()).rev().find(|&i| view::detail_no(a, i).is_some()).map(|i| Place::Detail(a.who.clone(), i)));
+                let last = who.and_then(|w| self.m.get(&w)).and_then(|a| {
+                    (0..a.entries.len())
+                        .rev()
+                        .find(|&i| view::detail_no(a, i).is_some())
+                        .map(|i| Place::Detail(a.who.clone(), i))
+                });
                 match last {
                     Some(p) => self.go(p),
                     None => self.note = Some("No command has run here yet.".into()),
@@ -1181,13 +1302,23 @@ impl App {
             let e = self.editor();
             let start = e.line_start();
             let col = width(&e.text[start..e.at]);
-            let to = if by < 0 { start.checked_sub(1).map(|end| (e.text[..end].rfind('\n').map_or(0, |i| i + 1), end)) } else {
+            let to = if by < 0 {
+                start.checked_sub(1).map(|end| (e.text[..end].rfind('\n').map_or(0, |i| i + 1), end))
+            } else {
                 let end = e.line_end();
-                (end < e.text.len()).then(|| (end + 1, e.text[end + 1..].find('\n').map_or(e.text.len(), |i| end + 1 + i)))
+                (end < e.text.len())
+                    .then(|| (end + 1, e.text[end + 1..].find('\n').map_or(e.text.len(), |i| end + 1 + i)))
             };
             if let Some((from, end)) = to {
                 let mut w = 0;
-                e.at = from + clusters(&e.text[from..end]).take_while(|c| { w += c.1; w <= col }).map(|c| c.0.len()).sum::<usize>();
+                e.at = from
+                    + clusters(&e.text[from..end])
+                        .take_while(|c| {
+                            w += c.1;
+                            w <= col
+                        })
+                        .map(|c| c.0.len())
+                        .sum::<usize>();
             }
             return;
         }
@@ -1261,7 +1392,9 @@ impl App {
     fn pin(&self, h: usize) -> usize {
         match self.place() {
             Place::Desk => view::pinned(&self.m, self.term.w).min(h / 2),
-            Place::Code(..) if h > 8 => 2 + self.cited().map_or(0, |c| view::cite_rows(&c, self.m.now, self.term.w.min(130)).len()).min(h / 2),
+            Place::Code(..) if h > 8 => {
+                2 + self.cited().map_or(0, |c| view::cite_rows(&c, self.m.now, self.term.w.min(130)).len()).min(h / 2)
+            }
             Place::Turns(_) if h > 8 => 2,
             _ => 0,
         }
@@ -1271,7 +1404,9 @@ impl App {
         let h = self.body_height().saturating_sub(1).max(1);
         let pin = self.pin(h);
         let Some(s) = self.stack.last_mut() else { return };
-        let Some(from) = Self::heads(page).iter().find(|(_, t)| Some(*t) == s.sel.as_ref()).map(|x| x.0) else { return };
+        let Some(from) = Self::heads(page).iter().find(|(_, t)| Some(*t) == s.sel.as_ref()).map(|x| x.0) else {
+            return;
+        };
         let to = from + page[from..].iter().take_while(|l| l.to.is_some() && l.to == s.sel).count().max(1);
         if from < s.scroll + pin {
             s.scroll = from.saturating_sub(pin);
@@ -1301,7 +1436,11 @@ impl App {
         if let Some((at, start)) = self.file_start() {
             let fits = crate::code::complete(&start);
             if let Some(first) = fits.first() {
-                let same = (0..first.len()).take_while(|&i| first.is_char_boundary(i + 1) && fits.iter().all(|f| f.get(..i + 1) == first.get(..i + 1))).count();
+                let same = (0..first.len())
+                    .take_while(|&i| {
+                        first.is_char_boundary(i + 1) && fits.iter().all(|f| f.get(..i + 1) == first.get(..i + 1))
+                    })
+                    .count();
                 let text = if fits.len() == 1 { format!("{first} ") } else { first[..same].to_string() };
                 if fits.len() == 1 || same > start.len() {
                     let e = self.editor();
@@ -1315,14 +1454,17 @@ impl App {
         if let Some(word) = line.strip_prefix('/').filter(|l| !l.contains(' ')) {
             let fits: Vec<&str> = self.verbs().iter().map(|v| v.name).filter(|n| n.starts_with(word)).collect();
             if let Some(first) = fits.first() {
-                let same = (0..first.len()).take_while(|&i| fits.iter().all(|f| f.as_bytes().get(i) == first.as_bytes().get(i))).count();
+                let same = (0..first.len())
+                    .take_while(|&i| fits.iter().all(|f| f.as_bytes().get(i) == first.as_bytes().get(i)))
+                    .count();
                 let text = format!("/{}{}", &first[..same], if fits.len() == 1 { " " } else { "" });
                 self.editor().set(&text);
             }
             return Ok(());
         }
         if let Some((verb, part)) = line.split_once(' ').filter(|(v, _)| v.starts_with('/')) {
-            let names: Vec<String> = self.m.agents.iter().map(|a| a.name.clone()).filter(|n| n.starts_with(part)).collect();
+            let names: Vec<String> =
+                self.m.agents.iter().map(|a| a.name.clone()).filter(|n| n.starts_with(part)).collect();
             if let [one] = names.as_slice() {
                 let text = format!("{verb} {one}");
                 self.editor().set(&text);
@@ -1338,7 +1480,9 @@ impl App {
     fn enter(&mut self, after: bool) -> Result<bool, String> {
         let (what, hint) = self.intent(after);
         // A number and Enter that arrive together were pasted or sent, not read and decided.
-        if what.careful() && (self.term.burst || hint != self.hint || (!self.by_key_since() && now() - self.hint_moved < 700)) {
+        if what.careful()
+            && (self.term.burst || hint != self.hint || (!self.by_key_since() && now() - self.hint_moved < 700))
+        {
             self.note = Some("Not decided yet. Look at the choice, then press Enter again.".into());
             return Ok(false);
         }
@@ -1365,11 +1509,15 @@ impl App {
             }
             Do::Act(act) => {
                 let answered_in = match &act {
-                    Act::Tell { who, .. } if !matches!(self.place(), Place::Talk(_) | Place::Worker(_)) => Some(who.clone()),
+                    Act::Tell { who, .. } if !matches!(self.place(), Place::Talk(_) | Place::Worker(_)) => {
+                        Some(who.clone())
+                    }
                     _ => None,
                 };
                 let stale = match &act {
-                    Act::Answer { id, .. } => !self.m.asks().iter().any(|a| a.ask.as_ref().is_some_and(|q| q.id == *id)),
+                    Act::Answer { id, .. } => {
+                        !self.m.asks().iter().any(|a| a.ask.as_ref().is_some_and(|q| q.id == *id))
+                    }
                     _ => false,
                 };
                 let away = matches!(act, Act::PutAway { .. });
@@ -1489,7 +1637,11 @@ impl App {
             let rows = self.routes(part).into_iter().enumerate().map(|(i, r)| {
                 let now = if r == a.route { "  · answers now" } else { "" };
                 let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.to_string()), (S::Dim, now.to_string())];
-                if i == self.pick { selected(row, false) } else { row }
+                if i == self.pick {
+                    selected(row, false)
+                } else {
+                    row
+                }
             });
             return rows.collect();
         }
@@ -1498,7 +1650,13 @@ impl App {
             let most = (self.term.h / 3).clamp(3, 9);
             let at = self.chosen(&found);
             let from = at.map_or(0, |i| (i + 1).saturating_sub(most));
-            let mut out: Vec<Row> = found.iter().enumerate().skip(from).take(most).map(|(i, (r, _))| if Some(i) == at { selected(r.clone(), false) } else { r.clone() }).collect();
+            let mut out: Vec<Row> = found
+                .iter()
+                .enumerate()
+                .skip(from)
+                .take(most)
+                .map(|(i, (r, _))| if Some(i) == at { selected(r.clone(), false) } else { r.clone() })
+                .collect();
             if found.len() > from + most {
                 out.push(vec![(S::Dim, format!("  {} more", found.len() - from - most))]);
             }
@@ -1528,7 +1686,9 @@ impl App {
         let mut out = self.palette();
         let prompt = self.place().who().and_then(|w| self.m.get(w)).map_or(S::Bold, |a| S::YarnBold(a.yarn));
         let mut editor = self.drafts.get(&self.draft_key()).cloned().unwrap_or_default();
-        if let Some(a) = self.place().who().and_then(|w| self.m.get(w)).filter(|a| editor.text.is_empty() && !a.draft.is_empty()) {
+        if let Some(a) =
+            self.place().who().and_then(|w| self.m.get(w)).filter(|a| editor.text.is_empty() && !a.draft.is_empty())
+        {
             editor.set(&a.draft);
         }
         let (rows, cur) = editor.rows(self.term.w, (self.term.h / 3).max(1), prompt, &self.invitation());
@@ -1554,11 +1714,14 @@ impl App {
         if s.sel.is_some() && heads.iter().any(|(_, t)| Some(*t) == s.sel.as_ref()) {
             return;
         }
-        let first = page.iter().find(|l| desk && matches!((&l.to, &asking), (Some(Target::Talk(w)), Some(a)) if w == a));
+        let first =
+            page.iter().find(|l| desk && matches!((&l.to, &asking), (Some(Target::Talk(w)), Some(a)) if w == a));
         let last = page.iter().rev().find(|l| (desk || matches!(s.place, Place::Turns(_))) && l.to.is_some());
         s.sel = first.or(last).and_then(|l| l.to.clone());
         // In a text, the first line it names, then the first file, before outputs and neighbours.
-        let code = |line: bool| heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line)));
+        let code = |line: bool| {
+            heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line)))
+        };
         let file = code(true).or_else(|| code(false));
         s.sel = s.sel.take().or_else(|| file.or(heads.first()).map(|x| x.1.clone()));
         self.show_selected(&page);
@@ -1685,7 +1848,14 @@ impl App {
             live = dogs;
         }
         if room {
-            let look = goose::greeting(now(), self.goose.opened, self.goose.key, self.goose.honk, !self.m.asks().is_empty(), yarn);
+            let look = goose::greeting(
+                now(),
+                self.goose.opened,
+                self.goose.key,
+                self.goose.honk,
+                !self.m.asks().is_empty(),
+                yarn,
+            );
             self.goose.next = [look.next, self.goose.next].into_iter().flatten().min();
             live = beside(look.rows, live);
         }
@@ -1719,7 +1889,14 @@ impl App {
             if from > 0 {
                 lines.push(Row::new());
                 let n = a.turns().len() - 1;
-                lines.push(vec![(S::Dim, if n > 0 { format!("  {} before this · Ctrl-T", view::plural(n, "turn")) } else { "  some steps before this · /show".into() })]);
+                lines.push(vec![(
+                    S::Dim,
+                    if n > 0 {
+                        format!("  {} before this · Ctrl-T", view::plural(n, "turn"))
+                    } else {
+                        "  some steps before this · /show".into()
+                    },
+                )]);
             }
             self.last_talk = Some(who.to_string());
             self.streamed = 0;
@@ -1728,7 +1905,11 @@ impl App {
         while from < a.entries.len() && done(&a.entries[from].1) {
             // Files read one after another dry as one line, once the last one is known.
             let n = view::span(a, from);
-            if matches!(&a.entries[from].1, Entry::Tool { verb, end: Some((_, true)), .. } if verb == "read") && from + n == a.entries.len() && a.busy() && a.partial.is_none() {
+            if matches!(&a.entries[from].1, Entry::Tool { verb, end: Some((_, true)), .. } if verb == "read")
+                && from + n == a.entries.len()
+                && a.busy()
+                && a.partial.is_none()
+            {
                 break;
             }
             let rows = view::entry_rows(a, from, w);
@@ -1771,7 +1952,9 @@ impl App {
         let look = match a.state {
             _ if !self.goose.here || w < 40 => None,
             // Where nothing arrives by itself she has nothing to go by.
-            State::Working if a.looked.is_none() => Some(goose::at_work(t, a.last, a.pulse, a.partial.is_some(), self.goose.honk, a.yarn)),
+            State::Working if a.looked.is_none() => {
+                Some(goose::at_work(t, a.last, a.pulse, a.partial.is_some(), self.goose.honk, a.yarn))
+            }
             _ if t < self.goose.honk => Some(goose::at_work(t, t, 0, false, self.goose.honk, a.yarn)),
             _ if t < self.goose.flourish => Some(goose::flourish(t, self.goose.flourish, a.yarn)),
             _ => None,
@@ -1868,7 +2051,10 @@ fn copy(text: &str) -> String {
     let far = std::env::var_os("SSH_CONNECTION").is_some();
     if !far {
         for tool in ["pbcopy", "wl-copy"] {
-            let child = std::process::Command::new(tool).stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+            let child = std::process::Command::new(tool)
+                .stdin(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn();
             if let Ok(mut c) = child {
                 let ok = c.stdin.take().is_some_and(|mut i| i.write_all(text.as_bytes()).is_ok());
                 if ok && c.wait().is_ok_and(|s| s.success()) {

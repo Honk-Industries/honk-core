@@ -49,7 +49,15 @@ pub fn is_cancelled() -> bool {
 
 /// Send a request and wait for the reply. If the operator asks to stop meanwhile, the rest of the
 /// reply is not waited for: what had arrived is kept, and the request counts as sent.
-pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &str, body: Vec<u8>, sane: Option<PicoUsd>, timeout: Duration, mut live: Live) -> ModelReply {
+pub(crate) fn send_and_heed(
+    cfg: &SkeinConfig,
+    api_key: Option<&str>,
+    session: &str,
+    body: Vec<u8>,
+    sane: Option<PicoUsd>,
+    timeout: Duration,
+    mut live: Live,
+) -> ModelReply {
     // The intent is on record by now, which takes a while.
     if is_cancelled() {
         return ModelReply::not_sent("you stopped it before anything was sent".to_string());
@@ -57,7 +65,10 @@ pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &
     if WAKE[0].load(Ordering::SeqCst) < 0 {
         let mut fds = [0; 2];
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return ModelReply::not_sent(format!("nothing was sent: no pipe to wait on: {}", std::io::Error::last_os_error()));
+            return ModelReply::not_sent(format!(
+                "nothing was sent: no pipe to wait on: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         for (fd, slot) in fds.into_iter().zip(&WAKE) {
             unsafe {
@@ -80,12 +91,17 @@ pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(e) => {
                 let error = format!("the reply could not be read: {e}");
-                return ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(Api::of(&cfg.route), &error), error);
+                return ModelReply::without_reply(
+                    ReplyStatus::NoReply,
+                    unknown_cost(Api::of(&cfg.route), &error),
+                    error,
+                );
             }
         }
         if is_cancelled() {
             let error = "you stopped it while the reply was on its way".to_string();
-            let mut reply = ModelReply::without_reply(ReplyStatus::Incomplete, unknown_cost(Api::of(&cfg.route), &error), error);
+            let mut reply =
+                ModelReply::without_reply(ReplyStatus::Incomplete, unknown_cost(Api::of(&cfg.route), &error), error);
             reply.text = so_far.lock().map(|t| t.clone()).unwrap_or_default();
             if let Some(key) = api_key.filter(|k| !k.is_empty()) {
                 // It may have been stopped in the middle of the key.

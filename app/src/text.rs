@@ -332,10 +332,24 @@ pub fn inline(text: &str, base: S) -> Row {
     let mut rest = text;
     while let Some(i) = rest.find(['*', '`']) {
         // A single star counts only where a word begins and another ends: `2 * 3` is arithmetic.
-        let single = rest[i..].starts_with('*') && rest[i + 1..].starts_with(char::is_alphanumeric) && !rest[..i].ends_with(char::is_alphanumeric);
-        let mark = if rest[i..].starts_with("**") { "**" } else if rest[i..].starts_with('`') { "`" } else if single { "*" } else { "" };
+        let single = rest[i..].starts_with('*')
+            && rest[i + 1..].starts_with(char::is_alphanumeric)
+            && !rest[..i].ends_with(char::is_alphanumeric);
+        let mark = if rest[i..].starts_with("**") {
+            "**"
+        } else if rest[i..].starts_with('`') {
+            "`"
+        } else if single {
+            "*"
+        } else {
+            ""
+        };
         let inner = &rest[i + mark.len()..];
-        let end = if mark.is_empty() { None } else { inner.find(mark).filter(|&e| e > 0 && (mark != "*" || !inner[..e].ends_with(' '))) };
+        let end = if mark.is_empty() {
+            None
+        } else {
+            inner.find(mark).filter(|&e| e > 0 && (mark != "*" || !inner[..e].ends_with(' ')))
+        };
         match end {
             Some(e) => {
                 out.push((base, rest[..i].to_string()));
@@ -445,7 +459,8 @@ fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
     t.retain(|r| !rule(r));
     let n = t.iter().map(Vec::len).max().unwrap_or(0);
     let seen = |c: &str| row_width(&inline(c, base));
-    let wide: Vec<usize> = (0..n).map(|i| t.iter().filter_map(|r| r.get(i)).map(|c| seen(c)).max().unwrap_or(0)).collect();
+    let wide: Vec<usize> =
+        (0..n).map(|i| t.iter().filter_map(|r| r.get(i)).map(|c| seen(c)).max().unwrap_or(0)).collect();
     let before: usize = wide.iter().rev().skip(1).map(|w| w + 2).sum();
     let mut out: Vec<Row> = Vec::new();
     if n > 0 && before + wide[n - 1].min(28) <= room {
@@ -457,7 +472,9 @@ fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
                 row.extend(inline(c, s));
                 row.push((S::Plain, " ".repeat(w - seen(c) + 2)));
             }
-            for (k, l) in wrap_row(&inline(r.get(n - 1).map_or("", String::as_str), s), room - before).into_iter().enumerate() {
+            for (k, l) in
+                wrap_row(&inline(r.get(n - 1).map_or("", String::as_str), s), room - before).into_iter().enumerate()
+            {
                 let mut whole = if k == 0 { std::mem::take(&mut row) } else { vec![(S::Plain, " ".repeat(before))] };
                 whole.extend(l);
                 out.push(whole);

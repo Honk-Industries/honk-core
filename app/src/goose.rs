@@ -100,54 +100,14 @@ const CAP: Art = &[
     "..bbddbl...",
     "...bfbf....",
 ];
-const MINI_1: Art = &[
-    "...bbk.",
-    "....s..",
-    "dbbbb..",
-    "..f.f..",
-];
-const MINI_2: Art = &[
-    ".......",
-    "...bbk.",
-    "dbbbs..",
-    ".f...f.",
-];
-const MINI_3: Art = &[
-    "...bbk.",
-    "....s..",
-    "dbbbb..",
-    "...f...",
-];
-const MINI_LOOK: Art = &[
-    "..kbb..",
-    "....s..",
-    "dbbbb..",
-    "..f.f..",
-];
-const MINI_WIND: Art = &[
-    "...bbkS",
-    "....sS.",
-    "dbbbb..",
-    "..f.f..",
-];
-const MINI_SIT: Art = &[
-    ".......",
-    "...bbk.",
-    "dbbbs..",
-    "bbbbb..",
-];
-const MINI_FLAP: Art = &[
-    "d..bbk.",
-    "dd..s..",
-    ".dbbb..",
-    "..f.f..",
-];
-const MINI_HONK: Art = &[
-    "...bb.k",
-    "....sk.",
-    "dbbbb..",
-    "..f.f..",
-];
+const MINI_1: Art = &["...bbk.", "....s..", "dbbbb..", "..f.f.."];
+const MINI_2: Art = &[".......", "...bbk.", "dbbbs..", ".f...f."];
+const MINI_3: Art = &["...bbk.", "....s..", "dbbbb..", "...f..."];
+const MINI_LOOK: Art = &["..kbb..", "....s..", "dbbbb..", "..f.f.."];
+const MINI_WIND: Art = &["...bbkS", "....sS.", "dbbbb..", "..f.f.."];
+const MINI_SIT: Art = &[".......", "...bbk.", "dbbbs..", "bbbbb.."];
+const MINI_FLAP: Art = &["d..bbk.", "dd..s..", ".dbbb..", "..f.f.."];
+const MINI_HONK: Art = &["...bb.k", "....sk.", "dbbbb..", "..f.f.."];
 
 /// What colour a letter in a drawing stands for. Nothing is black: the terminal may be.
 pub fn shade(b: u8, yarn: u8) -> u8 {
@@ -190,7 +150,9 @@ fn draw(art: Art, yarn: u8) -> Vec<Row> {
     art.chunks(2)
         .map(|two| {
             let (top, bottom) = (two[0].as_bytes(), two.get(1).map_or(&[][..], |l| l.as_bytes()));
-            (0..top.len()).map(|i| (S::Pixel(color(top[i]), bottom.get(i).map_or(0, |b| color(*b))), " ".to_string())).collect()
+            (0..top.len())
+                .map(|i| (S::Pixel(color(top[i]), bottom.get(i).map_or(0, |b| color(*b))), " ".to_string()))
+                .collect()
         })
         .collect()
 }
@@ -247,9 +209,23 @@ pub fn greeting(now: Ms, opened: Ms, key: Ms, honk: Ms, letter: bool, yarn: u8) 
         let company = key.max(opened) + COMPANY;
         return Look { rows: draw(SLEEP, yarn), next: (now < company).then_some(company) };
     }
-    let rest = if letter { LETTER } else if capped(now) { CAP } else { STAND };
+    let rest = if letter {
+        LETTER
+    } else if capped(now) {
+        CAP
+    } else {
+        STAND
+    };
     // Irregular, as with anything alive: when, how long, what.
-    const LIFE: [(Ms, Ms, Art); 7] = [(1_900, 130, BLINK), (4_300, 900, LOOK_BACK), (5_330, 120, BLINK), (9_100, 140, BLINK), (12_400, 1_300, LOOK_BACK), (16_800, 130, BLINK), (22_000, 1_800, BLINK)];
+    const LIFE: [(Ms, Ms, Art); 7] = [
+        (1_900, 130, BLINK),
+        (4_300, 900, LOOK_BACK),
+        (5_330, 120, BLINK),
+        (9_100, 140, BLINK),
+        (12_400, 1_300, LOOK_BACK),
+        (16_800, 130, BLINK),
+        (22_000, 1_800, BLINK),
+    ];
     let since = key.max(opened);
     for (at, long, art) in LIFE {
         if quiet < at {

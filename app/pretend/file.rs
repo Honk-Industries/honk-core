@@ -25,7 +25,8 @@ pub fn events(text: &str, name: &str, play: Option<(Ms, u64)>) -> Result<(Vec<Ev
     let mut story = Story::new(name, play.map_or(1, |p| p.0));
     let (mut damaged, mut at, mut written) = (None, play.map_or(0, |p| p.0), Vec::new());
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let mut v: Value = serde_json::from_str(line).map_err(|e| format!("this is not what `skein open NAME --json` prints: {e}"))?;
+        let mut v: Value =
+            serde_json::from_str(line).map_err(|e| format!("this is not what `skein open NAME --json` prints: {e}"))?;
         if v["event"] == "state" {
             damaged = (v["state"] == "damaged").then(|| v["detail"].as_str().unwrap_or("?").to_string());
             continue;

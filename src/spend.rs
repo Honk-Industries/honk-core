@@ -35,11 +35,7 @@ impl Spend {
                         BillingOutcome::VerifiedZero { .. } | BillingOutcome::NotMetered => {}
                     }
                 }
-                Record::Intent { id, effect: Effect::Model(m) }
-                    if m.may_cost() && thread.is_open(id) =>
-                {
-                    s.unknown += 1
-                }
+                Record::Intent { id, effect: Effect::Model(m) } if m.may_cost() && thread.is_open(id) => s.unknown += 1,
                 _ => {}
             }
         }

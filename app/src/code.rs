@@ -39,7 +39,8 @@ pub fn stand_in(folder: Option<&str>) {
         return;
     }
     // A recorded folder was resolved then. If it leads elsewhere now, nothing in it is found here.
-    let here = folder.map_or_else(|| std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default(), PathBuf::from);
+    let here = folder
+        .map_or_else(|| std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default(), PathBuf::from);
     let own = here.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
     let listed = own.is_some();
     let path = own.filter(|_| folder.is_none()).unwrap_or(here);
@@ -126,15 +127,26 @@ pub fn refs_at(text: &str, known: impl Fn(&str) -> bool) -> Vec<(Ref, std::ops::
     for whole in text.split(|c| !part(c)).filter(|w| !w.is_empty()) {
         let word = whole.trim_end_matches(|c| ".:,-–".contains(c)).trim_start_matches(|c| ":,-–".contains(c));
         let at = offset(word);
-        let goes_on = |end: usize| text.get(end..at).and_then(|t| t.strip_prefix(',')).is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace));
+        let goes_on = |end: usize| {
+            text.get(end..at)
+                .and_then(|t| t.strip_prefix(','))
+                .is_some_and(|t| !t.is_empty() && t.chars().all(char::is_whitespace))
+        };
         if let Some((path, _)) = open.take().filter(|o| goes_on(o.1)) {
             // `, 3 of them` is no line. A range is one, and so is a number that ends the list.
             let rest = &text[at + word.len()..];
-            let closed = !rest.starts_with(char::is_whitespace) || !rest.trim_start().starts_with(char::is_alphanumeric);
-            if !word.is_empty() && word.chars().all(|c| c.is_ascii_digit() || "-–,".contains(c)) && (closed || word.contains(['-', '–'])) {
+            let closed =
+                !rest.starts_with(char::is_whitespace) || !rest.trim_start().starts_with(char::is_alphanumeric);
+            if !word.is_empty()
+                && word.chars().all(|c| c.is_ascii_digit() || "-–,".contains(c))
+                && (closed || word.contains(['-', '–']))
+            {
                 for place in word.split(',') {
                     if let Some((line, end)) = lines(place) {
-                        out.push((Ref { path: path.clone(), line, end, file: false }, offset(place)..offset(place) + place.len()));
+                        out.push((
+                            Ref { path: path.clone(), line, end, file: false },
+                            offset(place)..offset(place) + place.len(),
+                        ));
                     }
                 }
                 open = Some((path, at + word.len()));
@@ -237,5 +249,12 @@ pub fn all() -> Arc<Vec<String>> {
 
 /// For `@src/ex` and Tab.
 pub fn complete(start: &str) -> Vec<String> {
-    all().iter().filter(|f| f.starts_with(start) || (!start.is_empty() && f.rsplit('/').next().is_some_and(|n| n.starts_with(start)))).take(200).cloned().collect()
+    all()
+        .iter()
+        .filter(|f| {
+            f.starts_with(start) || (!start.is_empty() && f.rsplit('/').next().is_some_and(|n| n.starts_with(start)))
+        })
+        .take(200)
+        .cloned()
+        .collect()
 }

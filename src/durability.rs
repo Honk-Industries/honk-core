@@ -155,7 +155,11 @@ fn listed(locks: &str, major: u32, minor: u32, inode: u64) -> io::Result<bool> {
             elsewhere = true;
         }
     }
-    if elsewhere { Err(io::Error::other("a lock on a file of this number is listed for another device")) } else { Ok(false) }
+    if elsewhere {
+        Err(io::Error::other("a lock on a file of this number is listed for another device"))
+    } else {
+        Ok(false)
+    }
 }
 
 /// Exclusive process lock (`flock`) enforcing single ownership across a whole operation.
@@ -217,9 +221,7 @@ pub fn hex_encode(bytes: &[u8]) -> String {
 /// 16 random bytes as hex.
 pub fn random_hex() -> Result<String, String> {
     let mut b = [0u8; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| format!("read /dev/urandom: {e}"))?;
+    File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(|e| format!("read /dev/urandom: {e}"))?;
     Ok(hex_encode(&b))
 }
 
@@ -257,10 +259,7 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
     let check_bytes = fs::read(&tmp_path)?;
     if sha256_hex(&check_bytes) != digest {
         let _ = fs::remove_file(&tmp_path);
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "staged blob digest mismatch before rename",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "staged blob digest mismatch before rename"));
     }
 
     fs::rename(&tmp_path, &final_path)?;
@@ -269,18 +268,15 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
 }
 
 /// Verify an external blob strictly read-only.
-pub fn verify_blob_readonly(
-    base_dir: &Path,
-    expected_sha: &str,
-    expected_len: u64,
-) -> Result<Vec<u8>, String> {
+pub fn verify_blob_readonly(base_dir: &Path, expected_sha: &str, expected_len: u64) -> Result<Vec<u8>, String> {
     if expected_sha.len() != 64 || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("invalid blob sha256: {expected_sha:?}"));
     }
     let p = base_dir.join("blobs").join(expected_sha);
     let f = plain_file(&p, OpenOptions::new().read(true)).map_err(|e| format!("dangling blob {expected_sha}: {e}"))?;
     let mut buf = Vec::new();
-    f.take(expected_len.saturating_add(1)).read_to_end(&mut buf)
+    f.take(expected_len.saturating_add(1))
+        .read_to_end(&mut buf)
         .map_err(|e| format!("read blob {expected_sha}: {e}"))?;
     if buf.len() as u64 != expected_len {
         return Err(format!(
@@ -291,9 +287,7 @@ pub fn verify_blob_readonly(
     }
     let actual = sha256_hex(&buf);
     if actual != expected_sha {
-        return Err(format!(
-            "blob digest mismatch: expected {expected_sha}, got {actual}"
-        ));
+        return Err(format!("blob digest mismatch: expected {expected_sha}, got {actual}"));
     }
     Ok(buf)
 }
@@ -308,21 +302,11 @@ pub fn snapshot_dir_tree(root: &Path) -> io::Result<BTreeMap<String, (u64, Strin
     Ok(out)
 }
 
-fn collect_dir_tree(
-    base: &Path,
-    dir: &Path,
-    out: &mut BTreeMap<String, (u64, String)>,
-) -> io::Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|d| d.path()))
-        .collect();
+fn collect_dir_tree(base: &Path, dir: &Path, out: &mut BTreeMap<String, (u64, String)>) -> io::Result<()> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?.filter_map(|e| e.ok().map(|d| d.path())).collect();
     entries.sort();
     for p in entries {
-        let rel = p
-            .strip_prefix(base)
-            .unwrap_or(&p)
-            .to_string_lossy()
-            .into_owned();
+        let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().into_owned();
         let meta = fs::symlink_metadata(&p)?;
         if meta.is_dir() {
             collect_dir_tree(base, &p, out)?;

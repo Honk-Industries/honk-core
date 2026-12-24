@@ -247,7 +247,9 @@ impl Stage {
             let y = Self::H - art.len() + r;
             for (c, b) in line.bytes().enumerate().filter(|(_, b)| *b != b'.') {
                 let c = if turned { line.len() - 1 - c } else { c };
-                if let Some(at) = x.checked_add_unsigned(c).and_then(|x| usize::try_from(x).ok()).filter(|x| *x < self.w) {
+                if let Some(at) =
+                    x.checked_add_unsigned(c).and_then(|x| usize::try_from(x).ok()).filter(|x| *x < self.w)
+                {
                     self.dots[y * self.w + at] = b;
                 }
             }
@@ -258,7 +260,8 @@ impl Stage {
         let dot = |x: usize, y: usize| shade(self.dots[y * self.w + x], yarn);
         (0..Self::H / 2)
             .map(|r| {
-                let end = (0..self.w).rev().find(|&x| dot(x, 2 * r) != 0 || dot(x, 2 * r + 1) != 0).map_or(0, |x| x + 1);
+                let end =
+                    (0..self.w).rev().find(|&x| dot(x, 2 * r) != 0 || dot(x, 2 * r + 1) != 0).map_or(0, |x| x + 1);
                 (0..end).map(|x| (S::Pixel(dot(x, 2 * r), dot(x, 2 * r + 1)), " ".to_string())).collect()
             })
             .collect()

@@ -70,7 +70,12 @@ fn run(args: &[String]) -> Result<i32, String> {
             let mut text = String::new();
             match rest.first() {
                 Some(&"-") | None => std::io::stdin().read_to_string(&mut text).map_err(|e| e.to_string())?,
-                Some(f) => std::fs::read_to_string(f).map(|t| { text = t; 0 }).map_err(|e| format!("{f}: {e}"))?,
+                Some(f) => std::fs::read_to_string(f)
+                    .map(|t| {
+                        text = t;
+                        0
+                    })
+                    .map_err(|e| format!("{f}: {e}"))?,
             };
             show(file::show(&text, w)?);
             return Ok(0);
@@ -84,7 +89,9 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         "real" => {
             let (speed, files) = match rest.as_slice() {
-                ["--play", n, files @ ..] => (Some(n.parse::<u64>().ok().filter(|n| *n > 0).ok_or("--play takes a speed of 1 or more")?), files),
+                ["--play", n, files @ ..] => {
+                    (Some(n.parse::<u64>().ok().filter(|n| *n > 0).ok_or("--play takes a speed of 1 or more")?), files)
+                }
                 files => (None, files),
             };
             if files.is_empty() {
@@ -94,7 +101,9 @@ fn run(args: &[String]) -> Result<i32, String> {
             let mut last = String::new();
             for f in files {
                 let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-                last = std::path::Path::new(f).file_stem().map_or("thread".into(), |s| name::slug(&s.to_string_lossy(), 24));
+                last = std::path::Path::new(f)
+                    .file_stem()
+                    .map_or("thread".into(), |s| name::slug(&s.to_string_lossy(), 24));
                 all.extend(file::events(&text, &last, speed.map(|s| (now(), s))).map_err(|e| format!("{f}: {e}"))?.0);
             }
             // Its own small world, so that the pretend morning is left alone.
@@ -115,7 +124,12 @@ fn run(args: &[String]) -> Result<i32, String> {
         "reset" => {
             let n = match rest.as_slice() {
                 [] => None,
-                ["--workers", n] => Some(n.parse::<usize>().ok().filter(|n| (1..=1000).contains(n)).ok_or("--workers takes a number from 1 to 1000")?),
+                ["--workers", n] => Some(
+                    n.parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=1000).contains(n))
+                        .ok_or("--workers takes a number from 1 to 1000")?,
+                ),
                 _ => return Err("reset takes only --workers N".into()),
             };
             let dir = Pretend::default_dir();
@@ -139,9 +153,19 @@ fn run(args: &[String]) -> Result<i32, String> {
     let name = || -> Result<&Agent, String> { m.find(rest.first().copied().unwrap_or("")) };
     let words = |from: usize| -> Result<String, String> {
         let t = rest.get(from..).unwrap_or(&[]).join(" ");
-        if t.trim().is_empty() { Err(format!("{word} needs some words. See: skein-pretend help")) } else { Ok(t) }
+        if t.trim().is_empty() {
+            Err(format!("{word} needs some words. See: skein-pretend help"))
+        } else {
+            Ok(t)
+        }
     };
-    let alone = |n: usize| if rest.len() > n { Err(format!("{word}: too much was given. See: skein-pretend help")) } else { Ok(()) };
+    let alone = |n: usize| {
+        if rest.len() > n {
+            Err(format!("{word}: too much was given. See: skein-pretend help"))
+        } else {
+            Ok(())
+        }
+    };
     match word {
         "" => app::App::new(Box::new(world), None)?.run()?,
         "desk" => app::App::new(Box::new(world), None)?.at_desk().run()?,
@@ -154,7 +178,10 @@ fn run(args: &[String]) -> Result<i32, String> {
             let text = words(0)?;
             let base = name::slug(&text, 24);
             let taken = |n: &str| m.agents.iter().any(|a| a.name == n || a.who == n);
-            let name = std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}-{i}"))).find(|n| !taken(n)).unwrap_or(base);
+            let name = std::iter::once(base.clone())
+                .chain((2..).map(|i| format!("{base}-{i}")))
+                .find(|n| !taken(n))
+                .unwrap_or(base);
             world.act(Act::Start { name: name.clone(), text })?;
             if word == "new" {
                 println!("{name} is at work. Come back with: skein-pretend open {name}");
@@ -169,7 +196,9 @@ fn run(args: &[String]) -> Result<i32, String> {
             match rest.as_slice() {
                 [] => page(view::desk(&m, w, 0, false)),
                 ["--json"] => {
-                    let ask = |a: &Agent| a.ask.as_ref().map(|q| json!({"from": a.who, "question": q.title, "choices": q.choices.iter().map(|c| &c.0).collect::<Vec<_>>()}));
+                    let ask = |a: &Agent| {
+                        a.ask.as_ref().map(|q| json!({"from": a.who, "question": q.title, "choices": q.choices.iter().map(|c| &c.0).collect::<Vec<_>>()}))
+                    };
                     let list: Vec<_> = m
                         .assignments()
                         .filter(|a| !m.is_earlier(a))
@@ -217,7 +246,11 @@ fn run(args: &[String]) -> Result<i32, String> {
             let a = name()?;
             let q = a.ask.as_ref().ok_or_else(|| {
                 let inside: Vec<&str> = m.asks_of(&a.who).iter().map(|x| x.name.as_str()).collect();
-                if inside.is_empty() { format!("{} has no open question", a.name) } else { format!("{} itself asks nothing; its worker does: {}", a.name, inside.join(", ")) }
+                if inside.is_empty() {
+                    format!("{} has no open question", a.name)
+                } else {
+                    format!("{} itself asks nothing; its worker does: {}", a.name, inside.join(", "))
+                }
             })?;
             // A decision names the text it was made on, so nobody decides unseen, or on a question
             // that has changed since.
@@ -234,12 +267,30 @@ fn run(args: &[String]) -> Result<i32, String> {
             if !digits {
                 let text = words(1)?;
                 world.act(Act::Answer { id: q.id.clone(), pick: None, words: text })?;
-                println!("{}", if model::words_settle(q) { "Answered in your words." } else { "Said. It decides nothing; a number does." });
+                println!(
+                    "{}",
+                    if model::words_settle(q) {
+                        "Answered in your words."
+                    } else {
+                        "Said. It decides nothing; a number does."
+                    }
+                );
                 return Ok(0);
             }
-            let pick = rest[1].parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < q.choices.len()).ok_or_else(|| format!("there is no {} to choose; there are {}", rest[1], q.choices.len()))?;
-            if rest.get(2) != Some(&seal.as_str()) || rest.len() > 3 || std::fs::read_to_string(&shown).ok() != Some(all) {
-                return Err(format!("read the question first: skein-pretend answer {}   It ends with the code that decides", a.name));
+            let pick = rest[1]
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .filter(|n| *n < q.choices.len())
+                .ok_or_else(|| format!("there is no {} to choose; there are {}", rest[1], q.choices.len()))?;
+            if rest.get(2) != Some(&seal.as_str())
+                || rest.len() > 3
+                || std::fs::read_to_string(&shown).ok() != Some(all)
+            {
+                return Err(format!(
+                    "read the question first: skein-pretend answer {}   It ends with the code that decides",
+                    a.name
+                ));
             }
             let (id, choice) = (q.id.clone(), q.choices[pick].0.clone());
             world.act(Act::Answer { id: id.clone(), pick: Some(pick), words: String::new() })?;
@@ -257,7 +308,13 @@ fn run(args: &[String]) -> Result<i32, String> {
         "tell" | "later" => {
             let a = name()?;
             let text = words(1)?;
-            let when = if a.busy() && word == "tell" { "gets this before its next step" } else if a.busy() { "gets this when it is done" } else { "goes on with this now" };
+            let when = if a.busy() && word == "tell" {
+                "gets this before its next step"
+            } else if a.busy() {
+                "gets this when it is done"
+            } else {
+                "goes on with this now"
+            };
             println!("{} {when}.", a.name);
             world.act(Act::Tell { who: a.who.clone(), text, after: word == "later" })?;
         }
@@ -331,9 +388,18 @@ fn watch(mut world: Pretend, who: &str, w: usize) -> Result<i32, String> {
         let asks = m.asks_of(who);
         if !m.is_busy(who) || a.ask.is_some() {
             for x in asks.iter().filter(|x| x.who != a.who) {
-                show([vec![(S::Need, format!("? {} needs you: ", x.short())), (S::Plain, x.ask.as_ref().map_or(String::new(), |q| text::one_line(&q.title)))]]);
+                show([vec![
+                    (S::Need, format!("? {} needs you: ", x.short())),
+                    (S::Plain, x.ask.as_ref().map_or(String::new(), |q| text::one_line(&q.title))),
+                ]]);
             }
-            return Ok(if !asks.is_empty() { 3 } else if a.state == State::Finished { 0 } else { 1 });
+            return Ok(if !asks.is_empty() {
+                3
+            } else if a.state == State::Finished {
+                0
+            } else {
+                1
+            });
         }
         let next = events.iter().map(|e| e.at).find(|&t| t > m.now).filter(|&t| t < u64::MAX / 4);
         let ms = next.map_or(-1, |t| t.saturating_sub(now()).clamp(50, i32::MAX as u64) as i32);

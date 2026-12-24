@@ -1,13 +1,13 @@
 //! Where requests may go, which key they carry, and which replies are accepted.
 //! Offline: every request goes to a mock on this machine.
 
+use serde_json::{json, Value};
 use skein::config::SkeinConfig;
 use skein::credential::read_key;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record};
 use skein::money::BillingOutcome;
-use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -20,7 +20,12 @@ use std::thread;
 /// As the program does it, with the anchors beside the thread. A test that restores a thread and
 /// deletes that folder plays a different computer.
 fn execute_run(
-    cfg: &SkeinConfig, op_id: &str, go: Go, thread: Option<&Path>, crash: CrashStep, cancel: CancelBoundary,
+    cfg: &SkeinConfig,
+    op_id: &str,
+    go: Go,
+    thread: Option<&Path>,
+    crash: CrashStep,
+    cancel: CancelBoundary,
 ) -> Result<RunOutcome, String> {
     let anchors = thread.map(|t| t.with_extension("anchors"));
     let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
@@ -55,10 +60,7 @@ fn serve(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>
     serve_status(200, replies)
 }
 
-fn serve_status(
-    status: u16,
-    replies: Vec<(&'static str, String)>,
-) -> (String, Arc<Mutex<Vec<String>>>) {
+fn serve_status(status: u16, replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -74,9 +76,7 @@ fn serve_status(
                 let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
                 let len = head
                     .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok()
-                    })
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok())
                     .unwrap_or(0usize);
                 if body.len() >= len {
                     break;
@@ -173,11 +173,21 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
         (vec![("expected_response_provider", json!(""))], "blank"),
         (vec![("expected_response_model", json!(""))], "blank"),
         (vec![("reasoning_effort", json!("LOW"))], "plain word"),
-        (vec![other("https://provider.example/v1"), ("provider_only", Value::Null), ("reasoning_effort", json!("low"))], "provider_only"),
+        (
+            vec![
+                other("https://provider.example/v1"),
+                ("provider_only", Value::Null),
+                ("reasoning_effort", json!("low")),
+            ],
+            "provider_only",
+        ),
         (vec![("credential_file", Value::Null)], "credential_file"),
         (vec![("credential_file", json!("keys/provider"))], "absolute"),
         (vec![("provider_only", Value::Null)], "provider_only"),
-        (vec![other("https://provider.example/v1"), ("provider_only", Value::Null), ("prompt_cache", json!(true))], "prompt_cache"),
+        (
+            vec![other("https://provider.example/v1"), ("provider_only", Value::Null), ("prompt_cache", json!(true))],
+            "prompt_cache",
+        ),
         (vec![("expected_response_provider", Value::Null)], "expected_response_provider"),
         (vec![other("https://OpenRouter.ai:443/v1"), ("provider_only", Value::Null)], "provider_only"),
         (vec![other("https://openrouter.ai./v1"), ("provider_only", Value::Null)], "provider_only"),
@@ -236,8 +246,7 @@ fn the_key_is_sent_and_kept_nowhere_else() {
         {"id": "a", "type": "function", "function": {"name": "exec",
             "arguments": json!({"command": format!("cat {}", key.display())}).to_string()}}]}}],
         "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
-    let (url, seen) =
-        serve(vec![("application/json", read_it.to_string()), reply("mock", "done")]);
+    let (url, seen) = serve(vec![("application/json", read_it.to_string()), reply("mock", "done")]);
     let route = json!({"route": {"base_url": url, "model": "mock", "billing": "metered",
         "credential_file": key}});
     let thread = dir.0.join("thread");
@@ -264,10 +273,7 @@ fn a_reply_that_repeats_the_key_is_discarded_but_its_cost_kept() {
     let dir = Dir::new();
     let key = dir.file("key.txt", 0o600, "sk-secret");
     let split = |a: &str, b: &str| {
-        stream(&[
-            delta(json!({"content": a}), Value::Null),
-            delta(json!({"content": b}), json!("stop")),
-        ])
+        stream(&[delta(json!({"content": a}), Value::Null), delta(json!({"content": b}), json!("stop"))])
     };
     let escaped = |r: (&'static str, String)| (r.0, r.1.replace("sk-secret", "\\u0073k-secret"));
     for (n, (status, body)) in [
@@ -308,10 +314,9 @@ fn a_reply_from_another_model_is_refused_and_its_cost_kept() {
     let dir = Dir::new();
     let nameless = json!({"choices": [{"message": {"content": "x"}}],
         "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
-    for (n, bad) in
-        [reply("mock-mini", "no"), reply("Mock", "no"), ("application/json", nameless.to_string())]
-            .into_iter()
-            .enumerate()
+    for (n, bad) in [reply("mock-mini", "no"), reply("Mock", "no"), ("application/json", nameless.to_string())]
+        .into_iter()
+        .enumerate()
     {
         let (url, seen) = serve(vec![bad, reply("mock", "yes")]);
         let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}});
@@ -367,15 +372,11 @@ fn tool_calls_arrive_whole_over_a_stream() {
         piece(0, Value::Null, Value::Null, &one[9..]),
         delta(json!({}), json!("tool_calls")),
     ]);
-    let answer = stream(&[
-        delta(json!({"content": "do"}), Value::Null),
-        delta(json!({"content": "ne"}), json!("stop")),
-    ]);
+    let answer =
+        stream(&[delta(json!({"content": "do"}), Value::Null), delta(json!({"content": "ne"}), json!("stop"))]);
     let (url, seen) = serve(vec![calls, answer]);
-    let cfg = with_view(
-        json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}}),
-        &dir.0,
-    );
+    let cfg =
+        with_view(json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}}), &dir.0);
     let file = dir.file("cfg.json", 0o600, &cfg.to_string());
     let out = std::process::Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"))
         .args(["--no-store", "--prompt", "hi", "--config"])
@@ -418,27 +419,38 @@ fn an_effort_is_sent_and_reasoning_goes_back_to_its_model_only() {
     let dir = Dir::new();
     let think = |v: Value| delta(json!({"reasoning_details": [v]}), Value::Null);
     let first = stream(&[
-        think(json!({"type": "reasoning.text", "index": 0, "text": "Let me ", "signature": null, "format": "anthropic-claude-v1"})),
+        think(
+            json!({"type": "reasoning.text", "index": 0, "text": "Let me ", "signature": null, "format": "anthropic-claude-v1"}),
+        ),
         think(json!({"type": "reasoning.text", "index": 0, "text": "think."})),
         think(json!({"type": "reasoning.text", "index": 0, "signature": "signed"})),
         think(json!({"type": "reasoning.encrypted", "index": 1, "data": "opaque"})),
         delta(json!({"content": "one"}), json!("stop")),
     ]);
     let (url, seen) = serve(vec![first, reply("mock", "two"), reply("else", "three")]);
-    let route = |model: &str| json!({"route": {"base_url": url, "model": model, "billing": "metered", "stream": true,
-        "provider_only": ["anthropic"], "reasoning_effort": "low"}});
+    let route = |model: &str| {
+        json!({"route": {"base_url": url, "model": model, "billing": "metered", "stream": true,
+        "provider_only": ["anthropic"], "reasoning_effort": "low"}})
+    };
     let thread = dir.0.join("t");
     ask(&route("mock"), "a", &thread).unwrap();
     ask(&route("mock"), "b", &thread).unwrap();
     ask(&route("else"), "c", &thread).unwrap();
     let bodies: Vec<Value> = seen.lock().unwrap().iter().map(|r| body_of(r)).collect();
     assert_eq!(bodies[0]["reasoning"], json!({"effort": "low"}));
-    assert_eq!(bodies[0]["provider"], json!({"only": ["anthropic"], "allow_fallbacks": false, "require_parameters": true}));
-    let answer = |b: &Value| b["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap().clone();
-    assert_eq!(answer(&bodies[1])["reasoning_details"], json!([
-        {"type": "reasoning.text", "index": 0, "text": "Let me think.", "signature": "signed", "format": "anthropic-claude-v1"},
-        {"type": "reasoning.encrypted", "index": 1, "data": "opaque"},
-    ]));
+    assert_eq!(
+        bodies[0]["provider"],
+        json!({"only": ["anthropic"], "allow_fallbacks": false, "require_parameters": true})
+    );
+    let answer =
+        |b: &Value| b["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap().clone();
+    assert_eq!(
+        answer(&bodies[1])["reasoning_details"],
+        json!([
+            {"type": "reasoning.text", "index": 0, "text": "Let me think.", "signature": "signed", "format": "anthropic-claude-v1"},
+            {"type": "reasoning.encrypted", "index": 1, "data": "opaque"},
+        ])
+    );
     assert_eq!(answer(&bodies[2]), json!({"role": "assistant", "content": "one"}));
     // What was sent can still be rebuilt from the record.
     let (t, _) = journal::read(&thread).unwrap();
@@ -469,16 +481,10 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
         (stream(&[call(Value::Null, "a")]), "missing index"),
         // A later good ending or a later right name does not repair a reply.
         (
-            stream(&[
-                delta(json!({"content": "half"}), json!("length")),
-                delta(json!({}), json!("stop")),
-            ]),
+            stream(&[delta(json!({"content": "half"}), json!("length")), delta(json!({}), json!("stop"))]),
             "cut short: length",
         ),
-        (
-            stream(&[json!({"model": "other", "choices": [{"delta": {"content": "x"}}]})]),
-            "model changed part way",
-        ),
+        (stream(&[json!({"model": "other", "choices": [{"delta": {"content": "x"}}]})]), "model changed part way"),
         (
             stream(&[
                 json!({"model": "mock", "provider": "A", "choices": [{"delta": {"content": "x"}}]}),
@@ -491,10 +497,7 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
         (
             stream(&[
                 call(json!(0), "a"),
-                delta(
-                    json!({"tool_calls": [{"index": 0, "function": {"arguments": 5}}]}),
-                    Value::Null,
-                ),
+                delta(json!({"tool_calls": [{"index": 0, "function": {"arguments": 5}}]}), Value::Null),
             ]),
             "arguments is not text",
         ),
@@ -506,10 +509,7 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
             )]),
             "type is not text",
         ),
-        (
-            ("application/json", cut.to_string().replace("\"length\"", "[\"stop\"]")),
-            "finish_reason is not text",
-        ),
+        (("application/json", cut.to_string().replace("\"length\"", "[\"stop\"]")), "finish_reason is not text"),
     ]
     .into_iter()
     .enumerate()

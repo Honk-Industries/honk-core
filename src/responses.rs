@@ -2,9 +2,7 @@
 //! by the provider, the whole history in every request.
 
 use crate::config::RouteConfig;
-use crate::http_client::{
-    keep_first, optional_str, parse_tool_calls_value, reply_object, ModelReply, ReplyStatus,
-};
+use crate::http_client::{keep_first, optional_str, parse_tool_calls_value, reply_object, ModelReply, ReplyStatus};
 use crate::journal::Turn;
 use crate::money::BillingOutcome;
 use serde_json::{json, Value};
@@ -41,8 +39,7 @@ fn message(role: &str, text: &str) -> Value {
 /// to the model that wrote it. Another model gets its text and tool calls.
 pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> {
     // Newer models cache developer messages but not `instructions`.
-    let mut out: Vec<Value> =
-        system.filter(|s| !s.is_empty()).map(|s| message("developer", s)).into_iter().collect();
+    let mut out: Vec<Value> = system.filter(|s| !s.is_empty()).map(|s| message("developer", s)).into_iter().collect();
     for turn in turns {
         match turn {
             Turn::User(text) => out.push(message("user", text)),
@@ -58,9 +55,9 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
                         "name": c.function.name, "arguments": c.function.arguments})
                 }));
             }
-            Turn::Answer(call, content) => out.push(
-                json!({"type": "function_call_output", "call_id": call.id, "output": content}),
-            ),
+            Turn::Answer(call, content) => {
+                out.push(json!({"type": "function_call_output", "call_id": call.id, "output": content}))
+            }
         }
     }
     out
@@ -100,12 +97,7 @@ pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
     reply
 }
 
-fn event(
-    ev: &Value,
-    reply: &mut ModelReply,
-    partial: &mut String,
-    items: &mut Vec<Value>,
-) -> Result<(), String> {
+fn event(ev: &Value, reply: &mut ModelReply, partial: &mut String, items: &mut Vec<Value>) -> Result<(), String> {
     let response = &ev["response"];
     keep_first(&mut reply.response_model, &response["model"], "model")?;
     keep_first(&mut reply.response_id, &response["id"], "response id")?;
@@ -118,9 +110,7 @@ fn event(
         reply.reasoning_tokens = usage["output_tokens_details"]["reasoning_tokens"].as_u64();
     }
     match ev["type"].as_str() {
-        Some("response.output_text.delta") => {
-            partial.push_str(optional_str(&ev["delta"], "text delta")?)
-        }
+        Some("response.output_text.delta") => partial.push_str(optional_str(&ev["delta"], "text delta")?),
         Some("response.output_item.done") if reply.status == ReplyStatus::Completed => {
             return Err("invalid reply: an item came after the ending".to_string())
         }
@@ -130,9 +120,7 @@ fn event(
             let why = response["incomplete_details"]["reason"].as_str().unwrap_or("no reason given");
             return Err(format!("reply was cut short: {why}"));
         }
-        Some("error") => {
-            return Err(explain(if ev["error"].is_object() { &ev["error"] } else { ev }))
-        }
+        Some("error") => return Err(explain(if ev["error"].is_object() { &ev["error"] } else { ev })),
         Some("response.completed") => {
             if reply.status == ReplyStatus::Completed {
                 return Err("invalid reply: it ended twice".to_string());

@@ -31,7 +31,8 @@ fn run() -> Result<(), String> {
     }
     let thread = value("--thread").map(Path::new);
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let anchors = thread.map(|_| home.map(|h| h.join(".local/state/skein/anchors")).ok_or("HOME is not set")).transpose()?;
+    let anchors =
+        thread.map(|_| home.map(|h| h.join(".local/state/skein/anchors")).ok_or("HOME is not set")).transpose()?;
     let op = value("--op-id").map_or_else(|| format!("op-{}", std::process::id()), str::to_string);
     let crash = CrashStep::parse(value("--crash-step").unwrap_or("none"))?;
     let cancel = CancelBoundary::parse(value("--cancel-at").unwrap_or("none"))?;

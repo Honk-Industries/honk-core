@@ -4,10 +4,10 @@
 //! Nothing is ever sent or run twice by Skein itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread.
 
-use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLimitsConfig};
+use crate::config::{validate_no_duplicate_json_keys, Billing, RunLimitsConfig, SkeinConfig};
 use crate::credential::read_key;
-use crate::exec::{End, View};
 use crate::durability::{sha256_hex, trigger_sigkill};
+use crate::exec::{End, View};
 use crate::follow::{attend, Live};
 use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall};
 use crate::interrupt::{is_cancelled, send_and_heed};
@@ -206,10 +206,7 @@ fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Resu
         let want = cfg.route.expected_response_model.as_ref().unwrap_or(&cfg.route.model);
         if reply.status == ReplyStatus::Completed && reply.response_model.as_ref() != Some(want) {
             reply.status = ReplyStatus::Failed;
-            reply.error = Some(format!(
-                "model_mismatch: expected {want:?}, got {:?}",
-                reply.response_model
-            ));
+            reply.error = Some(format!("model_mismatch: expected {want:?}, got {:?}", reply.response_model));
         }
         if tools.is_empty() && !reply.tool_calls.is_empty() && reply.error.is_none() {
             reply.status = ReplyStatus::Failed;
@@ -246,18 +243,13 @@ struct ExecArgs {
 
 /// Run one shell command in the view. A failing command is an ordinary result, not an error.
 fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
-    let refuse = |ran: bool, error: String| ToolResult {
-        ran,
-        content: json!({"error": error}).to_string(),
-        error: Some(error),
-    };
+    let refuse =
+        |ran: bool, error: String| ToolResult { ran, content: json!({"error": error}).to_string(), error: Some(error) };
     let args = match validate_no_duplicate_json_keys(&call.function.arguments)
         .and_then(|()| serde_json::from_str(&call.function.arguments).map_err(|e| e.to_string()))
     {
         Ok(ExecArgs { command }) => command,
-        Err(e) => {
-            return refuse(false, format!("invalid_tool_arguments: expected {{\"command\":\"...\"}}: {e}"))
-        }
+        Err(e) => return refuse(false, format!("invalid_tool_arguments: expected {{\"command\":\"...\"}}: {e}")),
     };
     if is_cancelled() {
         return refuse(false, "you stopped it before this ran".to_string());
@@ -352,9 +344,7 @@ pub fn execute(
     let start = Instant::now();
     // Until the thread is opened, a refusal leaves nothing behind.
     if !cfg.authority.allow_dispatch {
-        return Err(
-            "authority_revoked: cfg.authority.allow_dispatch=false blocks dispatch".to_string(),
-        );
+        return Err("authority_revoked: cfg.authority.allow_dispatch=false blocks dispatch".to_string());
     }
     cfg.validate()?;
     let place = match (thread_dir, extras.anchors) {
@@ -362,11 +352,7 @@ pub fn execute(
         (Some(_), None) => return Err("a stored thread needs a folder for its anchor".to_string()),
         (None, _) => None,
     };
-    let view = cfg
-        .view
-        .as_ref()
-        .map(|v| View::open(v, cfg.route.credential_file.as_deref()))
-        .transpose()?;
+    let view = cfg.view.as_ref().map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
     let tools: Vec<Value> = view.iter().map(View::tool_schema).collect();
     let with_tools = !tools.is_empty();
     let limits = cfg.limits.clone().unwrap_or_else(RunLimitsConfig::default);
@@ -428,8 +414,10 @@ pub fn execute(
             j.append(Record::Say { text: text.to_string(), by, piped })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
-            return Err("the last request brought no usable reply and may have been paid for; it is sent again only on request"
-                .to_string())
+            return Err(
+                "the last request brought no usable reply and may have been paid for; it is sent again only on request"
+                    .to_string(),
+            )
         }
         Go::Continue | Go::Resend if j.thread().next() == Next::Wait => {
             return Err("nothing to retry: this thread waits for a question".to_string())
@@ -485,7 +473,9 @@ pub fn execute(
                         .map_err(stopped)?;
                     }
                     if cfg.spends_money() {
-                        Spend::of(j.thread())?.may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost).map_err(limit)?;
+                        Spend::of(j.thread())?
+                            .may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost)
+                            .map_err(limit)?;
                     }
                     if requests >= max_requests {
                         return Err(limit(format!(
@@ -496,13 +486,20 @@ pub fn execute(
                         .min(check_wall_remaining(start, max_wall).map_err(limit)?);
                     requests += 1;
                     let id = model_id(requests);
-                    let call = Call { cfg, api_key: api_key.as_deref(), tools: &tools, crash_step, live: live.as_ref(), prompt_stop: attended };
-                    let step = call_model(&call, &id, &mut j, timeout)
-                        .map_err(|error| Ended { why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed }, error })?;
+                    let call = Call {
+                        cfg,
+                        api_key: api_key.as_deref(),
+                        tools: &tools,
+                        crash_step,
+                        live: live.as_ref(),
+                        prompt_stop: attended,
+                    };
+                    let step = call_model(&call, &id, &mut j, timeout).map_err(|error| Ended {
+                        why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed },
+                        error,
+                    })?;
                     settled = match (settled, &step.reply.billing) {
-                        (Some(sum), BillingOutcome::Settled { cost_picos }) => {
-                            Some(sum.checked_add(*cost_picos)?)
-                        }
+                        (Some(sum), BillingOutcome::Settled { cost_picos }) => Some(sum.checked_add(*cost_picos)?),
                         (sum, BillingOutcome::VerifiedZero { .. }) => sum,
                         _ => None,
                     };
@@ -514,10 +511,7 @@ pub fn execute(
                         let wall = check_wall_remaining(start, max_wall).map_err(limit)?;
                         tool_calls += 1;
                         let id = format!("{op_id}-t{tool_calls}");
-                        j.append(Record::Intent {
-                            id: id.clone(),
-                            effect: Effect::Tool(call.clone()),
-                        })?;
+                        j.append(Record::Intent { id: id.clone(), effect: Effect::Tool(call.clone()) })?;
                         if crash_step == CrashStep::AfterToolIntentBeforeExec {
                             trigger_sigkill();
                         }
@@ -527,7 +521,10 @@ pub fn execute(
                             ToolResult { ran: false, error: Some(error), content }
                         };
                         let result = if tool_calls > limits.max_tool_calls {
-                            refuse(format!("tool_call_limit_exceeded: this run allows {} tool call(s)", limits.max_tool_calls))
+                            refuse(format!(
+                                "tool_call_limit_exceeded: this run allows {} tool call(s)",
+                                limits.max_tool_calls
+                            ))
                         } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
                             run_exec(view, &call, wall)
                         } else {
@@ -550,7 +547,10 @@ pub fn execute(
     done.map_err(|Ended { why, error }| {
         // A reply that says itself why it is no answer needs no second record.
         let said = why == Why::Failed
-            && matches!(j.thread().records.last(), Some(Record::Receipt { outcome: Outcome::Model(_) | Outcome::Renewal { .. }, .. }));
+            && matches!(
+                j.thread().records.last(),
+                Some(Record::Receipt { outcome: Outcome::Model(_) | Outcome::Renewal { .. }, .. })
+            );
         if attended && !said {
             let detail = if why == Why::Stopped { "you stopped it".to_string() } else { error.clone() };
             // If even this cannot be written, the thread says that it broke off, which is true.

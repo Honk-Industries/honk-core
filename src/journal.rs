@@ -8,7 +8,9 @@
 //! here makes one up.
 
 use crate::config::Billing;
-use crate::durability::{is_locked, plain_file, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
+use crate::durability::{
+    is_locked, plain_file, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock,
+};
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
@@ -60,10 +62,20 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         piped: Option<String>,
     },
-    Intent { id: String, effect: Effect },
-    Receipt { id: String, duration_ms: u64, outcome: Outcome },
+    Intent {
+        id: String,
+        effect: Effect,
+    },
+    Receipt {
+        id: String,
+        duration_ms: u64,
+        outcome: Outcome,
+    },
     /// The work ended without an answer, and Skein was still there to say why.
-    End { why: Why, detail: String },
+    End {
+        why: Why,
+        detail: String,
+    },
 }
 
 impl Record {
@@ -129,7 +141,9 @@ pub enum Effect {
     Tool(ToolCall),
     /// Renew the ChatGPT sign-in. A network request, but not inference. Its outcome is kept in the
     /// credential file, so a missing receipt here blocks nothing.
-    Renewal { url: String },
+    Renewal {
+        url: String,
+    },
 }
 
 impl Effect {
@@ -174,7 +188,10 @@ pub enum Outcome {
     Model(ModelReply),
     Tool(ToolResult),
     /// `sent` is false if nothing left this machine.
-    Renewal { sent: bool, error: Option<String> },
+    Renewal {
+        sent: bool,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,7 +300,11 @@ impl Thread {
             // A thread that has only been opened. Later, terms on their own are news too: whoever
             // asks has not seen them.
             (Some(None), _) if after == 0 || new.is_some_and(<[Record]>::is_empty) => Ok(false),
-            (Some(Some(Record::Say { text, piped, .. })), Some(words)) if (text.as_str(), piped.as_deref()) == words => Ok(true),
+            (Some(Some(Record::Say { text, piped, .. })), Some(words))
+                if (text.as_str(), piped.as_deref()) == words =>
+            {
+                Ok(true)
+            }
             (Some(Some(Record::Intent { .. })), None) => Ok(true),
             _ => Err("something else has happened in this thread since you looked; nothing was sent".to_string()),
         }
@@ -328,9 +349,7 @@ impl Thread {
         for (i, r) in self.records.iter().enumerate().rev() {
             match r {
                 Record::Say { .. } => return Next::CallModel,
-                Record::Receipt { outcome: Outcome::Model(reply), .. }
-                    if reply.status == ReplyStatus::Completed =>
-                {
+                Record::Receipt { outcome: Outcome::Model(reply), .. } if reply.status == ReplyStatus::Completed => {
                     if reply.tool_calls.is_empty() {
                         return Next::Wait;
                     }
@@ -340,11 +359,7 @@ impl Thread {
                         .filter(|c| tool_intent(&self.records[i + 1..], &c.id).is_none())
                         .cloned()
                         .collect();
-                    return if pending.is_empty() {
-                        Next::CallModel
-                    } else {
-                        Next::RunTools(pending)
-                    };
+                    return if pending.is_empty() { Next::CallModel } else { Next::RunTools(pending) };
                 }
                 _ => {}
             }
@@ -375,14 +390,11 @@ fn tool_answer(after: &[Record], call_id: &str) -> String {
     };
     answers(after)
         .find_map(|r| match r {
-            Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => {
-                Some(t.content.clone())
-            }
+            Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => Some(t.content.clone()),
             _ => None,
         })
         .unwrap_or_else(|| {
-            json!({"error": "outcome_unknown: the run stopped during this call; it was not repeated"})
-                .to_string()
+            json!({"error": "outcome_unknown: the run stopped during this call; it was not repeated"}).to_string()
         })
 }
 
@@ -403,9 +415,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 // It cannot end itself and go on in the owner's name.
                 Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/"))),
             })),
-            Record::Receipt { outcome: Outcome::Model(m), .. }
-                if m.status == ReplyStatus::Completed =>
-            {
+            Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let asked = records[..i].iter().rev().find_map(|r| match r {
                     Record::Intent { effect: Effect::Model(m), .. } => m.params["model"].as_str(),
                     _ => None,
@@ -444,12 +454,7 @@ pub fn render(system: Option<&str>, model: &str, records: &[Record]) -> Vec<Chat
 }
 
 /// The exact request body for a history. The only place that builds one.
-pub fn request(
-    api: Api,
-    system: Option<&str>,
-    params: &Value,
-    records: &[Record],
-) -> Result<Vec<u8>, String> {
+pub fn request(api: Api, system: Option<&str>, params: &Value, records: &[Record]) -> Result<Vec<u8>, String> {
     match api {
         Api::Chat => {
             let model = params["model"].as_str().unwrap_or_default();
@@ -565,7 +570,14 @@ impl Journal {
     /// Nothing is read, written or created.
     pub fn in_memory() -> Result<Self, String> {
         let mut j = Self { thread: Thread::default(), store: None, anchor: None, watch: None };
-        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0, role: None, version: None, forked_from: None })?;
+        j.append(Record::Open {
+            thread: String::new(),
+            renderer: RENDERER,
+            unix_ms: 0,
+            role: None,
+            version: None,
+            forked_from: None,
+        })?;
         Ok(j)
     }
 
@@ -594,9 +606,7 @@ impl Journal {
             let (t, tail) = read(dir)?;
             match tail {
                 Tail::Clean => t,
-                Tail::Torn { detail, .. } => {
-                    return Err(format!("the last record is unfinished: {detail}"))
-                }
+                Tail::Torn { detail, .. } => return Err(format!("the last record is unfinished: {detail}")),
                 Tail::Corrupt { detail, .. } => return Err(format!("refused_corruption: {detail}")),
             }
         } else {
@@ -608,7 +618,14 @@ impl Journal {
         if j.thread.records.is_empty() {
             let version = Some(env!("CARGO_PKG_VERSION").to_string());
             let role = role.map(str::to_string);
-            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms: now_ms(), role, version, forked_from })?;
+            j.append(Record::Open {
+                thread: random_hex()?,
+                renderer: RENDERER,
+                unix_ms: now_ms(),
+                role,
+                version,
+                forked_from,
+            })?;
         }
         if j.thread.role() != role {
             return Err(match j.thread.role() {
@@ -659,8 +676,7 @@ impl Journal {
         // The first folder to come here owns the thread, even before anything is started in it.
         // Linking a finished file is all or nothing, so a crash cannot leave an empty claim.
         let claim = file.with_extension(random_hex()?);
-        let linked = fs::write(&claim, format!("{last}\n{own}"))
-            .and_then(|()| fs::hard_link(&claim, &file));
+        let linked = fs::write(&claim, format!("{last}\n{own}")).and_then(|()| fs::hard_link(&claim, &file));
         let _ = fs::remove_file(&claim);
         match linked {
             Ok(()) => {}
@@ -754,7 +770,8 @@ pub fn export(dir: &Path) -> Result<Value, String> {
         (1, json!(events), tail)
     } else {
         let (t, tail) = read(dir)?;
-        let records: Vec<Stamped> = t.records.iter().zip(&t.times).map(|(record, &at)| Stamped { at, record }).collect();
+        let records: Vec<Stamped> =
+            t.records.iter().zip(&t.times).map(|(record, &at)| Stamped { at, record }).collect();
         (2, serde_json::to_value(records).map_err(|e| e.to_string())?, tail)
     };
     let tail = match tail {

@@ -103,10 +103,7 @@ impl ViewConfig {
             return Err(format!("view.timeout_seconds out of bounds (1..=600): {}", self.timeout_seconds));
         }
         if !(256..=262_144).contains(&self.max_output_bytes) {
-            return Err(format!(
-                "view.max_output_bytes out of bounds (256..=262144): {}",
-                self.max_output_bytes
-            ));
+            return Err(format!("view.max_output_bytes out of bounds (256..=262144): {}", self.max_output_bytes));
         }
         Ok(())
     }
@@ -232,10 +229,7 @@ fn default_true() -> bool {
 
 /// Whether requests stay on this computer.
 pub fn is_loopback_base_url(base_url: &str) -> bool {
-    let Some(rest) = base_url
-        .strip_prefix("http://")
-        .or_else(|| base_url.strip_prefix("https://"))
-    else {
+    let Some(rest) = base_url.strip_prefix("http://").or_else(|| base_url.strip_prefix("https://")) else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -253,10 +247,7 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
         if tail.is_empty() {
             return true;
         }
-        return tail
-            .strip_prefix(':')
-            .map(valid_port)
-            .unwrap_or(false);
+        return tail.strip_prefix(':').map(valid_port).unwrap_or(false);
     }
     let mut parts = authority.split(':');
     let Some(host) = parts.next() else {
@@ -298,7 +289,9 @@ impl RouteConfig {
         }
         self.validate_effort()?;
         if self.reasoning_effort.is_some() && self.provider_only.is_empty() {
-            return Err("reasoning_effort needs a subscription route, or an OpenRouter route with route.provider_only".into());
+            return Err(
+                "reasoning_effort needs a subscription route, or an OpenRouter route with route.provider_only".into()
+            );
         }
         if self.prompt_cache && self.provider_only.is_empty() {
             return Err("prompt_cache is for an OpenRouter route with route.provider_only".into());
@@ -344,8 +337,7 @@ impl RouteConfig {
 
     /// Settings this API does not accept are refused, never dropped silently.
     fn validate_subscription(&self) -> Result<(), String> {
-        if self.base_url.trim_end_matches('/') != PLAN_BASE_URL && !is_loopback_base_url(&self.base_url)
-        {
+        if self.base_url.trim_end_matches('/') != PLAN_BASE_URL && !is_loopback_base_url(&self.base_url) {
             return Err(format!("a subscription route must use {PLAN_BASE_URL}"));
         }
         if self.credential_file.is_none() {
@@ -386,8 +378,7 @@ impl RouteConfig {
 impl SkeinConfig {
     /// Load and strictly validate a JSON config file, rejecting duplicate keys and unknown fields.
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
-        let raw = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
+        let raw = fs::read_to_string(path).map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
         Self::parse_strict_json(&raw)
     }
 
@@ -395,16 +386,14 @@ impl SkeinConfig {
         // Pass 1: fail-closed duplicate-key structural check across the entire JSON tree
         validate_no_duplicate_json_keys(raw)?;
         // Pass 2: deserialize with #[serde(deny_unknown_fields)]
-        let cfg: SkeinConfig =
-            serde_json::from_str(raw).map_err(|e| format!("invalid config schema: {e}"))?;
+        let cfg: SkeinConfig = serde_json::from_str(raw).map_err(|e| format!("invalid config schema: {e}"))?;
         cfg.validate()?;
         Ok(cfg)
     }
 
     pub fn validate(&self) -> Result<(), String> {
         if self.route.base_url.trim().is_empty()
-            || !(self.route.base_url.starts_with("http://")
-                || self.route.base_url.starts_with("https://"))
+            || !(self.route.base_url.starts_with("http://") || self.route.base_url.starts_with("https://"))
         {
             return Err(format!(
                 "invalid route.base_url (must start with http:// or https://): {:?}",
@@ -415,10 +404,7 @@ impl SkeinConfig {
             return Err("route.model must be non-empty".to_string());
         }
         if self.route.timeout_seconds == 0 || self.route.timeout_seconds > 600 {
-            return Err(format!(
-                "route.timeout_seconds out of bounds (1..=600): {}",
-                self.route.timeout_seconds
-            ));
+            return Err(format!("route.timeout_seconds out of bounds (1..=600): {}", self.route.timeout_seconds));
         }
         self.route.validate_destination()?;
         if let Some(stop) = &self.stop {
@@ -430,22 +416,13 @@ impl SkeinConfig {
 
         if let Some(ref lim) = self.limits {
             if lim.max_requests == 0 || lim.max_requests > 200 {
-                return Err(format!(
-                    "limits.max_requests out of bounds (1..=200): {}",
-                    lim.max_requests
-                ));
+                return Err(format!("limits.max_requests out of bounds (1..=200): {}", lim.max_requests));
             }
             if lim.max_tool_calls == 0 || lim.max_tool_calls > 500 {
-                return Err(format!(
-                    "limits.max_tool_calls out of bounds (1..=500): {}",
-                    lim.max_tool_calls
-                ));
+                return Err(format!("limits.max_tool_calls out of bounds (1..=500): {}", lim.max_tool_calls));
             }
             if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 1800 {
-                return Err(format!(
-                    "limits.max_wall_seconds out of bounds (1..=1800): {}",
-                    lim.max_wall_seconds
-                ));
+                return Err(format!("limits.max_wall_seconds out of bounds (1..=1800): {}", lim.max_wall_seconds));
             }
         }
 
@@ -517,7 +494,6 @@ pub fn validate_no_duplicate_json_keys(raw: &str) -> Result<(), String> {
 
     let mut de = serde_json::Deserializer::from_str(raw);
     NoDupValue::deserialize(&mut de).map_err(|e| format!("config JSON check failed: {e}"))?;
-    de.end()
-        .map_err(|e| format!("trailing characters in config JSON: {e}"))?;
+    de.end().map_err(|e| format!("trailing characters in config JSON: {e}"))?;
     Ok(())
 }

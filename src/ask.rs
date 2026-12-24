@@ -148,10 +148,13 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     };
     let place = desk::find(name)?;
     if place.role.is_empty() {
-        return Err(Fail::from("this thread belongs to no role, so it can only be shown").hint(format!("skein show {}", place.typed())));
+        return Err(Fail::from("this thread belongs to no role, so it can only be shown")
+            .hint(format!("skein show {}", place.typed())));
     }
     if place.path.is_some() {
-        return Err(Fail::from("this thread is not where Skein keeps threads").hint(format!("skein fork {}", place.typed())));
+        return Err(
+            Fail::from("this thread is not where Skein keeps threads").hint(format!("skein fork {}", place.typed()))
+        );
     }
     let refused = |error: String| kept(&place, error.into(), false);
     let (mut t, mut tail) = journal::read(&place.dir).map_err(refused)?;
@@ -195,7 +198,11 @@ fn stranger(t: &Thread, new: &Terms) -> Option<String> {
         named => named.iter().all(|p| knows.iter().any(|k| k.contains(p))),
     };
     let host = new.route.base_url.split('/').nth(2).unwrap_or(&new.route.base_url);
-    let who = if new.route.providers.is_empty() { host.to_string() } else { format!("{} at {host}", new.route.providers.join(", ")) };
+    let who = if new.route.providers.is_empty() {
+        host.to_string()
+    } else {
+        format!("{} at {host}", new.route.providers.join(", "))
+    };
     (sent && !known).then_some(who)
 }
 
@@ -210,7 +217,11 @@ fn make_folder(role: &str, name: &str) -> Result<(Place, bool), Fail> {
     check_name("role", role)?;
     check_name("name", name)?;
     let threads = state_folder()?.join("threads").join(role);
-    DirBuilder::new().recursive(true).mode(0o700).create(&threads).map_err(|e| format!("create {}: {e}", threads.display()))?;
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&threads)
+        .map_err(|e| format!("create {}: {e}", threads.display()))?;
     let dir = threads.join(name);
     let new = match DirBuilder::new().mode(0o700).create(&dir) {
         Ok(()) => true,
@@ -247,7 +258,12 @@ fn fresh_thread(role: &str, base: &str) -> Result<Place, Fail> {
 // ---- the work ----
 
 /// Do it, here. `ready` is called once, when the words are on record or the work goes on.
-fn work(p: Plan, order: &Order, mut hear: impl FnMut(&Record) + 'static, ready: impl FnOnce() + 'static) -> Result<(), Fail> {
+fn work(
+    p: Plan,
+    order: &Order,
+    mut hear: impl FnMut(&Record) + 'static,
+    ready: impl FnOnce() + 'static,
+) -> Result<(), Fail> {
     let Place { role, dir, .. } = &p.place;
     let go = order.say.as_deref().map_or(Go::Resend, Go::Say);
     let began = Rc::new(RefCell::new(Some(ready)));
@@ -327,7 +343,9 @@ fn leave(p: Plan, order: &Order) -> Result<(), Fail> {
                 });
                 if let Err(f) = &done {
                     // Nobody reads this if the words were on record already.
-                    let _ = (&tells).write_all(format!("{}\n{}\n{}", f.code, one_line(&f.error), f.hint.as_deref().unwrap_or("")).as_bytes());
+                    let _ = (&tells).write_all(
+                        format!("{}\n{}\n{}", f.code, one_line(&f.error), f.hint.as_deref().unwrap_or("")).as_bytes(),
+                    );
                 }
                 done.map_or_else(|f| f.code, |()| 0)
             }));
@@ -408,12 +426,21 @@ impl Listener for Window {
 
 /// The command that goes on with a thread as it stands, if one does without words of his.
 pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<String> {
-    let at_the_line = matches!(t.records.last(), Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
-    if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. })) || t.next() == Next::Wait || at_the_line || place.path.is_some() {
+    let at_the_line =
+        matches!(t.records.last(), Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
+    if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }))
+        || t.next() == Next::Wait
+        || at_the_line
+        || place.path.is_some()
+    {
         return None;
     }
     // Without the flag the engine would refuse (`Spend::may_go_on`).
-    let flag = if t.terms()?.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) { " --accept-unknown-cost" } else { "" };
+    let flag = if t.terms()?.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) {
+        " --accept-unknown-cost"
+    } else {
+        ""
+    };
     Some(format!("skein retry{flag} {}", place.typed()))
 }
 
@@ -467,7 +494,11 @@ const MOST_PIPED: u64 = 1024 * 1024;
 fn piped() -> Result<Option<String>, Fail> {
     let kind = unsafe {
         let mut s: libc::stat = std::mem::zeroed();
-        if libc::fstat(0, &mut s) != 0 { 0 } else { s.st_mode & libc::S_IFMT }
+        if libc::fstat(0, &mut s) != 0 {
+            0
+        } else {
+            s.st_mode & libc::S_IFMT
+        }
     };
     if ![libc::S_IFIFO, libc::S_IFREG, libc::S_IFSOCK].contains(&kind) {
         return Ok(None);
@@ -487,7 +518,10 @@ fn piped() -> Result<Option<String>, Fail> {
 
 /// What all of them have in common.
 fn order(g: &Given) -> Result<Order, Fail> {
-    let after = g.value("--after").map(|n| n.parse().map_err(|_| format!("--after takes the number of a record, not {n:?}"))).transpose()?;
+    let after = g
+        .value("--after")
+        .map(|n| n.parse().map_err(|_| format!("--after takes the number of a record, not {n:?}")))
+        .transpose()?;
     let folder = match g.value("-C") {
         Some(dir) => PathBuf::from(dir),
         None => std::env::current_dir().map_err(|e| format!("this folder: {e}"))?,
@@ -553,7 +587,10 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         move || {
             note(&header(&place.role, &settled.terms, &place.name));
             if settled.kept_words {
-                note(&format!("  the prompt of role {} has changed since; this thread keeps the one it began with", place.role));
+                note(&format!(
+                    "  the prompt of role {} has changed since; this thread keeps the one it began with",
+                    place.role
+                ));
             }
             if let Some(who) = &stranger {
                 note(&format!("  {} has not seen this thread and is sent all of it", one_line(who)));
@@ -626,9 +663,16 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
     // Checked first: a copy in the folder of another role would only make a fork nobody can use.
     let (t, _) = journal::read(&from.dir)?;
     let Some(role) = t.role().filter(|r| *r == from.role) else {
-        return Err(Fail::from(format!("this thread belongs to {}", t.role().map_or("no role".to_string(), |r| format!("role {r:?}")))).hint(format!("skein show {}", from.typed())));
+        return Err(Fail::from(format!(
+            "this thread belongs to {}",
+            t.role().map_or("no role".to_string(), |r| format!("role {r:?}"))
+        ))
+        .hint(format!("skein show {}", from.typed())));
     };
-    let to = fresh_thread(role, &if check_name("name", &from.name).is_ok() { from.name.clone() } else { slug(&from.name, 24) })?;
+    let to = fresh_thread(
+        role,
+        &if check_name("name", &from.name).is_ok() { from.name.clone() } else { slug(&from.name, 24) },
+    )?;
     Journal::fork(&from.dir, &to.dir).inspect_err(|_| {
         // Only if nothing was written.
         let _ = std::fs::remove_dir(&to.dir);

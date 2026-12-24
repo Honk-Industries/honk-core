@@ -73,7 +73,8 @@ impl Evidence {
     /// cannot be compared.
     pub fn reread(&self, path: &str, (a, b): (usize, usize), after: usize, by: usize) -> bool {
         let between = |i: &usize| (after + 1..by).contains(i);
-        self.hazy.iter().any(|(i, h)| between(i) && h.names(path)) || self.partly.get(path).into_iter().flatten().any(|(i, n)| between(i) && (a..=b).contains(n))
+        self.hazy.iter().any(|(i, h)| between(i) && h.names(path))
+            || self.partly.get(path).into_iter().flatten().any(|(i, n)| between(i) && (a..=b).contains(n))
     }
 
     /// Of the `missing` lines between `a` and `b` that are not in `seen`: how many may have been
@@ -82,7 +83,12 @@ impl Evidence {
         if self.hazy.iter().any(|(i, h)| *i < by && (matches!(h, Hazy::Any(_)) || h.names(path))) {
             return missing;
         }
-        let lines = self.partly.get(path).into_iter().flatten().filter(|(i, n)| *i < by && (a..=b).contains(n) && !seen.contains(n));
+        let lines = self
+            .partly
+            .get(path)
+            .into_iter()
+            .flatten()
+            .filter(|(i, n)| *i < by && (a..=b).contains(n) && !seen.contains(n));
         lines.map(|x| x.1).collect::<HashSet<_>>().len().min(missing)
     }
 
@@ -90,7 +96,9 @@ impl Evidence {
     /// last entry that showed one of the lines themselves.
     pub fn before(&self, path: &str, a: usize, b: usize, by: usize) -> (Seen, Option<usize>) {
         let (mut seen, mut last) = (Seen::new(), None);
-        for (n, v) in self.lines.get(path).into_iter().flat_map(|f| f.range(a.saturating_sub(REACH)..=b.saturating_add(REACH))) {
+        for (n, v) in
+            self.lines.get(path).into_iter().flat_map(|f| f.range(a.saturating_sub(REACH)..=b.saturating_add(REACH)))
+        {
             if let Some((i, t)) = v.iter().rev().find(|(i, _)| *i < by) {
                 seen.insert(*n, t.clone());
                 if (a..=b).contains(n) {
@@ -114,7 +122,9 @@ pub fn follow(seen: &Seen, a: usize, b: usize, now: &[String]) -> Stands {
     if !want.iter().any(|w| w.1.contains(|c: char| c.is_alphanumeric() || c == '_')) {
         return Stands::Unsure;
     }
-    let at = |n: usize, by: isize| n.checked_add_signed(by).and_then(|n| n.checked_sub(1)).and_then(|i| now.get(i)).map(|l| l.trim_end());
+    let at = |n: usize, by: isize| {
+        n.checked_add_signed(by).and_then(|n| n.checked_sub(1)).and_then(|i| now.get(i)).map(|l| l.trim_end())
+    };
     let places = now.iter().enumerate().filter(|(_, l)| l.trim_end() == t0).map(|(i, _)| i as isize + 1 - n0 as isize);
     let places: Vec<isize> = places.filter(|&by| want.iter().all(|&(n, t)| at(n, by) == Some(t))).collect();
     if places.is_empty() {
@@ -131,7 +141,11 @@ pub fn follow(seen: &Seen, a: usize, b: usize, now: &[String]) -> Stands {
     let few = want.iter().filter(|w| telling(w.1)).count() + score < 2;
     // Most of the neighbours that were shown must agree, not only one of them.
     let doubted = !near.is_empty() && 2 * score <= near.len();
-    if tie || few || doubted { Stands::Unsure } else { Stands::Here(by) }
+    if tie || few || doubted {
+        Stands::Unsure
+    } else {
+        Stands::Here(by)
+    }
 }
 
 // ---- What an output showed ----
@@ -243,7 +257,8 @@ fn pieces(command: &str) -> Vec<Piece> {
     let Some(words) = words(command) else { return vec![Piece::Other] };
     let mut out = Vec::new();
     for part in words.split(|w| w == "\0;" || w == "\0&&") {
-        let stages: Vec<Vec<&str>> = part.split(|w| w == "\0|").map(|s| s.iter().map(String::as_str).collect()).collect();
+        let stages: Vec<Vec<&str>> =
+            part.split(|w| w == "\0|").map(|s| s.iter().map(String::as_str).collect()).collect();
         match piece(&stages) {
             Some(p) => out.extend(p),
             None => out.push(Piece::Other),
@@ -320,11 +335,27 @@ fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
                 }
             }
             let places = if pattern { names.as_slice() } else { names.get(1..)? };
-            numbered.then(|| vec![Piece::Hits(if let [one] = places { Some(plain(one)).filter(|p| !p.is_empty()) } else { None })])
+            numbered.then(|| {
+                vec![Piece::Hits(if let [one] = places { Some(plain(one)).filter(|p| !p.is_empty()) } else { None })]
+            })
         }
-        ["cat", files @ ..] if rest.is_empty() && files.iter().all(|f| !f.starts_with('-') && !f.contains(['*', '?', '[', '{', '$'])) => Some(vec![Piece::Raw(files.iter().map(|f| plain(f)).collect())]),
-        ["echo" | "wc", words @ ..] if rest.is_empty() && !words.iter().any(|w| w.contains(['*', '?', '$', '\\'])) => Some(vec![Piece::Words(words.join(" "))]),
-        ["ls" | "find" | "pwd" | "date" | "stat" | "du", args @ ..] if !args.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok")) && rest.iter().all(|r| ["sort", "wc", "uniq"].contains(&r.first().copied().unwrap_or("")) || head(r).is_some()) => Some(vec![Piece::Names]),
+        ["cat", files @ ..]
+            if rest.is_empty()
+                && files.iter().all(|f| !f.starts_with('-') && !f.contains(['*', '?', '[', '{', '$'])) =>
+        {
+            Some(vec![Piece::Raw(files.iter().map(|f| plain(f)).collect())])
+        }
+        ["echo" | "wc", words @ ..] if rest.is_empty() && !words.iter().any(|w| w.contains(['*', '?', '$', '\\'])) => {
+            Some(vec![Piece::Words(words.join(" "))])
+        }
+        ["ls" | "find" | "pwd" | "date" | "stat" | "du", args @ ..]
+            if !args.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok"))
+                && rest.iter().all(|r| {
+                    ["sort", "wc", "uniq"].contains(&r.first().copied().unwrap_or("")) || head(r).is_some()
+                }) =>
+        {
+            Some(vec![Piece::Names])
+        }
         _ => None,
     }
 }
@@ -341,7 +372,10 @@ pub fn number(t: &str) -> Option<usize> {
 }
 
 fn is_cut(l: &str) -> bool {
-    l.trim().strip_prefix('[').and_then(|l| l.strip_suffix(" bytes omitted]")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    l.trim()
+        .strip_prefix('[')
+        .and_then(|l| l.strip_suffix(" bytes omitted]"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn shown(command: &str, out: &[String], cut: bool) -> Shown {
@@ -361,7 +395,11 @@ fn shown(command: &str, out: &[String], cut: bool) -> Shown {
         }
     }
     if nl.is_empty() && searches.is_empty() {
-        return if raw.is_empty() { nothing } else { Shown { hazy: Hazy::Files(raw.into_iter().collect()), ..nothing } };
+        return if raw.is_empty() {
+            nothing
+        } else {
+            Shown { hazy: Hazy::Files(raw.into_iter().collect()), ..nothing }
+        };
     }
     // Numbers and matches count only if nothing else in the command can print what looks like one.
     let forged = |mark: char| words.iter().any(|w| w.contains(mark));
@@ -372,7 +410,11 @@ fn shown(command: &str, out: &[String], cut: bool) -> Shown {
     // The lines beside a cut may be parts of lines.
     let (head, tail, beside) = match cuts.as_slice() {
         [] if !cut => (out, &out[..0], Vec::new()),
-        [at] => (&out[..at.saturating_sub(1)], out.get(at + 2..).unwrap_or(&[]), [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| out.get(i)).collect()),
+        [at] => (
+            &out[..at.saturating_sub(1)],
+            out.get(at + 2..).unwrap_or(&[]),
+            [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| out.get(i)).collect(),
+        ),
         _ => return any(),
     };
     let mut got = nothing;
@@ -396,7 +438,8 @@ fn shown(command: &str, out: &[String], cut: bool) -> Shown {
     }
     // A line belongs to a file only if every way to give the lines to the parts of the command, in
     // their order, gives it to that file. A part may print nothing, or stop early.
-    let begins = |l: usize, p: usize| lines[l].0 <= nl[p].2 && (lines[l].0 == nl[p].1 || (l == behind && lines[l].0 > nl[p].1));
+    let begins =
+        |l: usize, p: usize| lines[l].0 <= nl[p].2 && (lines[l].0 == nl[p].1 || (l == behind && lines[l].0 > nl[p].1));
     let goes_on = |l: usize, p: usize| {
         let (last, n) = (&lines[l - 1], lines[l].0);
         n <= nl[p].2 && if l == behind { n > last.0 } else { last.2 && n == last.0 + 1 }
@@ -418,15 +461,22 @@ fn shown(command: &str, out: &[String], cut: bool) -> Shown {
             _ => hazy.extend(nl.iter().map(|x| x.0.to_string())),
         }
         if l > 0 {
-            let next: Vec<bool> = (0..m).map(|p| (after[p] && goes_on(l, p)) || (p + 1..m).any(|q| after[q] && begins(l, q))).collect();
+            let next: Vec<bool> =
+                (0..m).map(|p| (after[p] && goes_on(l, p)) || (p + 1..m).any(|q| after[q] && begins(l, q))).collect();
             after = next;
         }
     }
     got.lines.reverse();
-    got.partly.extend(beside.iter().filter_map(|l| numbered(l)).flat_map(|(n, _)| nl.iter().map(move |f| (f.0.to_string(), n))));
+    got.partly.extend(
+        beside.iter().filter_map(|l| numbered(l)).flat_map(|(n, _)| nl.iter().map(move |f| (f.0.to_string(), n))),
+    );
 
     if let [place] = searches.as_slice() {
-        let own = |l: &str| words.iter().any(|w| l.trim() == *w || w.split(' ').next_back().is_some_and(|f| !f.is_empty() && l.trim_end().ends_with(f)));
+        let own = |l: &str| {
+            words.iter().any(|w| {
+                l.trim() == *w || w.split(' ').next_back().is_some_and(|f| !f.is_empty() && l.trim_end().ends_with(f))
+            })
+        };
         for l in head.iter().chain(tail).filter(|l| nl.is_empty() || numbered(l).is_none()) {
             match hit(l, *place) {
                 Some((path, n, t)) => got.lines.push((path, n, text(t))),
@@ -471,7 +521,11 @@ fn whole(arg: &str, out: &[String], cut: bool) -> Shown {
     };
     // More lines than were asked for are something else.
     match part.filter(|(a, b)| !cut && a <= b && out.len() <= b - a + 1) {
-        Some((from, _)) => Shown { lines: out.iter().enumerate().map(|(i, l)| (plain(path), from + i, text(l))).collect(), partly: Vec::new(), hazy: Hazy::Nothing },
+        Some((from, _)) => Shown {
+            lines: out.iter().enumerate().map(|(i, l)| (plain(path), from + i, text(l))).collect(),
+            partly: Vec::new(),
+            hazy: Hazy::Nothing,
+        },
         None => Shown { lines: Vec::new(), partly: Vec::new(), hazy: Hazy::Files(HashSet::from([plain(path)])) },
     }
 }
@@ -525,7 +579,9 @@ mod tests {
     #[test]
     fn numbered_output_is_told_apart_by_file() {
         let out = lines("    20\tlet a;\n    21\tlet b;\n     5\tfn c() {}\nREADME\nsrc/z.rs:9:not from a search");
-        let got = shown("nl -ba src/x.rs | sed -n '20,21p'; nl -ba ./src/y.rs | sed -n '5,5p'; echo README", &out, false).lines;
+        let got =
+            shown("nl -ba src/x.rs | sed -n '20,21p'; nl -ba ./src/y.rs | sed -n '5,5p'; echo README", &out, false)
+                .lines;
         let want = [("src/x.rs", 20, "let a;"), ("src/x.rs", 21, "let b;"), ("src/y.rs", 5, "fn c() {}")];
         assert_eq!(got, want.map(|(f, n, t)| (f.to_string(), n, t.to_string())));
     }
@@ -542,29 +598,65 @@ mod tests {
     fn beside_a_cut_nothing_counts() {
         let out = "     1\tone\n     2\ttwo\n     3\tthr\n[900 bytes omitted]\new\n     8\teight\n     1\tother\n     2\tlast";
         // Three runs and two files: only one way to share them out.
-        assert_eq!(all("nl -ba a.rs; nl -ba b.rs", out, true), some(&[("a.rs", 1, "one"), ("a.rs", 2, "two"), ("a.rs", 8, "eight"), ("b.rs", 1, "other"), ("b.rs", 2, "last")]));
+        assert_eq!(
+            all("nl -ba a.rs; nl -ba b.rs", out, true),
+            some(&[
+                ("a.rs", 1, "one"),
+                ("a.rs", 2, "two"),
+                ("a.rs", 8, "eight"),
+                ("b.rs", 1, "other"),
+                ("b.rs", 2, "last")
+            ])
+        );
         assert_eq!(all("nl -ba a.rs", "     1\tone\n     2\ttw", true), [], "cut, and nobody knows where");
         // They may be whole all the same, so it is not said that they were never shown.
         let beside = "     1\tone\n     2\ttwo\n[9 bytes omitted]\n     7\tseven\n     8\teight";
-        assert_eq!(shown("nl -ba a.rs", &lines(beside), true).partly, [("a.rs".to_string(), 2), ("a.rs".to_string(), 7)]);
-        assert_eq!(shown("rg -n t src", &lines("src/a.rs:1:t\nsrc/a.rs:2:tw\n[9 bytes omitted]\nrs:7:t\nsrc/b.rs:8:t"), true).partly, [("src/a.rs".to_string(), 2)]);
+        assert_eq!(
+            shown("nl -ba a.rs", &lines(beside), true).partly,
+            [("a.rs".to_string(), 2), ("a.rs".to_string(), 7)]
+        );
+        assert_eq!(
+            shown("rg -n t src", &lines("src/a.rs:1:t\nsrc/a.rs:2:tw\n[9 bytes omitted]\nrs:7:t\nsrc/b.rs:8:t"), true)
+                .partly,
+            [("src/a.rs".to_string(), 2)]
+        );
     }
 
     #[test]
     fn a_file_that_printed_nothing_does_not_lend_its_name() {
         assert_eq!(all("nl -ba empty.rs; nl -ba b.rs", "     1\tone\n     2\ttwo", false), []);
-        assert_eq!(all("nl -ba empty.rs; nl -ba b.rs", "     1\tone\n     2\tt\n[900 bytes omitted]\nx\n     9\tnine", true), []);
+        assert_eq!(
+            all("nl -ba empty.rs; nl -ba b.rs", "     1\tone\n     2\tt\n[900 bytes omitted]\nx\n     9\tnine", true),
+            []
+        );
         assert_eq!(all("nl -ba gone.rs; nl -ba b.rs", "nl: gone.rs: No such file\n     1\tone", false), []);
         // Beyond the end of the first file, but only one of them can begin at 5.
-        assert_eq!(all("nl -ba a.rs | sed -n '900,950p'; nl -ba b.rs | sed -n '5,6p'", "     5\tfive\n     6\tsix", false), some(&[("b.rs", 5, "five"), ("b.rs", 6, "six")]));
+        assert_eq!(
+            all("nl -ba a.rs | sed -n '900,950p'; nl -ba b.rs | sed -n '5,6p'", "     5\tfive\n     6\tsix", false),
+            some(&[("b.rs", 5, "five"), ("b.rs", 6, "six")])
+        );
         for spans in ["3,4p;1,2p", "1,4p;2,6p", "4,2p"] {
-            assert_eq!(pieces(&format!("nl -ba a.rs | sed -n '{spans}'")), [Piece::Other], "sed prints in the order of the file");
+            assert_eq!(
+                pieces(&format!("nl -ba a.rs | sed -n '{spans}'")),
+                [Piece::Other],
+                "sed prints in the order of the file"
+            );
         }
         // One unbroken row of numbers can still be two files.
         let row = "     2\ta\n     3\tb\n     4\tc\n     5\td\n     6\te";
-        assert_eq!(all("nl -ba a.rs | sed -n '2,10p'; nl -ba b.rs | sed -n '5,6p'", row, false), some(&[("a.rs", 2, "a"), ("a.rs", 3, "b"), ("a.rs", 4, "c")]));
-        assert_eq!(all("nl -ba a.rs | sed -n '2,4p'; nl -ba b.rs | sed -n '5,6p'", row, false)[3], ("b.rs".to_string(), 5, "d".to_string()));
-        assert_eq!(all("nl -ba a.rs | sed -n '1,2p;3,4p'", "     1\ta\n     2\tb\n     3\tc", false).len(), 3, "ranges that touch");
+        assert_eq!(
+            all("nl -ba a.rs | sed -n '2,10p'; nl -ba b.rs | sed -n '5,6p'", row, false),
+            some(&[("a.rs", 2, "a"), ("a.rs", 3, "b"), ("a.rs", 4, "c")])
+        );
+        assert_eq!(
+            all("nl -ba a.rs | sed -n '2,4p'; nl -ba b.rs | sed -n '5,6p'", row, false)[3],
+            ("b.rs".to_string(), 5, "d".to_string())
+        );
+        assert_eq!(
+            all("nl -ba a.rs | sed -n '1,2p;3,4p'", "     1\ta\n     2\tb\n     3\tc", false).len(),
+            3,
+            "ranges that touch"
+        );
     }
 
     #[test]
@@ -584,13 +676,34 @@ mod tests {
         assert_eq!(at("rg -tpy -n a x.rs", "9:a"), [], "an option that is not understood");
         assert_eq!(at("grep -n -e a -e b x.rs", "9:a"), some(&[("x.rs", 9, "a")]));
         assert_eq!(at("wc -l x.rs; rg -n a x.rs", "      12 x.rs\n9:a"), some(&[("x.rs", 9, "a")]));
-        assert_eq!(shown("rg -n a lib", &lines("src/x.rs:9:a"), false).hazy, Hazy::Any("rg -n a lib".into()), "not understood is not denied");
+        assert_eq!(
+            shown("rg -n a lib", &lines("src/x.rs:9:a"), false).hazy,
+            Hazy::Any("rg -n a lib".into()),
+            "not understood is not denied"
+        );
     }
 
     #[test]
     fn what_cannot_be_traced_is_left_out_and_not_denied() {
-        for cmd in ["cd src && nl -ba a.rs", "nl -ba a.rs > b", "nl -ba $(ls)", "rg -on a a.rs", "rg -n --column a a.rs", "rg -n -r b a a.rs", "nl -ba 'a.rs", "nl -ba a.rs | sort", "rg -n a a.rs | head -c 12", "rg -n -U 'a\\nb' a.rs", "grep -zn a a.rs", "python3 show.py"] {
-            assert_eq!(shown(cmd, &lines("     1\tone\n1:one\na.rs:1:one"), false), Shown { lines: vec![], partly: vec![], hazy: Hazy::Any(cmd.to_string()) }, "{cmd}");
+        for cmd in [
+            "cd src && nl -ba a.rs",
+            "nl -ba a.rs > b",
+            "nl -ba $(ls)",
+            "rg -on a a.rs",
+            "rg -n --column a a.rs",
+            "rg -n -r b a a.rs",
+            "nl -ba 'a.rs",
+            "nl -ba a.rs | sort",
+            "rg -n a a.rs | head -c 12",
+            "rg -n -U 'a\\nb' a.rs",
+            "grep -zn a a.rs",
+            "python3 show.py",
+        ] {
+            assert_eq!(
+                shown(cmd, &lines("     1\tone\n1:one\na.rs:1:one"), false),
+                Shown { lines: vec![], partly: vec![], hazy: Hazy::Any(cmd.to_string()) },
+                "{cmd}"
+            );
         }
         assert_eq!(shown("cat a.rs", &lines("one"), false).hazy, Hazy::Files(HashSet::from(["a.rs".to_string()])));
         assert_eq!(shown("find . -name '*.rs' | sort | head -n 9", &lines("a.rs"), false).hazy, Hazy::Nothing);
@@ -599,7 +712,10 @@ mod tests {
 
     #[test]
     fn numbers_beyond_any_file_are_no_lines() {
-        assert_eq!(all("nl -ba a.rs | sed -n '9223372036854775808,9223372036854775809p'", "9223372036854775808\tone", false), []);
+        assert_eq!(
+            all("nl -ba a.rs | sed -n '9223372036854775808,9223372036854775809p'", "9223372036854775808\tone", false),
+            []
+        );
         assert_eq!(number("0"), None);
         assert_eq!(number("+3"), None);
         let far = Seen::from([(MOST_LINES, "let end = of_everything();".to_string())]);
@@ -611,6 +727,9 @@ mod tests {
         for place in ["a.rs:20-10", "a.rs:20-20", "a.rs:0-3", "a.rs:20-"] {
             assert_eq!(whole(place, &lines("one\ntwo"), false).lines, [], "{place}");
         }
-        assert_eq!(whole("a.rs:20-21", &lines("one\ntwo"), false).lines, some(&[("a.rs", 20, "one"), ("a.rs", 21, "two")]));
+        assert_eq!(
+            whole("a.rs:20-21", &lines("one\ntwo"), false).lines,
+            some(&[("a.rs", 20, "one"), ("a.rs", 21, "two")])
+        );
     }
 }

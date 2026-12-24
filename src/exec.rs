@@ -99,7 +99,10 @@ impl View {
                 return Err(format!("view folder {folder:?} is not a folder"));
             }
             if cfg.resolved && plain_path(&real)? != *folder {
-                return Err(format!("view folder {folder:?} leads to {} since a moment ago; nothing was run", real.display()));
+                return Err(format!(
+                    "view folder {folder:?} leads to {} since a moment ago; nothing was run",
+                    real.display()
+                ));
             }
             if homes.iter().any(|h| h.starts_with(&real)) {
                 return Err(format!("view folder {folder:?} would expose the whole home folder"));
@@ -282,10 +285,7 @@ impl PrivateFolder {
         use std::os::unix::fs::DirBuilderExt;
         let base = fs::canonicalize(std::env::temp_dir()).map_err(|e| format!("temporary folder: {e}"))?;
         let path = base.join(format!("skein-{}", crate::durability::random_hex()?));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .map_err(|e| format!("create temporary folder: {e}"))?;
+        fs::DirBuilder::new().mode(0o700).create(&path).map_err(|e| format!("create temporary folder: {e}"))?;
         Ok(Self(path))
     }
 }

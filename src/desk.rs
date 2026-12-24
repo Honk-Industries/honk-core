@@ -66,7 +66,11 @@ impl Place {
     pub fn typed(&self) -> String {
         let word = self.path.clone().unwrap_or_else(|| self.called().unwrap_or_else(|_| self.name.clone()));
         let plain = |c: char| c.is_ascii_alphanumeric() || "/._:-".contains(c);
-        if word.chars().all(plain) { word } else { format!("'{}'", word.replace('\'', "'\\''")) }
+        if word.chars().all(plain) {
+            word
+        } else {
+            format!("'{}'", word.replace('\'', "'\\''"))
+        }
     }
 }
 
@@ -185,7 +189,11 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
     });
     // The last words of the model that were an answer, and not said on the way to a command.
     let answer = t.records.iter().rev().find_map(|r| match r {
-        Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed && m.tool_calls.is_empty() => Some(&m.text),
+        Record::Receipt { outcome: Outcome::Model(m), .. }
+            if m.status == ReplyStatus::Completed && m.tool_calls.is_empty() =>
+        {
+            Some(&m.text)
+        }
         _ => None,
     });
     // Nothing that sends again is proposed while something may still be waiting for the reply.
@@ -193,7 +201,9 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
     let needs = match t.terms() {
         _ if !idle => None,
         None => Some("folder"),
-        Some(terms) if terms.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) => Some("cost"),
+        Some(terms) if terms.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) => {
+            Some("cost")
+        }
         Some(_) => None,
     };
     json!({
@@ -239,12 +249,20 @@ fn when(unix_ms: u64) -> String {
 pub fn list(g: &Given) -> Result<i32, Fail> {
     let rows = all()?;
     if g.has("-j") {
-        return say(&format!("{}\n", json!({"skein_list": events::VERSION, "threads": rows}))).map(|()| 0).map_err(Into::into);
+        return say(&format!("{}\n", json!({"skein_list": events::VERSION, "threads": rows})))
+            .map(|()| 0)
+            .map_err(Into::into);
     }
     let text = |r: &Value, k: &str| one_line(r[k].as_str().unwrap_or(""));
     let wide = rows.iter().map(|r| text(r, "name").len()).max().unwrap_or(0);
     let lines = rows.iter().map(|r| {
-        let line = format!("{:wide$}  {:8}  {}  {}", text(r, "name"), text(r, "state"), when(r["changed_unix_ms"].as_u64().unwrap_or(0)), text(r, "asked"));
+        let line = format!(
+            "{:wide$}  {:8}  {}  {}",
+            text(r, "name"),
+            text(r, "state"),
+            when(r["changed_unix_ms"].as_u64().unwrap_or(0)),
+            text(r, "asked")
+        );
         line.trim_end().to_string() + "\n"
     });
     say(&lines.collect::<String>())?;
@@ -309,12 +327,19 @@ const GONE: &str = "gone";
 
 impl Printer<'_> {
     fn line(&mut self, line: Line<impl serde::Serialize>) -> Result<(), String> {
-        serde_json::to_writer(&mut self.out, &line).map_err(std::io::Error::from).and_then(|()| self.out.write_all(b"\n")).map_err(lost)
+        serde_json::to_writer(&mut self.out, &line)
+            .map_err(std::io::Error::from)
+            .and_then(|()| self.out.write_all(b"\n"))
+            .map_err(lost)
     }
 }
 
 fn lost(e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::BrokenPipe { GONE.to_string() } else { format!("standard output: {e}") }
+    if e.kind() == std::io::ErrorKind::BrokenPipe {
+        GONE.to_string()
+    } else {
+        format!("standard output: {e}")
+    }
 }
 
 impl Listener for Printer<'_> {
@@ -387,7 +412,9 @@ fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
     }
     if let Some(detail) = ear.damage {
         // Something came after what can be read, so what can be read is not the last.
-        return Err(Fail::failed(format!("the thread is damaged: {detail}")).hint(format!("skein show {}", place.typed())));
+        return Err(
+            Fail::failed(format!("the thread is damaged: {detail}")).hint(format!("skein show {}", place.typed()))
+        );
     }
     ended(place, &ear.ending.ok_or(Fail::failed("nothing was asked in this thread"))?)?;
     say(&format!("{}\n", clean(ear.words.trim_end())))?;

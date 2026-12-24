@@ -74,29 +74,14 @@ fn header_ok(layout: &Layout, header: &str, seq: u64, prev: &str, torn: bool) ->
             _ if i < meta_end => layout.meta[i - 2](t, partial),
             _ if i == meta_end => digits(t) && t.parse::<usize>().is_ok(),
             _ if i == meta_end + 1 => is(prev),
-            _ => {
-                t.bytes().all(|b| b.is_ascii_hexdigit())
-                    && (t.len() == 64 || (partial && t.len() < 64))
-            }
+            _ => t.bytes().all(|b| b.is_ascii_hexdigit()) && (t.len() == 64 || (partial && t.len() < 64)),
         }
     })
 }
 
-fn read_frame<'a>(
-    layout: &Layout,
-    raw: &'a [u8],
-    at: usize,
-    seq: u64,
-    prev: &str,
-) -> Result<(Frame<'a>, usize), Tail> {
-    let corrupt = |why: &str| Tail::Corrupt {
-        offset: at as u64,
-        detail: format!("{why} at seq {seq}, offset {at}"),
-    };
-    let torn = || Tail::Torn {
-        offset: at as u64,
-        detail: format!("unfinished record at seq {seq}, offset {at}"),
-    };
+fn read_frame<'a>(layout: &Layout, raw: &'a [u8], at: usize, seq: u64, prev: &str) -> Result<(Frame<'a>, usize), Tail> {
+    let corrupt = |why: &str| Tail::Corrupt { offset: at as u64, detail: format!("{why} at seq {seq}, offset {at}") };
+    let torn = || Tail::Torn { offset: at as u64, detail: format!("unfinished record at seq {seq}, offset {at}") };
     let rest = &raw[at..];
     let Some(nl) = rest.iter().position(|&b| b == b'\n') else {
         return Err(match std::str::from_utf8(rest) {
@@ -180,11 +165,7 @@ pub struct Log {
 
 impl Log {
     /// Open for appending after `last`, the final intact frame. Creates a missing file durably.
-    pub fn attach(
-        path: &Path,
-        layout: &'static Layout,
-        last: Option<(u64, String)>,
-    ) -> Result<Self, String> {
+    pub fn attach(path: &Path, layout: &'static Layout, last: Option<(u64, String)>) -> Result<Self, String> {
         let fresh = !path.exists();
         let file = own_file(path, OpenOptions::new().create(true).append(true).mode(0o600))
             .map_err(|e| format!("open {}: {e}", path.display()))?;
@@ -206,8 +187,7 @@ impl Log {
         }
         let seq = self.seq + 1;
         let sha = digest(self.layout, seq, &[], &self.sha, payload);
-        let header =
-            format!("{} {seq} {} {} {sha}\n", self.layout.magic, payload.len(), self.sha);
+        let header = format!("{} {seq} {} {} {sha}\n", self.layout.magic, payload.len(), self.sha);
         let trailer = format!("\nEND {sha}\n");
         let mut frame = Vec::with_capacity(header.len() + payload.len() + trailer.len());
         frame.extend_from_slice(header.as_bytes());

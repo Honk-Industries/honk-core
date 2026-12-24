@@ -48,7 +48,12 @@ fn number(v: &Value, k: &str) -> Result<u64, String> {
 
 fn cost(v: &Value) -> Result<Cost, String> {
     Ok(match text(v, "kind")? {
-        "settled" => Cost::Settled(v["picos"].as_u64().or_else(|| v["picos"].as_str()?.parse().ok()).ok_or("`skein` named a cost without a sum")?),
+        "settled" => Cost::Settled(
+            v["picos"]
+                .as_u64()
+                .or_else(|| v["picos"].as_str()?.parse().ok())
+                .ok_or("`skein` named a cost without a sum")?,
+        ),
         "zero" => Cost::Settled(0),
         "not_metered" => Cost::NotMetered,
         "unknown" => Cost::Unknown,
@@ -59,7 +64,20 @@ fn cost(v: &Value) -> Result<Cost, String> {
 impl Story {
     /// `began`: when, for threads that do not say it themselves.
     pub fn new(name: &str, began: Ms) -> Self {
-        Self { name: name.into(), at: began, events: Vec::new(), seq: 0, partial: None, open: None, role: String::new(), folder: String::new(), reach: String::new(), route: None, answers: None, said: 0 }
+        Self {
+            name: name.into(),
+            at: began,
+            events: Vec::new(),
+            seq: 0,
+            partial: None,
+            open: None,
+            role: String::new(),
+            folder: String::new(),
+            reach: String::new(),
+            route: None,
+            answers: None,
+            said: 0,
+        }
     }
 
     pub fn put(&mut self, ev: Ev) {
@@ -68,7 +86,8 @@ impl Story {
 
     /// Everything so far, with what is being written at the end.
     pub fn told(&self) -> Vec<Event> {
-        let writes = self.partial.as_ref().map(|(at, t)| Event { at: *at, who: self.name.clone(), ev: Ev::Partial(t.clone()) });
+        let writes =
+            self.partial.as_ref().map(|(at, t)| Event { at: *at, who: self.name.clone(), ev: Ev::Partial(t.clone()) });
         self.events.iter().cloned().chain(writes).collect()
     }
 
@@ -115,7 +134,13 @@ impl Story {
             "request" => self.put(Ev::Request { id: text(v, "id")?.into(), hold: 0 }),
             "reply" => {
                 let count = |k: &str| v[k].as_u64();
-                let reply = Ev::Reply { id: text(v, "id")?.into(), cost: cost(&v["cost"])?, tin: count("tokens_in"), cached: count("tokens_cached"), tout: count("tokens_out") };
+                let reply = Ev::Reply {
+                    id: text(v, "id")?.into(),
+                    cost: cost(&v["cost"])?,
+                    tin: count("tokens_in"),
+                    cached: count("tokens_cached"),
+                    tout: count("tokens_out"),
+                };
                 self.put(reply);
                 let words = text(v, "text")?;
                 if !words.trim().is_empty() {
@@ -134,7 +159,14 @@ impl Story {
             "tool_end" => {
                 let ok = v["ok"].as_bool().ok_or("`skein` did not say whether a command succeeded")?;
                 let out = text(v, "output")?.lines().map(str::to_string).collect();
-                self.put(Ev::ToolEnd { id: text(v, "id")?.into(), end: text(v, "end")?.into(), ok, out, cut: number(v, "omitted_bytes")?, ms });
+                self.put(Ev::ToolEnd {
+                    id: text(v, "id")?.into(),
+                    end: text(v, "end")?.into(),
+                    ok,
+                    out,
+                    cut: number(v, "omitted_bytes")?,
+                    ms,
+                });
             }
             "lost" => {
                 let id = text(v, "id")?.to_string();
@@ -163,7 +195,13 @@ impl Story {
 
     /// What the thread goes by from here on.
     fn terms(&mut self, v: &Value) -> Result<(), String> {
-        let reads: Vec<String> = v["reads"].as_array().ok_or("`skein` did not say what commands may read")?.iter().filter_map(Value::as_str).map(short).collect();
+        let reads: Vec<String> = v["reads"]
+            .as_array()
+            .ok_or("`skein` did not say what commands may read")?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(short)
+            .collect();
         let sees = if reads.is_empty() { "sees no files".into() } else { format!("can read {}", reads.join(", ")) };
         let payer = match text(v, "payer")? {
             "plan" => "on your plan",
@@ -205,7 +243,14 @@ impl Story {
         } else {
             self.open = Some(self.events.len());
             let route = self.route.clone().unwrap_or("route not recorded yet".into());
-            self.put(Ev::Open { title: words, role: self.role.clone(), route, reach: self.reach.clone(), question: None, timed: v["at"].is_u64() });
+            self.put(Ev::Open {
+                title: words,
+                role: self.role.clone(),
+                route,
+                reach: self.reach.clone(),
+                question: None,
+                timed: v["at"].is_u64(),
+            });
             self.put(Ev::Turn);
         }
         Ok(())

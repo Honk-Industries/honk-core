@@ -77,13 +77,17 @@ impl Live {
         let Some(data) = std::str::from_utf8(line).ok().and_then(|l| l.trim().strip_prefix("data:")) else { return };
         let wanted = match self.api {
             Api::Chat => data.contains("\"content\""),
-            Api::Responses => data.contains("response.output_text.delta") || data.contains("response.output_item.added"),
+            Api::Responses => {
+                data.contains("response.output_text.delta") || data.contains("response.output_item.added")
+            }
         };
         let Some(v) = wanted.then(|| serde_json::from_str::<Value>(data).ok()).flatten() else { return };
         let mut text = self.text.lock().unwrap_or_else(|e| e.into_inner());
         match self.api {
             Api::Chat => text.push_str(v["choices"][0]["delta"]["content"].as_str().unwrap_or_default()),
-            Api::Responses if v["type"] == "response.output_text.delta" => text.push_str(v["delta"].as_str().unwrap_or_default()),
+            Api::Responses if v["type"] == "response.output_text.delta" => {
+                text.push_str(v["delta"].as_str().unwrap_or_default())
+            }
             // A second message is set apart, as in the reply that is recorded.
             Api::Responses if v["item"]["type"] == "message" && !text.is_empty() => text.push_str("\n\n"),
             Api::Responses => {}
@@ -307,7 +311,10 @@ mod kqueue {
 
         /// Nothing, if a signal or the end of the time came first.
         pub fn wait(&self, most: Option<Duration>) -> Result<Vec<libc::kevent>, String> {
-            let time = most.map(|d| libc::timespec { tv_sec: d.as_secs() as libc::time_t, tv_nsec: d.subsec_nanos() as libc::c_long });
+            let time = most.map(|d| libc::timespec {
+                tv_sec: d.as_secs() as libc::time_t,
+                tv_nsec: d.subsec_nanos() as libc::c_long,
+            });
             let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const libc::timespec);
             let mut got: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
             match unsafe { libc::kevent(self.0.as_raw_fd(), std::ptr::null(), 0, got.as_mut_ptr(), 8, time) } {
@@ -336,7 +343,8 @@ struct Waiter {
 impl Waiter {
     fn new(dir: &Path) -> Result<Self, String> {
         let queue = Queue::new()?;
-        let journal = plain_file(&dir.join(journal::FILE), OpenOptions::new().read(true)).map_err(|e| format!("follow the thread: {e}"))?;
+        let journal = plain_file(&dir.join(journal::FILE), OpenOptions::new().read(true))
+            .map_err(|e| format!("follow the thread: {e}"))?;
         watch(&queue, &journal)?;
         for signal in [libc::SIGINT, libc::SIGTERM] {
             queue.add(signal as usize, libc::EVFILT_SIGNAL, 0)?;

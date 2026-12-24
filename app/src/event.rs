@@ -63,15 +63,32 @@ pub struct Back {
 pub enum Ev {
     /// `question` ties a worker to one of its lead's questions.
     /// `timed`: whether the times of what follows are when it happened.
-    Open { title: String, role: String, route: String, reach: String, question: Option<usize>, timed: bool },
+    Open {
+        title: String,
+        role: String,
+        route: String,
+        reach: String,
+        question: Option<usize>,
+        timed: bool,
+    },
     /// Begins a piece of work: `Open`, or a later message from the owner.
     Turn,
     Plan(Vec<Question>),
-    Limits { warn: u64, stop: u64 },
+    Limits {
+        warn: u64,
+        stop: u64,
+    },
     /// The owner's words arrived at Skein. `after` waits for the end of the work.
-    Queued { id: String, text: String, after: bool },
+    Queued {
+        id: String,
+        text: String,
+        after: bool,
+    },
     /// The agent has been given them.
-    Heard { id: String, text: String },
+    Heard {
+        id: String,
+        text: String,
+    },
     /// Not in the journal yet. May vanish.
     Partial(String),
     /// Only in a recording: what the owner is typing.
@@ -79,26 +96,69 @@ pub enum Ev {
     /// From here on another model answers.
     Route(String),
     /// From here on it is about another folder.
-    Moved { folder: String, reach: String },
+    Moved {
+        folder: String,
+        reach: String,
+    },
     Text(String),
-    Tool { id: String, verb: String, arg: String },
-    ToolEnd { id: String, end: String, ok: bool, out: Vec<String>, cut: u64, ms: Ms },
-    Request { id: String, hold: u64 },
+    Tool {
+        id: String,
+        verb: String,
+        arg: String,
+    },
+    ToolEnd {
+        id: String,
+        end: String,
+        ok: bool,
+        out: Vec<String>,
+        cut: u64,
+        ms: Ms,
+    },
+    Request {
+        id: String,
+        hold: u64,
+    },
     /// `None`: nobody reported how much text it was.
-    Reply { id: String, cost: Cost, tin: Option<u64>, cached: Option<u64>, tout: Option<u64> },
+    Reply {
+        id: String,
+        cost: Cost,
+        tin: Option<u64>,
+        cached: Option<u64>,
+        tout: Option<u64>,
+    },
     /// Sent, and nothing came back. Not repeated by Skein.
     Lost(String),
     /// In the queue of a limit; the text says whose.
     Waiting(String),
     /// Decided without the owner, for later review.
-    Judged { what: String, why: String, back: String },
-    Refused { what: String, why: String },
+    Judged {
+        what: String,
+        why: String,
+        back: String,
+    },
+    Refused {
+        what: String,
+        why: String,
+    },
     Ask(Ask),
-    Answered { id: String, text: String, granted: Option<String> },
-    Withdrawn { id: String, why: String },
+    Answered {
+        id: String,
+        text: String,
+        granted: Option<String>,
+    },
+    Withdrawn {
+        id: String,
+        why: String,
+    },
     Handed(Back),
-    Check { cmd: String, ok: bool },
-    Failed { why: String, way: String },
+    Check {
+        cmd: String,
+        ok: bool,
+    },
+    Failed {
+        why: String,
+        way: String,
+    },
     Stopped(String),
     Done,
 }
@@ -113,19 +173,48 @@ pub struct Event {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    Start { name: String, text: String },
-    Tell { who: String, text: String, after: bool },
-    Untell { id: String },
+    Start {
+        name: String,
+        text: String,
+    },
+    Tell {
+        who: String,
+        text: String,
+        after: bool,
+    },
+    Untell {
+        id: String,
+    },
     /// Do not finish the step: read what I said now.
-    Hurry { who: String },
-    Route { who: String, route: String },
-    Stop { who: String },
-    Again { who: String },
-    Answer { id: String, pick: Option<usize>, words: String },
+    Hurry {
+        who: String,
+    },
+    Route {
+        who: String,
+        route: String,
+    },
+    Stop {
+        who: String,
+    },
+    Again {
+        who: String,
+    },
+    Answer {
+        id: String,
+        pick: Option<usize>,
+        words: String,
+    },
     /// Looked at. Quiets an alert, resolves nothing.
-    Seen { who: String },
-    Name { who: String, name: String },
-    PutAway { who: String },
+    Seen {
+        who: String,
+    },
+    Name {
+        who: String,
+        name: String,
+    },
+    PutAway {
+        who: String,
+    },
 }
 
 #[derive(Clone, Debug)]

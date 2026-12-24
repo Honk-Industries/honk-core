@@ -125,7 +125,11 @@ fn brief(s: &Spend) -> String {
     if s.plan > 0 {
         parts.push("on your plan".into());
     }
-    if parts.is_empty() { "no request".into() } else { parts.join(" + ") }
+    if parts.is_empty() {
+        "no request".into()
+    } else {
+        parts.join(" + ")
+    }
 }
 
 /// Three different things, never added up.
@@ -190,7 +194,12 @@ fn first_words(text: &str) -> String {
     let mut parts = text.split("\n\n").map(str::trim);
     let first = parts.clone().next().unwrap_or("");
     // A heading, a table or a code block says little in one line.
-    let t = parts.find(|p| !p.starts_with(['|', '`', '#'])).unwrap_or(first).replace("```", " ").replace("**", "").replace('`', "");
+    let t = parts
+        .find(|p| !p.starts_with(['|', '`', '#']))
+        .unwrap_or(first)
+        .replace("```", " ")
+        .replace("**", "")
+        .replace('`', "");
     one_line(&t)
 }
 
@@ -241,7 +250,15 @@ fn outdent(mut row: Row) -> Row {
     row
 }
 
-fn tool_rows(verb: &str, arg: &str, end: Option<(&str, bool)>, ms: Ms, cut_bytes: u64, detail: Option<usize>, w: usize) -> Vec<Row> {
+fn tool_rows(
+    verb: &str,
+    arg: &str,
+    end: Option<(&str, bool)>,
+    ms: Ms,
+    cut_bytes: u64,
+    detail: Option<usize>,
+    w: usize,
+) -> Vec<Row> {
     let mut right: Row = Vec::new();
     if let Some((e, ok)) = end {
         right.push(p(if ok { S::Dim } else { S::Bad }, cut(&one_line(e), 60)));
@@ -258,7 +275,10 @@ fn tool_rows(verb: &str, arg: &str, end: Option<(&str, bool)>, ms: Ms, cut_bytes
         let mut lines = wrap_row(&vec![p(S::Plain, arg)], w.saturating_sub(9));
         if lines.len() > 3 {
             lines.truncate(3);
-            lines[2] = vec![p(S::Plain, cut(&lines[2].iter().map(|x| x.1.as_str()).collect::<String>(), w.saturating_sub(11)) + " …")];
+            lines[2] = vec![p(
+                S::Plain,
+                cut(&lines[2].iter().map(|x| x.1.as_str()).collect::<String>(), w.saturating_sub(11)) + " …",
+            )];
         }
         let one = lines.len() == 1;
         let mut out: Vec<Row> = Vec::new();
@@ -298,7 +318,8 @@ fn bytes(n: u64) -> String {
 /// The number under which the output of a command can be opened.
 pub fn detail_no(a: &Agent, idx: usize) -> Option<usize> {
     // Also a command too long to show in full. Files that were read open from their names.
-    let has = |e: &Entry| matches!(e, Entry::Tool { out, arg, .. } if !quiet(e) && (!out.is_empty() || width(arg) > 50));
+    let has =
+        |e: &Entry| matches!(e, Entry::Tool { out, arg, .. } if !quiet(e) && (!out.is_empty() || width(arg) > 50));
     has(&a.entries[idx].1).then(|| a.entries[..=idx].iter().filter(|(_, e)| has(e)).count())
 }
 
@@ -373,7 +394,10 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         Entry::Moved(f) => steps.extend(headed("folder", S::Dim, &format!("from here on {f}"), sw)),
         Entry::Tool { .. } if span(a, idx) > 1 => {
             let n = span(a, idx);
-            let names: Vec<String> = a.entries[idx..idx + n].iter().filter_map(|(_, e)| if let Entry::Tool { arg, .. } = e { Some(one_line(arg)) } else { None }).collect();
+            let names: Vec<String> = a.entries[idx..idx + n]
+                .iter()
+                .filter_map(|(_, e)| if let Entry::Tool { arg, .. } = e { Some(one_line(arg)) } else { None })
+                .collect();
             steps.extend(headed("read", S::Dim, &names.join("   "), sw));
         }
         Entry::Prose(t) => out.extend(prose_and_code(t, S::Plain, 2, w, full)),
@@ -382,7 +406,13 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), sw));
             // A change is always shown; other output only when something went wrong.
             let failed = matches!(end, Some((_, false)));
-            let show = if verb == "edited" { 8 } else if failed { 4 } else { 0 };
+            let show = if verb == "edited" {
+                8
+            } else if failed {
+                4
+            } else {
+                0
+            };
             let tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
             for l in tail.iter().skip(if failed { tail.len().saturating_sub(show) } else { 0 }).take(show) {
                 steps.push(vec![p(S::Plain, " ".repeat(9)), p(diff_style(verb, l), cut_line(l, sw.saturating_sub(9)))]);
@@ -404,7 +434,9 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
                 steps.extend(prose(&format!("Allowed: {g}"), S::Dim, 9, sw));
             }
         }
-        Entry::Withdrawn(why) => steps.extend(headed("closed", S::Dim, &format!("the question is withdrawn: {why}"), sw)),
+        Entry::Withdrawn(why) => {
+            steps.extend(headed("closed", S::Dim, &format!("the question is withdrawn: {why}"), sw))
+        }
         Entry::Plan(n) => steps.extend(headed("planned", S::Dim, &plural(*n, "question"), sw)),
         Entry::Check { cmd, ok } => {
             let end = if *ok { ("passed", true) } else { ("FAILED", false) };
@@ -442,7 +474,11 @@ fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         return Vec::new();
     }
     if a.here {
-        let again = if a.resend { "Say something to go on. /retry sends the last request once more, which may already count." } else { "Say something to go on, or /retry." };
+        let again = if a.resend {
+            "Say something to go on. /retry sends the last request once more, which may already count."
+        } else {
+            "Say something to go on, or /retry."
+        };
         return prose(again, S::Dim, 2, w);
     }
     a.go_on.iter().flat_map(|way| prose(&format!("try: {way}"), S::Dim, 2, w)).collect()
@@ -511,15 +547,31 @@ pub fn now_rows(m: &Model, a: &Agent, w: usize, goose: Option<Vec<Row>>) -> Vec<
                 None => format!("since {}", clock(a.turn, m.now)),
             };
             // A quiet model is not a thoughtful one: after a while, say what is known.
-            let quiet = then.saturating_sub(a.last) >= crate::goose::SIT_AFTER && a.doing().is_none() && (a.spend.open > 0 || a.partial.is_some());
-            let text = if a.partial.is_some() && !quiet { "writing".to_string() } else if quiet { format!("still waiting for {} · nothing since {}", if a.partial.is_some() { "the rest" } else { "a reply" }, clock(a.last, m.now)) } else { doing(m, a) };
+            let quiet = then.saturating_sub(a.last) >= crate::goose::SIT_AFTER
+                && a.doing().is_none()
+                && (a.spend.open > 0 || a.partial.is_some());
+            let text = if a.partial.is_some() && !quiet {
+                "writing".to_string()
+            } else if quiet {
+                format!(
+                    "still waiting for {} · nothing since {}",
+                    if a.partial.is_some() { "the rest" } else { "a reply" },
+                    clock(a.last, m.now)
+                )
+            } else {
+                doing(m, a)
+            };
             let since = if quiet && a.looked.is_none() { String::new() } else { since };
             let what = |used: usize| p(S::Plain, cut(&text, w.saturating_sub(since.len() + used + 2)));
             match goose.as_deref() {
                 Some([top, feet]) => {
                     out.push(top.clone());
                     let used = row_width(feet) + 2;
-                    out.extend(spread([feet.clone(), vec![p(S::Plain, "  "), what(used)]].concat(), vec![p(S::Dim, since.clone())], w));
+                    out.extend(spread(
+                        [feet.clone(), vec![p(S::Plain, "  "), what(used)]].concat(),
+                        vec![p(S::Dim, since.clone())],
+                        w,
+                    ));
                 }
                 _ => out.extend(spread(vec![spindle(a), what(2)], vec![p(S::Dim, since.clone())], w)),
             }
@@ -534,14 +586,26 @@ pub fn now_rows(m: &Model, a: &Agent, w: usize, goose: Option<Vec<Row>>) -> Vec<
     }
     for (_, text, after) in &a.pending {
         let when = if *after { "  when it is done: " } else { "  before its next step: " };
-        out.push(vec![p(S::Dim, when), p(S::Plain, cut(&one_line(text), w.saturating_sub(when.len() + 11))), p(S::Dim, " · /unsend")]);
+        out.push(vec![
+            p(S::Dim, when),
+            p(S::Plain, cut(&one_line(text), w.saturating_sub(when.len() + 11))),
+            p(S::Dim, " · /unsend"),
+        ]);
     }
     out
 }
 
 fn tally(agents: &[&Agent]) -> Row {
     let mut n: Vec<(State, usize)> = Vec::new();
-    for s in [State::NeedsYou, State::Failed, State::Silent, State::Working, State::Queued(String::new()), State::Finished, State::Stopped] {
+    for s in [
+        State::NeedsYou,
+        State::Failed,
+        State::Silent,
+        State::Working,
+        State::Queued(String::new()),
+        State::Finished,
+        State::Stopped,
+    ] {
         let k = agents.iter().filter(|a| a.state.word() == s.word()).count();
         if k > 0 {
             n.push((s, k));
@@ -590,7 +654,10 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
     if asks.is_empty() {
         row.push(p(S::Bold, "Nothing needs you."));
     } else {
-        row.push(p(S::Need, if asks.len() == 1 { "1 needs you: ".into() } else { format!("{} need you: ", asks.len()) }));
+        row.push(p(
+            S::Need,
+            if asks.len() == 1 { "1 needs you: ".into() } else { format!("{} need you: ", asks.len()) },
+        ));
         row.push(p(S::Plain, names(&asks)));
     }
     out.push(row);
@@ -609,7 +676,14 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
         row.push(p(S::Bad, format!("{} damaged: ", damaged.len())));
         row.push(p(S::Plain, format!("{}. ", names(&damaged))));
     }
-    row.push(p(S::Dim, match busy { 0 if !unknown.is_empty() => "Nothing else is known to run.".into(), 0 => "Nothing is running.".into(), n => format!("{n} at work.") }));
+    row.push(p(
+        S::Dim,
+        match busy {
+            0 if !unknown.is_empty() => "Nothing else is known to run.".into(),
+            0 => "Nothing is running.".into(),
+            n => format!("{n} at work."),
+        },
+    ));
     // Work goes on elsewhere, and this page does not follow it by itself.
     if let (Some(at), true) = (m.looked, busy > 0) {
         row.push(p(S::Dim, format!(" As of {}. Ctrl-L looks again.", clock(at, m.now))));
@@ -631,7 +705,10 @@ pub fn goodbye(m: &Model) -> Vec<Row> {
         };
         out.push(vec![p(S::Bold, "Nothing needs you. "), p(S::Plain, wish)]);
     } else {
-        out.push(vec![p(S::Need, format!("{} still need{} you: ", m.asks().len(), if m.asks().len() == 1 { "s" } else { "" })), p(S::Plain, names(&m.asks()))]);
+        out.push(vec![
+            p(S::Need, format!("{} still need{} you: ", m.asks().len(), if m.asks().len() == 1 { "s" } else { "" })),
+            p(S::Plain, names(&m.asks())),
+        ]);
     }
     if busy > 0 {
         out.push(vec![p(S::Dim, format!("{busy} go{} on without you.", if busy == 1 { "es" } else { "" }))]);
@@ -647,7 +724,9 @@ fn gist(m: &Model, a: &Agent) -> (S, String) {
         return (S::Need, format!("{from}{title}"));
     }
     match &a.state {
-        State::Failed | State::Damaged | State::Unknown | State::Stopped if !a.detail.is_empty() => (S::Plain, one_line(&a.detail)),
+        State::Failed | State::Damaged | State::Unknown | State::Stopped if !a.detail.is_empty() => {
+            (S::Plain, one_line(&a.detail))
+        }
         State::Failed | State::Damaged => (S::Plain, a.failure().map_or(String::new(), |f| one_line(f.0))),
         State::Working if m.looked.is_some() => (S::Dim, String::new()),
         State::Working | State::Silent => (S::Dim, doing(m, a)),
@@ -681,7 +760,9 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
         let asks = m.asks_of(&a.who).len();
         let (needs, news) = (asks > 0, a.is_new() && asks == 0);
         let mut words = vec![match needs {
-            true if a.ask.is_none() => p(S::Need, format!("{asks} worker{} you", if asks == 1 { " needs" } else { "s need" })),
+            true if a.ask.is_none() => {
+                p(S::Need, format!("{asks} worker{} you", if asks == 1 { " needs" } else { "s need" }))
+            }
             true => p(S::Need, "needs you"),
             false => p(state_style(&a.state), a.state_words()),
         }];
@@ -690,7 +771,14 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
         }
         if !workers.is_empty() && !narrow {
             let busy = workers.iter().filter(|x| x.busy()).count();
-            words.push(p(S::Dim, if busy > 0 { format!(" · {busy} of {} at work", plural(workers.len(), "worker")) } else { format!(" · {}", plural(workers.len(), "worker")) }));
+            words.push(p(
+                S::Dim,
+                if busy > 0 {
+                    format!(" · {busy} of {} at work", plural(workers.len(), "worker"))
+                } else {
+                    format!(" · {}", plural(workers.len(), "worker"))
+                },
+            ));
         }
         let name_s = if a.is_new() || needs { S::YarnBold(a.yarn) } else { S::Yarn(a.yarn) };
         let m0 = if needs { p(S::Need, "?") } else { mark(a) };
@@ -716,7 +804,10 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
     let earlier = m.assignments().filter(|a| m.is_earlier(a)).count();
     if earlier > 0 {
         gap(&mut page);
-        put(&mut page, vec![vec![p(S::Dim, format!("    {} put away · /search finds them", plural(earlier, "thread")))]]);
+        put(
+            &mut page,
+            vec![vec![p(S::Dim, format!("    {} put away · /search finds them", plural(earlier, "thread")))]],
+        );
     }
     if shown.is_empty() {
         gap(&mut page);
@@ -727,7 +818,13 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
     }
     if goose && h >= page.len() + 10 && m.asks().is_empty() && !m.assignments().any(|a| m.is_busy(&a.who)) {
         gap(&mut page);
-        put(&mut page, crate::goose::asleep(last_talk(m).map_or(0, |a| a.yarn)).into_iter().map(|r| [vec![p(S::Plain, "    ")], r].concat()).collect());
+        put(
+            &mut page,
+            crate::goose::asleep(last_talk(m).map_or(0, |a| a.yarn))
+                .into_iter()
+                .map(|r| [vec![p(S::Plain, "    ")], r].concat())
+                .collect(),
+        );
     }
     page
 }
@@ -743,7 +840,18 @@ pub fn board(m: &Model, a: &Agent, st: &Board, w: usize, h: usize) -> Page {
     let w = w.min(110);
     let workers = m.workers(&a.who);
     let mut page = Page::new();
-    put(&mut page, spread(vec![mark(a), p(S::YarnBold(a.yarn), format!(" {}", a.name)), p(S::Plain, format!("  {}", a.state_words()))], vec![p(S::Dim, format!("since {}", clock(a.since, m.now)))], w));
+    put(
+        &mut page,
+        spread(
+            vec![
+                mark(a),
+                p(S::YarnBold(a.yarn), format!(" {}", a.name)),
+                p(S::Plain, format!("  {}", a.state_words())),
+            ],
+            vec![p(S::Dim, format!("since {}", clock(a.since, m.now)))],
+            w,
+        ),
+    );
     let mut row = vec![p(S::Plain, format!("{}  ", plural(workers.len(), "worker")))];
     row.extend(tally(&workers));
     let inset = |rows: Vec<Row>| rows.into_iter().map(|r| [vec![p(S::Plain, "  ")], r].concat()).collect();
@@ -757,7 +865,10 @@ pub fn board(m: &Model, a: &Agent, st: &Board, w: usize, h: usize) -> Page {
     }
 
     // What is wrong comes first, whatever fits on the screen and whether or not it was seen.
-    let odd: Vec<&&Agent> = [State::NeedsYou, State::Failed, State::Silent].iter().flat_map(|s| workers.iter().filter(move |x| x.state == *s)).collect();
+    let odd: Vec<&&Agent> = [State::NeedsYou, State::Failed, State::Silent]
+        .iter()
+        .flat_map(|s| workers.iter().filter(move |x| x.state == *s))
+        .collect();
     if !odd.is_empty() {
         gap(&mut page);
         let room = if st.more { odd.len() } else { (h / 5).max(3) };
@@ -766,13 +877,25 @@ pub fn board(m: &Model, a: &Agent, st: &Board, w: usize, h: usize) -> Page {
         for s in ["needs you", "failed", "silent"] {
             first.extend(odd.iter().find(|x| x.state.word() == s).copied());
         }
-        first.extend(odd.iter().filter(|x| !first.iter().any(|f| f.who == x.who)).take(room.saturating_sub(first.len())).copied().collect::<Vec<_>>());
+        first.extend(
+            odd.iter()
+                .filter(|x| !first.iter().any(|f| f.who == x.who))
+                .take(room.saturating_sub(first.len()))
+                .copied()
+                .collect::<Vec<_>>(),
+        );
         for x in odd.iter().filter(|x| first.iter().any(|f| f.who == x.who)) {
-            let head = vec![p(state_style(&x.state), format!("  {} ", x.state.mark())), p(S::Bold, x.short().to_string()), p(state_style(&x.state), format!("  {}", x.state.word()))];
+            let head = vec![
+                p(state_style(&x.state), format!("  {} ", x.state.mark())),
+                p(S::Bold, x.short().to_string()),
+                p(state_style(&x.state), format!("  {}", x.state.word())),
+            ];
             let (_, g) = gist(m, x);
             let g = if x.state == State::Silent { format!("since {} · {g}", clock(x.last, m.now)) } else { g };
             let room = w.saturating_sub(row_width(&head) + 2);
-            let rows = if room < 24 { vec![head, vec![p(S::Plain, format!("    {}", cut(&g, w.saturating_sub(4))))]] } else {
+            let rows = if room < 24 {
+                vec![head, vec![p(S::Plain, format!("    {}", cut(&g, w.saturating_sub(4))))]]
+            } else {
                 let mut r = head;
                 r.push(p(S::Dim, format!("  {}", cut(&g, room))));
                 vec![r]
@@ -781,8 +904,13 @@ pub fn board(m: &Model, a: &Agent, st: &Board, w: usize, h: usize) -> Page {
         }
         if odd.len() > first.len() {
             let rest = &odd[..];
-            let n = |s: &str| rest.iter().filter(|x| x.state.word() == s && !first.iter().any(|f| f.who == x.who)).count();
-            let t: Vec<String> = ["needs you", "failed", "silent"].iter().filter(|s| n(s) > 0).map(|s| format!("{} {}", n(s), if *s == "needs you" && n(s) > 1 { "need you" } else { s })).collect();
+            let n =
+                |s: &str| rest.iter().filter(|x| x.state.word() == s && !first.iter().any(|f| f.who == x.who)).count();
+            let t: Vec<String> = ["needs you", "failed", "silent"]
+                .iter()
+                .filter(|s| n(s) > 0)
+                .map(|s| format!("{} {}", n(s), if *s == "needs you" && n(s) > 1 { "need you" } else { s }))
+                .collect();
             link(&mut page, vec![vec![p(S::Bad, format!("  … and {}, not shown", t.join(", ")))]], Target::More);
         }
     }
@@ -810,7 +938,13 @@ pub fn board(m: &Model, a: &Agent, st: &Board, w: usize, h: usize) -> Page {
                 let head = vec![p(S::Plain, "     "), mark(x), p(S::Plain, format!(" {}  ", pad(x.short(), nw)))];
                 let doubt = if x.back.as_ref().is_some_and(|b| b.doubt.is_some()) { " (doubts)" } else { "" };
                 let rows = if w < 60 {
-                    vec![head, vec![p(S::Dim, format!("       {}", cut(&one_line(&says), w.saturating_sub(7 + doubt.len())))), p(S::Dim, doubt)]]
+                    vec![
+                        head,
+                        vec![
+                            p(S::Dim, format!("       {}", cut(&one_line(&says), w.saturating_sub(7 + doubt.len())))),
+                            p(S::Dim, doubt),
+                        ],
+                    ]
                 } else {
                     let room = w.saturating_sub(row_width(&head) + doubt.len());
                     let mut r = head;
@@ -888,13 +1022,20 @@ fn answers(q: &crate::event::Question, workers: &[&&Agent], w: usize) -> Vec<Row
             let gap = col - row_width(&row) + 3;
             let lines = wrap_row(&vec![label], w.saturating_sub(5 + col + 3));
             for (i, l) in lines.into_iter().enumerate() {
-                let lead = if i == 0 { [vec![p(S::Plain, "     ")], row.clone(), vec![p(S::Plain, " ".repeat(gap))]].concat() } else { vec![p(S::Plain, " ".repeat(5 + col + 3))] };
+                let lead = if i == 0 {
+                    [vec![p(S::Plain, "     ")], row.clone(), vec![p(S::Plain, " ".repeat(gap))]].concat()
+                } else {
+                    vec![p(S::Plain, " ".repeat(5 + col + 3))]
+                };
                 out.push([lead, l].concat());
             }
         } else {
             // Too many for one line: the number first, then as many rows of knots as it takes.
             out.push(vec![p(S::Plain, format!("     {n}  ")), label]);
-            out.extend(row.chunks((w.saturating_sub(5) / 2 * 2).max(2)).map(|c| [vec![p(S::Plain, "     ")], c.to_vec()].concat()));
+            out.extend(
+                row.chunks((w.saturating_sub(5) / 2 * 2).max(2))
+                    .map(|c| [vec![p(S::Plain, "     ")], c.to_vec()].concat()),
+            );
         }
     }
     tied.sort_by_key(|t| std::cmp::Reverse(t.0));
@@ -902,11 +1043,24 @@ fn answers(q: &crate::event::Question, workers: &[&&Agent], w: usize) -> Vec<Row
         out.extend(prose(&format!("{n} answers are tied to one source: {}", one_line(s)), S::Need, 5, w));
     }
     if tied.len() > 1 {
-        out.extend(prose(&match tied.len() - 1 { 1 => "and 1 more source is shared".to_string(), n => format!("and {n} more sources are shared") }, S::Dim, 5, w));
+        out.extend(prose(
+            &match tied.len() - 1 {
+                1 => "and 1 more source is shared".to_string(),
+                n => format!("and {n} more sources are shared"),
+            },
+            S::Dim,
+            5,
+            w,
+        ));
     }
     let doubts = workers.iter().filter(|w| w.back.as_ref().is_some_and(|b| b.doubt.is_some())).count();
     if doubts > 0 {
-        out.extend(prose(&format!("{} a doubt", if doubts == 1 { "1 has".to_string() } else { format!("{doubts} have") }), S::Dim, 5, w));
+        out.extend(prose(
+            &format!("{} a doubt", if doubts == 1 { "1 has".to_string() } else { format!("{doubts} have") }),
+            S::Dim,
+            5,
+            w,
+        ));
     }
     out
 }
@@ -929,7 +1083,18 @@ fn purse(m: &Model, a: &Agent) -> String {
 pub fn worker(m: &Model, a: &Agent, w: usize) -> Page {
     let w = w.min(PROSE);
     let mut page = Page::new();
-    put(&mut page, spread(vec![mark(a), p(S::YarnBold(a.yarn), format!(" {}", a.name)), p(state_style(&a.state), format!("  {}", a.state_words()))], vec![p(S::Dim, format!("since {}", clock(a.since, m.now)))], w));
+    put(
+        &mut page,
+        spread(
+            vec![
+                mark(a),
+                p(S::YarnBold(a.yarn), format!(" {}", a.name)),
+                p(state_style(&a.state), format!("  {}", a.state_words())),
+            ],
+            vec![p(S::Dim, format!("since {}", clock(a.since, m.now)))],
+            w,
+        ),
+    );
     if let Some(q) = &a.ask {
         gap(&mut page);
         put(&mut page, ask_rows(q, w));
@@ -949,8 +1114,23 @@ pub fn worker(m: &Model, a: &Agent, w: usize) -> Page {
         put(&mut page, labelled("What now", way, S::Plain, w));
     }
     if a.state == State::Silent {
-        put(&mut page, labelled("Silent", &format!("It began this and has given no sign since {}: {}. That is all Skein knows.", clock(a.last, m.now), a.doing().unwrap_or_default()), S::Plain, w));
-        put(&mut page, labelled("What now", "/stop it, or say something to it. The others go on either way.", S::Plain, w));
+        put(
+            &mut page,
+            labelled(
+                "Silent",
+                &format!(
+                    "It began this and has given no sign since {}: {}. That is all Skein knows.",
+                    clock(a.last, m.now),
+                    a.doing().unwrap_or_default()
+                ),
+                S::Plain,
+                w,
+            ),
+        );
+        put(
+            &mut page,
+            labelled("What now", "/stop it, or say something to it. The others go on either way.", S::Plain, w),
+        );
     }
     put(&mut page, labelled("Model", &a.route, S::Plain, w));
     put(&mut page, labelled("Can reach", &a.reach, S::Plain, w));
@@ -979,7 +1159,12 @@ pub fn head(m: &Model, a: &Agent, route: &str, w: usize) -> Vec<Row> {
     let w = w.min(PROSE);
     let began = clock(a.began, m.now);
     let line = "─".repeat(w.saturating_sub(width(&a.name) + width(&began) + 5));
-    let mut out = vec![vec![p(S::Yarn(a.yarn), "── "), p(S::YarnBold(a.yarn), a.name.clone()), p(S::Yarn(a.yarn), format!(" {line} ")), p(S::Dim, began)]];
+    let mut out = vec![vec![
+        p(S::Yarn(a.yarn), "── "),
+        p(S::YarnBold(a.yarn), a.name.clone()),
+        p(S::Yarn(a.yarn), format!(" {line} ")),
+        p(S::Dim, began),
+    ]];
     out.extend(prose(&format!("{route} · {}", a.reach), S::Dim, 3, w));
     out
 }
@@ -991,7 +1176,13 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
         put(&mut page, vec![vec![p(S::Dim, format!("{verb} "))]]);
         put(&mut page, prose(arg, S::Bold, 2, w));
         if let Some((e, ok)) = end {
-            put(&mut page, vec![vec![p(if ok { S::Dim } else { S::Bad }, if e == crate::event::UNKNOWN_END { format!("  {e}") } else { format!("  {e} · {}", dur(*ms)) })]]);
+            put(
+                &mut page,
+                vec![vec![p(
+                    if ok { S::Dim } else { S::Bad },
+                    if e == crate::event::UNKNOWN_END { format!("  {e}") } else { format!("  {e} · {}", dur(*ms)) },
+                )]],
+            );
         }
         gap(&mut page);
         for l in out {
@@ -1000,7 +1191,18 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
         }
         if *cut > 0 {
             gap(&mut page);
-            put(&mut page, prose(&format!("This is what the model saw. {} more were left out for it and are kept in the journal.", bytes(*cut)), S::Dim, 2, w));
+            put(
+                &mut page,
+                prose(
+                    &format!(
+                        "This is what the model saw. {} more were left out for it and are kept in the journal.",
+                        bytes(*cut)
+                    ),
+                    S::Dim,
+                    2,
+                    w,
+                ),
+            );
         }
     }
     page
@@ -1010,13 +1212,18 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
 pub fn copied(a: &Agent, what: &str) -> Result<(String, String), String> {
     if let Ok(n) = what.parse::<usize>() {
         return match detail(a, n).map(|i| &a.entries[i].1) {
-            Some(Entry::Tool { arg, out, .. }) => Ok((if out.is_empty() { arg.clone() } else { out.join("\n") }, format!("the output of number {n}"))),
+            Some(Entry::Tool { arg, out, .. }) => {
+                Ok((if out.is_empty() { arg.clone() } else { out.join("\n") }, format!("the output of number {n}")))
+            }
             _ => Err("There is no output with that number here.".into()),
         };
     }
     let t = a.last_prose().ok_or("There is no answer to copy here.")?;
     match what {
-        "" => Ok((t.to_string(), "the last answer as it was written · /copy code takes only its code · /copy 2 an output".into())),
+        "" => Ok((
+            t.to_string(),
+            "the last answer as it was written · /copy code takes only its code · /copy 2 an output".into(),
+        )),
         "code" => match code_of(t) {
             c if c.is_empty() => Err("The last answer has no code block.".into()),
             c => Ok((c, "the code in the last answer".into())),
@@ -1057,12 +1264,20 @@ pub fn report(m: &Model, since: Ms, w: usize) -> Page {
             continue;
         }
         gap(&mut page);
-        let head = vec![mark(a), p(S::YarnBold(a.yarn), format!(" {}", a.name)), p(S::Plain, format!("  {}", a.state_words()))];
+        let head = vec![
+            mark(a),
+            p(S::YarnBold(a.yarn), format!(" {}", a.name)),
+            p(S::Plain, format!("  {}", a.state_words())),
+        ];
         link(&mut page, spread(head, vec![p(S::Dim, clock(a.last, m.now))], w), Target::Talk(a.who.clone()));
         for x in &asks {
             let from = if x.is_worker() { format!("{} asks", x.short()) } else { "asks".into() };
             let to = if x.is_worker() { Target::Worker(x.who.clone()) } else { Target::Talk(x.who.clone()) };
-            link(&mut page, headed("", S::Need, &format!("? {from}: {}", x.ask.as_ref().map_or("", |q| &q.title)), w), to);
+            link(
+                &mut page,
+                headed("", S::Need, &format!("? {from}: {}", x.ask.as_ref().map_or("", |q| &q.title)), w),
+                to,
+            );
         }
         if let (Some((why, way)), State::Failed) = (a.failure(), &a.state) {
             put(&mut page, headed("", S::Plain, why, w));
@@ -1086,15 +1301,32 @@ pub fn report(m: &Model, since: Ms, w: usize) -> Page {
                 }
             }
         }
-        let bad: Vec<&&Agent> = family.iter().skip(1).filter(|x| matches!(x.state, State::Failed | State::Silent)).collect();
+        let bad: Vec<&&Agent> =
+            family.iter().skip(1).filter(|x| matches!(x.state, State::Failed | State::Silent)).collect();
         for x in bad.iter().take(6) {
-            link(&mut page, headed(x.state.word(), S::Bad, &format!("{}: {}", x.short(), gist(m, x).1), w), Target::Worker(x.who.clone()));
+            link(
+                &mut page,
+                headed(x.state.word(), S::Bad, &format!("{}: {}", x.short(), gist(m, x).1), w),
+                Target::Worker(x.who.clone()),
+            );
         }
         if bad.len() > 6 {
-            put(&mut page, headed("", S::Bad, &format!("and {} more workers failed or silent · /workers {}", bad.len() - 6, a.name), w));
+            put(
+                &mut page,
+                headed(
+                    "",
+                    S::Bad,
+                    &format!("and {} more workers failed or silent · /workers {}", bad.len() - 6, a.name),
+                    w,
+                ),
+            );
         }
         let asked: usize = family.iter().map(|x| x.asked).sum();
-        let times = match asked { 0 => "did not ask you anything".to_string(), 1 => "asked you once".into(), n => format!("asked you {n} times") };
+        let times = match asked {
+            0 => "did not ask you anything".to_string(),
+            1 => "asked you once".into(),
+            n => format!("asked you {n} times"),
+        };
         put(&mut page, headed("in all", S::Dim, &format!("{} · {times}", cost(&m.total(&a.who))), w));
     }
     if !quiet.is_empty() {
@@ -1110,13 +1342,44 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
     let mut page = Page::new();
     put(&mut page, vec![vec![p(S::Bold, format!("What {} has used", a.name))]]);
     gap(&mut page);
-    let exact = |n: u64| format!("${}.{}", n / 1_000_000_000_000, if n % 1000 == 0 { format!("{:09}", n / 1000 % 1_000_000_000) } else { format!("{:012}", n % 1_000_000_000_000) });
+    let exact = |n: u64| {
+        format!(
+            "${}.{}",
+            n / 1_000_000_000_000,
+            if n % 1000 == 0 {
+                format!("{:09}", n / 1000 % 1_000_000_000)
+            } else {
+                format!("{:012}", n % 1_000_000_000_000)
+            }
+        )
+    };
     let mut say = |label: &str, text: String| put(&mut page, labelled(label, &text, S::Plain, w));
-    say("Settled", if s.settled_n > 0 { format!("{} for {}, as the provider reported", exact(s.settled), plural(s.settled_n as usize, "request")) } else { "nothing".into() });
+    say(
+        "Settled",
+        if s.settled_n > 0 {
+            format!("{} for {}, as the provider reported", exact(s.settled), plural(s.settled_n as usize, "request"))
+        } else {
+            "nothing".into()
+        },
+    );
     if s.open > 0 {
-        say("Set aside", format!("about {} for {} still open. An estimate, not a maximum", money(s.held), plural(s.open as usize, "request")));
+        say(
+            "Set aside",
+            format!(
+                "about {} for {} still open. An estimate, not a maximum",
+                money(s.held),
+                plural(s.open as usize, "request")
+            ),
+        );
     }
-    say("Unknown", if s.unknown > 0 { format!("{}. No price was reported, so the real total is higher than what is settled by an amount nobody here knows", plural(s.unknown as usize, "request")) } else { "none".into() });
+    say(
+        "Unknown",
+        if s.unknown > 0 {
+            format!("{}. No price was reported, so the real total is higher than what is settled by an amount nobody here knows", plural(s.unknown as usize, "request"))
+        } else {
+            "none".into()
+        },
+    );
     if s.settled_n + s.unknown > 0 {
         say("Estimate", match s.estimate() {
             Some(e) => format!("~{}: settled, plus the largest settled cost for each unknown one. Skein compares this with the stop line; it bounds nothing", money(e)),
@@ -1124,10 +1387,20 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
         });
     }
     if s.plan > 0 {
-        say("On your plan", format!("{}, not metered. How much of the plan that used is unknown", plural(s.plan as usize, "request")));
+        say(
+            "On your plan",
+            format!("{}, not metered. How much of the plan that used is unknown", plural(s.plan as usize, "request")),
+        );
     }
     if let Some((warn, stop)) = a.limits {
-        say("Limits", format!("warns at {}, sends nothing new from {} on. Not a hard cap: requests already sent still count", money(warn), money(stop)));
+        say(
+            "Limits",
+            format!(
+                "warns at {}, sends nothing new from {} on. Not a hard cap: requests already sent still count",
+                money(warn),
+                money(stop)
+            ),
+        );
     }
     let some = |c: crate::model::Count| match (c.reported, c.missing) {
         (0, 1..) => "an unknown number".to_string(),
@@ -1170,14 +1443,30 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
         }
     }
     rows.push(Row::new());
-    rows.push(vec![p(S::Dim, "ask, show, list, search, stop and retry are the same in the shell, without the slash. skein(1) has the rest.")]);
+    rows.push(vec![p(
+        S::Dim,
+        "ask, show, list, search, stop and retry are the same in the shell, without the slash. skein(1) has the rest.",
+    )]);
     rows.push(Row::new());
     for v in verbs {
         rows.extend(labelled(&format!("/{} {}", v.name, v.args), v.does, S::Plain, w));
     }
     rows.push(Row::new());
     rows.push(vec![p(S::Bold, "Marks")]);
-    let marks: Vec<String> = [State::Queued(String::new()), State::Working, State::Finished, State::NeedsYou, State::Failed, State::Damaged, State::Unknown, State::Silent, State::Stopped].iter().map(|s| format!("{} {}", s.mark(), s.word())).collect();
+    let marks: Vec<String> = [
+        State::Queued(String::new()),
+        State::Working,
+        State::Finished,
+        State::NeedsYou,
+        State::Failed,
+        State::Damaged,
+        State::Unknown,
+        State::Silent,
+        State::Stopped,
+    ]
+    .iter()
+    .map(|s| format!("{} {}", s.mark(), s.word()))
+    .collect();
     rows.extend(prose(&marks.join("   "), S::Plain, 2, w));
     put(&mut page, rows);
     page
@@ -1221,7 +1510,9 @@ pub fn cite(a: &Agent, path: &str, line: usize, end: usize, by: usize) -> Cite {
         _ if seen.is_empty() => Stands::Unseen,
         Some(now) => match follow(&around, line, end, &now) {
             // Read once more after that, and nobody can tell what stood there then.
-            Stands::Changed if last.is_some_and(|l| a.evidence().reread(path, (line, end), l, until(a, by))) => Stands::Unsure,
+            Stands::Changed if last.is_some_and(|l| a.evidence().reread(path, (line, end), l, until(a, by))) => {
+                Stands::Unsure
+            }
             stands => stands,
         },
         None => Stands::Absent,
@@ -1251,17 +1542,24 @@ impl Cite {
             Stands::Unsure | Stands::Unseen => no,
             Stands::Changed | Stands::Absent => return None,
         };
-        (self.line..=self.end).contains(&then).then(|| matches!(self.stands, Stands::Here(_)) && self.seen.binary_search(&then).is_ok())
+        (self.line..=self.end)
+            .contains(&then)
+            .then(|| matches!(self.stands, Stands::Here(_)) && self.seen.binary_search(&then).is_ok())
     }
 }
 
 fn at_lines(line: usize, end: usize) -> String {
-    if end > line { format!("lines {line}-{end}") } else { format!("line {line}") }
+    if end > line {
+        format!("lines {line}-{end}")
+    } else {
+        format!("line {line}")
+    }
 }
 
 /// What to say about a reference. Nothing, if it stands where it was and was shown in full.
 pub fn cite_words(c: &Cite, now: Ms) -> Vec<String> {
-    let (it, was) = (at_lines(c.line, c.end), c.when.map_or("when the model read it".into(), |t| format!("at {}", clock(t, now))));
+    let (it, was) =
+        (at_lines(c.line, c.end), c.when.map_or("when the model read it".into(), |t| format!("at {}", clock(t, now))));
     let mut out = Vec::new();
     match c.stands {
         Stands::Here(0) => {}
@@ -1278,10 +1576,17 @@ pub fn cite_words(c: &Cite, now: Ms) -> Vec<String> {
     if c.stands != Stands::Unseen {
         let all = c.end - c.line + 1;
         if c.unseen > 0 {
-            out.push(format!("{} of these {all} lines {} never shown to the model.", c.unseen, if c.unseen == 1 { "was" } else { "were" }));
+            out.push(format!(
+                "{} of these {all} lines {} never shown to the model.",
+                c.unseen,
+                if c.unseen == 1 { "was" } else { "were" }
+            ));
         }
         if c.vague > 0 {
-            out.push(format!("Whether the model was shown {} of these {all} lines cannot be told from the outputs.", c.vague));
+            out.push(format!(
+                "Whether the model was shown {} of these {all} lines cannot be told from the outputs.",
+                c.vague
+            ));
         }
     }
     out
@@ -1296,7 +1601,9 @@ pub fn cite_rows(c: &Cite, now: Ms, w: usize) -> Vec<Row> {
 pub fn opens(a: Option<&Agent>, path: &str, line: usize, end: usize, by: Option<usize>) -> String {
     let c = a.zip(by).map(|(a, by)| cite(a, path, line, end, by));
     match c {
-        Some(Cite { stands: Stands::Changed | Stands::Absent, .. }) => format!("Enter shows what the model saw of {path}:{line}"),
+        Some(Cite { stands: Stands::Changed | Stands::Absent, .. }) => {
+            format!("Enter shows what the model saw of {path}:{line}")
+        }
         Some(_) if crate::code::read(path).is_none() => format!("Enter says what is known of {path}:{line}"),
         Some(c) => match (c.now(), c.seen.first()) {
             (Some((to, _)), Some(&from)) if to != from => format!("Enter opens {path} at {to}, where {from} is now"),
@@ -1342,7 +1649,15 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
             let words = cite_words(&c, now);
             let lines = if r.end > r.line { format!("{}-{}", r.line, r.end) } else { r.line.to_string() };
             put(&mut page, vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]]);
-            put(&mut page, prose(&if words.is_empty() { "The same text stands there.".into() } else { words.join(" ") }, S::Plain, 2, w));
+            put(
+                &mut page,
+                prose(
+                    &if words.is_empty() { "The same text stands there.".into() } else { words.join(" ") },
+                    S::Plain,
+                    2,
+                    w,
+                ),
+            );
         }
     }
     if n == 0 && all {
@@ -1359,10 +1674,28 @@ pub fn saw(a: &Agent, path: &str, line: usize, end: usize, by: usize, now: Ms, w
     let c = cite(a, path, line, end, by);
     let (seen, _): (Seen, _) = a.evidence().before(path, line, end, until(a, by));
     let mut page = Page::new();
-    put(&mut page, spread(vec![p(S::Plain, "  "), p(S::Bold, format!("{path}:{}", if end > line { format!("{line}-{end}") } else { line.to_string() }))], vec![p(S::Dim, "what the model was shown")], w.min(130)));
+    put(
+        &mut page,
+        spread(
+            vec![
+                p(S::Plain, "  "),
+                p(S::Bold, format!("{path}:{}", if end > line { format!("{line}-{end}") } else { line.to_string() })),
+            ],
+            vec![p(S::Dim, "what the model was shown")],
+            w.min(130),
+        ),
+    );
     put(&mut page, cite_rows(&c, now, w));
     if !a.timed && c.stands == Stands::Changed {
-        put(&mut page, prose("A recorded thread does not say which folder it read. This may be another file of that name.", S::Dim, 2, w.min(PROSE)));
+        put(
+            &mut page,
+            prose(
+                "A recorded thread does not say which folder it read. This may be another file of that name.",
+                S::Dim,
+                2,
+                w.min(PROSE),
+            ),
+        );
     }
     gap(&mut page);
     if c.seen.is_empty() {
@@ -1374,11 +1707,19 @@ pub fn saw(a: &Agent, path: &str, line: usize, end: usize, by: usize, now: Ms, w
         if last.is_some_and(|l| n - l > 1) {
             let (from, to) = (last.unwrap_or(0) + 1, n - 1);
             let vague = a.evidence().vague(path, (from, to), &[], to + 1 - from, until(a, by)) > 0;
-            put(&mut page, vec![vec![p(S::Dim, format!("  {} not {}shown", at_lines(from, to), if vague { "all certainly " } else { "" }))]]);
+            put(
+                &mut page,
+                vec![vec![p(
+                    S::Dim,
+                    format!("  {} not {}shown", at_lines(from, to), if vague { "all certainly " } else { "" }),
+                )]],
+            );
         }
         last = Some(*n);
         let bar = if (line..=end).contains(n) { p(S::Yarn(a.yarn), "│") } else { p(S::Plain, " ") };
-        for (i, r) in wrap_row(&vec![(S::Plain, t.clone())], w.min(130).saturating_sub(digits + 6)).into_iter().enumerate() {
+        for (i, r) in
+            wrap_row(&vec![(S::Plain, t.clone())], w.min(130).saturating_sub(digits + 6)).into_iter().enumerate()
+        {
             let num = if i == 0 { format!(" {n:>digits$}  ") } else { " ".repeat(digits + 5) };
             put(&mut page, vec![[vec![bar.clone(), p(S::Dim, num)], r].concat()]);
         }
@@ -1418,10 +1759,18 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
                 if let Some((path, _)) = open.take().filter(|o| o.1 == by) {
                     let (start, first) = (t.len() - t.trim_start().len(), format!("{path}:1, "));
                     let more = refs_at(&format!("{first}{}", t.trim_start()));
-                    let more = more.into_iter().skip(1).take_while(|(r, at)| r.path == path && !t[start + at.start - first.len()..].starts_with(&path));
-                    refs.splice(0..0, more.map(|(r, at)| (r, at.start - first.len() + start..at.end - first.len() + start)));
+                    let more = more.into_iter().skip(1).take_while(|(r, at)| {
+                        r.path == path && !t[start + at.start - first.len()..].starts_with(&path)
+                    });
+                    refs.splice(
+                        0..0,
+                        more.map(|(r, at)| (r, at.start - first.len() + start..at.end - first.len() + start)),
+                    );
                 }
-                open = refs.last().filter(|(r, at)| !r.file && t[at.end..].trim_end() == ",").map(|(r, _)| (r.path.clone(), by));
+                open = refs
+                    .last()
+                    .filter(|(r, at)| !r.file && t[at.end..].trim_end() == ",")
+                    .map(|(r, _)| (r.path.clone(), by));
             }
             for (r, at) in refs {
                 out.push((s, t[done..at.start].to_string()));
@@ -1433,7 +1782,9 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
             }
             let rest = &t[done..];
             // ` · /3` at the right of a step.
-            let output = rest.rfind("· /").and_then(|at| Some((at + "· ".len(), rest[at + "· /".len()..].parse::<usize>().ok()?)));
+            let output = rest
+                .rfind("· /")
+                .and_then(|at| Some((at + "· ".len(), rest[at + "· /".len()..].parse::<usize>().ok()?)));
             if let Some((at, i)) = output.and_then(|(at, no)| Some((at, detail(a, no)?))) {
                 out.push((s, rest[..at].to_string()));
                 line.links.push((out.len(), link(Target::Detail(i))));
@@ -1464,7 +1815,14 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Opti
     }
     let mut page = Page::new();
     let n = lines.len();
-    put(&mut page, spread(vec![p(S::Plain, "  "), p(S::Bold, path.to_string())], vec![p(S::Dim, format!("{} · as it is now", plural(n, "line")))], w));
+    put(
+        &mut page,
+        spread(
+            vec![p(S::Plain, "  "), p(S::Bold, path.to_string())],
+            vec![p(S::Dim, format!("{} · as it is now", plural(n, "line")))],
+            w,
+        ),
+    );
     if let Some(c) = cited {
         put(&mut page, cite_rows(c, now, w));
     }
@@ -1484,9 +1842,16 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Opti
         let indent = (l.len() - t.len()).min(24) + 2;
         let room = w.saturating_sub(digits + 4);
         let mut first = true;
-        for r in wrap_row(&vec![(style, l.clone())], room.saturating_sub(indent).max(20).max(if width(l) <= room { room } else { 0 })) {
+        for r in wrap_row(
+            &vec![(style, l.clone())],
+            room.saturating_sub(indent).max(20).max(if width(l) <= room { room } else { 0 }),
+        ) {
             let num = if first { format!(" {no:>digits$}") } else { " ".repeat(digits + 1) };
-            let mut row = vec![bar.clone(), p(if inside { S::Here } else { S::Dim }, num), p(S::Plain, if first { "  ".into() } else { " ".repeat(2 + indent) })];
+            let mut row = vec![
+                bar.clone(),
+                p(if inside { S::Here } else { S::Dim }, num),
+                p(S::Plain, if first { "  ".into() } else { " ".repeat(2 + indent) }),
+            ];
             row.extend(r);
             page.push(Line { row, to: Some(Target::Line(no)), tail: !first, ..Line::default() });
             first = false;
@@ -1525,19 +1890,39 @@ pub fn turns(a: &Agent, now: Ms, w: usize, only: Option<(&str, usize)>) -> Page 
         if k > 0 && about.is_none() {
             let quiet = at.saturating_sub(a.entries[i - 1].0);
             if a.timed && quiet > 20 * 60 * 1000 {
-                put(&mut page, vec![Row::new(), vec![p(S::Dim, format!("  {} later", dur(quiet).split(" min").next().map_or(String::new(), |t| t.to_string() + " min")))], Row::new()]);
+                put(
+                    &mut page,
+                    vec![
+                        Row::new(),
+                        vec![p(
+                            S::Dim,
+                            format!(
+                                "  {} later",
+                                dur(quiet).split(" min").next().map_or(String::new(), |t| t.to_string() + " min")
+                            ),
+                        )],
+                        Row::new(),
+                    ],
+                );
             }
         }
         let time = if a.timed { format!("{}  ", clock(*at, now)) } else { String::new() };
         let head = vec![p(S::Plain, "  "), p(S::Dim, time.clone())];
         let room = w.saturating_sub(row_width(&head));
-        let says = a.entries[i..end].iter().rev().find_map(|(_, e)| if let Entry::Prose(t) = e { Some(first_words(t)) } else { None }).unwrap_or_default();
+        let says = a.entries[i..end]
+            .iter()
+            .rev()
+            .find_map(|(_, e)| if let Entry::Prose(t) = e { Some(first_words(t)) } else { None })
+            .unwrap_or_default();
         let says = match came.flatten() {
             Some(x) if !x.sure => format!("cannot tell whether it meant this line · {says}"),
             Some(x) if x.doubt => format!("one place meant this line, of another it cannot be told · {says}"),
             _ => says,
         };
-        let rows = vec![[head, vec![p(S::Bold, cut(&one_line(text), room))]].concat(), vec![p(S::Plain, " ".repeat(2 + width(&time))), p(S::Dim, cut(&says, room))]];
+        let rows = vec![
+            [head, vec![p(S::Bold, cut(&one_line(text), room))]].concat(),
+            vec![p(S::Plain, " ".repeat(2 + width(&time))), p(S::Dim, cut(&says, room))],
+        ];
         link(&mut page, rows, Target::Turn(i));
     }
     page
@@ -1562,7 +1947,10 @@ pub fn one_turn(a: &Agent, from: usize, w: usize) -> Page {
     // Neighbours, for reading on without going back.
     let near = |i: usize, word: &str| -> (Vec<Row>, Target) {
         let text = if let Entry::You { text, .. } = &a.entries[turns[i]].1 { one_line(text) } else { String::new() };
-        (vec![vec![p(S::Dim, format!("  {word}  ")), p(S::Plain, cut(&text, w.min(PROSE).saturating_sub(12)))]], Target::Turn(turns[i]))
+        (
+            vec![vec![p(S::Dim, format!("  {word}  ")), p(S::Plain, cut(&text, w.min(PROSE).saturating_sub(12)))]],
+            Target::Turn(turns[i]),
+        )
     };
     if at > 0 {
         let (rows, to) = near(at - 1, "before");
@@ -1612,8 +2000,16 @@ pub fn welcome(m: &Model, w: usize) -> Vec<Row> {
     let mut out: Vec<Row> = glance(m).iter().flat_map(|r| wrap_row(r, w)).collect();
     if let Some(a) = last_talk(m) {
         out.push(Row::new());
-        out.extend(spread(vec![p(S::Yarn(a.yarn), "● "), p(S::YarnBold(a.yarn), a.name.clone())], vec![p(S::Dim, clock(a.last, m.now))], w));
-        let words = a.entries.iter().rev().find_map(|(_, e)| if let Entry::You { text, .. } = e { Some(one_line(text)) } else { None });
+        out.extend(spread(
+            vec![p(S::Yarn(a.yarn), "● "), p(S::YarnBold(a.yarn), a.name.clone())],
+            vec![p(S::Dim, clock(a.last, m.now))],
+            w,
+        ));
+        let words =
+            a.entries
+                .iter()
+                .rev()
+                .find_map(|(_, e)| if let Entry::You { text, .. } = e { Some(one_line(text)) } else { None });
         out.push(vec![p(S::Dim, format!("  {}", cut(&words.unwrap_or_default(), w - 2)))]);
     }
     out
@@ -1632,11 +2028,20 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
     let row = |a: Option<&Agent>, name: &str, text: &str| -> Row {
         let name_w = 24.min(w / 3);
         let style = a.map_or(S::Plain, |a| S::Yarn(a.yarn));
-        vec![p(S::Plain, "  "), p(style, pad(name, name_w)), p(S::Plain, "  "), p(S::Dim, cut(&one_line(text), w.saturating_sub(name_w + 5)))]
+        vec![
+            p(S::Plain, "  "),
+            p(style, pad(name, name_w)),
+            p(S::Plain, "  "),
+            p(S::Dim, cut(&one_line(text), w.saturating_sub(name_w + 5))),
+        ]
     };
     if let Some(path) = file {
         for (i, l) in crate::code::read(path).unwrap_or_default().iter().enumerate().filter(|(_, l)| fits(l)) {
-            out.push((0, row(None, &format!("line {}", i + 1), l.trim()), Target::Code(path.into(), i + 1, i + 1, None)));
+            out.push((
+                0,
+                row(None, &format!("line {}", i + 1), l.trim()),
+                Target::Code(path.into(), i + 1, i + 1, None),
+            ));
         }
     }
     let top = here.and_then(|h| h.split('/').next());
@@ -1662,7 +2067,8 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
                 _ => None,
             });
             if let Some((rank, text)) = said {
-                let when = if a.timed { format!("{} {}", a.name, clock(a.entries[t].0, m.now)) } else { a.name.clone() };
+                let when =
+                    if a.timed { format!("{} {}", a.name, clock(a.entries[t].0, m.now)) } else { a.name.clone() };
                 out.push((3 + near + rank, row(Some(a), &when, &text), Target::At(a.who.clone(), t)));
             }
         }

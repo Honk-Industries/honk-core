@@ -34,7 +34,9 @@ pub enum Payer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Cost {
-    Settled { picos: PicoUsd },
+    Settled {
+        picos: PicoUsd,
+    },
     /// Nothing, and it is known why.
     Zero,
     NotMetered,
@@ -53,22 +55,70 @@ pub enum Reason {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event<'a> {
-    Began { role: Option<&'a str>, version: Option<&'a str>, forked_from: Option<&'a Origin> },
+    Began {
+        role: Option<&'a str>,
+        version: Option<&'a str>,
+        forked_from: Option<&'a Origin>,
+    },
     /// What the thread goes by from here on.
-    Terms { folder: &'a str, reads: &'a [String], route: &'a str, model: &'a str, base_url: &'a str, payer: Payer },
+    Terms {
+        folder: &'a str,
+        reads: &'a [String],
+        route: &'a str,
+        model: &'a str,
+        base_url: &'a str,
+        payer: Payer,
+    },
     /// Another model answers from here on.
-    Model { model: &'a str, base_url: &'a str },
-    Said { text: &'a str, by: Option<Speaker>, piped: Option<&'a str> },
-    Request { id: &'a str, payer: Payer },
-    Reply { id: &'a str, ms: u64, text: &'a str, cost: Cost, tokens_in: Option<u64>, tokens_cached: Option<u64>, tokens_out: Option<u64> },
-    Tool { id: &'a str, name: &'a str, argument: Option<String> },
-    ToolEnd { id: &'a str, ms: u64, ok: bool, end: String, output: String, omitted_bytes: u64 },
+    Model {
+        model: &'a str,
+        base_url: &'a str,
+    },
+    Said {
+        text: &'a str,
+        by: Option<Speaker>,
+        piped: Option<&'a str>,
+    },
+    Request {
+        id: &'a str,
+        payer: Payer,
+    },
+    Reply {
+        id: &'a str,
+        ms: u64,
+        text: &'a str,
+        cost: Cost,
+        tokens_in: Option<u64>,
+        tokens_cached: Option<u64>,
+        tokens_out: Option<u64>,
+    },
+    Tool {
+        id: &'a str,
+        name: &'a str,
+        argument: Option<String>,
+    },
+    ToolEnd {
+        id: &'a str,
+        ms: u64,
+        ok: bool,
+        end: String,
+        output: String,
+        omitted_bytes: u64,
+    },
     /// The ChatGPT sign-in was renewed.
     Renewed,
     /// It was started, and nothing is recorded about how it ended. `cost` is for requests.
-    Lost { id: String, cost: Option<Cost> },
-    Failed { why: Cow<'a, str> },
-    Stopped { reason: Reason, why: Cow<'a, str> },
+    Lost {
+        id: String,
+        cost: Option<Cost>,
+    },
+    Failed {
+        why: Cow<'a, str>,
+    },
+    Stopped {
+        reason: Reason,
+        why: Cow<'a, str>,
+    },
     Finished,
 }
 
@@ -168,9 +218,11 @@ impl Teller {
     pub fn tell<'a>(&mut self, r: &'a Record) -> Vec<Event<'a>> {
         let mut out = Vec::new();
         match r {
-            Record::Open { role, version, forked_from, .. } => {
-                out.push(Event::Began { role: role.as_deref(), version: version.as_deref(), forked_from: forked_from.as_ref() })
-            }
+            Record::Open { role, version, forked_from, .. } => out.push(Event::Began {
+                role: role.as_deref(),
+                version: version.as_deref(),
+                forked_from: forked_from.as_ref(),
+            }),
             Record::Terms(t) => out.push(Event::Terms {
                 folder: &t.folder,
                 reads: &t.reads,
@@ -242,7 +294,8 @@ impl Teller {
                 self.over = true;
             }
             Outcome::Tool(t) => {
-                let c: Value = if self.brief { Value::Null } else { serde_json::from_str(&t.content).unwrap_or_default() };
+                let c: Value =
+                    if self.brief { Value::Null } else { serde_json::from_str(&t.content).unwrap_or_default() };
                 let code = c["exit_code"].as_i64();
                 let end = t.error.clone().or(code.map(|c| format!("exit {c}"))).unwrap_or_else(|| "ok".into());
                 let output = ["output", "content"].iter().find_map(|k| c[*k].as_str()).unwrap_or_default().to_string();
@@ -250,7 +303,14 @@ impl Teller {
                 let n = |k: &str| c[k].as_u64();
                 let unread = n("file_size").unwrap_or(0).saturating_sub(n("bytes_read").unwrap_or(0)).max(1);
                 let omitted_bytes = n("omitted_bytes").unwrap_or(if c["truncated"] == true { unread } else { 0 });
-                out.push(Event::ToolEnd { id, ms, ok: t.error.is_none() && code.unwrap_or(0) == 0, end, output, omitted_bytes });
+                out.push(Event::ToolEnd {
+                    id,
+                    ms,
+                    ok: t.error.is_none() && code.unwrap_or(0) == 0,
+                    end,
+                    output,
+                    omitted_bytes,
+                });
             }
             Outcome::Renewal { error: Some(e), .. } => {
                 self.over = true;

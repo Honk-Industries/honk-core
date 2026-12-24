@@ -43,8 +43,7 @@ impl Drop for Dir {
 }
 
 fn open(folders: &[&Path], credential: Option<&Path>, max_output: usize) -> View {
-    let cfg: ViewConfig =
-        serde_json::from_value(json!({"read": folders, "max_output_bytes": max_output})).unwrap();
+    let cfg: ViewConfig = serde_json::from_value(json!({"read": folders, "max_output_bytes": max_output})).unwrap();
     View::open(&cfg, credential.map(|c| c.to_str().unwrap())).unwrap()
 }
 
@@ -128,12 +127,45 @@ fn only_the_named_folders_are_readable() {
     fs::write(dir.0.join("secret.txt"), "secret").unwrap();
     std::os::unix::fs::symlink("../secret.txt", inside.join("link")).unwrap();
     let key = inside.join("key.json");
-    let secrets = [".env", ".env.local", ".netrc", "key.json", "key.json.new", "key.json.lock",
-        ".ssh/id", ".aws/id", ".gnupg/id", ".hermes/id", "Keychains/id",
-        ".envrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".git/config", ".git/modules/m/config",
-        ".docker/config.json", ".kube/config", "id_rsa", "id_ed25519", "tls/server.pem", "server.key", "a.p12", "a.PFX"];
+    let secrets = [
+        ".env",
+        ".env.local",
+        ".netrc",
+        "key.json",
+        "key.json.new",
+        "key.json.lock",
+        ".ssh/id",
+        ".aws/id",
+        ".gnupg/id",
+        ".hermes/id",
+        "Keychains/id",
+        ".envrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
+        ".git-credentials",
+        ".git/config",
+        ".git/modules/m/config",
+        ".docker/config.json",
+        ".kube/config",
+        "id_rsa",
+        "id_ed25519",
+        "tls/server.pem",
+        "server.key",
+        "a.p12",
+        "a.PFX",
+    ];
     // Names that only look like it.
-    let open_to_all = ["notes", "config", ".environment", "id_rsa.pub", "pem.txt", "monkey", ".docker/nginx.conf", ".git/refs/heads/config"];
+    let open_to_all = [
+        "notes",
+        "config",
+        ".environment",
+        "id_rsa.pub",
+        "pem.txt",
+        "monkey",
+        ".docker/nginx.conf",
+        ".git/refs/heads/config",
+    ];
     for file in secrets.iter().chain(&open_to_all) {
         let file = inside.join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -183,9 +215,16 @@ fn git_works_without_showing_the_settings_of_the_repository() {
     let dir = Dir::new();
     let inside = dir.inside();
     fs::write(inside.join("a.txt"), "one\n").unwrap();
-    let made = Command::new("/bin/sh").current_dir(&inside).env("HOME", &dir.0).args(["-ec",
-        "git init -q . && git add a.txt && git -c user.name=a -c user.email=a@b commit -qm first
-         git remote add origin https://planted-token@example.com/x && git branch config && echo two >> a.txt"]).output().unwrap();
+    let made = Command::new("/bin/sh")
+        .current_dir(&inside)
+        .env("HOME", &dir.0)
+        .args([
+            "-ec",
+            "git init -q . && git add a.txt && git -c user.name=a -c user.email=a@b commit -qm first
+         git remote add origin https://planted-token@example.com/x && git branch config && echo two >> a.txt",
+        ])
+        .output()
+        .unwrap();
     assert!(made.status.success(), "{made:?}");
     let view = dir.view(4096);
     for (command, want) in [
@@ -204,9 +243,7 @@ fn git_works_without_showing_the_settings_of_the_repository() {
 #[test]
 fn a_folder_that_exposes_home_is_refused() {
     let home = std::env::var("HOME").unwrap();
-    let try_open = |f: &str| {
-        View::open(&serde_json::from_value(json!({"read": [f]})).unwrap(), None).map(|_| ())
-    };
+    let try_open = |f: &str| View::open(&serde_json::from_value(json!({"read": [f]})).unwrap(), None).map(|_| ());
     for folder in ["/", "/Users", home.as_str()] {
         assert!(try_open(folder).unwrap_err().contains("whole home folder"), "{folder}");
     }
@@ -230,7 +267,11 @@ fn there_is_no_network_not_even_to_this_machine() {
     let view = dir.view(4096);
     refused(&view, &format!("nc -z -w 2 127.0.0.1 {port}"), &inside);
     refused(&view, "perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Peer=>\"s\") or exit 1'", &inside);
-    refused(&view, "perl -MIO::Socket -e 'IO::Socket::INET->new(Listen=>1,LocalAddr=>\"127.0.0.1\") or exit 1'", &inside);
+    refused(
+        &view,
+        "perl -MIO::Socket -e 'IO::Socket::INET->new(Listen=>1,LocalAddr=>\"127.0.0.1\") or exit 1'",
+        &inside,
+    );
     let send = format!("echo x | nc -u -w 1 127.0.0.1 {udp_port}");
     sh(&view, &send);
     assert!(udp.recv(&mut [0u8; 8]).is_err(), "no datagram left the view");
@@ -245,11 +286,7 @@ fn probe() -> &'static Path {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("view-probe");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("p.c"), include_str!("view_probe.c")).unwrap();
-        let built = Command::new("cc")
-            .args(["-w", "-o"])
-            .args([dir.join("p"), dir.join("p.c")])
-            .status()
-            .unwrap();
+        let built = Command::new("cc").args(["-w", "-o"]).args([dir.join("p"), dir.join("p.c")]).status().unwrap();
         assert!(built.success());
         dir
     })
@@ -304,8 +341,26 @@ fn open_files_and_the_environment_are_not_inherited() {
     assert!(!env.contains("in-the-environment"), "{env}");
     let names = env.lines().filter_map(|l| l.split_once('=')).map(|(n, _)| n);
     let mut unexpected: Vec<_> = names
-        .filter(|n| !["PATH", "HOME", "TMPDIR", "TMPPREFIX", "LC_ALL", "TERM", "PAGER", "GIT_PAGER",
-            "GIT_OPTIONAL_LOCKS", "PWD", "OLDPWD", "SHLVL", "_", "LOGNAME", "__CF_USER_TEXT_ENCODING"].contains(n))
+        .filter(|n| {
+            ![
+                "PATH",
+                "HOME",
+                "TMPDIR",
+                "TMPPREFIX",
+                "LC_ALL",
+                "TERM",
+                "PAGER",
+                "GIT_PAGER",
+                "GIT_OPTIONAL_LOCKS",
+                "PWD",
+                "OLDPWD",
+                "SHLVL",
+                "_",
+                "LOGNAME",
+                "__CF_USER_TEXT_ENCODING",
+            ]
+            .contains(n)
+        })
         .collect();
     unexpected.sort_unstable();
     assert_eq!(unexpected, Vec::<&str>::new());
@@ -543,11 +598,7 @@ fn a_model_runs_commands_and_never_finds_the_key() {
     let backwards: String = key.chars().rev().collect();
     let search = format!("{p}/p search {backwards}");
     let done = json!({"model": "mock", "choices": [{"message": {"content": "done"}}]});
-    let (url, seen) = serve(vec![
-        calls(&["cat a.txt; exit 4", &search]),
-        calls(&["sleep 7654324"]),
-        done,
-    ]);
+    let (url, seen) = serve(vec![calls(&["cat a.txt; exit 4", &search]), calls(&["sleep 7654324"]), done]);
     let cfg = dir.0.join("cfg.json");
     let settings = json!({
         "route": {"base_url": url, "model": "mock", "billing": "metered", "credential_file": key_file},

@@ -49,10 +49,7 @@ impl<'de> Deserialize<'de> for PicoUsd {
                 PicoUsd::from_picos(v as i128).map_err(E::custom)
             }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
-                let n: i128 = s
-                    .trim()
-                    .parse()
-                    .map_err(|_| E::custom(format!("invalid pico integer string: {s:?}")))?;
+                let n: i128 = s.trim().parse().map_err(|_| E::custom(format!("invalid pico integer string: {s:?}")))?;
                 PicoUsd::from_picos(n).map_err(E::custom)
             }
         }
@@ -79,10 +76,7 @@ impl PicoUsd {
     }
 
     pub fn checked_add(self, rhs: Self) -> Result<Self, String> {
-        self.0
-            .checked_add(rhs.0)
-            .ok_or_else(|| "PicoUsd addition overflow".to_string())
-            .map(Self)
+        self.0.checked_add(rhs.0).ok_or_else(|| "PicoUsd addition overflow".to_string()).map(Self)
     }
 
     /// Parse an exact decimal USD string (e.g. `"0.000007725"`, `"1.50"`, `"7.725e-6"`)
@@ -106,9 +100,7 @@ impl PicoUsd {
         let (mantissa, exp_val): (&str, i32) = if let Some(idx) = lower.find('e') {
             let m = &s[..idx];
             let e_str = &s[(idx + 1)..];
-            let e: i32 = e_str
-                .parse()
-                .map_err(|_| format!("malformed USD exponent: {s:?}"))?;
+            let e: i32 = e_str.parse().map_err(|_| format!("malformed USD exponent: {s:?}"))?;
             if !(-30..=18).contains(&e) {
                 return Err(format!("USD exponent out of safe range: {s:?}"));
             }
@@ -142,13 +134,9 @@ impl PicoUsd {
         let shift: i32 = exp_val - (frac_part.len() as i32) + (DECIMALS as i32);
 
         if shift >= 0 {
-            let mut val: i128 = digits_trimmed
-                .parse()
-                .map_err(|_| format!("USD integer overflow: {s:?}"))?;
+            let mut val: i128 = digits_trimmed.parse().map_err(|_| format!("USD integer overflow: {s:?}"))?;
             for _ in 0..shift {
-                val = val
-                    .checked_mul(10)
-                    .ok_or_else(|| format!("USD scale overflow: {s:?}"))?;
+                val = val.checked_mul(10).ok_or_else(|| format!("USD scale overflow: {s:?}"))?;
             }
             Ok(Self(val))
         } else {
@@ -168,13 +156,9 @@ impl PicoUsd {
             if has_nonzero_dropped && !ceil_round {
                 return Err(format!("USD precision finer than 1e-12 rejected: {s:?}"));
             }
-            let mut val: i128 = keep_str
-                .parse()
-                .map_err(|_| format!("USD integer overflow: {s:?}"))?;
+            let mut val: i128 = keep_str.parse().map_err(|_| format!("USD integer overflow: {s:?}"))?;
             if has_nonzero_dropped && ceil_round {
-                val = val
-                    .checked_add(1)
-                    .ok_or_else(|| format!("USD ceiling overflow: {s:?}"))?;
+                val = val.checked_add(1).ok_or_else(|| format!("USD ceiling overflow: {s:?}"))?;
             }
             Ok(Self(val))
         }
@@ -186,9 +170,7 @@ impl PicoUsd {
         match v {
             serde_json::Value::Number(n) => Self::parse_decimal_str(&n.to_string(), ceil_round),
             serde_json::Value::String(s) => Self::parse_decimal_str(s, ceil_round),
-            other => Err(format!(
-                "expected numeric or decimal-string USD, got {other}"
-            )),
+            other => Err(format!("expected numeric or decimal-string USD, got {other}")),
         }
     }
 
@@ -242,10 +224,7 @@ impl BillingOutcome {
             BillingOutcome::VerifiedZero { .. } => Some(PicoUsd::ZERO),
             BillingOutcome::Settled { cost_picos } => Some(*cost_picos),
             BillingOutcome::NotMetered => None,
-            BillingOutcome::Unknown {
-                reported_cost_picos,
-                ..
-            } => *reported_cost_picos,
+            BillingOutcome::Unknown { reported_cost_picos, .. } => *reported_cost_picos,
         }
     }
 }

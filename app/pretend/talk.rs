@@ -35,7 +35,9 @@ fn parse(text: &str) -> Vec<Turn> {
         let (kind, rest) = (at.next().unwrap_or(""), at.next().unwrap_or(""));
         let part = |i: usize| rest.rsplitn(3, " | ").nth(i).unwrap_or("").to_string();
         let step = match kind {
-            "===" => return turns.push(Turn { minute: rest.trim().parse().unwrap_or(0), words: body, steps: Vec::new() }),
+            "===" => {
+                return turns.push(Turn { minute: rest.trim().parse().unwrap_or(0), words: body, steps: Vec::new() })
+            }
             "read" => rest.split_once(" | ").map(|(p, r)| Step::Read(p.into(), r.into())),
             "ran" => Some(Step::Ran(part(2), part(1), part(0).parse().unwrap_or(0), body)),
             "steer" => Some(Step::Steer(body)),
@@ -94,7 +96,13 @@ fn find(question: &str) -> Found {
         let lines = code::read(&r.path).unwrap_or_default();
         if r.line > lines.len() {
             let answer = format!("`{}` has {} lines, so there is no line {}.", r.path, lines.len(), r.line);
-            return Found { command: String::new(), result: "no such line".into(), output: String::new(), reads: vec![(r.path, String::new())], answer };
+            return Found {
+                command: String::new(),
+                result: "no such line".into(),
+                output: String::new(),
+                reads: vec![(r.path, String::new())],
+                answer,
+            };
         }
         let (from, to) = (r.line.saturating_sub(3).max(1), r.end.saturating_add(3).min(lines.len()));
         let shown = lines[from - 1..to].join("\n");
@@ -120,14 +128,19 @@ fn find(question: &str) -> Found {
     };
     let reads = hits.iter().map(around).collect();
     let (read, skipped) = search::scope();
-    let mut not = if skipped > 0 { format!(" I could not look into {}: too large, too many or unreadable.", view::plural(skipped, "file")) } else { String::new() };
+    let mut not = if skipped > 0 {
+        format!(" I could not look into {}: too large, too many or unreadable.", view::plural(skipped, "file"))
+    } else {
+        String::new()
+    };
     if !code::named() {
         not += " This folder also has more files than I listed.";
     }
     let answer = if hits.is_empty() {
         format!("I looked through {} here and found nothing about that.{not} I am a stand-in without a model, so searching is all I can do: ask me with words that occur in the source.", view::plural(read, "file"))
     } else {
-        let list: Vec<String> = hits.iter().map(|h| format!("- `{}:{}` {}", h.path, h.line, search::plain(&h.text))).collect();
+        let list: Vec<String> =
+            hits.iter().map(|h| format!("- `{}:{}` {}", h.path, h.line, search::plain(&h.text))).collect();
         format!(
             "I am a stand-in without a model, but I did look. These lines come closest to your question:\n\n{}\n\n{}Press → to open one of them. While you are looking at a line, what you type is about that line.",
             list.join("\n"),

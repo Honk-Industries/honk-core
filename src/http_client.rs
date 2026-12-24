@@ -70,11 +70,7 @@ impl ChatMessage {
         }
     }
 
-    pub fn tool_result(
-        call_id: impl Into<String>,
-        name: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Self {
+    pub fn tool_result(call_id: impl Into<String>, name: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: "tool".to_string(),
             content: Some(content.into()),
@@ -234,49 +230,28 @@ pub fn parse_usage_and_billing(
     usage: Option<&Value>,
     local: bool,
     max_sane_picos: Option<PicoUsd>,
-) -> (
-    Option<u64>,
-    Option<u64>,
-    Option<u64>,
-    Option<u64>,
-    BillingOutcome,
-) {
+) -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>, BillingOutcome) {
     let Some(u) = usage.and_then(|v| v.as_object()) else {
         let billing = if local {
-            BillingOutcome::VerifiedZero {
-                reason: "local_route_no_usage".to_string(),
-            }
+            BillingOutcome::VerifiedZero { reason: "local_route_no_usage".to_string() }
         } else {
-            BillingOutcome::Unknown {
-                reason: "missing_usage_object".to_string(),
-                reported_cost_picos: None,
-            }
+            BillingOutcome::Unknown { reason: "missing_usage_object".to_string(), reported_cost_picos: None }
         };
         return (None, None, None, None, billing);
     };
 
     let prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_u64());
     let completion_tokens = u.get("completion_tokens").and_then(|v| v.as_u64());
-    let cached_tokens = u
-        .get("prompt_tokens_details")
-        .and_then(|v| v.get("cached_tokens"))
-        .and_then(|v| v.as_u64());
-    let reasoning_tokens = u
-        .get("completion_tokens_details")
-        .and_then(|v| v.get("reasoning_tokens"))
-        .and_then(|v| v.as_u64());
+    let cached_tokens = u.get("prompt_tokens_details").and_then(|v| v.get("cached_tokens")).and_then(|v| v.as_u64());
+    let reasoning_tokens =
+        u.get("completion_tokens_details").and_then(|v| v.get("reasoning_tokens")).and_then(|v| v.as_u64());
 
     let billing = match u.get("cost") {
         None | Some(Value::Null) => {
             if local {
-                BillingOutcome::VerifiedZero {
-                    reason: "local_route".to_string(),
-                }
+                BillingOutcome::VerifiedZero { reason: "local_route".to_string() }
             } else {
-                BillingOutcome::Unknown {
-                    reason: "missing_usage_cost".to_string(),
-                    reported_cost_picos: None,
-                }
+                BillingOutcome::Unknown { reason: "missing_usage_cost".to_string(), reported_cost_picos: None }
             }
         }
         Some(cost_val) => match PicoUsd::from_json_value(cost_val, false) {
@@ -293,10 +268,7 @@ pub fn parse_usage_and_billing(
                             completion_tokens,
                             reasoning_tokens,
                             BillingOutcome::Unknown {
-                                reason: format!(
-                                    "excessive_usage_cost:{} > sanity_ceiling {}",
-                                    picos, ceiling
-                                ),
+                                reason: format!("excessive_usage_cost:{} > sanity_ceiling {}", picos, ceiling),
                                 reported_cost_picos: Some(picos),
                             },
                         );
@@ -304,9 +276,7 @@ pub fn parse_usage_and_billing(
                 }
                 if picos.is_zero() {
                     if local {
-                        BillingOutcome::VerifiedZero {
-                            reason: "local_route_zero_cost".to_string(),
-                        }
+                        BillingOutcome::VerifiedZero { reason: "local_route_zero_cost".to_string() }
                     } else {
                         // Absent optional breakdowns are allowed; malformed ones are not.
                         let valid_detail = |key: &str, field: &str| match u.get(key) {
@@ -328,16 +298,12 @@ pub fn parse_usage_and_billing(
                             && completion_tokens == Some(0)
                             && reasoning_tokens.unwrap_or(0) == 0
                         {
-                            BillingOutcome::VerifiedZero {
-                                reason: "zero_tokens_zero_cost".to_string(),
-                            }
+                            BillingOutcome::VerifiedZero { reason: "zero_tokens_zero_cost".to_string() }
                         } else if cached_tokens == prompt_tokens
                             && completion_tokens == Some(0)
                             && reasoning_tokens.unwrap_or(0) == 0
                         {
-                            BillingOutcome::VerifiedZero {
-                                reason: "verified_100pct_free_cache_hit".to_string(),
-                            }
+                            BillingOutcome::VerifiedZero { reason: "verified_100pct_free_cache_hit".to_string() }
                         } else {
                             BillingOutcome::Unknown {
                                 reason: "zero_cost_on_paid_route_with_nonzero_tokens".to_string(),
@@ -352,13 +318,7 @@ pub fn parse_usage_and_billing(
         },
     };
 
-    (
-        prompt_tokens,
-        cached_tokens,
-        completion_tokens,
-        reasoning_tokens,
-        billing,
-    )
+    (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, billing)
 }
 
 /// The only way Skein reaches the network: no redirect, no proxy, no retry.
@@ -418,15 +378,13 @@ pub fn dispatch(
         Ok(resp) => {
             let status = resp.status();
             let id = request_id(&resp);
-            let sse = route.stream
-                && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
+            let sse = route.stream && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             // Only chat streams end with [DONE]. A Responses stream is read to its real end.
             let mut nobody = |_: &[u8]| {};
-            let (raw, cut) = read_reply(resp.into_reader(), sse && api == Api::Chat, if sse { line } else { &mut nobody });
+            let (raw, cut) =
+                read_reply(resp.into_reader(), sse && api == Api::Chat, if sse { line } else { &mut nobody });
             let mut reply = match api {
-                Api::Chat => {
-                    parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos)
-                }
+                Api::Chat => parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos),
                 Api::Responses => responses::parse(&raw, cut),
             };
             reply.request_id = id;
@@ -451,7 +409,9 @@ pub fn dispatch(
         Err(ureq::Error::Transport(t)) => match t.kind() {
             // No address, no connection or no TLS on it: the request had not begun. Every other
             // failure, a timeout too, may have come after it.
-            ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => ModelReply::not_sent(format!("nothing was sent: {t}")),
+            ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => {
+                ModelReply::not_sent(format!("nothing was sent: {t}"))
+            }
             _ => {
                 let error = format!("http_transport_error: {t}");
                 ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(api, &error), error)
@@ -495,8 +455,7 @@ fn repeats_key(reply: &ModelReply, key: &str) -> bool {
         return true;
     }
     let holds = |v: serde_json::Result<String>| v.map_or(true, |s| s.contains(key));
-    let decoded_holds =
-        |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| holds(serde_json::to_string(&v)));
+    let decoded_holds = |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| holds(serde_json::to_string(&v)));
     holds(serde_json::to_string(reply))
         || decoded_holds(&reply.raw)
         || reply.raw.lines().filter_map(|l| l.trim().strip_prefix("data:")).any(decoded_holds)
@@ -515,9 +474,7 @@ fn read_reply(reader: impl Read, sse: bool, line: &mut dyn FnMut(&[u8])) -> (Str
             Err(e) => break Some(format!("reply interrupted: {e}")),
         }
     };
-    let cut = cut.or_else(|| {
-        (raw.len() as u64 >= MAX_REPLY_BYTES).then(|| "reply exceeds 16 MiB".to_string())
-    });
+    let cut = cut.or_else(|| (raw.len() as u64 >= MAX_REPLY_BYTES).then(|| "reply exceeds 16 MiB".to_string()));
     (String::from_utf8_lossy(&raw).into_owned(), cut)
 }
 
@@ -528,15 +485,11 @@ pub(crate) fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<To
     if v.is_null() {
         return Ok(Vec::new());
     }
-    let arr = v
-        .as_array()
-        .ok_or_else(|| "invalid tool_calls: expected array".to_string())?;
+    let arr = v.as_array().ok_or_else(|| "invalid tool_calls: expected array".to_string())?;
     let mut out = Vec::with_capacity(arr.len());
     let mut ids = HashSet::new();
     for entry in arr {
-        let obj = entry
-            .as_object()
-            .ok_or_else(|| "invalid tool_calls entry: expected object".to_string())?;
+        let obj = entry.as_object().ok_or_else(|| "invalid tool_calls entry: expected object".to_string())?;
         let id = obj
             .get("id")
             .and_then(|s| s.as_str())
@@ -550,9 +503,7 @@ pub(crate) fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<To
             .and_then(|s| s.as_str())
             .ok_or_else(|| "invalid tool_calls entry: missing type".to_string())?;
         if kind != "function" {
-            return Err(format!(
-                "unsupported tool_call type {kind:?}: only function tools are supported"
-            ));
+            return Err(format!("unsupported tool_call type {kind:?}: only function tools are supported"));
         }
         let func = obj
             .get("function")
@@ -566,16 +517,11 @@ pub(crate) fn parse_tool_calls_value(raw_calls: Option<&Value>) -> Result<Vec<To
         let arguments = func
             .get("arguments")
             .and_then(|s| s.as_str())
-            .ok_or_else(|| {
-                "invalid tool_calls entry: missing string function.arguments".to_string()
-            })?;
+            .ok_or_else(|| "invalid tool_calls entry: missing string function.arguments".to_string())?;
         out.push(ToolCall {
             id: id.to_string(),
             kind: kind.to_string(),
-            function: ToolCallFunction {
-                name: name.to_string(),
-                arguments: arguments.to_string(),
-            },
+            function: ToolCallFunction { name: name.to_string(), arguments: arguments.to_string() },
         });
     }
     Ok(out)
@@ -594,8 +540,7 @@ pub(crate) fn reply_object(raw: &str) -> Result<Value, String> {
         #[serde(borrow)]
         cost: Option<&'a serde_json::value::RawValue>,
     }
-    crate::config::validate_no_duplicate_json_keys(raw)
-        .map_err(|e| format!("invalid provider JSON: {e}"))?;
+    crate::config::validate_no_duplicate_json_keys(raw).map_err(|e| format!("invalid provider JSON: {e}"))?;
     let mut val: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     if !val.is_object() {
         return Err("invalid provider JSON: not an object".into());
@@ -683,7 +628,9 @@ fn add_reasoning(all: &mut Vec<Value>, pieces: &Value) -> Result<(), String> {
         };
         for (k, v) in new.iter().filter(|(_, v)| !v.is_null()) {
             match (old.get_mut(k), v) {
-                (Some(Value::String(s)), Value::String(more)) if ["text", "summary", "data"].contains(&k.as_str()) => s.push_str(more),
+                (Some(Value::String(s)), Value::String(more)) if ["text", "summary", "data"].contains(&k.as_str()) => {
+                    s.push_str(more)
+                }
                 _ => {
                     old.insert(k.clone(), v.clone());
                 }
@@ -774,13 +721,7 @@ impl Parts {
     }
 }
 
-fn parse_reply(
-    raw: &str,
-    sse: bool,
-    cut: Option<String>,
-    local: bool,
-    max_sane_picos: Option<PicoUsd>,
-) -> ModelReply {
+fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_picos: Option<PicoUsd>) -> ModelReply {
     let mut p = Parts::default();
     let read = if sse { p.read_sse(raw) } else { p.read_json(raw).map(|()| true) };
     // Trust a cost only from a reply that was read to its proper end.

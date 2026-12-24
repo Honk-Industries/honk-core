@@ -2,9 +2,9 @@
 //! it changes nothing. The application's own checks are in `app/tests`.
 
 use serde_json::{json, Value};
+use skein::config::Billing;
 use skein::http_client::{Api, ModelReply, ReplyStatus, ToolCall, ToolCallFunction};
 use skein::journal::{self, Effect, Journal, ModelRequest, Outcome, Record};
-use skein::config::Billing;
 use skein::money::{BillingOutcome, PicoUsd};
 use skein::terms::{Route, Terms};
 use std::collections::BTreeMap;
@@ -48,7 +48,12 @@ impl Home {
     fn events(&self, args: &[&str]) -> (Vec<Value>, Value) {
         let o = self.skein(args);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        let mut lines: Vec<Value> = o.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+        let mut lines: Vec<Value> = o
+            .stdout
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_slice(l).unwrap())
+            .collect();
         assert!(lines.iter().all(|l| l["v"] == 1 && l["thread"].as_str().unwrap().len() == 32));
         let state = lines.pop().unwrap();
         assert_eq!(state["event"], "state");
@@ -83,7 +88,17 @@ impl Drop for Home {
 }
 
 fn terms() -> Terms {
-    let route = Route { name: "mock".into(), base_url: "http://127.0.0.1:1".into(), model: "mock".into(), billing: Billing::Local, providers: vec![], effort: None, key_file: None, only_from: None, only_as: None };
+    let route = Route {
+        name: "mock".into(),
+        base_url: "http://127.0.0.1:1".into(),
+        model: "mock".into(),
+        billing: Billing::Local,
+        providers: vec![],
+        effort: None,
+        key_file: None,
+        only_from: None,
+        only_as: None,
+    };
     Terms { folder: "/".into(), system: None, reads: vec![], route }
 }
 
@@ -105,11 +120,19 @@ fn request(id: &str) -> Record {
 }
 
 fn command(id: &str) -> ToolCall {
-    ToolCall { id: id.into(), kind: "function".into(), function: ToolCallFunction { name: "exec".into(), arguments: r#"{"command":"ls"}"#.into() } }
+    ToolCall {
+        id: id.into(),
+        kind: "function".into(),
+        function: ToolCallFunction { name: "exec".into(), arguments: r#"{"command":"ls"}"#.into() },
+    }
 }
 
 fn reply(id: &str, status: ReplyStatus, text: &str, tool_calls: Vec<ToolCall>, error: Option<&str>) -> Record {
-    let mut m = ModelReply::without_reply(status, BillingOutcome::Unknown { reason: "test".into(), reported_cost_picos: None }, String::new());
+    let mut m = ModelReply::without_reply(
+        status,
+        BillingOutcome::Unknown { reason: "test".into(), reported_cost_picos: None },
+        String::new(),
+    );
     (m.text, m.tool_calls, m.error) = (text.into(), tool_calls, error.map(str::to_string));
     Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
 }
@@ -124,11 +147,17 @@ fn every_state_is_told_from_the_record() {
     assert!(h.list().is_empty());
     assert_eq!(h.everything().len(), 0, "looking at nothing leaves nothing behind");
 
-    let finished = vec![say("first"), request("a"), answer("a", "one"), say("second"), request("b"), answer("b", "two")];
+    let finished =
+        vec![say("first"), request("a"), answer("a", "one"), say("second"), request("b"), answer("b", "two")];
     drop(h.thread("look", "finished", finished.clone()));
-    drop(h.thread("look", "failed", vec![say("q"), request("a"), reply("a", ReplyStatus::Refused, "", vec![], Some("HTTP 503"))]));
+    drop(h.thread(
+        "look",
+        "failed",
+        vec![say("q"), request("a"), reply("a", ReplyStatus::Refused, "", vec![], Some("HTTP 503"))],
+    ));
     drop(h.thread("look", "lost-request", vec![say("q"), request("a")]));
-    let tool = vec![say("q"), request("a"), reply("a", ReplyStatus::Completed, "I will look.", vec![command("c")], None)];
+    let tool =
+        vec![say("q"), request("a"), reply("a", ReplyStatus::Completed, "I will look.", vec![command("c")], None)];
     drop(h.thread("look", "between", tool.clone()));
     let started = [tool, vec![Record::Intent { id: "t".into(), effect: Effect::Tool(command("c")) }]].concat();
     drop(h.thread("look", "lost-command", started));
@@ -210,7 +239,10 @@ fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
     let long = "long ".repeat(20_000);
     let plan = |id: &str| {
         let Record::Intent { effect: Effect::Model(m), .. } = request(id) else { unreachable!() };
-        Record::Intent { id: id.into(), effect: Effect::Model(ModelRequest { api: Api::Responses, billing: Some(Billing::Subscription), ..m }) }
+        Record::Intent {
+            id: id.into(),
+            effect: Effect::Model(ModelRequest { api: Api::Responses, billing: Some(Billing::Subscription), ..m }),
+        }
     };
     let priced = |id: &str, billing| {
         let mut m = ModelReply::without_reply(ReplyStatus::Completed, billing, String::new());
@@ -221,37 +253,68 @@ fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
     let ran = Record::Receipt {
         id: "t".into(),
         duration_ms: 0,
-        outcome: Outcome::Tool(journal::ToolResult { ran: true, error: None, content: json!({"output": "x\ny", "exit_code": 3, "omitted_bytes": 9}).to_string() }),
+        outcome: Outcome::Tool(journal::ToolResult {
+            ran: true,
+            error: None,
+            content: json!({"output": "x\ny", "exit_code": 3, "omitted_bytes": 9}).to_string(),
+        }),
     };
-    drop(h.thread("look", "aaaa", vec![
-        say("one"), request("a"), reply("a", ReplyStatus::Completed, "I look.", vec![command("c")], None), tool("t"), ran,
-        request("b"), priced("b", BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() }),
-        say("two"), plan("c"), priced("c", BillingOutcome::NotMetered),
-        say("three"), plan("d"),
-        say("four"), request("e"), reply("e", ReplyStatus::Refused, "", vec![], Some("busy")),
-        say("five"), request("f"), answer("f", &long),
-        say("six"), request("g"), tool("lost"),
-    ]));
+    drop(h.thread(
+        "look",
+        "aaaa",
+        vec![
+            say("one"),
+            request("a"),
+            reply("a", ReplyStatus::Completed, "I look.", vec![command("c")], None),
+            tool("t"),
+            ran,
+            request("b"),
+            priced("b", BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() }),
+            say("two"),
+            plan("c"),
+            priced("c", BillingOutcome::NotMetered),
+            say("three"),
+            plan("d"),
+            say("four"),
+            request("e"),
+            reply("e", ReplyStatus::Refused, "", vec![], Some("busy")),
+            say("five"),
+            request("f"),
+            answer("f", &long),
+            say("six"),
+            request("g"),
+            tool("lost"),
+        ],
+    ));
     let (events, state) = h.events(&["show", "-j", "aaaa"]);
-    assert_eq!(kinds(&events), [
-        "began", "terms", "said", "model", "request", "reply", "tool", "tool_end", "request", "reply", "finished",
-        "said", "request", "reply", "finished",
-        "said", "request", "lost", "stopped",
-        "said", "request", "reply", "failed",
-        "said", "request", "reply", "finished",
-        "said", "request", "tool", "lost", "lost", "stopped",
-    ]);
+    assert_eq!(
+        kinds(&events),
+        [
+            "began", "terms", "said", "model", "request", "reply", "tool", "tool_end", "request", "reply", "finished",
+            "said", "request", "reply", "finished", "said", "request", "lost", "stopped", "said", "request", "reply",
+            "failed", "said", "request", "reply", "finished", "said", "request", "tool", "lost", "lost", "stopped",
+        ]
+    );
     let of = |kind: &str| events.iter().filter(|e| e["event"] == kind).collect::<Vec<_>>();
     let costs: Vec<&Value> = of("reply").iter().map(|e| &e["cost"]["kind"]).collect();
     assert_eq!(costs, ["unknown", "settled", "not_metered", "unknown", "unknown"]);
-    assert_eq!((&of("reply")[1]["cost"]["picos"], &of("reply")[1]["tokens_in"], &of("reply")[1]["tokens_out"]), (&json!(12), &json!(7), &Value::Null));
+    assert_eq!(
+        (&of("reply")[1]["cost"]["picos"], &of("reply")[1]["tokens_in"], &of("reply")[1]["tokens_out"]),
+        (&json!(12), &json!(7), &Value::Null)
+    );
     let payers: Vec<&Value> = of("request").iter().map(|e| &e["payer"]).collect();
-    assert_eq!(payers, ["not_recorded", "not_recorded", "plan", "plan", "not_recorded", "not_recorded", "not_recorded"]);
+    assert_eq!(
+        payers,
+        ["not_recorded", "not_recorded", "plan", "plan", "not_recorded", "not_recorded", "not_recorded"]
+    );
     // A lost request on a plan owes nothing, another one may. A lost command has no cost.
     let lost: Vec<&Value> = of("lost").iter().map(|e| &e["cost"]).collect();
     assert_eq!(lost, [&json!({"kind": "not_metered"}), &json!({"kind": "unknown"}), &Value::Null]);
     let end = of("tool_end")[0];
-    assert_eq!((&end["ok"], &end["end"], &end["output"], &end["omitted_bytes"], &end["ms"]), (&json!(false), &json!("exit 3"), &json!("x\ny"), &json!(9), &json!(0)));
+    assert_eq!(
+        (&end["ok"], &end["end"], &end["output"], &end["omitted_bytes"], &end["ms"]),
+        (&json!(false), &json!("exit 3"), &json!("x\ny"), &json!(9), &json!(0))
+    );
     assert_eq!(of("reply")[4]["text"], long.as_str(), "also what is kept beside the log");
     assert_eq!(of("said")[0]["by"], "owner");
     assert!(events.iter().filter(|e| e["seq"].is_u64()).all(|e| e["at"].is_u64()), "every record has its time");
@@ -317,7 +380,13 @@ fn two_roles_can_use_one_name_and_the_order_is_that_of_their_beginning() {
 #[test]
 fn what_cannot_be_meant_is_refused() {
     let h = Home::new();
-    for args in [&["show", "-j", "nobody"][..], &["show", "-j", "../../etc"], &["show", "-jl", "x"], &["list", "-l"], &["show", "-j"]] {
+    for args in [
+        &["show", "-j", "nobody"][..],
+        &["show", "-j", "../../etc"],
+        &["show", "-jl", "x"],
+        &["list", "-l"],
+        &["show", "-j"],
+    ] {
         let o = h.skein(args);
         assert!(o.status.code() == Some(2) && o.stdout.is_empty(), "{args:?}");
     }
@@ -342,12 +411,35 @@ fn the_list_is_for_other_programs_too() {
 #[test]
 fn a_search_goes_through_everything_and_says_whether_it_found_it() {
     let h = Home::new();
-    let ran = Record::Receipt { id: "t".into(), duration_ms: 1, outcome: Outcome::Tool(journal::ToolResult { ran: true, error: None, content: json!({"output": "one\n  Needle here\nthree", "exit_code": 0}).to_string() }) };
+    let ran = Record::Receipt {
+        id: "t".into(),
+        duration_ms: 1,
+        outcome: Outcome::Tool(journal::ToolResult {
+            ran: true,
+            error: None,
+            content: json!({"output": "one\n  Needle here\nthree", "exit_code": 0}).to_string(),
+        }),
+    };
     let tool = Record::Intent { id: "t".into(), effect: Effect::Tool(command("c")) };
-    drop(h.thread("look", "aaaa", vec![say("a needle?"), request("a"), reply("a", ReplyStatus::Completed, "", vec![command("c")], None), tool, ran, request("b"), answer("b", "No\nneedle.")]));
+    drop(h.thread(
+        "look",
+        "aaaa",
+        vec![
+            say("a needle?"),
+            request("a"),
+            reply("a", ReplyStatus::Completed, "", vec![command("c")], None),
+            tool,
+            ran,
+            request("b"),
+            answer("b", "No\nneedle."),
+        ],
+    ));
     drop(h.thread("look", "bbbb", vec![say("else")]));
     let o = h.skein(&["search", "NEEDLE"]);
-    assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "aaaa: a needle?\naaaa: Needle here\naaaa: needle.\n"));
+    assert_eq!(
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()),
+        (Some(0), "aaaa: a needle?\naaaa: Needle here\naaaa: needle.\n")
+    );
     let o = h.skein(&["search", "zebra"]);
     assert!(o.status.code() == Some(1) && o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");
 }
@@ -358,15 +450,32 @@ fn the_last_answer_is_an_answer_or_nothing() {
     let h = Home::new();
     let one = vec![say("q"), request("a"), answer("a", "One\n\nanswer.\n")];
     drop(h.thread("look", "done", one.clone()));
-    drop(h.thread("look", "failed", [one.clone(), vec![say("r"), request("b"), reply("b", ReplyStatus::Refused, "half an", vec![], Some("busy"))]].concat()));
+    drop(
+        h.thread(
+            "look",
+            "failed",
+            [
+                one.clone(),
+                vec![say("r"), request("b"), reply("b", ReplyStatus::Refused, "half an", vec![], Some("busy"))],
+            ]
+            .concat(),
+        ),
+    );
     drop(h.thread("look", "nothing", vec![]));
     let _held = h.thread("look", "working", [one, vec![say("r"), request("b")]].concat());
     let last = |n: &str| h.skein(&["show", "-l", n]);
     let o = last("done");
     assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "One\n\nanswer.\n"));
-    for (name, why) in [("failed", "busy; try: skein retry failed"), ("nothing", "nothing was asked"), ("working", "no answer yet; try: skein show -fl working")] {
+    for (name, why) in [
+        ("failed", "busy; try: skein retry failed"),
+        ("nothing", "nothing was asked"),
+        ("working", "no answer yet; try: skein show -fl working"),
+    ] {
         let o = last(name);
-        assert!(o.status.code() == Some(1) && o.stdout.is_empty() && String::from_utf8_lossy(&o.stderr).contains(why), "{name}: {o:?}");
+        assert!(
+            o.status.code() == Some(1) && o.stdout.is_empty() && String::from_utf8_lossy(&o.stderr).contains(why),
+            "{name}: {o:?}"
+        );
     }
 }
 
@@ -382,7 +491,10 @@ fn a_damaged_thread_is_never_quietly_half_read() {
         let o = h.skein(&args);
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
         assert!(o.status.code() == Some(1) && o.stdout.is_empty(), "{o:?}");
-        assert!(err.contains("damaged") && err.ends_with("; try: skein show torn\n") && err.lines().count() == 1, "{err}");
+        assert!(
+            err.contains("damaged") && err.ends_with("; try: skein show torn\n") && err.lines().count() == 1,
+            "{err}"
+        );
     }
     let o = h.skein(&["search", "needle"]);
     assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stdout).as_ref()), (Some(0), "torn: Old needle.\n"));
@@ -394,7 +506,11 @@ fn a_damaged_thread_is_never_quietly_half_read() {
 fn an_error_says_whether_the_request_may_be_paid_for() {
     let h = Home::new();
     let refused = |id: &str| {
-        let mut m = ModelReply::without_reply(ReplyStatus::Refused, BillingOutcome::Unknown { reason: "http_error_503".into(), reported_cost_picos: None }, String::new());
+        let mut m = ModelReply::without_reply(
+            ReplyStatus::Refused,
+            BillingOutcome::Unknown { reason: "http_error_503".into(), reported_cost_picos: None },
+            String::new(),
+        );
         m.http_status = Some(503);
         Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
     };
@@ -402,13 +518,25 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
         let t = terms();
         Record::Terms(Terms { route: Route { base_url: url.into(), billing, ..t.route }, ..t })
     };
-    let paid = Record::Receipt { id: "p".into(), duration_ms: 5, outcome: Outcome::Model({
-        let mut m = ModelReply::without_reply(ReplyStatus::Completed, BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() }, String::new());
-        (m.text, m.error) = ("ok".into(), None);
-        m
-    }) };
+    let paid = Record::Receipt {
+        id: "p".into(),
+        duration_ms: 5,
+        outcome: Outcome::Model({
+            let mut m = ModelReply::without_reply(
+                ReplyStatus::Completed,
+                BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() },
+                String::new(),
+            );
+            (m.text, m.error) = ("ok".into(), None);
+            m
+        }),
+    };
     let host = "https://provider.example/v1";
-    drop(h.thread("look", "paid", vec![on(Billing::Metered, host), say("q"), request("p"), paid, say("r"), request("a"), refused("a")]));
+    drop(h.thread(
+        "look",
+        "paid",
+        vec![on(Billing::Metered, host), say("q"), request("p"), paid, say("r"), request("a"), refused("a")],
+    ));
     drop(h.thread("look", "first", vec![on(Billing::Metered, host), say("q"), request("a"), refused("a")]));
     drop(h.thread("look", "plan", vec![on(Billing::Subscription, host), say("q"), request("a"), refused("a")]));
     drop(h.thread("look", "local", vec![say("q"), request("a"), refused("a")]));
@@ -420,7 +548,10 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
         ("local", "HTTP 503; try: skein retry local"),
     ] {
         let o = h.skein(&["show", "-l", name]);
-        assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stderr).as_ref()), (Some(1), format!("skein: {says}\n").as_str()));
+        assert_eq!(
+            (o.status.code(), String::from_utf8_lossy(&o.stderr).as_ref()),
+            (Some(1), format!("skein: {says}\n").as_str())
+        );
     }
 }
 
@@ -438,7 +569,12 @@ fn a_thread_that_lies_elsewhere_can_be_read() {
     for args in [&["reply", path, "x"][..], &["retry", path], &["fork", path]] {
         let o = h.skein(args);
         let err = String::from_utf8_lossy(&o.stderr).into_owned();
-        assert!(o.status.code() == Some(2) && err.contains("belongs to no role") && err.contains(&format!("try: skein show {path}")), "{err}");
+        assert!(
+            o.status.code() == Some(2)
+                && err.contains("belongs to no role")
+                && err.contains(&format!("try: skein show {path}")),
+            "{err}"
+        );
     }
 }
 
@@ -447,7 +583,13 @@ fn a_reader_that_stops_and_a_missing_application_are_no_crash() {
     let h = Home::new();
     drop(h.thread("look", "aaaa", vec![say(&"x".repeat(300_000))]));
     for args in [&["list"][..], &["list", "-j"], &["search", "x"], &["show", "-j", "aaaa"]] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_skein")).args(args).env("HOME", &h.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_skein"))
+            .args(args)
+            .env("HOME", &h.0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         drop(child.stdout.take());
         let o = child.wait_with_output().unwrap();
         assert!(o.stderr.is_empty(), "{args:?}: {o:?}");

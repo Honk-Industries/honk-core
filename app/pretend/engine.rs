@@ -64,7 +64,13 @@ impl Pretend {
         let mut did = Vec::new();
         for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
             // A record that cannot be read may be a stop or an answer. Never go on without it.
-            let d = decode(line).ok_or_else(|| format!("{} line {}: this record is damaged. Nothing is done until it is repaired or removed", self.file().display(), i + 1))?;
+            let d = decode(line).ok_or_else(|| {
+                format!(
+                    "{} line {}: this record is damaged. Nothing is done until it is repaired or removed",
+                    self.file().display(),
+                    i + 1
+                )
+            })?;
             if ids.insert(d.id.clone()) {
                 did.push(d);
             }
@@ -127,7 +133,8 @@ impl World for Pretend {
 
     fn refuses(&self, act: &Act) -> Option<String> {
         let own = matches!(act, Act::Seen { .. } | Act::Name { .. } | Act::PutAway { .. });
-        (self.recorded.is_some() && !own).then(|| "This is a recording of a real thread. Nothing can be sent to it.".into())
+        (self.recorded.is_some() && !own)
+            .then(|| "This is a recording of a real thread. Nothing can be sent to it.".into())
     }
 
     fn routes(&self) -> Vec<String> {

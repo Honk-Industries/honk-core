@@ -4,15 +4,15 @@
 //! `std::net::TcpListener` mock HTTP server. Zero external network calls, zero live
 //! inference, zero external crates beyond the crate's existing dependencies.
 
+use serde_json::{json, Value};
 use skein::config::SkeinConfig;
-use skein::http_client::parse_usage_and_billing;
-use skein::money::{BillingOutcome, PicoUsd};
-use skein::spend::Spend;
 use skein::engine::{execute, CancelBoundary, Extras, Go, RunOutcome};
 use skein::frame::Tail;
+use skein::http_client::parse_usage_and_billing;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Outcome, Record};
-use serde_json::{json, Value};
+use skein::money::{BillingOutcome, PicoUsd};
+use skein::spend::Spend;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -36,14 +36,8 @@ struct TestDir {
 impl TestDir {
     fn new(name: &str) -> Self {
         let n = DIR_COUNTER.fetch_add(1, Ordering::SeqCst);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "skein-inv-{name}-{}-{n}-{nanos}",
-            std::process::id()
-        ));
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("skein-inv-{name}-{}-{n}-{nanos}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self { path }
     }
@@ -75,19 +69,11 @@ struct MockResponse {
 
 impl MockResponse {
     fn json(status: u16, body: Value) -> Self {
-        Self {
-            status,
-            content_type: "application/json".to_string(),
-            body: serde_json::to_vec(&body).unwrap(),
-        }
+        Self { status, content_type: "application/json".to_string(), body: serde_json::to_vec(&body).unwrap() }
     }
 
     fn sse(raw: String) -> Self {
-        Self {
-            status: 200,
-            content_type: "text/event-stream".to_string(),
-            body: raw.into_bytes(),
-        }
+        Self { status: 200, content_type: "text/event-stream".to_string(), body: raw.into_bytes() }
     }
 }
 
@@ -121,11 +107,8 @@ fn read_http_request(stream: &mut TcpStream) -> Option<MockRequest> {
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
     }
-    let content_length: usize = headers
-        .iter()
-        .find(|(k, _)| k == "content-length")
-        .and_then(|(_, v)| v.parse().ok())
-        .unwrap_or(0);
+    let content_length: usize =
+        headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
     let body_start = header_end + 4;
     while buf.len() < body_start + content_length {
         let n = stream.read(&mut tmp).ok()?;
@@ -136,12 +119,7 @@ fn read_http_request(stream: &mut TcpStream) -> Option<MockRequest> {
     }
     let body_end = (body_start + content_length).min(buf.len());
     let body = buf[body_start..body_end].to_vec();
-    Some(MockRequest {
-        method,
-        path,
-        headers,
-        body,
-    })
+    Some(MockRequest { method, path, headers, body })
 }
 
 fn write_http_response(stream: &mut TcpStream, resp: &MockResponse) {
@@ -207,12 +185,7 @@ impl MockServer {
                 }
             }
         });
-        Self {
-            addr,
-            requests,
-            stop,
-            join: Some(join),
-        }
+        Self { addr, requests, stop, join: Some(join) }
     }
 
     fn base_url(&self) -> String {
@@ -376,13 +349,7 @@ fn exit_paid_zero_needs_explicit_valid_counts() {
         json!({"cost":0,"prompt_tokens":0,"completion_tokens":0,"prompt_tokens_details":{"cached_tokens":1}}),
         json!({"cost":0,"prompt_tokens":0,"completion_tokens":0,"completion_tokens_details":{"reasoning_tokens":null}}),
     ] {
-        assert!(
-            matches!(
-                parse_usage_and_billing(Some(&u), false, None).4,
-                BillingOutcome::Unknown { .. }
-            ),
-            "{u}"
-        );
+        assert!(matches!(parse_usage_and_billing(Some(&u), false, None).4, BillingOutcome::Unknown { .. }), "{u}");
     }
 }
 
@@ -407,7 +374,8 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
 #[test]
 fn exit_what_a_reply_cost_is_kept_or_unknown_and_never_guessed() {
     let chunk = r#"data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"cost":0.0001}}"#;
-    let odd = r#"{"model":"mock-model","choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#;
+    let odd =
+        r#"{"model":"mock-model","choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#;
     for (stream, raw, known) in [
         (false, odd.to_string(), false),
         (true, chunk.to_string(), false),
@@ -439,12 +407,8 @@ fn exit_what_a_reply_cost_is_kept_or_unknown_and_never_guessed() {
 fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
     use skein::engine::CrashStep;
     let dir = TestDir::new("partial-turn");
-    let mock =
-        MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
-    let cfg = SkeinConfig::parse_strict_json(
-        &metered(&mock.base_url()).to_string(),
-    )
-    .unwrap();
+    let mock = MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
+    let cfg = SkeinConfig::parse_strict_json(&metered(&mock.base_url()).to_string()).unwrap();
     let thread = dir.join("thread");
     execute_run(&cfg, "one", "hello", Some(&thread), CrashStep::None).unwrap();
     let path = thread.join("journal.hlog");
@@ -467,8 +431,7 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
 
     // The intent is missing too: that is an older copy, and it may not spend.
     let prefix = cut_before("HJNL2 3 ");
-    let err =
-        execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
+    let err = execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
     assert!(err.contains("copy of the thread"), "{err}");
     assert!(fs::read(&path).unwrap().starts_with(&prefix));
     assert_eq!(mock.request_count(), 2);
@@ -478,23 +441,13 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
 fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     use std::os::unix::process::ExitStatusExt;
     let dir = TestDir::new("restored-uncertain");
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-    });
+    let mock = MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
     let cfg = write_config(&dir.join("config.json"), &metered(&mock.base_url()));
     let cfg_s = cfg.to_str().unwrap();
     let original = dir.join("thread");
     let backup = dir.join("backup");
-    let run0 = run_skein(&[
-        "--config",
-        cfg_s,
-        "--prompt",
-        "hello",
-        "--op-id",
-        "op0",
-        "--thread",
-        original.to_str().unwrap(),
-    ]);
+    let run0 =
+        run_skein(&["--config", cfg_s, "--prompt", "hello", "--op-id", "op0", "--thread", original.to_str().unwrap()]);
     assert!(run0.status.success(), "{}", run0.stderr);
     assert_eq!(mock.request_count(), 1);
     copy_dir_tree(&original, &backup);
@@ -517,22 +470,10 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
 
     let restored = dir.join("restored");
     copy_dir_tree(&backup, &restored);
-    let stale = run_skein(&[
-        "--config",
-        cfg_s,
-        "--prompt",
-        "hi",
-        "--op-id",
-        "op2",
-        "--thread",
-        restored.to_str().unwrap(),
-    ]);
+    let stale =
+        run_skein(&["--config", cfg_s, "--prompt", "hi", "--op-id", "op2", "--thread", restored.to_str().unwrap()]);
     assert!(!stale.status.success(), "stale restored copy must not dispatch");
-    assert!(
-        stale.stderr.contains("copy of the thread"),
-        "expected the anchor's refusal, got: {}",
-        stale.stderr
-    );
+    assert!(stale.stderr.contains("copy of the thread"), "expected the anchor's refusal, got: {}", stale.stderr);
     assert_eq!(mock.request_count(), 2, "restored copy must not create a third POST");
     assert_eq!(spend(&original).unknown, 1, "the original keeps what is in doubt");
 }
@@ -565,12 +506,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
 
     // Ceil parse for sub-pico precision; strict parse rejects it.
     assert!(PicoUsd::parse_decimal_str("0.0000000000001", false).is_err());
-    assert_eq!(
-        PicoUsd::parse_decimal_str("0.0000000000001", true)
-            .unwrap()
-            .as_picos(),
-        1
-    );
+    assert_eq!(PicoUsd::parse_decimal_str("0.0000000000001", true).unwrap().as_picos(), 1);
     assert!(PicoUsd::parse_decimal_str("-0.01", false).is_err());
     assert!(PicoUsd::parse_decimal_str("NaN", false).is_err());
 
@@ -614,15 +550,11 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     }
 
     // Unknown: malformed string cost.
-    let usage_bad_cost =
-        json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "not-a-number"});
+    let usage_bad_cost = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "not-a-number"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_bad_cost), false, None);
     match billing {
         BillingOutcome::Unknown { reason, .. } => {
-            assert!(
-                reason.contains("malformed_or_negative_usage_cost"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("malformed_or_negative_usage_cost"), "reason={reason}");
         }
         other => panic!("expected Unknown, got {other:?}"),
     }
@@ -632,10 +564,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_neg_cost), false, None);
     match billing {
         BillingOutcome::Unknown { reason, .. } => {
-            assert!(
-                reason.contains("malformed_or_negative_usage_cost"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("malformed_or_negative_usage_cost"), "reason={reason}");
         }
         other => panic!("expected Unknown, got {other:?}"),
     }
@@ -652,12 +581,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     }
     let usage_at = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.001"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_at), false, Some(ceiling));
-    assert_eq!(
-        billing,
-        BillingOutcome::Settled {
-            cost_picos: PicoUsd::from_picos(1_000_000_000).unwrap()
-        }
-    );
+    assert_eq!(billing, BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(1_000_000_000).unwrap() });
 
     // VerifiedZero: 100%-cached prompt with zero completion on a paid route.
     let usage_cache_hit = json!({
@@ -672,10 +596,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     assert_eq!(ct, Some(0));
     match billing {
         BillingOutcome::VerifiedZero { reason } => {
-            assert!(
-                reason.contains("verified_100pct_free_cache_hit"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("verified_100pct_free_cache_hit"), "reason={reason}");
         }
         other => panic!("expected VerifiedZero(cache hit), got {other:?}"),
     }
@@ -690,10 +611,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_uncached), false, None);
     match billing {
         BillingOutcome::Unknown { reason, .. } => {
-            assert!(
-                reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"), "reason={reason}");
         }
         other => panic!("expected Unknown(zero cost paid), got {other:?}"),
     }
@@ -708,10 +626,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_completion), false, None);
     match billing {
         BillingOutcome::Unknown { reason, .. } => {
-            assert!(
-                reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("zero_cost_on_paid_route_with_nonzero_tokens"), "reason={reason}");
         }
         other => panic!("expected Unknown(completion), got {other:?}"),
     }
@@ -735,10 +650,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_free_zero), true, None);
     match billing {
         BillingOutcome::VerifiedZero { reason } => {
-            assert!(
-                reason.contains("local_route_zero_cost"),
-                "reason={reason}"
-            );
+            assert!(reason.contains("local_route_zero_cost"), "reason={reason}");
         }
         other => panic!("expected VerifiedZero(free zero), got {other:?}"),
     }
@@ -746,20 +658,10 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     // Settled: positive exact usage.cost (string and JSON number).
     let usage_settled = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.000007725"});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_settled), false, None);
-    assert_eq!(
-        billing,
-        BillingOutcome::Settled {
-            cost_picos: PicoUsd::from_picos(7_725_000).unwrap()
-        }
-    );
+    assert_eq!(billing, BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(7_725_000).unwrap() });
     let usage_settled_num = json!({"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.25});
     let (_, _, _, _, billing) = parse_usage_and_billing(Some(&usage_settled_num), false, None);
-    assert_eq!(
-        billing,
-        BillingOutcome::Settled {
-            cost_picos: PicoUsd::from_picos(250_000_000_000).unwrap()
-        }
-    );
+    assert_eq!(billing, BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(250_000_000_000).unwrap() });
 }
 
 // ---------------------------------------------------------------------------
@@ -772,7 +674,11 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
 fn test_real_sigkill_crash_matrix() {
     use std::os::unix::process::ExitStatusExt;
     let run = |cfg: &Path, thread: &Path, op: &str, more: &[&str]| {
-        let all = [&["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--op-id", op, "--thread", thread.to_str().unwrap()], more].concat();
+        let all = [
+            &["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--op-id", op, "--thread", thread.to_str().unwrap()],
+            more,
+        ]
+        .concat();
         run_skein(&all)
     };
     // The step, whether commands are used, what had been sent, what is in doubt, and what is on record.
@@ -792,7 +698,10 @@ fn test_real_sigkill_crash_matrix() {
         let (thread, folder) = (root.join("thread"), root.join("folder"));
         fs::create_dir(&folder).unwrap();
         let mock = MockServer::start(move |_, n| {
-            MockResponse::json(200, if commands && n == 0 { asks_for("echo ran") } else { chat_json("MockProv", "ok", "0.0001") })
+            MockResponse::json(
+                200,
+                if commands && n == 0 { asks_for("echo ran") } else { chat_json("MockProv", "ok", "0.0001") },
+            )
         });
         let cfg = if commands { with_commands(&mock.base_url(), &folder) } else { metered(&mock.base_url()) };
         let cfg = write_config(&root.join("config.json"), &cfg);
@@ -810,7 +719,11 @@ fn test_real_sigkill_crash_matrix() {
         assert_eq!(mock.request_count(), sent + 1, "{step}: only the new message is sent");
         let (_, open, kinds) = inspect_thread_clean(&thread);
         assert_eq!(open.first().map(String::as_str), doubt, "{step}: history keeps what is in doubt");
-        assert_eq!(kinds.iter().filter(|k| **k == "tool_intent").count(), usize::from(commands), "{step}: never run again");
+        assert_eq!(
+            kinds.iter().filter(|k| **k == "tool_intent").count(),
+            usize::from(commands),
+            "{step}: never run again"
+        );
         if commands {
             let told = String::from_utf8_lossy(&mock.requests()[1].body).into_owned();
             assert!(told.contains("outcome_unknown"), "{told}");
@@ -833,7 +746,8 @@ fn a_stop_waits_for_a_boundary_and_leaves_nothing_in_doubt() {
     });
     let cfg = write_config(&root.join("config.json"), &with_commands(&mock.base_url(), &folder));
     let args = |thread: &Path, more: &[&str]| -> Vec<String> {
-        let all = [&["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--thread", thread.to_str().unwrap()], more].concat();
+        let all = [&["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--thread", thread.to_str().unwrap()], more]
+            .concat();
         all.into_iter().map(String::from).collect()
     };
     let words = args(&thread, &[]);
@@ -882,7 +796,9 @@ fn a_lost_connection_is_a_receipt_with_an_unknown_cost() {
     server.join().unwrap();
     let (t, _) = journal::read(&thread).unwrap();
     assert!(t.open_effects().is_empty());
-    assert!(matches!(t.records.last(), Some(Record::Receipt { outcome: Outcome::Model(m), .. }) if m.status == ReplyStatus::NoReply));
+    assert!(
+        matches!(t.records.last(), Some(Record::Receipt { outcome: Outcome::Model(m), .. }) if m.status == ReplyStatus::NoReply)
+    );
     assert_eq!(spend(&thread).unknown, 2);
 }
 
@@ -910,11 +826,8 @@ fn a_header_cut_off_is_repaired_on_request_only() {
 #[test]
 fn turns_over_a_stream_keep_their_prefix_and_their_cost() {
     let root = TestDir::new("multiturn-sse");
-    let expected_turns: [(&str, &str, i64); 3] = [
-        ("alpha", "0.00005", 50_000_000),
-        ("beta", "0.00006", 60_000_000),
-        ("gamma", "0.00007", 70_000_000),
-    ];
+    let expected_turns: [(&str, &str, i64); 3] =
+        [("alpha", "0.00005", 50_000_000), ("beta", "0.00006", 60_000_000), ("gamma", "0.00007", 70_000_000)];
     let mock = MockServer::start(move |_, idx| {
         let (text, cost, _) = expected_turns[idx.min(expected_turns.len() - 1)];
         let (chunk_a, chunk_b) = text.split_at(2);
@@ -977,19 +890,12 @@ fn turns_over_a_stream_keep_their_prefix_and_their_cost() {
     let mut message_prefixes: Vec<Vec<u8>> = Vec::new();
     let mut expected_lengths = vec![1usize, 3, 5];
     for (idx, req) in reqs.iter().enumerate() {
-        let accept = req
-            .headers
-            .iter()
-            .find(|(k, _)| k == "accept")
-            .map(|(_, v)| v.as_str());
+        let accept = req.headers.iter().find(|(k, _)| k == "accept").map(|(_, v)| v.as_str());
         assert_eq!(accept, Some("text/event-stream"));
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         assert_eq!(body["stream"], json!(true));
         assert_eq!(body["stream_options"]["include_usage"], json!(true));
-        assert_eq!(
-            body["messages"].as_array().unwrap().len(),
-            expected_lengths[idx]
-        );
+        assert_eq!(body["messages"].as_array().unwrap().len(), expected_lengths[idx]);
         message_prefixes.push(extract_messages_inner(&req.body));
     }
     assert!(
@@ -1009,9 +915,7 @@ fn turns_over_a_stream_keep_their_prefix_and_their_cost() {
 #[test]
 fn a_reply_from_another_provider_is_refused() {
     let root = TestDir::new("provider-escape");
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("OtherProvider", "escaped text", "0.0001"))
-    });
+    let mock = MockServer::start(|_, _| MockResponse::json(200, chat_json("OtherProvider", "escaped text", "0.0001")));
     let cfg = write_config(
         &root.join("config.json"),
         &json!({
@@ -1036,11 +940,7 @@ fn a_reply_from_another_provider_is_refused() {
         thread_dir.to_str().unwrap(),
     ]);
     assert!(!res.status.success(), "provider escape must fail closed");
-    assert!(
-        res.stderr.contains("provider_escape"),
-        "stderr missing provider_escape: {}",
-        res.stderr
-    );
+    assert!(res.stderr.contains("provider_escape"), "stderr missing provider_escape: {}", res.stderr);
     assert_eq!(mock.request_count(), 1);
 
     let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
@@ -1065,9 +965,7 @@ fn a_reply_from_another_provider_is_refused() {
 #[test]
 fn test_zero_tolerance_idle_and_unsolicited_inference() {
     let root = TestDir::new("zt-idle");
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("MockProv", "idle-reply", "0.00"))
-    });
+    let mock = MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "idle-reply", "0.00")));
     let cfg = write_config(
         &root.join("config.json"),
         &json!({
@@ -1079,13 +977,7 @@ fn test_zero_tolerance_idle_and_unsolicited_inference() {
             }
         }),
     );
-    let res = run_skein(&[
-        "--config",
-        cfg.to_str().unwrap(),
-        "--prompt",
-        "idle probe",
-        "--no-store",
-    ]);
+    let res = run_skein(&["--config", cfg.to_str().unwrap(), "--prompt", "idle probe", "--no-store"]);
     assert!(res.status.success(), "idle probe failed: {}", res.stderr);
     assert_eq!(mock.request_count(), 1, "1 invoke = 1 HTTP request");
     let reqs = mock.requests();
@@ -1096,19 +988,13 @@ fn test_zero_tolerance_idle_and_unsolicited_inference() {
     assert!(body.get("tools").is_none(), "no hidden tool/catalog request");
     assert!(body.get("system").is_none(), "no hidden system prompt");
     thread::sleep(Duration::from_millis(100));
-    assert_eq!(
-        mock.request_count(),
-        1,
-        "no delayed or unsolicited inference after completion"
-    );
+    assert_eq!(mock.request_count(), 1, "no delayed or unsolicited inference after completion");
 }
 
 #[test]
 fn test_zero_tolerance_disabled_component_zero_storage_io() {
     let root = TestDir::new("zt-nostore");
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("MockProv", "nostore-reply", "0.00"))
-    });
+    let mock = MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "nostore-reply", "0.00")));
     let cfg = write_config(
         &root.join("config.json"),
         &json!({
@@ -1123,28 +1009,11 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
     let cwd = root.join("cwd");
     fs::create_dir_all(&cwd).unwrap();
     let root_before = entries_in(&root.path);
-    let res = run_skein_in(
-        &[
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "storage probe",
-            "--no-store",
-        ],
-        Some(&cwd),
-    );
+    let res = run_skein_in(&["--config", cfg.to_str().unwrap(), "--prompt", "storage probe", "--no-store"], Some(&cwd));
     assert!(res.status.success(), "no-store run failed: {}", res.stderr);
     assert_eq!(mock.request_count(), 1);
-    assert_eq!(
-        entries_in(&cwd),
-        0,
-        "--no-store must perform zero storage I/O in working directory"
-    );
-    assert_eq!(
-        entries_in(&root.path),
-        root_before,
-        "--no-store must not create any storage files beside config"
-    );
+    assert_eq!(entries_in(&cwd), 0, "--no-store must perform zero storage I/O in working directory");
+    assert_eq!(entries_in(&root.path), root_before, "--no-store must not create any storage files beside config");
     let out: Value = serde_json::from_str(&res.stdout).unwrap();
     assert_eq!(out["billing"]["status"], json!("verified_zero"));
 }
@@ -1167,14 +1036,16 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         ("unknown_nested", unknown_nested),
         ("allow_fallbacks", pinned_fallbacks),
     ] {
-        assert!(
-            SkeinConfig::parse_strict_json(raw).is_err(),
-            "strict config must fail closed on {label}"
-        );
+        assert!(SkeinConfig::parse_strict_json(raw).is_err(), "strict config must fail closed on {label}");
     }
 
     // What was removed is refused like anything unknown, and not ignored: he may count on it.
-    for old in [r#""budget":{"cap_usd":"1.00","ledger_dir":"/tmp/x"}"#, r#""tools":{"read":{"enabled":true}}"#, r#""policy":{}"#, r#""execution":{"backend":"seatbelt"}"#] {
+    for old in [
+        r#""budget":{"cap_usd":"1.00","ledger_dir":"/tmp/x"}"#,
+        r#""tools":{"read":{"enabled":true}}"#,
+        r#""policy":{}"#,
+        r#""execution":{"backend":"seatbelt"}"#,
+    ] {
         let err = SkeinConfig::parse_strict_json(&format!(r#"{{"route":{route_ok},{old}}}"#)).unwrap_err();
         assert!(err.contains("unknown field"), "{old}: {err}");
     }

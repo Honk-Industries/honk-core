@@ -119,7 +119,10 @@ impl Terms {
         let same_route = |new: &Self| match old {
             Some(old) if wish.route.is_none() && new.route != old.route => Err(format!(
                 "route {:?} has changed since this thread last used it, from {} to {}: accept that with -m {}",
-                old.route.name, old.route.describe(), new.route.describe(), old.route.name
+                old.route.name,
+                old.route.describe(),
+                new.route.describe(),
+                old.route.name
             )),
             _ => Ok(()),
         };
@@ -130,12 +133,17 @@ impl Terms {
             return Ok(settled);
         }
         let Some(old) = old else {
-            return Err("this thread is from before Skein recorded folders: name the one it is about with -C".to_string());
+            return Err(
+                "this thread is from before Skein recorded folders: name the one it is about with -C".to_string()
+            );
         };
         let now = resolved(Path::new(&old.folder))
             .map_err(|e| format!("this thread is about a folder that cannot be used now: {e}: name another with -C"))?;
         if now != old.folder {
-            return Err(format!("this thread is about {}, which now leads to {now}: name the folder it is to go on in with -C", old.folder));
+            return Err(format!(
+                "this thread is about {}, which now leads to {now}: name the folder it is to go on in with -C",
+                old.folder
+            ));
         }
         let route = wish.route.unwrap_or(&old.route.name);
         let (mut cfg, route) = settled(config, role, Some(route), &old.folder)?;
@@ -144,7 +152,9 @@ impl Terms {
         if new.reads != old.reads {
             return Err(format!(
                 "role {role:?} now lets commands read {}, and this thread began with {}: accept that with -C {}",
-                list(&new.reads), list(&old.reads), old.folder
+                list(&new.reads),
+                list(&old.reads),
+                old.folder
             ));
         }
         let kept_words = new.system != old.system;
@@ -155,7 +165,11 @@ impl Terms {
 }
 
 fn list(folders: &[String]) -> String {
-    if folders.is_empty() { "nothing".to_string() } else { folders.join(", ") }
+    if folders.is_empty() {
+        "nothing".to_string()
+    } else {
+        folders.join(", ")
+    }
 }
 
 impl Route {
@@ -173,7 +187,9 @@ impl Route {
         if let Some(e) = &self.effort {
             out += &format!(", effort {e}");
         }
-        for (what, value) in [("key in", &self.key_file), ("answers from", &self.only_from), ("answers as", &self.only_as)] {
+        for (what, value) in
+            [("key in", &self.key_file), ("answers from", &self.only_from), ("answers as", &self.only_as)]
+        {
             if let Some(v) = value {
                 out += &format!(", {what} {v}");
             }

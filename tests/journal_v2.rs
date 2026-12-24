@@ -1,6 +1,7 @@
 //! Journal v2 acceptance: no interruption strands a thread, no record is ever invented, every
 //! request can be rebuilt, and threads written before v2 stay readable. Offline.
 
+use serde_json::{json, Value};
 use skein::config::SkeinConfig;
 use skein::durability::{sha256_hex, snapshot_dir_tree};
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
@@ -9,7 +10,6 @@ use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record};
 use skein::money::BillingOutcome;
 use skein::v1;
-use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -22,7 +22,12 @@ use std::thread;
 /// As the program does it, with the anchors beside the thread. A test that restores a thread and
 /// deletes that folder plays a different computer.
 fn execute_run(
-    cfg: &SkeinConfig, op_id: &str, go: Go, thread: Option<&Path>, crash: CrashStep, cancel: CancelBoundary,
+    cfg: &SkeinConfig,
+    op_id: &str,
+    go: Go,
+    thread: Option<&Path>,
+    crash: CrashStep,
+    cancel: CancelBoundary,
 ) -> Result<RunOutcome, String> {
     let anchors = thread.map(|t| t.with_extension("anchors"));
     let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
@@ -102,7 +107,8 @@ fn calls(calls: &[(&str, &str, &str)]) -> String {
 
 /// The policy checks and the refusals work on every platform. Only a permitted read needs macOS.
 fn config_json(url: &str, ws: &Path) -> String {
-    let mut v = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}, "system_prompt": "Be brief."});
+    let mut v =
+        json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}, "system_prompt": "Be brief."});
     if cfg!(target_os = "macos") {
         v["view"] = json!({"read": [ws]});
         v["limits"] = json!({"max_requests": 4, "max_tool_calls": 4});
@@ -175,11 +181,8 @@ fn recorded(dir: &Dir) -> (PathBuf, SkeinConfig, Arc<Mutex<Vec<Value>>>) {
     fs::write(ws.join("notes.txt"), "the notes").unwrap();
     let good = json!({"command": "cat notes.txt"}).to_string();
     let missing = json!({"command": "cat nope.txt"}).to_string();
-    let (url, seen) = serve(vec![
-        says("hello"),
-        calls(&[("c1", "exec", &good), ("c2", "exec", &missing)]),
-        says("done"),
-    ]);
+    let (url, seen) =
+        serve(vec![says("hello"), calls(&[("c1", "exec", &good), ("c2", "exec", &missing)]), says("done")]);
     let cfg = config(&url, &ws);
     let thread = dir.0.join("thread");
     run(&cfg, "a", "hi", &thread).unwrap();
@@ -201,8 +204,7 @@ fn cut_after_any_record_the_thread_goes_on() {
         let before = seen.lock().unwrap().len();
         // Without a message it either continues, or stops and says why, having sent nothing.
         let (t, _) = journal::read(&cut).unwrap();
-        let unanswered = matches!(t.records.last(),
-            Some(Record::Intent { effect: Effect::Model(_), .. }));
+        let unanswered = matches!(t.records.last(), Some(Record::Intent { effect: Effect::Model(_), .. }));
         assert_eq!(t.last_call_unanswered(), unanswered, "cut after record {n}");
         let stops = unanswered || t.next() == Next::Wait;
         fs::write(cut.join("writer.lock"), "").unwrap();
@@ -294,12 +296,9 @@ fn a_useless_reply_keeps_its_cost_and_the_thread_goes_on() {
                        "usage": {"prompt_tokens": 9, "completion_tokens": 0, "cost": "0.0001"}});
     let error = json!({"error": {"message": "overloaded"}, "usage": {"cost": "0.0001"}});
     let twins = calls(&[("same", "read", "{}"), ("same", "read", "{}")]);
-    for (reply, known) in [
-        (empty.to_string(), true),
-        (error.to_string(), true),
-        (twins, true),
-        ("<html>oops</html>".into(), false),
-    ] {
+    for (reply, known) in
+        [(empty.to_string(), true), (error.to_string(), true), (twins, true), ("<html>oops</html>".into(), false)]
+    {
         let dir = Dir::new();
         let (url, _) = serve(vec![reply.clone(), says("fine now")]);
         let cfg = config(&url, &dir.0);
@@ -405,10 +404,19 @@ fn old_threads_are_read_only() {
 
     let refused = Journal::open(&thread).err().unwrap();
     assert!(refused.contains("can only be read"), "{refused}");
-    let skein = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_skein")).args(args).arg(&thread).env("HOME", &dir.0).output().unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&skein(&["show", "-j"]).stdout).unwrap(), out, "and the shell shows the same");
+    let skein = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_skein")).args(args).arg(&thread).env("HOME", &dir.0).output().unwrap()
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(&skein(&["show", "-j"]).stdout).unwrap(),
+        out,
+        "and the shell shows the same"
+    );
     let text = skein(&["show"]);
-    assert!(text.status.code() == Some(2) && String::from_utf8_lossy(&text.stderr).contains("try: skein show -j /"), "{text:?}");
+    assert!(
+        text.status.code() == Some(2) && String::from_utf8_lossy(&text.stderr).contains("try: skein show -j /"),
+        "{text:?}"
+    );
     assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
 
     // A torn old thread still gives up everything before the damage.

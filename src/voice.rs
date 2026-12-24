@@ -187,7 +187,12 @@ impl Voice {
             Event::Renewed => note("  ChatGPT sign-in renewed"),
             Event::Finished => self.settle(),
             Event::Failed { .. } | Event::Stopped { .. } => self.broke(),
-            Event::Said { .. } | Event::Began { .. } | Event::Terms { .. } | Event::Model { .. } | Event::Request { .. } | Event::Lost { .. } => {}
+            Event::Said { .. }
+            | Event::Began { .. }
+            | Event::Terms { .. }
+            | Event::Model { .. }
+            | Event::Request { .. }
+            | Event::Lost { .. } => {}
         }
     }
 
@@ -238,6 +243,10 @@ pub fn header(role: &str, terms: &Terms, name: &str) -> String {
         Billing::Local => "local",
     };
     let effort = terms.route.effort.as_ref().map(|e| format!(" ({e})")).unwrap_or_default();
-    let sees = if terms.reads.is_empty() { "sees no files".to_string() } else { format!("can read {}", terms.reads.join(", ")) };
+    let sees = if terms.reads.is_empty() {
+        "sees no files".to_string()
+    } else {
+        format!("can read {}", terms.reads.join(", "))
+    };
     one_line(&format!("{role} · {}{effort} · {payer} · {sees} · thread {name}", terms.route.model))
 }

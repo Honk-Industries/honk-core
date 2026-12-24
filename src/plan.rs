@@ -34,8 +34,8 @@ fn now() -> u64 {
 }
 
 fn load(path: &str) -> Result<Map<String, Value>, String> {
-    let record: Map<String, Value> = serde_json::from_str(&read_private(path)?)
-        .map_err(|_| bad(path, "not a saved ChatGPT sign-in"))?;
+    let record: Map<String, Value> =
+        serde_json::from_str(&read_private(path)?).map_err(|_| bad(path, "not a saved ChatGPT sign-in"))?;
     if !record.get("access_token").and_then(Value::as_str).is_some_and(is_plain)
         || !record.get("expires_at").is_some_and(Value::is_u64)
     {
@@ -111,11 +111,10 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
         ("refresh_token", &refresh_token),
         ("resource", RESOURCE),
     ];
-    let answer = agent(TIMEOUT).post(url).set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION"))).send_form(&form);
+    let answer =
+        agent(TIMEOUT).post(url).set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION"))).send_form(&form);
     let (status, body) = match answer {
-        Ok(r) | Err(ureq::Error::Status(_, r)) => {
-            (r.status(), r.into_string().map_err(|_| unknown(path))?)
-        }
+        Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_string().map_err(|_| unknown(path))?),
         Err(ureq::Error::Transport(t)) => {
             use ureq::ErrorKind::{ConnectionFailed, Dns};
             if !matches!(t.kind(), ConnectionFailed | Dns) {
@@ -160,8 +159,7 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
     record.insert("expires_at".into(), json!(now().saturating_add(lifetime)));
     record.remove(STARTED);
     save(path, &record)?;
-    valid_token(&record, needed)
-        .ok_or_else(|| "OpenAI returned a sign-in too short for this run".to_string())
+    valid_token(&record, needed).ok_or_else(|| "OpenAI returned a sign-in too short for this run".to_string())
 }
 
 fn unknown(path: &str) -> String {
@@ -172,7 +170,6 @@ fn unknown(path: &str) -> String {
 fn error_code(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let code = v["error"]["code"].as_str().or(v["error"].as_str()).unwrap_or("");
-    let like_a_code =
-        (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let like_a_code = (1..=64).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
     if like_a_code { code } else { "no error code" }.to_string()
 }

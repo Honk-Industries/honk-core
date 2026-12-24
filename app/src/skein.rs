@@ -17,7 +17,8 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
-const KNOWN: &[&str] = &["ask", "show", "list", "search", "stop", "retry", "cost", "refs", "copy", "goose", "help", "quit"];
+const KNOWN: &[&str] =
+    &["ask", "show", "list", "search", "stop", "retry", "cost", "refs", "copy", "goose", "help", "quit"];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
 struct Assignment {
@@ -67,11 +68,22 @@ impl Skein {
 
     fn empty() -> Result<Self, String> {
         let me = std::env::current_exe().and_then(std::fs::canonicalize).map_err(|e| format!("where am I: {e}"))?;
-        Ok(Self { program: me.with_file_name("skein"), asked_at: 0, all: Vec::new(), follower: None, coming: None, unread: HashMap::new() })
+        Ok(Self {
+            program: me.with_file_name("skein"),
+            asked_at: 0,
+            all: Vec::new(),
+            follower: None,
+            coming: None,
+            unread: HashMap::new(),
+        })
     }
 
     fn missing(&self) -> Vec<String> {
-        self.all.iter().filter(|a| a.all.is_none() && !self.unread.contains_key(&a.name)).map(|a| a.name.clone()).collect()
+        self.all
+            .iter()
+            .filter(|a| a.all.is_none() && !self.unread.contains_key(&a.name))
+            .map(|a| a.name.clone())
+            .collect()
     }
 
     fn get(&self, who: &str) -> Option<&Assignment> {
@@ -131,7 +143,10 @@ impl Skein {
         if let (Some(out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) {
             std::thread::spawn(move || {
                 for line in BufReader::new(out).split(b'\n') {
-                    let line = line.map_err(|e| e.to_string()).and_then(|l| serde_json::from_slice(&l).map_err(|e| format!("`skein show` did not print what this program understands: {e}")));
+                    let line = line.map_err(|e| e.to_string()).and_then(|l| {
+                        serde_json::from_slice(&l)
+                            .map_err(|e| format!("`skein show` did not print what this program understands: {e}"))
+                    });
                     if tx.send(line).is_err() {
                         return;
                     }
@@ -149,7 +164,8 @@ impl Skein {
         // Up to where it says how things stand, there is nothing worth showing.
         let mut told = Vec::new();
         loop {
-            let v = f.heard.recv().map_err(|_| format!("`skein show {who}` ended before it said how things stand"))??;
+            let v =
+                f.heard.recv().map_err(|_| format!("`skein show {who}` ended before it said how things stand"))??;
             let last = v["event"] == "state";
             told.push(v);
             if last {
@@ -241,12 +257,18 @@ fn reason(said: &str) -> String {
 }
 
 fn ask(program: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
-    let out = Command::new(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("{}: {e}", program.display()))?;
+    let out = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("{}: {e}", program.display()))?;
     if !out.status.success() {
         return Err(reason(&String::from_utf8_lossy(&out.stderr)));
     }
     let lines = serde_json::Deserializer::from_slice(&out.stdout).into_iter::<Value>();
-    lines.collect::<Result<_, _>>().map_err(|e| format!("skein {} did not print what this program understands: {e}", args.join(" ")))
+    lines
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("skein {} did not print what this program understands: {e}", args.join(" ")))
 }
 
 /// All of a conversation as it is now.
@@ -276,7 +298,9 @@ fn remark(story: &mut Story, fact: &Fact) {
     let (why, way) = match fact.state.as_str() {
         "damaged" => (format!("The record is damaged: {}", fact.detail), "What stands above could still be read."),
         // It may be going on, so nothing here says that it ended.
-        "unknown" => (format!("Unknown: {}", fact.detail), "What stands above is recorded so far. It may still be going on."),
+        "unknown" => {
+            (format!("Unknown: {}", fact.detail), "What stands above is recorded so far. It may still be going on.")
+        }
         _ => return,
     };
     story.put(Ev::Failed { why, way: way.into() });
@@ -302,11 +326,33 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
     let (go_on, needs) = (some("go_on")?, some("needs")?);
     let folder = Some(or_null("folder")?).filter(|f| !f.is_empty());
     // What needs a word about a folder or about money is said in the shell, where it is explained.
-    let here = folder.is_some() && needs.is_none() && ["finished", "failed", "stopped", "damaged"].contains(&state.as_str());
+    let here =
+        folder.is_some() && needs.is_none() && ["finished", "failed", "stopped", "damaged"].contains(&state.as_str());
     let resend = v["resend"].as_bool().ok_or_else(|| bad("resend"))?;
     let records = v["records"].as_u64().ok_or_else(|| bad("records"))?;
-    let fact = Fact { state, detail: or_null("detail")?, go_on, needs, changed, asked: now(), folder, here, resend, records, live: false, beats: 0 };
-    Ok(Assignment { name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?, role: text("role")?, asked: or_null("asked")?, answer: or_null("answer")?, began: began.min(now()), fact, all: None })
+    let fact = Fact {
+        state,
+        detail: or_null("detail")?,
+        go_on,
+        needs,
+        changed,
+        asked: now(),
+        folder,
+        here,
+        resend,
+        records,
+        live: false,
+        beats: 0,
+    };
+    Ok(Assignment {
+        name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?,
+        role: text("role")?,
+        asked: or_null("asked")?,
+        answer: or_null("answer")?,
+        began: began.min(now()),
+        fact,
+        all: None,
+    })
 }
 
 /// Whether two looks at one thread saw the same.
@@ -318,7 +364,17 @@ impl Assignment {
     /// What the desk knows of it, as long as nobody has asked for more.
     fn known(&self) -> Vec<Event> {
         let role = format!("role {}", self.role);
-        let mut out = vec![Ev::Open { title: self.asked.clone(), role: role.clone(), route: String::new(), reach: role, question: None, timed: false }, Ev::Turn];
+        let mut out = vec![
+            Ev::Open {
+                title: self.asked.clone(),
+                role: role.clone(),
+                route: String::new(),
+                reach: role,
+                question: None,
+                timed: false,
+            },
+            Ev::Turn,
+        ];
         if !self.answer.is_empty() {
             out.push(Ev::Text(self.answer.clone()));
         }
@@ -337,8 +393,12 @@ impl World for Skein {
         }
         let seen = |s: &Self, who: &str| s.get(who).and_then(|a| a.all.as_ref()).map_or(0, |s| s.seq).to_string();
         let (done, who) = match &act {
-            Act::Start { name, text } => (self.tell(&["ask", "-d", "--typed", "--after", "0", "-n", name, "-"], text), name),
-            Act::Tell { who, text, .. } => (self.tell(&["reply", "-d", "--typed", "--after", &seen(self, who), who, "-"], text), who),
+            Act::Start { name, text } => {
+                (self.tell(&["ask", "-d", "--typed", "--after", "0", "-n", name, "-"], text), name)
+            }
+            Act::Tell { who, text, .. } => {
+                (self.tell(&["reply", "-d", "--typed", "--after", &seen(self, who), who, "-"], text), who)
+            }
             Act::Again { who } => (self.tell(&["retry", "-d", "--after", &seen(self, who), who], ""), who),
             Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
             _ => return Ok(Did { at: now(), id: String::new(), act }),
@@ -413,7 +473,11 @@ impl World for Skein {
         self.listen(None)?;
         let followed = self.follower.as_ref().is_some_and(|f| f.name == who);
         let known = self.get(who).is_none_or(|a| a.all.is_some());
-        if followed || (known && !anew) { Ok(()) } else { self.follow(who) }
+        if followed || (known && !anew) {
+            Ok(())
+        } else {
+            self.follow(who)
+        }
     }
 
     fn leave(&mut self) {
@@ -428,7 +492,8 @@ impl World for Skein {
         if missing.is_empty() || self.coming.is_some() {
             return;
         }
-        let known: Vec<(String, Fact)> = self.all.iter().filter(|a| missing.contains(&a.name)).map(|a| (a.name.clone(), a.fact.clone())).collect();
+        let known: Vec<(String, Fact)> =
+            self.all.iter().filter(|a| missing.contains(&a.name)).map(|a| (a.name.clone(), a.fact.clone())).collect();
         let (tx, rx) = channel();
         let program = self.program.clone();
         self.coming = Some(rx);
@@ -465,8 +530,13 @@ impl World for Skein {
         Some(match (fact.state.as_str(), fact.needs.as_deref(), act) {
             ("working", ..) => format!("{who} is at work. Your words stay here, not sent, until it is done."),
             ("unknown", ..) => "Something may be working on it now.".into(),
-            (_, Some("folder"), _) => format!("It is not on record which folder {who} is about. In the shell, reply -C names one."),
-            (_, Some("cost"), Act::Tell { text, .. }) => format!("What it cost is unknown. In the shell: skein reply --accept-unknown-cost {who} '{}'", text.replace('\'', "'\\''")),
+            (_, Some("folder"), _) => {
+                format!("It is not on record which folder {who} is about. In the shell, reply -C names one.")
+            }
+            (_, Some("cost"), Act::Tell { text, .. }) => format!(
+                "What it cost is unknown. In the shell: skein reply --accept-unknown-cost {who} '{}'",
+                text.replace('\'', "'\\''")
+            ),
             _ => match &fact.go_on {
                 Some(command) => format!("Not from here. In the shell: {command}"),
                 None => "Nothing can be added to it any more.".into(),

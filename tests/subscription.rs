@@ -22,7 +22,12 @@ const TOKEN: &str = "eyJ.plan-token.sig";
 /// As the program does it, with the anchors beside the thread. A test that restores a thread and
 /// deletes that folder plays a different computer.
 fn execute_run(
-    cfg: &SkeinConfig, op_id: &str, go: Go, thread: Option<&Path>, crash: CrashStep, cancel: CancelBoundary,
+    cfg: &SkeinConfig,
+    op_id: &str,
+    go: Go,
+    thread: Option<&Path>,
+    crash: CrashStep,
+    cancel: CancelBoundary,
 ) -> Result<RunOutcome, String> {
     let anchors = thread.map(|t| t.with_extension("anchors"));
     let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
@@ -72,9 +77,7 @@ fn serve(replies: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
                 let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
                 let len = head
                     .lines()
-                    .find_map(|l| {
-                        l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok()
-                    })
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse().ok())
                     .unwrap_or(0usize);
                 if body.len() >= len {
                     break;
@@ -169,8 +172,7 @@ fn assert_rebuilt(thread: &Path, seen: &[String]) {
         .filter(|i| matches!(t.records[*i], Record::Intent { effect: Effect::Model(_), .. }))
         .map(|i| journal::rebuild_request(&t.records, i).unwrap())
         .collect();
-    let sent: Vec<Vec<u8>> =
-        seen.iter().map(|r| r.split_once("\r\n\r\n").unwrap().1.as_bytes().to_vec()).collect();
+    let sent: Vec<Vec<u8>> = seen.iter().map(|r| r.split_once("\r\n\r\n").unwrap().1.as_bytes().to_vec()).collect();
     assert_eq!(rebuilt, sent);
 }
 
@@ -273,11 +275,8 @@ fn tool_calls_and_their_answers_go_back_and_another_model_gets_plain_text() {
     let dir = Dir::new();
     let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
         "namespace": "skein", "name": "exec", "arguments": "{\"command\":\"cat /etc/master.passwd\"}"});
-    let asks = sse(&[
-        created("luna"),
-        json!({"type": "response.output_item.done", "item": call}),
-        completed(json!([])),
-    ]);
+    let asks =
+        sse(&[created("luna"), json!({"type": "response.output_item.done", "item": call}), completed(json!([]))]);
     let mut other = answer("three");
     other.1 = other.1.replace("luna", "sol");
     let (url, seen) = serve(vec![asks, answer("two"), other]);
@@ -325,13 +324,22 @@ fn only_a_completed_reply_is_an_answer() {
     for (n, (body, status, why)) in [
         (sse(&start()), ReplyStatus::Incomplete, "without an ending"),
         ((200, String::new()), ReplyStatus::Incomplete, "without an ending"),
-        ((200, then(completed(json!([said("x")]))).1.replace("\"luna\",\"output\"", "\"sol\",\"output\"")),
-            ReplyStatus::Failed, "model changed part way"),
+        (
+            (200, then(completed(json!([said("x")]))).1.replace("\"luna\",\"output\"", "\"sol\",\"output\"")),
+            ReplyStatus::Failed,
+            "model changed part way",
+        ),
         (then(ended("response.failed", json!({"error": limit}))), ReplyStatus::Failed, "settings/usage"),
-        (then(ended("response.incomplete", json!({"incomplete_details": {"reason": "max_output_tokens"}}))),
-            ReplyStatus::Failed, "cut short: max_output_tokens"),
-        (then(json!({"type": "error", "code": "server_error", "message": "oops"})),
-            ReplyStatus::Failed, "server_error: oops"),
+        (
+            then(ended("response.incomplete", json!({"incomplete_details": {"reason": "max_output_tokens"}}))),
+            ReplyStatus::Failed,
+            "cut short: max_output_tokens",
+        ),
+        (
+            then(json!({"type": "error", "code": "server_error", "message": "oops"})),
+            ReplyStatus::Failed,
+            "server_error: oops",
+        ),
         (then(completed(json!([]))), ReplyStatus::Failed, "no content"),
         (then(completed(json!([said("x"), custom]))), ReplyStatus::Failed, "unsupported output item"),
         (then(completed(json!([foreign.clone()]))), ReplyStatus::Failed, "unknown namespace"),
@@ -340,11 +348,21 @@ fn only_a_completed_reply_is_an_answer() {
         (late(ended("response.failed", json!({"error": limit}))), ReplyStatus::Failed, "settings/usage"),
         (late(completed(json!([said("x")]))), ReplyStatus::Failed, "ended twice"),
         (late(created("sol")), ReplyStatus::Failed, "model changed part way"),
-        (late(json!({"type": "response.output_item.done", "item": said("y")})),
-            ReplyStatus::Failed, "after the ending"),
+        (
+            late(json!({"type": "response.output_item.done", "item": said("y")})),
+            ReplyStatus::Failed,
+            "after the ending",
+        ),
         // An unsound item counts even if the ending leaves it out.
-        (sse(&[created("luna"), json!({"type": "response.output_item.done", "item": foreign}),
-            completed(json!([said("x")]))]), ReplyStatus::Failed, "unknown namespace"),
+        (
+            sse(&[
+                created("luna"),
+                json!({"type": "response.output_item.done", "item": foreign}),
+                completed(json!([said("x")])),
+            ]),
+            ReplyStatus::Failed,
+            "unknown namespace",
+        ),
         ((200, "data: {broken\n\n".into()), ReplyStatus::Failed, "invalid provider JSON"),
     ]
     .into_iter()
@@ -384,11 +402,7 @@ fn a_failure_after_a_tool_call_runs_nothing() {
     // Not even an end marker hides it.
     let mut body = sse(&[created("luna"), completed(json!([call]))]);
     body.1 += "data: [DONE]\n\n";
-    body.1 += &sse(&[ended(
-        "response.failed",
-        json!({"error": {"code": "server_error", "message": "late"}}),
-    )])
-    .1;
+    body.1 += &sse(&[ended("response.failed", json!({"error": {"code": "server_error", "message": "late"}}))]).1;
     let (url, seen) = serve(vec![body]);
     let mut cfg = config(&url, &dir.sign_in());
     cfg["view"] = json!({"read": [dir.0]});
@@ -470,8 +484,11 @@ fn an_expired_sign_in_is_renewed_once_and_recorded() {
     let (head, form) = seen[0].split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("POST /v1/oauth/token "), "{head}");
     assert_eq!(header(head, "Authorization"), None);
-    assert_eq!(form, "grant_type=refresh_token&client_id=app_1&refresh_token=old-refresh\
-                      &resource=https%3A%2F%2Fapi.openai.com%2Fv1");
+    assert_eq!(
+        form,
+        "grant_type=refresh_token&client_id=app_1&refresh_token=old-refresh\
+                      &resource=https%3A%2F%2Fapi.openai.com%2Fv1"
+    );
     assert_eq!(header(split(&seen[1]).0, "Authorization"), Some(format!("Bearer {TOKEN}").as_str()));
 
     let now = saved(&file);
@@ -483,7 +500,10 @@ fn an_expired_sign_in_is_renewed_once_and_recorded() {
     let (t, _) = journal::read(&thread).unwrap();
     let count = |f: fn(&Record) -> bool| t.records.iter().filter(|r| f(r)).count();
     assert_eq!(count(|r| matches!(r, Record::Intent { effect: Effect::Renewal { .. }, .. })), 1);
-    assert_eq!(count(|r| matches!(r, Record::Receipt { outcome: Outcome::Renewal { sent: true, error: None }, .. })), 1);
+    assert_eq!(
+        count(|r| matches!(r, Record::Receipt { outcome: Outcome::Renewal { sent: true, error: None }, .. })),
+        1
+    );
     assert!(t.open_effects().is_empty());
     let log = fs::read_to_string(thread.join(journal::FILE)).unwrap();
     for secret in [TOKEN, "old-access", "old-refresh", "new-refresh"] {

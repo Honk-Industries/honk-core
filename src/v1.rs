@@ -26,9 +26,7 @@ fn kind(t: &str, partial: bool) -> bool {
     KINDS.iter().any(|k| if partial { k.starts_with(t) } else { *k == t })
 }
 fn blob(t: &str, partial: bool) -> bool {
-    t == "-"
-        || (t.bytes().all(|b| b.is_ascii_hexdigit())
-            && (t.len() == 64 || (partial && t.len() < 64)))
+    t == "-" || (t.bytes().all(|b| b.is_ascii_hexdigit()) && (t.len() == 64 || (partial && t.len() < 64)))
 }
 fn number(t: &str, _partial: bool) -> bool {
     !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())

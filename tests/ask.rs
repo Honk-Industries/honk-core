@@ -61,8 +61,11 @@ impl Home {
         let key = self.0.join("key");
         fs::write(&key, "sk-planted-key").unwrap();
         fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-        self.write("routes/paid.json", &json!({"base_url": "https://skein-test.invalid/v1", "model": "m",
-            "billing": "metered", "credential_file": key}));
+        self.write(
+            "routes/paid.json",
+            &json!({"base_url": "https://skein-test.invalid/v1", "model": "m",
+            "billing": "metered", "credential_file": key}),
+        );
         self.write("roles/look.json", &json!({"routes": ["paid"]}));
     }
     /// The command the list offers for its only thread, as words after `skein`.
@@ -193,7 +196,12 @@ fn what_looks_like_an_option_is_never_a_question() {
 
     let name = home.threads().pop().unwrap();
     let before = fs::read(home.thread(&name).join(journal::FILE)).unwrap();
-    for (args, code) in [(["reply", &name, "-resend"], 2), (["reply", &name, "-h"], 0), (["retry", &name, "-help"], 2), (["retry", &name, "--help"], 0)] {
+    for (args, code) in [
+        (["reply", &name, "-resend"], 2),
+        (["reply", &name, "-h"], 0),
+        (["retry", &name, "-help"], 2),
+        (["retry", &name, "--help"], 0),
+    ] {
         assert_eq!(home.skein(&args).status.code(), Some(code), "{args:?}");
     }
     assert_eq!((sent(), home.threads().len()), (1, 1));
@@ -269,7 +277,10 @@ fn the_advice_after_a_failure_works() {
 
     // Nothing to finish.
     let idle = home.skein(&["retry", "hello"]);
-    assert_eq!((idle.status.code(), text(&idle.stderr).as_str()), (Some(2), "skein: nothing to retry: this thread waits for a question\n"));
+    assert_eq!(
+        (idle.status.code(), text(&idle.stderr).as_str()),
+        (Some(2), "skein: nothing to retry: this thread waits for a question\n")
+    );
     assert!(home.way().is_empty());
 
     // A record that a crash cut short goes when the thread goes on.
@@ -296,8 +307,11 @@ fn the_advice_after_a_failure_works() {
 
     // Refused before anything was recorded: no empty thread is left behind, and nothing is advised.
     let before = home.threads().len();
-    home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "local",
-        "credential_file": "/nonexistent/key"}));
+    home.write(
+        "routes/mock.json",
+        &json!({"base_url": url, "model": "mock", "billing": "local",
+        "credential_file": "/nonexistent/key"}),
+    );
     let refused = home.skein(&["ask", "x"]);
     assert!(refused.status.code() == Some(2) && !text(&refused.stderr).contains("try:"), "{refused:?}");
     assert_eq!(home.threads().len(), before);
@@ -474,8 +488,11 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     plan["credits_blocked_on"] = json!("2026-12-23");
     home.write("routes/plan.json", &plan);
     home.write("routes/near.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "metered"}));
-    home.write("roles/look.json", &json!({"routes": ["plan", "paid", "near"], "view": {"read": [".", "/usr/share"]},
-        "limits": {"max_requests": 30, "max_tool_calls": 60, "max_wall_seconds": 900}, "stop": {"stop_usd": "2.00"}}));
+    home.write(
+        "roles/look.json",
+        &json!({"routes": ["plan", "paid", "near"], "view": {"read": [".", "/usr/share"]},
+        "limits": {"max_requests": 30, "max_tool_calls": 60, "max_wall_seconds": 900}, "stop": {"stop_usd": "2.00"}}),
+    );
     let load = |route| settings(&home.config(), "look", route, &here).map(|s| s.0);
     let first = load(None).unwrap();
     assert_eq!(first.view.unwrap().read, [here.to_str().unwrap(), "/usr/share"]);
@@ -595,8 +612,14 @@ fn a_request_that_never_left_costs_nothing_and_the_thread_goes_on() {
     home.paid();
     let failed = home.skein(&["ask", "hello"]);
     let err = text(&failed.stderr);
-    assert!(failed.status.code() == Some(1) && err.contains("nothing was sent") && !err.contains("billed"), "{failed:?}");
-    assert_eq!((home.way(), advice(&failed)), (vec!["retry".into(), "hello".into()], vec!["retry".into(), "hello".into()]));
+    assert!(
+        failed.status.code() == Some(1) && err.contains("nothing was sent") && !err.contains("billed"),
+        "{failed:?}"
+    );
+    assert_eq!(
+        (home.way(), advice(&failed)),
+        (vec!["retry".into(), "hello".into()], vec!["retry".into(), "hello".into()])
+    );
     for args in [&["retry", "hello"][..], &["reply", "hello", "again"]] {
         let err = text(&home.skein(args).stderr);
         assert!(err.contains("nothing was sent") && !err.contains("cannot be estimated"), "{args:?}: {err}");
@@ -633,13 +656,19 @@ fn an_unknown_cost_names_the_word_that_goes_on() {
 
     // Without the word it is refused, and the refusal names it. His words are kept.
     let refused = home.skein(&["reply", &name, "more"]);
-    assert!(refused.status.code() == Some(1) && text(&refused.stderr).contains("is unknown and cannot be estimated"), "{refused:?}");
+    assert!(
+        refused.status.code() == Some(1) && text(&refused.stderr).contains("is unknown and cannot be estimated"),
+        "{refused:?}"
+    );
     assert_eq!(advice(&refused), ["retry", flag, "hello"]);
     add("lost too", BillingOutcome::Unknown { reason: "http_error_401".into(), reported_cost_picos: None });
     assert_eq!(home.way(), ["retry", flag, "hello"]);
     for args in [&["retry", flag, "hello"][..], &["reply", flag, "hello", "again"]] {
         let err = text(&home.skein(args).stderr);
-        assert!(err.contains("nothing was sent") && !err.contains("is unknown and cannot"), "it was let through: {args:?}: {err}");
+        assert!(
+            err.contains("nothing was sent") && !err.contains("is unknown and cannot"),
+            "it was let through: {args:?}: {err}"
+        );
     }
 
     // Once there is a cost to estimate by, nobody has to accept anything.
@@ -687,7 +716,12 @@ fn a_crafted_thread_id_is_refused() {
     let file = dir.join(journal::FILE);
     let good = fs::read_to_string(&file).unwrap();
     let id = journal::read(&dir).unwrap().0.id().to_string();
-    for bad in ["", "/tmp/skein-evil/0000000000000000", "../../../../../../tmp/skein-evil", &id.to_uppercase().replace('0', "A")] {
+    for bad in [
+        "",
+        "/tmp/skein-evil/0000000000000000",
+        "../../../../../../tmp/skein-evil",
+        &id.to_uppercase().replace('0', "A"),
+    ] {
         let payload = good.lines().nth(1).unwrap().replace(&id, bad);
         let zeros = "0".repeat(64);
         let sha = skein::durability::sha256_hex(format!("HJNL2|1|{zeros}|{payload}").as_bytes());
@@ -727,7 +761,11 @@ impl Runs {
         unlocked(|| {
             let out = self.command(thread, more).output().unwrap();
             let err = text(&out.stderr);
-            if out.status.success() { Ok(()) } else { Err(err) }
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(err)
+            }
         })
     }
     fn copy(&self, from: &Path, name: &str) -> PathBuf {
@@ -794,7 +832,8 @@ fn two_copies_run_at_once_send_one_request() {
         let made = r.home.0.join("made");
         drop(Journal::open(&made).unwrap());
         // Both are copies, so that this process never held the lock of either.
-        let both = [r.copy(&made, "one"), r.copy(&made, "two")].map(|t| r.command(&t, &["--prompt", "hi"]).spawn().unwrap());
+        let both =
+            [r.copy(&made, "one"), r.copy(&made, "two")].map(|t| r.command(&t, &["--prompt", "hi"]).spawn().unwrap());
         let ended = both.map(|c| c.wait_with_output().unwrap());
         assert_eq!(ended.iter().filter(|o| o.status.success()).count(), 1, "{ended:?}");
         assert!(ended.iter().any(|o| text(&o.stderr).contains("copy of the thread")), "{ended:?}");
@@ -807,7 +846,8 @@ fn a_stored_thread_never_runs_without_an_anchor() {
     let r = Runs::new(1);
     let thread = r.home.0.join("thread");
     let cfg = skein::config::SkeinConfig::load_from_path(&r.settings).unwrap();
-    let bare = execute(&cfg, "a", Go::Say("hi"), Some(&thread), CrashStep::None, CancelBoundary::None, Extras::default());
+    let bare =
+        execute(&cfg, "a", Go::Say("hi"), Some(&thread), CrashStep::None, CancelBoundary::None, Extras::default());
     assert!(bare.unwrap_err().contains("needs a folder for its anchor"));
     let homeless = r.command(&thread, &["--prompt", "hi"]).env_remove("HOME").output().unwrap();
     assert!(text(&homeless.stderr).contains("HOME is not set"));

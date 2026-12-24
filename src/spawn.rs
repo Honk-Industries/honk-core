@@ -28,10 +28,7 @@ impl SpawnFileActions {
         let mut raw: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
         let rc = unsafe { libc::posix_spawn_file_actions_init(&mut raw) };
         if rc != 0 {
-            return Err(format!(
-                "posix_spawn_file_actions_init failed: {}",
-                std::io::Error::from_raw_os_error(rc)
-            ));
+            return Err(format!("posix_spawn_file_actions_init failed: {}", std::io::Error::from_raw_os_error(rc)));
         }
         Ok(Self { raw })
     }
@@ -54,10 +51,7 @@ impl SpawnAttr {
         let mut raw: libc::posix_spawnattr_t = std::ptr::null_mut();
         let rc = unsafe { libc::posix_spawnattr_init(&mut raw) };
         if rc != 0 {
-            return Err(format!(
-                "posix_spawnattr_init failed: {}",
-                std::io::Error::from_raw_os_error(rc)
-            ));
+            return Err(format!("posix_spawnattr_init failed: {}", std::io::Error::from_raw_os_error(rc)));
         }
         Ok(Self { raw })
     }
@@ -85,20 +79,14 @@ pub(crate) fn create_cloexec_pipe_above_stdio() -> Result<(File, RawFdGuard), St
         if guard.0 <= 2 {
             let dup = unsafe { libc::fcntl(guard.0, libc::F_DUPFD_CLOEXEC, 3) };
             if dup < 0 {
-                return Err(format!(
-                    "fcntl(F_DUPFD_CLOEXEC) failed: {}",
-                    std::io::Error::last_os_error()
-                ));
+                return Err(format!("fcntl(F_DUPFD_CLOEXEC) failed: {}", std::io::Error::last_os_error()));
             }
             unsafe {
                 libc::close(guard.0);
             }
             guard.0 = dup;
         } else if unsafe { libc::fcntl(guard.0, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-            return Err(format!(
-                "fcntl(F_SETFD, FD_CLOEXEC) failed: {}",
-                std::io::Error::last_os_error()
-            ));
+            return Err(format!("fcntl(F_SETFD, FD_CLOEXEC) failed: {}", std::io::Error::last_os_error()));
         }
     }
 
@@ -163,7 +151,10 @@ pub(crate) fn run_group(
             | libc::POSIX_SPAWN_SETSIGMASK;
         check("set spawn flags", libc::posix_spawnattr_setflags(&mut attr.raw, flags as libc::c_short))?;
         let (argv, env) = (pointers(&argv), pointers(&env));
-        check("start the command", libc::posix_spawn(&mut pid, argv[0], &actions.raw, &attr.raw, argv.as_ptr(), env.as_ptr()))?;
+        check(
+            "start the command",
+            libc::posix_spawn(&mut pid, argv[0], &actions.raw, &attr.raw, argv.as_ptr(), env.as_ptr()),
+        )?;
     }
     drop(out_end);
     let group = Group { pid };
@@ -236,9 +227,8 @@ fn watch(
         data: 0,
         udata: std::ptr::null_mut(),
     };
-    let add = |e: libc::kevent| match unsafe {
-        libc::kevent(queue.0, &e, 1, std::ptr::null_mut(), 0, std::ptr::null())
-    } {
+    let add = |e: libc::kevent| match unsafe { libc::kevent(queue.0, &e, 1, std::ptr::null_mut(), 0, std::ptr::null()) }
+    {
         0 => Ok(()),
         _ => Err(Error::last_os_error()),
     };
@@ -263,10 +253,8 @@ fn watch(
         if left.is_zero() {
             return Ok(Some(End::TimedOut));
         }
-        let wait = libc::timespec {
-            tv_sec: left.as_secs() as libc::time_t,
-            tv_nsec: left.subsec_nanos() as libc::c_long,
-        };
+        let wait =
+            libc::timespec { tv_sec: left.as_secs() as libc::time_t, tv_nsec: left.subsec_nanos() as libc::c_long };
         let mut got = event(0, 0, 0, 0);
         match unsafe { libc::kevent(queue.0, std::ptr::null(), 0, &mut got, 1, &wait) } {
             0 => continue,

@@ -1,8 +1,8 @@
 //! What is known, folded from events. Nothing here is guessed: every state has an event behind it.
 
 use crate::cited::Evidence;
-use crate::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
 pub use crate::event::Ms;
+use crate::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
 use std::collections::HashMap;
 
 /// A fetch or a model call without any sign for this long is called silent.
@@ -108,7 +108,8 @@ impl Spend {
     /// Settled, plus the largest settled cost for each unknown one. An
     /// estimate that limits nothing by itself, and `None` if there is nothing to go by.
     pub fn estimate(&self) -> Option<u64> {
-        (self.unknown == 0 || self.settled_n > 0).then(|| self.settled.saturating_add(self.unknown.saturating_mul(self.largest)))
+        (self.unknown == 0 || self.settled_n > 0)
+            .then(|| self.settled.saturating_add(self.unknown.saturating_mul(self.largest)))
     }
 }
 
@@ -116,23 +117,54 @@ impl Spend {
 #[derive(Clone, Debug)]
 pub enum Entry {
     /// `steer`: said while the work was under way.
-    You { text: String, steer: bool },
+    You {
+        text: String,
+        steer: bool,
+    },
     Route(String),
     Moved(String),
     Lost(String),
     Prose(String),
-    Tool { id: String, verb: String, arg: String, end: Option<(String, bool)>, out: Vec<String>, cut: u64, ms: Ms },
-    Judged { what: String, why: String, back: String },
-    Refused { what: String, why: String },
+    Tool {
+        id: String,
+        verb: String,
+        arg: String,
+        end: Option<(String, bool)>,
+        out: Vec<String>,
+        cut: u64,
+        ms: Ms,
+    },
+    Judged {
+        what: String,
+        why: String,
+        back: String,
+    },
+    Refused {
+        what: String,
+        why: String,
+    },
     Ask(Ask),
-    Answered { text: String, granted: Option<String> },
+    Answered {
+        text: String,
+        granted: Option<String>,
+    },
     Withdrawn(String),
     Plan(usize),
-    Check { cmd: String, ok: bool },
-    Failed { why: String, way: String },
+    Check {
+        cmd: String,
+        ok: bool,
+    },
+    Failed {
+        why: String,
+        way: String,
+    },
     Stopped(String),
     /// The end of one piece of work, with what it took.
-    End { ms: Ms, waited: Ms, spend: Box<Spend> },
+    End {
+        ms: Ms,
+        waited: Ms,
+        spend: Box<Spend>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -279,7 +311,14 @@ pub struct Model {
 
 impl Model {
     pub fn build(world: &dyn World, events: &[Event], now: Ms) -> Self {
-        let mut m = Self { now, agents: Vec::new(), index: HashMap::new(), left: None, silent_at: None, looked: world.looked() };
+        let mut m = Self {
+            now,
+            agents: Vec::new(),
+            index: HashMap::new(),
+            left: None,
+            silent_at: None,
+            looked: world.looked(),
+        };
         // What Skein has on record has happened, whatever a journal says about time.
         for e in events.iter().take_while(|e| e.at <= now || world.looked().is_some()) {
             m.apply(e);
@@ -288,7 +327,12 @@ impl Model {
             m.apply_act(d);
         }
         // A lead whose workers are busy is not silent. It is waiting for them.
-        let waits: std::collections::HashSet<String> = m.agents.iter().filter(|a| a.is_worker() && (a.busy() || a.ask.is_some())).filter_map(|a| a.who.split('/').next().map(str::to_string)).collect();
+        let waits: std::collections::HashSet<String> = m
+            .agents
+            .iter()
+            .filter(|a| a.is_worker() && (a.busy() || a.ask.is_some()))
+            .filter_map(|a| a.who.split('/').next().map(str::to_string))
+            .collect();
         for a in &mut m.agents {
             if let Some(f) = world.fact(&a.who) {
                 a.state = match f.state.as_str() {
@@ -432,10 +476,27 @@ impl Model {
                 put(a, Entry::Prose(t.clone()));
             }
             Ev::Tool { id, verb, arg } => {
-                put(a, Entry::Tool { id: id.clone(), verb: verb.clone(), arg: arg.clone(), end: None, out: Vec::new(), cut: 0, ms: 0 });
+                put(
+                    a,
+                    Entry::Tool {
+                        id: id.clone(),
+                        verb: verb.clone(),
+                        arg: arg.clone(),
+                        end: None,
+                        out: Vec::new(),
+                        cut: 0,
+                        ms: 0,
+                    },
+                );
             }
             Ev::ToolEnd { id, end, ok, out, cut, ms } => {
-                if let Some(Entry::Tool { end: e, out: o, cut: c, ms: m, .. }) = a.entries.iter_mut().rev().map(|x| &mut x.1).find(|x| matches!(x, Entry::Tool { id: i, end: None, .. } if i == id)) {
+                if let Some(Entry::Tool { end: e, out: o, cut: c, ms: m, .. }) = a
+                    .entries
+                    .iter_mut()
+                    .rev()
+                    .map(|x| &mut x.1)
+                    .find(|x| matches!(x, Entry::Tool { id: i, end: None, .. } if i == id))
+                {
                     *e = Some((end.clone(), *ok));
                     *o = out.clone();
                     *c = *cut;
@@ -472,7 +533,9 @@ impl Model {
             }
             Ev::Lost(what) => put(a, Entry::Lost(what.clone())),
             Ev::Waiting(why) => set(a, State::Queued(why.clone())),
-            Ev::Judged { what, why, back } => put(a, Entry::Judged { what: what.clone(), why: why.clone(), back: back.clone() }),
+            Ev::Judged { what, why, back } => {
+                put(a, Entry::Judged { what: what.clone(), why: why.clone(), back: back.clone() })
+            }
             Ev::Refused { what, why } => put(a, Entry::Refused { what: what.clone(), why: why.clone() }),
             Ev::Ask(q) => {
                 a.ask = Some(q.clone());
@@ -503,7 +566,11 @@ impl Model {
                 // What was sent has no receipt now, so its cost is unknown, each of them.
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     for (_, hold) in std::mem::take(&mut s.holds) {
-                        if hold > 0 { s.unknown += 1 } else { s.plan += 1 }
+                        if hold > 0 {
+                            s.unknown += 1
+                        } else {
+                            s.plan += 1
+                        }
                     }
                     s.open = 0;
                     s.held = 0;
@@ -577,7 +644,10 @@ impl Model {
 
     /// Everyone in this assignment who waits for the owner.
     pub fn asks_of(&self, who: &str) -> Vec<&Agent> {
-        self.agents.iter().filter(|a| a.ask.is_some() && (a.who == who || a.who.starts_with(&format!("{who}/")))).collect()
+        self.agents
+            .iter()
+            .filter(|a| a.ask.is_some() && (a.who == who || a.who.starts_with(&format!("{who}/"))))
+            .collect()
     }
 
     pub fn asks(&self) -> Vec<&Agent> {
@@ -598,9 +668,11 @@ impl Model {
         if let Some(a) = self.agents.iter().find(|a| a.name == text || a.who == text) {
             return Ok(a);
         }
-        let hits: Vec<&Agent> = self.agents.iter().filter(|a| a.name.starts_with(text) || a.who.starts_with(text)).collect();
+        let hits: Vec<&Agent> =
+            self.agents.iter().filter(|a| a.name.starts_with(text) || a.who.starts_with(text)).collect();
         let tops: Vec<&&Agent> = hits.iter().filter(|a| !a.is_worker()).collect();
-        let workers: Vec<&Agent> = self.agents.iter().filter(|a| a.is_worker() && a.short().starts_with(text)).collect();
+        let workers: Vec<&Agent> =
+            self.agents.iter().filter(|a| a.is_worker() && a.short().starts_with(text)).collect();
         match (tops.as_slice(), hits.as_slice(), workers.as_slice()) {
             ([one], _, _) => Ok(one),
             ([], [one], _) => Ok(one),

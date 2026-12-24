@@ -384,7 +384,8 @@ impl Term {
     /// Draws only the lines that differ from what is there.
     pub fn draw(&mut self, rows: &[Row], cursor: (usize, usize)) {
         self.enter_alt();
-        let new: Vec<String> = (0..self.h).map(|i| rows.get(i).map_or(String::new(), |r| self.look.paint(&fit(r, self.w)))).collect();
+        let new: Vec<String> =
+            (0..self.h).map(|i| rows.get(i).map_or(String::new(), |r| self.look.paint(&fit(r, self.w)))).collect();
         self.out += "\x1b[?2026h\x1b[?25l";
         for (i, line) in new.iter().enumerate() {
             if self.shown.get(i) != Some(line) {

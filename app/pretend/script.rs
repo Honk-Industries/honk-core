@@ -1,7 +1,7 @@
 //! The pretend morning: seven assignments, one of them a swarm. All of it is invented.
 
-use crate::talk::{self, Step};
 use crate::engine::Pretend;
+use crate::talk::{self, Step};
 use skein_app::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Ms, Question};
 use skein_app::view;
 
@@ -37,7 +37,19 @@ fn reaches(target: &str, who: &str) -> bool {
 impl<'a> Tape<'a> {
     fn new(w: &'a Pretend, who: &str, t: Ms) -> Self {
         let rng = who.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)) | 1;
-        Self { w, who: who.to_string(), t, turn: t, heard: t, over: false, cut: false, paid: false, rng, n: 0, out: Vec::new() }
+        Self {
+            w,
+            who: who.to_string(),
+            t,
+            turn: t,
+            heard: t,
+            over: false,
+            cut: false,
+            paid: false,
+            rng,
+            n: 0,
+            out: Vec::new(),
+        }
     }
 
     fn rand(&mut self, lo: u64, hi: u64) -> u64 {
@@ -76,7 +88,9 @@ impl<'a> Tape<'a> {
             self.end_if_stopped(self.t + ms);
         }
         if !self.over {
-            let hurry = |d: &&Did| d.at > self.t && d.at <= self.t + ms && matches!(&d.act, Act::Hurry { who } if *who == self.who);
+            let hurry = |d: &&Did| {
+                d.at > self.t && d.at <= self.t + ms && matches!(&d.act, Act::Hurry { who } if *who == self.who)
+            };
             match self.w.did.iter().find(hurry).map(|d| d.at) {
                 Some(at) => {
                     self.t = at;
@@ -99,7 +113,9 @@ impl<'a> Tape<'a> {
             .iter()
             .filter(|d| d.at <= self.t && !gone(&d.id))
             .filter_map(|d| match &d.act {
-                Act::Tell { who, text, after } if *who == self.who && (idle || !after) => Some((d.id.clone(), text.clone())),
+                Act::Tell { who, text, after } if *who == self.who && (idle || !after) => {
+                    Some((d.id.clone(), text.clone()))
+                }
                 _ => None,
             })
             .filter(|(id, _)| !self.out.iter().any(|e| matches!(&e.ev, Ev::Heard { id: x, .. } if x == id)))
@@ -125,7 +141,11 @@ impl<'a> Tape<'a> {
     }
 
     fn cost(&mut self) -> Cost {
-        if self.paid { Cost::Settled(self.rand(400_000, 2_800_000)) } else { Cost::NotMetered }
+        if self.paid {
+            Cost::Settled(self.rand(400_000, 2_800_000))
+        } else {
+            Cost::NotMetered
+        }
     }
 
     /// One request that leads to a step.
@@ -170,7 +190,13 @@ impl<'a> Tape<'a> {
             self.put(Ev::Partial(sofar.clone()));
             self.wait(70);
         }
-        self.put(Ev::Reply { id, cost, tin: Some(18_400), cached: Some(17_900), tout: Some(words.len() as u64 * 4 / 3) });
+        self.put(Ev::Reply {
+            id,
+            cost,
+            tin: Some(18_400),
+            cached: Some(17_900),
+            tout: Some(words.len() as u64 * 4 / 3),
+        });
         self.put(Ev::Text(text.to_string()));
     }
 
@@ -179,7 +205,11 @@ impl<'a> Tape<'a> {
             self.tool("ran", &found.command, 900, &found.result, true, &found.output, 0);
         }
         for (place, text) in &found.reads {
-            let result = if found.command.is_empty() { found.result.clone() } else { view::plural(text.lines().count(), "line") };
+            let result = if found.command.is_empty() {
+                found.result.clone()
+            } else {
+                view::plural(text.lines().count(), "line")
+            };
             self.tool("read", place, if found.command.is_empty() { 300 } else { 40 }, &result, true, text, 0);
         }
     }
@@ -193,7 +223,14 @@ impl<'a> Tape<'a> {
         self.wait(ms);
         if self.cut {
             let ms = self.t - began;
-            return self.put(Ev::ToolEnd { id, end: "stopped for your message".into(), ok: false, out: Vec::new(), cut: 0, ms });
+            return self.put(Ev::ToolEnd {
+                id,
+                end: "stopped for your message".into(),
+                ok: false,
+                out: Vec::new(),
+                cut: 0,
+                ms,
+            });
         }
         let out = if out.is_empty() { Vec::new() } else { out.lines().map(str::to_string).collect() };
         self.put(Ev::ToolEnd { id, end: end.into(), ok, out, cut, ms });
@@ -305,7 +342,14 @@ fn as_written(place: &str) -> String {
 }
 
 fn open(title: &str, role: &str, route: &str, reach: &str) -> Ev {
-    Ev::Open { title: title.into(), role: role.into(), route: route.into(), reach: reach.into(), question: None, timed: true }
+    Ev::Open {
+        title: title.into(),
+        role: role.into(),
+        route: route.into(),
+        reach: reach.into(),
+        question: None,
+        timed: true,
+    }
 }
 
 fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -397,7 +441,14 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
                     t.put(Ev::Tool { id: id.clone(), verb: "ran".into(), arg: "rg -n 'limit' src tests bench".into() });
                     type_out(&mut t, words);
                     t.wait(400);
-                    t.put(Ev::ToolEnd { id, end: "stopped for your message".into(), ok: false, out: Vec::new(), cut: 0, ms: 1400 });
+                    t.put(Ev::ToolEnd {
+                        id,
+                        end: "stopped for your message".into(),
+                        ok: false,
+                        out: Vec::new(),
+                        cut: 0,
+                        ms: 1400,
+                    });
                     t.put(Ev::Heard { id: format!("stop-{i}"), text: words.clone() });
                     held = false;
                 }
@@ -421,7 +472,12 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
 
 fn mock_flake(w: &Pretend) -> Vec<Event> {
     let mut t = Tape::new(w, "mock-flake", w.t0 + 4 * M);
-    t.put(open("The Phase 1 mock server fails about one run in thirteen. Find out why and fix it.", "dev", PLAN, "~/Code/skein, can write there · no network"));
+    t.put(open(
+        "The Phase 1 mock server fails about one run in thirteen. Find out why and fix it.",
+        "dev",
+        PLAN,
+        "~/Code/skein, can write there · no network",
+    ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 3_100, 0, 88);
     t.tool("ran", "cargo test --test b3_b5_invariants", 48_200, "exit 101", false,
@@ -432,7 +488,15 @@ fn mock_flake(w: &Pretend) -> Vec<Event> {
     t.tool("edited", "tests/b3_b5_invariants.rs", 15, "+1 \u{2212}0", true,
         "@@ fn serve(listener: TcpListener)\n     let (mut s, _) = listener.accept()?;\n+    s.set_nonblocking(false)?;\n     let mut buf = [0u8; 4096];", 0);
     t.think(Cost::NotMetered, 7_300, 5_800, 61);
-    t.tool("ran", "for i in $(seq 120); do cargo test --test b3_b5_invariants; done", 14 * M, "exit 0", true, "120 of 120 runs passed", 214_000);
+    t.tool(
+        "ran",
+        "for i in $(seq 120); do cargo test --test b3_b5_invariants; done",
+        14 * M,
+        "exit 0",
+        true,
+        "120 of 120 runs passed",
+        214_000,
+    );
     t.stream(Cost::NotMetered, "Fixed, one line. Accepted sockets kept the listener's non-blocking mode, so an early read failed.\n\n- Before: 9 of 120 runs failed.\n- After: 0 of 120.\n\nThe same line already existed in the Phase 2A copy of the mock. Two copies of one test server is the real fault; I left that alone because you did not ask for it.");
     t.wait(2 * S);
     t.put(Ev::Check { cmd: "python3 scripts/check.py".into(), ok: true });
@@ -442,18 +506,34 @@ fn mock_flake(w: &Pretend) -> Vec<Event> {
 
 fn nas_scrub(w: &Pretend) -> Vec<Event> {
     let mut t = Tape::new(w, "nas-scrub", w.t0 + 9 * M);
-    t.put(open("Why is the scrub on the NAS so slow this month? Only look, change nothing.", "host", PLAN, "lando2 over ssh, read only"));
+    t.put(open(
+        "Why is the scrub on the NAS so slow this month? Only look, change nothing.",
+        "host",
+        PLAN,
+        "lando2 over ssh, read only",
+    ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_200, 0, 54);
     t.tool("ran", "zpool status -v zroot", 900, "exit 0", true, "  scan: scrub in progress since Sun Dec 20 03:00:01 2026\n        1.92T scanned at 31.4M/s, 1.71T issued at 28.0M/s, 3.60T total\nerrors: No known data errors", 0);
     t.think(Cost::NotMetered, 2_900, 2_100, 92);
-    t.put(Ev::Refused { what: "ssh lando2 sudo smartctl -a /dev/ada1".into(), why: "Outside the view: the assignment may only look, and only without root.".into() });
+    t.put(Ev::Refused {
+        what: "ssh lando2 sudo smartctl -a /dev/ada1".into(),
+        why: "Outside the view: the assignment may only look, and only without root.".into(),
+    });
     t.put(Ev::Judged {
         what: "Used the kernel log and iostat instead of asking you for root.".into(),
         why: "They show the same latency. Root on another machine is outside this assignment.".into(),
         back: "nothing to undo, nothing was changed".into(),
     });
-    t.tool("ran", "iostat -x -w 10 -c 30", 5 * M, "exit 0", true, "ada0  r/s 212  ms/r 4.1\nada1  r/s 209  ms/r 61.7\nada2  r/s 215  ms/r 4.0", 9_100);
+    t.tool(
+        "ran",
+        "iostat -x -w 10 -c 30",
+        5 * M,
+        "exit 0",
+        true,
+        "ada0  r/s 212  ms/r 4.1\nada1  r/s 209  ms/r 61.7\nada2  r/s 215  ms/r 4.0",
+        9_100,
+    );
     t.stream(Cost::NotMetered, "One disk is slow. `ada1` takes about 62 ms per read; its two neighbours take 4. A scrub waits for the slowest disk, which explains 28 MB/s.\n\nI have **not** shown that the disk is failing. The kernel log has no errors for it, and I could not read its SMART data without root. To settle it, run this there yourself:\n\n```\nsudo smartctl -a /dev/ada1\n```");
     t.put(Ev::Done);
     t.converse()
@@ -461,14 +541,38 @@ fn nas_scrub(w: &Pretend) -> Vec<Event> {
 
 fn photo_copy(w: &Pretend) -> Vec<Event> {
     let mut t = Tape::new(w, "photo-copy", w.t0 + 40 * M);
-    t.put(open("Copy this year's photos to the NAS and tell me what was already there.", "host", PLAN, "~/Pictures, read only · lando2:/tank/photos, can write"));
+    t.put(open(
+        "Copy this year's photos to the NAS and tell me what was already there.",
+        "host",
+        PLAN,
+        "~/Pictures, read only · lando2:/tank/photos, can write",
+    ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 1_900, 0, 71);
-    t.tool("ran", "rsync -an --itemize-changes ~/Pictures/2026/ lando2:/tank/photos/2026/", 21_000, "exit 0", true, "1,204 files to copy, 8,911 already there", 0);
+    t.tool(
+        "ran",
+        "rsync -an --itemize-changes ~/Pictures/2026/ lando2:/tank/photos/2026/",
+        21_000,
+        "exit 0",
+        true,
+        "1,204 files to copy, 8,911 already there",
+        0,
+    );
     let id = "photo-copy#push".to_string();
-    t.put(Ev::Tool { id: id.clone(), verb: "ran".into(), arg: "rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/".into() });
+    t.put(Ev::Tool {
+        id: id.clone(),
+        verb: "ran".into(),
+        arg: "rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/".into(),
+    });
     t.wait(11 * M);
-    t.put(Ev::ToolEnd { id, end: "outcome unknown".into(), ok: false, out: vec!["no receipt: the connection was lost when this Mac went to sleep".into()], cut: 0, ms: 11 * M });
+    t.put(Ev::ToolEnd {
+        id,
+        end: "outcome unknown".into(),
+        ok: false,
+        out: vec!["no receipt: the connection was lost when this Mac went to sleep".into()],
+        cut: 0,
+        ms: 11 * M,
+    });
     let picked = t.ask(Ask {
         id: "photo-copy/receipt".into(),
         kind: Kind::Unknown,
@@ -487,7 +591,15 @@ fn photo_copy(w: &Pretend) -> Vec<Event> {
     });
     match picked {
         Some(0) => {
-            t.tool("ran", "rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/", 9_000, "exit 0", true, "61 files copied, 10,054 already there", 0);
+            t.tool(
+                "ran",
+                "rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/",
+                9_000,
+                "exit 0",
+                true,
+                "61 files copied, 10,054 already there",
+                0,
+            );
             t.stream(Cost::NotMetered, "All of this year's photos are on the NAS: 10,115 files. 8,911 were already there this morning. The interrupted run had copied 1,143, and the second run brought the last 61.");
             t.put(Ev::Done);
         }
@@ -502,7 +614,12 @@ fn photo_copy(w: &Pretend) -> Vec<Event> {
 
 fn index_notes(w: &Pretend) -> Vec<Event> {
     let mut t = Tape::new(w, "index-notes", w.t0 + 60 * M);
-    t.put(open("Make an index of the reverse engineering notes, one line per file.", "look", PLAN, "~/wiki, read only · no network"));
+    t.put(open(
+        "Make an index of the reverse engineering notes, one line per file.",
+        "look",
+        PLAN,
+        "~/wiki, read only · no network",
+    ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_000, 0, 60);
     t.tool("ran", "fd -e md . raw", 130, "exit 0", true, "212 files", 0);
@@ -521,12 +638,25 @@ fn index_notes(w: &Pretend) -> Vec<Event> {
 
 fn release_notes(w: &Pretend) -> Vec<Event> {
     let mut t = Tape::new(w, "release-notes", w.t0 + 95 * M);
-    t.put(open("Write the notes for 0.2 from the commits since 0.1, then publish the release.", "dev", PLAN, "~/Code/skein, can write there · no network"));
+    t.put(open(
+        "Write the notes for 0.2 from the commits since 0.1, then publish the release.",
+        "dev",
+        PLAN,
+        "~/Code/skein, can write there · no network",
+    ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_700, 0, 45);
     t.tool("ran", "git log --oneline v0.1..HEAD", 60, "exit 0", true, "41 commits", 0);
     t.think(Cost::NotMetered, 6_100, 2_600, 940);
-    t.tool("edited", "notes/0.2.md", 12, "+38 \u{2212}0", true, "+# Skein 0.2\n+\n+Skein can now answer questions about a folder ...\n+(38 lines)", 0);
+    t.tool(
+        "edited",
+        "notes/0.2.md",
+        12,
+        "+38 \u{2212}0",
+        true,
+        "+# Skein 0.2\n+\n+Skein can now answer questions about a folder ...\n+(38 lines)",
+        0,
+    );
     t.put(Ev::Judged {
         what: "Left out four commits that only change evidence files.".into(),
         why: "They change nothing a reader could notice.".into(),
@@ -552,8 +682,19 @@ fn release_notes(w: &Pretend) -> Vec<Event> {
     match picked {
         Some(0) => {
             t.tool("ran", "git push origin v0.2", 1_900, "exit 0", true, " * [new tag]  v0.2 -> v0.2", 0);
-            t.tool("ran", "gh release create v0.2 --notes-file notes/0.2.md dist/*", 4_200, "exit 0", true, "https://github.com/honk-industries/skein/releases/tag/v0.2", 0);
-            t.stream(Cost::NotMetered, "Release 0.2 is published, with two files. The network access ended with this step.");
+            t.tool(
+                "ran",
+                "gh release create v0.2 --notes-file notes/0.2.md dist/*",
+                4_200,
+                "exit 0",
+                true,
+                "https://github.com/honk-industries/skein/releases/tag/v0.2",
+                0,
+            );
+            t.stream(
+                Cost::NotMetered,
+                "Release 0.2 is published, with two files. The network access ended with this step.",
+            );
             t.put(Ev::Done);
         }
         Some(_) => {
@@ -642,9 +783,18 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
         let tout = t.rand(60, 400);
         t.think(cost, 2_400 + i * 3_800, if i == 0 { 0 } else { 2_200 + (i - 1) * 3_800 }, tout);
         if i == 2 && j.fate == Fate::Fails {
-            t.tool("fetched", &format!("{} (page 1)", j.back.sources[0]), 3_000, "refused, 403", false, "This page is only for members.", 0);
+            t.tool(
+                "fetched",
+                &format!("{} (page 1)", j.back.sources[0]),
+                3_000,
+                "refused, 403",
+                false,
+                "This page is only for members.",
+                0,
+            );
             t.put(Ev::Failed {
-                why: "The only source it was given needs a membership. It did not sign up and found no other copy.".into(),
+                why: "The only source it was given needs a membership. It did not sign up and found no other copy."
+                    .into(),
                 way: "Try again, tell it where else to look, or leave it: the question has seven other workers.".into(),
             });
             t.over = true;
@@ -674,7 +824,15 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
                 waits: "Only this worker waits. The others and the lead go on.".into(),
             });
             match picked {
-                Some(0) => t.tool("sent", "street address to rebates.utility.example", 2_100, "ok", true, "Can be combined: yes", 0),
+                Some(0) => t.tool(
+                    "sent",
+                    "street address to rebates.utility.example",
+                    2_100,
+                    "ok",
+                    true,
+                    "Can be combined: yes",
+                    0,
+                ),
                 Some(_) => {}
                 None => {
                     let at = if t.over { t.t } else { Ms::MAX };
@@ -725,7 +883,14 @@ fn swarm(w: &Pretend, s: Swarm) -> Vec<Event> {
         if lead.over {
             break;
         }
-        first.put(Ev::Open { title: title.clone(), role: "reader".into(), route: PAID.into(), reach: "public web pages".into(), question: Some(question), timed: true });
+        first.put(Ev::Open {
+            title: title.clone(),
+            role: "reader".into(),
+            route: PAID.into(),
+            reach: "public web pages".into(),
+            question: Some(question),
+            timed: true,
+        });
         if start > lead.t + 10 * S {
             first.put(Ev::Waiting(format!("the provider allows {at_once} requests at once")));
         }
@@ -762,7 +927,10 @@ fn swarm(w: &Pretend, s: Swarm) -> Vec<Event> {
             lead.t = end;
             lead.turn = end;
             lead.put(Ev::Turn);
-            lead.say(&format!("Late result from {}: both rebates can be combined. The cost above drops by $1,500.", who.rsplit('/').next().unwrap_or("")));
+            lead.say(&format!(
+                "Late result from {}: both rebates can be combined. The cost above drops by $1,500.",
+                who.rsplit('/').next().unwrap_or("")
+            ));
             lead.put(Ev::Done);
         }
     }
@@ -795,7 +963,10 @@ fn heat_pumps(w: &Pretend) -> Vec<Event> {
             None => spare(i, q),
         });
     }
-    let questions = HOUSE.iter().map(|(q, p, _)| Question { text: q.to_string(), positions: p.iter().map(|s| s.to_string()).collect() }).collect();
+    let questions = HOUSE
+        .iter()
+        .map(|(q, p, _)| Question { text: q.to_string(), positions: p.iter().map(|s| s.to_string()).collect() })
+        .collect();
     swarm(w, Swarm {
         name: "heat-pumps",
         title: "What would a heat pump really cost us in this house, and would it cope with January? Use plenty of workers and check the claims against each other.",

@@ -19,13 +19,37 @@ struct Command {
 }
 
 const COMMANDS: &[Command] = &[
-    Command { name: "ask", usage: "[-d] [-m route] [-n name] [-r role] question", options: &["-d", "-m:", "-n:", "-r:", "--after:", "--typed"], takes: &["a question"], run: ask::ask },
+    Command {
+        name: "ask",
+        usage: "[-d] [-m route] [-n name] [-r role] question",
+        options: &["-d", "-m:", "-n:", "-r:", "--after:", "--typed"],
+        takes: &["a question"],
+        run: ask::ask,
+    },
     Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], run: ask::fork },
     Command { name: "list", usage: "[-j]", options: &["-j"], takes: &[], run: desk::list },
-    Command { name: "reply", usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread question", options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--typed"], takes: &["a thread", "a question"], run: ask::reply },
-    Command { name: "retry", usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread", options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:"], takes: &["a thread"], run: ask::retry },
+    Command {
+        name: "reply",
+        usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread question",
+        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--typed"],
+        takes: &["a thread", "a question"],
+        run: ask::reply,
+    },
+    Command {
+        name: "retry",
+        usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread",
+        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:"],
+        takes: &["a thread"],
+        run: ask::retry,
+    },
     Command { name: "search", usage: "string", options: &[], takes: &["a string"], run: desk::search },
-    Command { name: "show", usage: "[-fjl] thread", options: &["-f", "-j", "-l"], takes: &["a thread"], run: desk::show },
+    Command {
+        name: "show",
+        usage: "[-fjl] thread",
+        options: &["-f", "-j", "-l"],
+        takes: &["a thread"],
+        run: desk::show,
+    },
     Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], run: desk::stop },
 ];
 
@@ -101,7 +125,8 @@ fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
     }
     if given.operands.len() != c.takes.len() {
         let takes = if c.takes.is_empty() { "nothing".to_string() } else { c.takes.join(" and ") };
-        let quotes = if given.operands.len() > c.takes.len() && c.takes.contains(&"a question") { ", in quotes" } else { "" };
+        let quotes =
+            if given.operands.len() > c.takes.len() && c.takes.contains(&"a question") { ", in quotes" } else { "" };
         return Err(help(format!("{} takes {takes}{quotes}", c.name)));
     }
     (c.run)(&given)

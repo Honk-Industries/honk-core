@@ -5,8 +5,7 @@
 //! Whatever a command can read, the route may see, so a role only works with the routes it names.
 
 use crate::config::{
-    AuthorityConfig, RouteConfig, RunLimitsConfig, SkeinConfig, StopConfig, ViewConfig,
-    validate_no_duplicate_json_keys,
+    validate_no_duplicate_json_keys, AuthorityConfig, RouteConfig, RunLimitsConfig, SkeinConfig, StopConfig, ViewConfig,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -67,12 +66,7 @@ fn keys(folder: &Path) -> Result<Vec<String>, String> {
 
 /// The settings for one run: a role, on one of its routes, for the folder `here`. Also the name of
 /// that route.
-pub fn settings(
-    folder: &Path,
-    role: &str,
-    route: Option<&str>,
-    here: &Path,
-) -> Result<(SkeinConfig, String), String> {
+pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> Result<(SkeinConfig, String), String> {
     let file: RoleFile = load(folder, "role", role)?;
     let route_name = match route {
         Some(name) if file.routes.iter().any(|r| r == name) => name,
