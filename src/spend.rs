@@ -5,7 +5,7 @@
 //! already sent, or a cost nobody reported, can take the real total past it by any amount.
 
 use crate::config::StopConfig;
-use crate::http_client::{Api, ReplyStatus};
+use crate::http_client::ReplyStatus;
 use crate::journal::{Effect, Outcome, Record, Thread};
 use crate::money::{BillingOutcome, PicoUsd};
 
@@ -36,7 +36,7 @@ impl Spend {
                     }
                 }
                 Record::Intent { id, effect: Effect::Model(m) }
-                    if m.api == Api::Chat && thread.is_open(id) =>
+                    if m.may_cost() && thread.is_open(id) =>
                 {
                     s.unknown += 1
                 }

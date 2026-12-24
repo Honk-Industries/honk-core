@@ -46,10 +46,10 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
     for turn in turns {
         match turn {
             Turn::User(text) => out.push(message("user", text)),
-            Turn::Reply(r) if !r.items.is_empty() && r.response_model.as_deref() == model.as_str() => {
+            Turn::Reply(r, _) if !r.items.is_empty() && r.response_model.as_deref() == model.as_str() => {
                 out.extend(r.items.iter().cloned())
             }
-            Turn::Reply(r) => {
+            Turn::Reply(r, _) => {
                 if !r.text.is_empty() {
                     out.push(message("assistant", &r.text));
                 }

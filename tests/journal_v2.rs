@@ -392,7 +392,7 @@ fn a_record_that_does_not_fit_is_refused_unwritten() {
     };
     assert!(j.append(orphan).is_err());
     assert_eq!(fs::read(path.join("journal.hlog")).unwrap(), before);
-    j.append(Record::Say { text: "still fine".into() }).unwrap();
+    j.append(Record::say("still fine")).unwrap();
 }
 
 /// Written by the last release before v2, with a tool turn and a message stored as a blob.

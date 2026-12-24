@@ -4,7 +4,9 @@
 use serde_json::{json, Value};
 use skein::http_client::{Api, ModelReply, ReplyStatus, ToolCall, ToolCallFunction};
 use skein::journal::{self, Effect, Journal, ModelRequest, Outcome, Record};
+use skein::config::Billing;
 use skein::money::{BillingOutcome, PicoUsd};
+use skein::terms::{Route, Terms};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,6 +32,7 @@ impl Home {
         let dir = self.dir(role, name);
         fs::create_dir_all(&dir).unwrap();
         let mut j = Journal::open_for(&dir, Some(role)).unwrap();
+        j.append(Record::Terms(terms())).unwrap();
         records.into_iter().for_each(|r| j.append(r).unwrap());
         j
     }
@@ -40,6 +43,16 @@ impl Home {
         let o = self.skein(args);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         serde_json::from_slice(&o.stdout).unwrap()
+    }
+    /// The events of a thread, and how it stands.
+    fn events(&self, args: &[&str]) -> (Vec<Value>, Value) {
+        let o = self.skein(args);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let mut lines: Vec<Value> = o.stdout.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_slice(l).unwrap()).collect();
+        assert!(lines.iter().all(|l| l["v"] == 1 && l["thread"].as_str().unwrap().len() == 32));
+        let state = lines.pop().unwrap();
+        assert_eq!(state["event"], "state");
+        (lines, state)
     }
     fn desk(&self) -> BTreeMap<String, Value> {
         let v = self.data(&["desk", "--json"]);
@@ -69,14 +82,20 @@ impl Drop for Home {
     }
 }
 
+fn terms() -> Terms {
+    let route = Route { name: "mock".into(), base_url: "http://127.0.0.1:1".into(), model: "mock".into(), billing: Billing::Local, providers: vec![], effort: None };
+    Terms { folder: "/".into(), system: None, reads: vec![], route }
+}
+
 fn say(text: &str) -> Record {
-    Record::Say { text: text.into() }
+    Record::say(text)
 }
 
 fn request(id: &str) -> Record {
     let effect = Effect::Model(ModelRequest {
         api: Api::Chat,
         base_url: "http://127.0.0.1:1".into(),
+        billing: None,
         system: None,
         params: json!({"model": "mock"}),
         request_sha256: "0".repeat(64),
@@ -160,7 +179,7 @@ fn every_state_is_told_from_the_record() {
     assert_eq!(unknown["go_on"], json!([]));
 
     for name in desk.keys() {
-        let one = h.data(&["open", name, "--json"]);
+        let (_, one) = h.events(&["open", name, "--json"]);
         for field in ["name", "state", "detail", "go_on"] {
             assert_eq!(one[field], desk[name][field], "{name}: {field}");
         }
@@ -178,13 +197,109 @@ fn a_lock_file_is_neither_needed_nor_made() {
     assert!(!lock.exists());
 }
 
+fn kinds(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["event"].as_str().unwrap()).collect()
+}
+
+/// What records mean is worked out here, and front ends only show it.
 #[test]
-fn one_conversation_is_what_export_says() {
+fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
     let h = Home::new();
-    drop(h.thread("look", "aaaa", vec![say("q"), request("a"), answer("a", &"long ".repeat(20_000))]));
-    let dir = h.dir("look", "aaaa");
-    let export = h.data(&["export", "--thread", dir.to_str().unwrap()]);
-    assert_eq!(h.data(&["open", "--json", "aaaa"])["export"], export);
+    let long = "long ".repeat(20_000);
+    let plan = |id: &str| {
+        let Record::Intent { effect: Effect::Model(m), .. } = request(id) else { unreachable!() };
+        Record::Intent { id: id.into(), effect: Effect::Model(ModelRequest { api: Api::Responses, billing: Some(Billing::Subscription), ..m }) }
+    };
+    let priced = |id: &str, billing| {
+        let mut m = ModelReply::without_reply(ReplyStatus::Completed, billing, String::new());
+        (m.text, m.error, m.prompt_tokens) = ("ok".into(), None, Some(7));
+        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
+    };
+    let tool = |id: &str| Record::Intent { id: id.into(), effect: Effect::Tool(command("c")) };
+    let ran = Record::Receipt {
+        id: "t".into(),
+        duration_ms: 0,
+        outcome: Outcome::Tool(journal::ToolResult { ran: true, error: None, content: json!({"output": "x\ny", "exit_code": 3, "omitted_bytes": 9}).to_string() }),
+    };
+    drop(h.thread("look", "aaaa", vec![
+        say("one"), request("a"), reply("a", ReplyStatus::Completed, "I look.", vec![command("c")], None), tool("t"), ran,
+        request("b"), priced("b", BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() }),
+        say("two"), plan("c"), priced("c", BillingOutcome::NotMetered),
+        say("three"), plan("d"),
+        say("four"), request("e"), reply("e", ReplyStatus::Refused, "", vec![], Some("busy")),
+        say("five"), request("f"), answer("f", &long),
+        say("six"), request("g"), tool("lost"),
+    ]));
+    let (events, state) = h.events(&["open", "--json", "aaaa"]);
+    assert_eq!(kinds(&events), [
+        "began", "terms", "said", "model", "request", "reply", "tool", "tool_end", "request", "reply", "finished",
+        "said", "request", "reply", "finished",
+        "said", "request", "lost", "stopped",
+        "said", "request", "reply", "failed",
+        "said", "request", "reply", "finished",
+        "said", "request", "tool", "lost", "lost", "stopped",
+    ]);
+    let of = |kind: &str| events.iter().filter(|e| e["event"] == kind).collect::<Vec<_>>();
+    let costs: Vec<&Value> = of("reply").iter().map(|e| &e["cost"]["kind"]).collect();
+    assert_eq!(costs, ["unknown", "settled", "not_metered", "unknown", "unknown"]);
+    assert_eq!((&of("reply")[1]["cost"]["picos"], &of("reply")[1]["tokens_in"], &of("reply")[1]["tokens_out"]), (&json!(12), &json!(7), &Value::Null));
+    let payers: Vec<&Value> = of("request").iter().map(|e| &e["payer"]).collect();
+    assert_eq!(payers, ["not_recorded", "not_recorded", "plan", "plan", "not_recorded", "not_recorded", "not_recorded"]);
+    // A lost request on a plan owes nothing, another one may. A lost command has no cost.
+    let lost: Vec<&Value> = of("lost").iter().map(|e| &e["cost"]).collect();
+    assert_eq!(lost, [&json!({"kind": "not_metered"}), &json!({"kind": "unknown"}), &Value::Null]);
+    let end = of("tool_end")[0];
+    assert_eq!((&end["ok"], &end["end"], &end["output"], &end["omitted_bytes"], &end["ms"]), (&json!(false), &json!("exit 3"), &json!("x\ny"), &json!(9), &json!(0)));
+    assert_eq!(of("reply")[4]["text"], long.as_str(), "also what is kept beside the log");
+    assert_eq!(of("said")[0]["by"], "owner");
+    assert!(events.iter().filter(|e| e["seq"].is_u64()).all(|e| e["at"].is_u64()), "every record has its time");
+    assert!(of("lost")[2]["seq"].is_null() && of("stopped")[1]["seq"].is_null(), "what is not on record has no number");
+    assert_eq!((&state["state"], &state["resend"]), (&json!("stopped"), &json!(true)));
+
+    // Whoever comes back gets everything after the number he names, in order, and the same end.
+    let from = events[11]["seq"].as_u64().unwrap() - 1;
+    let (rest, again) = h.events(&["open", "aaaa", "--json", "--after", &from.to_string()]);
+    assert_eq!(rest, events[11..]);
+    assert_eq!(again, state);
+}
+
+/// Before times, speakers and terms were recorded. Nothing is made up for such a thread.
+#[test]
+fn an_older_thread_keeps_its_gaps() {
+    let h = Home::new();
+    let dir = h.dir("look", "older");
+    fs::create_dir_all(&dir).unwrap();
+    let zeros = "0".repeat(64);
+    let records = [
+        json!({"kind": "open", "thread": "a".repeat(32), "renderer": 1, "unix_ms": 5, "role": "look"}),
+        json!({"kind": "say", "text": "q"}),
+        json!({"kind": "intent", "id": "a", "effect": {"effect": "model", "api": "responses", "base_url": "https://api.openai.com/v1", "system": null, "params": {"model": "m"}, "request_sha256": zeros, "reserved": 0}}),
+    ];
+    let (mut log, mut prev) = (String::new(), zeros.clone());
+    for (i, r) in records.iter().enumerate() {
+        let (seq, body) = (i + 1, r.to_string());
+        let sha = skein::durability::sha256_hex(format!("HJNL2|{seq}|{prev}|{body}").as_bytes());
+        log += &format!("HJNL2 {seq} {} {prev} {sha}\n{body}\nEND {sha}\n", body.len());
+        prev = sha;
+    }
+    fs::write(dir.join(journal::FILE), &log).unwrap();
+    let before = h.everything();
+    let (events, state) = h.events(&["open", "older", "--json"]);
+    assert_eq!(kinds(&events), ["began", "said", "model", "request", "lost", "stopped"]);
+    assert!(events.iter().all(|e| e.get("at").is_none()), "{events:?}");
+    assert_eq!((&events[0]["version"], &events[1]["by"], &state["folder"]), (&Value::Null, &Value::Null, &Value::Null));
+    assert_eq!(events[3]["payer"], "plan", "the format it was sent in says that much");
+    let ways: Vec<&str> = state["go_on"].as_array().unwrap().iter().map(|w| w["command"].as_str().unwrap()).collect();
+    assert!(ways.iter().all(|w| w.contains("--here")), "{ways:?}");
+    assert_eq!(h.everything(), before);
+
+    // A fork says where it comes from, and still makes up nothing for what it copied.
+    let fork = h.skein(&["fork", "--thread", "older"]);
+    let new = String::from_utf8(fork.stdout).unwrap().trim().to_string();
+    let export = h.data(&["export", "--thread", h.dir("look", &new).to_str().unwrap()]);
+    assert_eq!(export["records"][0]["forked_from"], json!({"thread": "a".repeat(32), "records": 2}));
+    assert_eq!(export["records"][1], records[1]);
+    assert!(export["records"][0]["at"].is_u64());
 }
 
 #[test]
@@ -197,7 +312,8 @@ fn two_roles_can_use_one_name_and_the_order_is_that_of_their_beginning() {
     let v = h.data(&["desk", "--json"]);
     let names: Vec<&str> = v["assignments"].as_array().unwrap().iter().map(|a| a["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["look:bbbb", "dev:bbbb", "aaaa"]);
-    assert_eq!(h.data(&["open", "dev:bbbb", "--json"])["asked"], "dev");
+    assert_eq!(h.events(&["open", "dev:bbbb", "--json"]).1["asked"], "dev");
+    assert_eq!(h.events(&["open", "aa", "--json"]).1["name"], "aaaa", "a beginning is enough if nothing else has it");
     assert!(h.desk()["dev:bbbb"]["go_on"][0]["command"].as_str().unwrap().contains("--role dev --thread bbbb"));
     assert!(!h.skein(&["open", "bbbb", "--json"]).status.success(), "it does not choose between them");
 }
@@ -227,6 +343,6 @@ fn a_reader_that_stops_and_a_missing_application_are_no_crash() {
     let alone = h.0.join("skein");
     fs::copy(env!("CARGO_BIN_EXE_skein"), &alone).unwrap();
     let o = Command::new(&alone).args(["desk"]).env("HOME", &h.0).output().unwrap();
-    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("skein-app"));
 }

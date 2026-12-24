@@ -41,6 +41,9 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// A model's reasoning as it came, for the same model (OpenRouter).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_details: Vec<Value>,
 }
 
 impl ChatMessage {
@@ -51,6 +54,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: None,
             name: None,
+            reasoning_details: Vec::new(),
         }
     }
 
@@ -61,6 +65,7 @@ impl ChatMessage {
             tool_calls: Some(calls),
             tool_call_id: None,
             name: None,
+            reasoning_details: Vec::new(),
         }
     }
 
@@ -75,6 +80,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: Some(call_id.into()),
             name: Some(name.into()),
+            reasoning_details: Vec::new(),
         }
     }
 
@@ -94,7 +100,7 @@ impl ChatMessage {
                 n += tc.id.len() + tc.kind.len() + tc.function.name.len() + tc.function.arguments.len() + 32;
             }
         }
-        n
+        n + self.reasoning_details.iter().map(|r| r.to_string().len() + 1).sum::<usize>()
     }
 }
 
@@ -159,7 +165,8 @@ pub struct ModelReply {
     pub billing: BillingOutcome,
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
-    /// The reply's own output items, for the Responses API only. They go back to the same model.
+    /// What goes back to the same model as it came: the output items of the Responses API, or the
+    /// reasoning beside a chat message.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Value>,
     /// The provider's id for the request, for support questions.
@@ -234,6 +241,11 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     }
     if !route.provider_only.is_empty() {
         p["provider"] = json!({"only": route.provider_only, "allow_fallbacks": false});
+    }
+    if let Some(effort) = &route.reasoning_effort {
+        p["reasoning"] = json!({"effort": effort});
+        // Otherwise a provider that does not know it may ignore it without a word.
+        p["provider"]["require_parameters"] = json!(true);
     }
     p
 }
@@ -381,8 +393,17 @@ pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(false).timeout(timeout).build()
 }
 
+/// The cost of a request nobody reported anything about.
+pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
+    match api {
+        Api::Chat => BillingOutcome::Unknown { reason: reason.to_string(), reported_cost_picos: None },
+        Api::Responses => BillingOutcome::NotMetered,
+    }
+}
+
 /// Send ONE request and wait for its reply: no retry, no redirect, no proxy.
 /// Every failure is a reply too, so the caller always has something to record.
+/// `line` hears each line of a stream as it comes in, before anything about it is known.
 pub fn dispatch(
     route: &RouteConfig,
     api_key: Option<&str>,
@@ -390,6 +411,7 @@ pub fn dispatch(
     body: &[u8],
     max_sane_picos: Option<PicoUsd>,
     timeout: Duration,
+    line: &mut dyn FnMut(&[u8]),
 ) -> ModelReply {
     let api = Api::of(route);
     let path = match api {
@@ -413,10 +435,6 @@ pub fn dispatch(
         req = req.set("session-id", session);
     }
 
-    let unknown = |reason: String| match api {
-        Api::Chat => BillingOutcome::Unknown { reason, reported_cost_picos: None },
-        Api::Responses => BillingOutcome::NotMetered,
-    };
     let request_id = |resp: &ureq::Response| resp.header("x-oai-request-id").map(str::to_string);
     // The client reports an unfollowed redirect as success. Only 2xx can carry an answer.
     let sent = match req.send_bytes(body) {
@@ -430,7 +448,8 @@ pub fn dispatch(
             let sse = route.stream
                 && resp.content_type().to_ascii_lowercase().contains("text/event-stream");
             // Only chat streams end with [DONE]. A Responses stream is read to its real end.
-            let (raw, cut) = read_reply(resp.into_reader(), sse && api == Api::Chat);
+            let mut nobody = |_: &[u8]| {};
+            let (raw, cut) = read_reply(resp.into_reader(), sse && api == Api::Chat, if sse { line } else { &mut nobody });
             let mut reply = match api {
                 Api::Chat => {
                     parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos)
@@ -444,12 +463,12 @@ pub fn dispatch(
         }
         Err(ureq::Error::Status(status, resp)) => {
             let id = request_id(&resp);
-            let (raw, _) = read_reply(resp.into_reader(), false);
+            let (raw, _) = read_reply(resp.into_reader(), false, &mut |_| {});
             let error = match api {
                 Api::Chat => raw.chars().take(400).collect(),
                 Api::Responses => responses::explain_http(status, &raw),
             };
-            let billing = unknown(format!("http_error_{status}"));
+            let billing = unknown_cost(api, &format!("http_error_{status}"));
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
             reply.http_status = Some(status);
             reply.request_id = id;
@@ -458,7 +477,7 @@ pub fn dispatch(
         }
         Err(ureq::Error::Transport(t)) => {
             let error = format!("http_transport_error: {t}");
-            ModelReply::without_reply(ReplyStatus::NoReply, unknown(error.clone()), error)
+            ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(api, &error), error)
         }
     };
     match api_key {
@@ -489,7 +508,7 @@ fn repeats_key(reply: &ModelReply, key: &str) -> bool {
 }
 
 /// Read a reply to its end, or to `[DONE]` for a stream. Keeps what arrived before an error.
-fn read_reply(reader: impl Read, sse: bool) -> (String, Option<String>) {
+fn read_reply(reader: impl Read, sse: bool, line: &mut dyn FnMut(&[u8])) -> (String, Option<String>) {
     let mut lines = BufReader::new(reader.take(MAX_REPLY_BYTES));
     let mut raw = Vec::new();
     let cut = loop {
@@ -497,7 +516,7 @@ fn read_reply(reader: impl Read, sse: bool) -> (String, Option<String>) {
         match lines.read_until(b'\n', &mut raw) {
             Ok(0) => break None,
             Ok(_) if sse && raw[start..].trim_ascii() == b"data: [DONE]" => break None,
-            Ok(_) => {}
+            Ok(_) => line(&raw[start..]),
             Err(e) => break Some(format!("reply interrupted: {e}")),
         }
     };
@@ -603,6 +622,7 @@ struct Parts {
     usage: Option<Value>,
     text: Option<String>,
     tool_calls: Vec<ToolCall>,
+    reasoning: Vec<Value>,
     finish: Option<String>,
 }
 
@@ -652,6 +672,32 @@ impl CallPieces {
     }
 }
 
+/// Pieces of reasoning belong together by their index and kind. Texts go on, other fields stand.
+fn add_reasoning(all: &mut Vec<Value>, pieces: &Value) -> Result<(), String> {
+    let pieces = match pieces {
+        Value::Null => return Ok(()),
+        Value::Array(p) => p,
+        _ => return Err("invalid reasoning_details: expected array".into()),
+    };
+    for piece in pieces {
+        let new = piece.as_object().ok_or("invalid reasoning_details: not an object")?;
+        let same = |v: &&mut Value| v["index"] == piece["index"] && v["type"] == piece["type"];
+        let Some(Value::Object(old)) = all.last_mut().filter(same) else {
+            all.push(piece.clone());
+            continue;
+        };
+        for (k, v) in new.iter().filter(|(_, v)| !v.is_null()) {
+            match (old.get_mut(k), v) {
+                (Some(Value::String(s)), Value::String(more)) if ["text", "summary", "data"].contains(&k.as_str()) => s.push_str(more),
+                _ => {
+                    old.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Parts {
     /// Take the fields that any reply object can carry. Reports an error sent inside a 200.
     fn absorb(&mut self, obj: &Value) -> Result<(), String> {
@@ -681,6 +727,7 @@ impl Parts {
         let finish = optional_str(&val["choices"][0]["finish_reason"], "finish_reason")?;
         self.finish = (!finish.is_empty()).then(|| finish.to_string());
         self.tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
+        add_reasoning(&mut self.reasoning, &msg["reasoning_details"])?;
         self.text = match &msg["content"] {
             Value::String(s) => Some(s.clone()),
             Value::Null => None,
@@ -708,6 +755,7 @@ impl Parts {
             let obj = reply_object(data)?;
             self.absorb(&obj)?;
             let choice = &obj["choices"][0];
+            add_reasoning(&mut self.reasoning, &choice["delta"]["reasoning_details"])?;
             let content = &choice["delta"]["content"];
             if !content.is_null() {
                 self.text.get_or_insert_default().push_str(optional_str(content, "content")?);
@@ -778,7 +826,7 @@ fn parse_reply(
         billing,
         text: p.text.unwrap_or_default(),
         tool_calls: p.tool_calls,
-        items: Vec::new(),
+        items: p.reasoning,
         request_id: None,
         raw: String::new(),
         error,

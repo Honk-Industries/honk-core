@@ -8,21 +8,23 @@ use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLi
 use crate::credential::{is_credential, read_key};
 use crate::exec::{End, View};
 use crate::durability::{sha256_hex, trigger_sigkill};
+use crate::follow::{heed, Live};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
 };
-use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, ToolResult, Watch};
+use crate::interrupt::{is_cancelled, send_and_heed};
+use crate::journal::{self, render, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::ledger::{self, OpLedgerState, SettleResult};
 use crate::money::{compute_candidate_max_picos, BillingOutcome, PicoUsd};
 use crate::plan;
 use crate::policy::{evaluate_read_policy, PolicyDecision};
 use crate::sandbox::execute_confined_read;
 use crate::spend::Spend;
+use crate::terms::Terms;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Narrow test-only crash-injection points covering EVERY pair of B3 steps (1->2..5->6)
@@ -102,41 +104,6 @@ pub struct ReconcileReport {
     pub uncertain_intents_without_receipt: Vec<String>,
 }
 
-static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-/// The first signal asks the run to stop at the next safe boundary. A second one ends the
-/// process at once; the journal then shows the interrupted effect as unknown.
-extern "C" fn handle_cancel_signal(sig: libc::c_int) {
-    if CANCEL_REQUESTED.swap(true, Ordering::SeqCst) {
-        unsafe { libc::_exit(128 + sig) };
-    }
-}
-
-/// Install POSIX SIGINT/SIGTERM handlers that request cancellation strictly at safe boundaries.
-/// Uses SA_RESTART so in-flight durable log writes finish cleanly before aborting at the boundary.
-pub fn install_signal_handlers() {
-    unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_cancel_signal as *const () as usize;
-        sa.sa_flags = libc::SA_RESTART;
-        libc::sigemptyset(&mut sa.sa_mask);
-        let _ = libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        let _ = libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-    }
-}
-
-pub fn reset_cancel_flag() {
-    CANCEL_REQUESTED.store(false, Ordering::SeqCst);
-}
-
-pub fn request_cancel() {
-    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
-}
-
-pub fn is_cancelled() -> bool {
-    CANCEL_REQUESTED.load(Ordering::SeqCst)
-}
-
 /// Narrow deterministic test hook for safe-boundary cancellation verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelBoundary {
@@ -208,6 +175,32 @@ fn apply_prompt_transform_overhead(
     u64::try_from(ceiled).map_err(|_| "prompt transformation bound overflow".to_string())
 }
 
+/// Why a run ended without an answer.
+struct Ended {
+    why: Why,
+    error: String,
+}
+
+impl From<String> for Ended {
+    fn from(error: String) -> Self {
+        Self { why: Why::Failed, error }
+    }
+}
+
+impl From<&str> for Ended {
+    fn from(error: &str) -> Self {
+        error.to_string().into()
+    }
+}
+
+fn limit(error: String) -> Ended {
+    Ended { why: Why::Limit, error }
+}
+
+fn stopped(error: String) -> Ended {
+    Ended { why: Why::Stopped, error }
+}
+
 struct Step {
     reply: ModelReply,
     reserved: PicoUsd,
@@ -229,7 +222,7 @@ fn strict_cap_bound(cfg: &SkeinConfig, records: &[Record]) -> Result<Bound, Stri
     }
     let pb = cfg.validated_pricing_bound()?.ok_or("missing pricing_bound under strict cap")?;
     let prompt = apply_prompt_transform_overhead(
-        conservative_prompt_tokens_upper(&render(cfg.system_prompt.as_deref(), records)),
+        conservative_prompt_tokens_upper(&render(cfg.system_prompt.as_deref(), &cfg.route.model, records)),
         pb.prompt_transform_overhead_bps,
     )?;
     if prompt > pb.max_prompt_tokens {
@@ -285,16 +278,21 @@ fn ledger_lineage(j: &Journal) -> (String, HashSet<String>) {
     (format!("thread:{}", t.id()), present)
 }
 
-/// One model call, from intent to settled receipt. The only way Skein sends inference.
-fn call_model(
-    cfg: &SkeinConfig,
-    api_key: Option<&str>,
-    id: &str,
-    tools: &[Value],
-    j: &mut Journal,
+/// How a model call is made, apart from what it says.
+struct Call<'a> {
+    cfg: &'a SkeinConfig,
+    api_key: Option<&'a str>,
+    tools: &'a [Value],
     crash_step: CrashStep,
-    timeout: Duration,
-) -> Result<Step, String> {
+    /// Where the text is shown while it comes in, for a stored thread.
+    live: Option<&'a Path>,
+    /// Being asked to stop does not wait for the reply.
+    prompt_stop: bool,
+}
+
+/// One model call, from intent to settled receipt. The only way Skein sends inference.
+fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Result<Step, String> {
+    let Call { cfg, api_key, tools, crash_step, live, prompt_stop } = *call;
     let api = Api::of(&cfg.route);
     let params = api.params(&cfg.route, tools);
     let records = &j.thread().records;
@@ -313,6 +311,7 @@ fn call_model(
     let request = ModelRequest {
         api,
         base_url: cfg.route.base_url.clone(),
+        billing: Some(cfg.route.billing),
         system: cfg.system_prompt.clone(),
         params,
         request_sha256: request_sha256.clone(),
@@ -360,7 +359,14 @@ fn call_model(
     } else {
         PicoUsd::from_picos(bound.max.as_picos().saturating_mul(10)).ok()
     };
-    let mut reply = dispatch(&cfg.route, api_key, j.thread().id(), &body, sane, timeout);
+    let request_bytes = body.len();
+    let mut text = Live::begin(live, id, api_key, api);
+    let session = j.thread().id();
+    let mut reply = if prompt_stop {
+        send_and_heed(cfg, api_key, session, body, sane, timeout, text)
+    } else {
+        dispatch(&cfg.route, api_key, session, &body, sane, timeout, &mut |l| text.hear(l))
+    };
     if crash_step == CrashStep::AfterDispatchBeforeReceipt {
         trigger_sigkill();
     }
@@ -400,7 +406,9 @@ fn call_model(
     if let Some(http) = reply.http_status.filter(|_| reply.status == ReplyStatus::Refused) {
         errors = vec![format!("upstream HTTP {http}: {}", errors.join("; "))];
     }
-    if let Err(e) = j.append(receipt(&reply)) {
+    let kept = j.append(receipt(&reply));
+    Live::end(live);
+    if let Err(e) = kept {
         // Without a durable receipt the outcome is unknown, so any reservation stays held.
         errors.push(format!("failed to persist receipt: {e}"));
         return Err(errors.join("; "));
@@ -421,7 +429,7 @@ fn call_model(
         }
     }
     if errors.is_empty() {
-        Ok(Step { reply, reserved: bound.max, request_bytes: body.len(), request_sha256 })
+        Ok(Step { reply, reserved: bound.max, request_bytes, request_sha256 })
     } else {
         Err(errors.join("; "))
     }
@@ -585,9 +593,18 @@ pub struct Extras<'a> {
     /// The operator accepts, for this run, earlier costs that nobody can estimate.
     pub accept_unknown_cost: bool,
     pub watch: Option<Watch>,
+    /// What the thread goes by from now on, and what it went by when that was worked out.
+    pub terms: Option<(Terms, Option<Terms>)>,
+    /// What belongs to the message of `Go::Say`: whose it is, what was piped in beside it, and the
+    /// number of the request that brought it.
+    pub by: Option<Speaker>,
+    pub piped: Option<String>,
+    pub request: Option<String>,
+    /// Let others follow this run and stop it, and do not wait for a reply once it is stopped.
+    pub attended: bool,
 }
 
-/// Run a thread until it needs the operator.
+/// Run a thread until it needs the operator. How it ended is on record, if anything was begun.
 pub fn execute(
     cfg: &SkeinConfig,
     op_id: &str,
@@ -636,6 +653,7 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
+    let Extras { watch, terms, by, piped, request, attended, accept_unknown_cost, .. } = extras;
     let mut j = match place {
         None => Journal::in_memory()?,
         Some((dir, anchors)) => {
@@ -647,129 +665,175 @@ pub fn execute(
             j
         }
     };
-    if let Some(watch) = extras.watch {
+    // Now that nobody else can write: what was worked out before must still be true.
+    if let Some((_, seen)) = &terms {
+        if j.thread().terms() != seen.as_ref() {
+            return Err("the thread was changed by somebody else just now; try again".to_string());
+        }
+    }
+    if request.as_deref().is_some_and(|r| j.thread().has_request(r)) {
+        return Err(TAKEN_ALREADY.to_string());
+    }
+    let live = place.map(|(dir, _)| dir);
+    if let (Some(dir), true) = (live, attended) {
+        heed(dir)?;
+    }
+    if let Some(watch) = watch {
         j.watch(watch);
     }
     // A run that got as far as a renewal has already recorded its message.
     if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
+    let new_terms = terms.map(|t| t.0).filter(|t| j.thread().terms() != Some(t));
     match go {
-        Go::Say(text) => j.append(Record::Say { text: text.to_string() })?,
+        Go::Say(text) => {
+            if let Some(t) = new_terms {
+                j.append(Record::Terms(t))?;
+            }
+            let by = by.or(Some(Speaker::Owner));
+            j.append(Record::Say { text: text.to_string(), by, piped, request })?
+        }
         Go::Continue if j.thread().last_call_unanswered() => {
             return Err("the last model call gave no usable reply and may have been paid for: \
                         use --resend to send it again, or --prompt to say something else"
                 .to_string())
         }
-        Go::Continue | Go::Resend => {}
-    }
-    if let Some(file) = cfg.route.credential_file.as_deref() {
-        // Only an expired ChatGPT sign-in gets here without a key.
-        if api_key.is_none() && j.thread().next() != Next::Wait {
-            api_key = Some(renew_sign_in(cfg, file, op_id, &mut j, max_wall)?);
+        Go::Continue | Go::Resend if j.thread().next() == Next::Wait => {
+            return Err("nothing to continue: this thread is waiting for a message".to_string())
+        }
+        Go::Continue | Go::Resend => {
+            if let Some(t) = new_terms {
+                j.append(Record::Terms(t))?;
+            }
         }
     }
+    let mut run = || -> Result<RunOutcome, Ended> {
+        if let Some(file) = cfg.route.credential_file.as_deref() {
+            // Only an expired ChatGPT sign-in gets here without a key.
+            if api_key.is_none() {
+                api_key = Some(renew_sign_in(cfg, file, op_id, &mut j, max_wall)?);
+            }
+        }
 
-    let mut requests: u32 = 0;
-    let mut tool_calls: u32 = 0;
-    let mut summaries: Vec<ToolExecutionSummary> = Vec::new();
-    let mut settled = Some(PicoUsd::ZERO);
-    let mut last: Option<Step> = None;
-    loop {
-        match j.thread().next() {
-            Next::Wait => {
-                let step = last.ok_or("nothing to continue: this thread is waiting for a message")?;
-                let r = step.reply;
-                return Ok(RunOutcome {
-                    op_id: op_id.to_string(),
-                    assistant_text: r.text,
-                    http_status: r.http_status.unwrap_or(0),
-                    response_provider: r.response_provider,
-                    response_model: r.response_model,
-                    prompt_tokens: r.prompt_tokens,
-                    cached_tokens: r.cached_tokens,
-                    completion_tokens: r.completion_tokens,
-                    reasoning_tokens: r.reasoning_tokens,
-                    candidate_max_picos: step.reserved,
-                    billing: r.billing,
-                    wire_request_bytes: step.request_bytes,
-                    wire_request_sha256: step.request_sha256,
-                    requests_executed: with_tools.then_some(requests),
-                    tool_executions: with_tools.then_some(summaries),
-                    total_billing_settled_picos: settled.filter(|_| with_tools),
-                });
-            }
-            Next::CallModel => {
-                if tool_calls > 0 {
-                    check_cancel(
-                        CancelBoundary::AfterToolBeforeFinalRequest,
-                        cancel_at,
-                        "after_tool_before_final_request",
-                    )?;
+        let mut requests: u32 = 0;
+        let mut tool_calls: u32 = 0;
+        let mut summaries: Vec<ToolExecutionSummary> = Vec::new();
+        let mut settled = Some(PicoUsd::ZERO);
+        let mut last: Option<Step> = None;
+        loop {
+            match j.thread().next() {
+                Next::Wait => {
+                    let step = last.ok_or("nothing to continue: this thread is waiting for a message")?;
+                    let r = step.reply;
+                    return Ok(RunOutcome {
+                        op_id: op_id.to_string(),
+                        assistant_text: r.text,
+                        http_status: r.http_status.unwrap_or(0),
+                        response_provider: r.response_provider,
+                        response_model: r.response_model,
+                        prompt_tokens: r.prompt_tokens,
+                        cached_tokens: r.cached_tokens,
+                        completion_tokens: r.completion_tokens,
+                        reasoning_tokens: r.reasoning_tokens,
+                        candidate_max_picos: step.reserved,
+                        billing: r.billing,
+                        wire_request_bytes: step.request_bytes,
+                        wire_request_sha256: step.request_sha256,
+                        requests_executed: with_tools.then_some(requests),
+                        tool_executions: with_tools.then_some(summaries),
+                        total_billing_settled_picos: settled.filter(|_| with_tools),
+                    });
                 }
-                if cfg.spends_money() {
-                    Spend::of(j.thread())?.may_go_on(&cfg.stop.clone().unwrap_or_default(), extras.accept_unknown_cost)?;
-                }
-                if requests >= max_requests {
-                    return Err(format!(
-                        "request_limit_exceeded: reached limits.max_requests={max_requests}"
-                    ));
-                }
-                let timeout = Duration::from_secs(cfg.route.timeout_seconds)
-                    .min(check_wall_remaining(start, max_wall)?);
-                requests += 1;
-                let id = model_id(requests);
-                let step =
-                    call_model(cfg, api_key.as_deref(), &id, &tools, &mut j, crash_step, timeout)?;
-                settled = match (settled, &step.reply.billing) {
-                    (Some(sum), BillingOutcome::Settled { cost_picos }) => {
-                        Some(sum.checked_add(*cost_picos)?)
+                Next::CallModel => {
+                    if tool_calls > 0 {
+                        check_cancel(
+                            CancelBoundary::AfterToolBeforeFinalRequest,
+                            cancel_at,
+                            "after_tool_before_final_request",
+                        )
+                        .map_err(stopped)?;
                     }
-                    (sum, BillingOutcome::VerifiedZero { .. }) => sum,
-                    _ => None,
-                };
-                last = Some(step);
-            }
-            Next::RunTools(calls) => {
-                for call in calls {
-                    check_cancel(CancelBoundary::BeforeToolExec, cancel_at, "before_tool_exec")?;
-                    let wall = check_wall_remaining(start, max_wall)?;
-                    tool_calls += 1;
-                    let id = format!("{op_id}-t{tool_calls}");
-                    j.append(Record::Intent {
-                        id: id.clone(),
-                        effect: Effect::Tool(call.clone()),
-                    })?;
-                    if crash_step == CrashStep::AfterToolIntentBeforeExec {
-                        trigger_sigkill();
+                    if cfg.spends_money() {
+                        Spend::of(j.thread())?.may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost).map_err(limit)?;
                     }
-                    let began = Instant::now();
-                    let (result, summary) = if tool_calls > limits.max_tool_calls {
-                        let error = format!(
-                            "tool_call_limit_exceeded: this run allows {} tool call(s)",
-                            limits.max_tool_calls
-                        );
-                        let content = json!({"error": error}).to_string();
-                        (ToolResult { ran: false, error: Some(error), content }, None)
-                    } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
-                        (run_exec(view, &call, wall), None)
-                    } else {
-                        run_read(cfg, &id, &call, wall)
+                    if requests >= max_requests {
+                        return Err(limit(format!(
+                            "request_limit_exceeded: reached limits.max_requests={max_requests}"
+                        )));
+                    }
+                    let timeout = Duration::from_secs(cfg.route.timeout_seconds)
+                        .min(check_wall_remaining(start, max_wall).map_err(limit)?);
+                    requests += 1;
+                    let id = model_id(requests);
+                    let call = Call { cfg, api_key: api_key.as_deref(), tools: &tools, crash_step, live, prompt_stop: attended };
+                    let step = call_model(&call, &id, &mut j, timeout)
+                        .map_err(|error| Ended { why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed }, error })?;
+                    settled = match (settled, &step.reply.billing) {
+                        (Some(sum), BillingOutcome::Settled { cost_picos }) => {
+                            Some(sum.checked_add(*cost_picos)?)
+                        }
+                        (sum, BillingOutcome::VerifiedZero { .. }) => sum,
+                        _ => None,
                     };
-                    if crash_step == CrashStep::AfterToolExecBeforeReceipt {
-                        trigger_sigkill();
+                    last = Some(step);
+                }
+                Next::RunTools(calls) => {
+                    for call in calls {
+                        check_cancel(CancelBoundary::BeforeToolExec, cancel_at, "before_tool_exec").map_err(stopped)?;
+                        let wall = check_wall_remaining(start, max_wall).map_err(limit)?;
+                        tool_calls += 1;
+                        let id = format!("{op_id}-t{tool_calls}");
+                        j.append(Record::Intent {
+                            id: id.clone(),
+                            effect: Effect::Tool(call.clone()),
+                        })?;
+                        if crash_step == CrashStep::AfterToolIntentBeforeExec {
+                            trigger_sigkill();
+                        }
+                        let began = Instant::now();
+                        let (result, summary) = if tool_calls > limits.max_tool_calls {
+                            let error = format!(
+                                "tool_call_limit_exceeded: this run allows {} tool call(s)",
+                                limits.max_tool_calls
+                            );
+                            let content = json!({"error": error}).to_string();
+                            (ToolResult { ran: false, error: Some(error), content }, None)
+                        } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
+                            (run_exec(view, &call, wall), None)
+                        } else {
+                            run_read(cfg, &id, &call, wall)
+                        };
+                        if crash_step == CrashStep::AfterToolExecBeforeReceipt {
+                            trigger_sigkill();
+                        }
+                        j.append(Record::Receipt {
+                            id,
+                            duration_ms: began.elapsed().as_millis() as u64,
+                            outcome: Outcome::Tool(result),
+                        })?;
+                        summaries.extend(summary);
                     }
-                    j.append(Record::Receipt {
-                        id,
-                        duration_ms: began.elapsed().as_millis() as u64,
-                        outcome: Outcome::Tool(result),
-                    })?;
-                    summaries.extend(summary);
                 }
             }
         }
-    }
+    };
+    let done = run();
+    done.map_err(|Ended { why, error }| {
+        // A reply that says itself why it is no answer needs no second record.
+        let said = why == Why::Failed
+            && matches!(j.thread().records.last(), Some(Record::Receipt { outcome: Outcome::Model(_) | Outcome::Renewal { .. }, .. }));
+        if attended && !said {
+            let detail = if why == Why::Stopped { "you stopped it".to_string() } else { error.clone() };
+            // If even this cannot be written, the thread says that it broke off, which is true.
+            let _ = j.append(Record::End { why, detail });
+        }
+        error
+    })
 }
+
+/// A front end sent the same request twice.
+pub const TAKEN_ALREADY: &str = "this request was taken already; nothing was done a second time";
 
 /// Settle ledger reservations from journal receipts, after a run died between the two.
 /// Sends nothing, and changes nothing when repeated.

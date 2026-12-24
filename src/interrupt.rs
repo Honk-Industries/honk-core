@@ -1,0 +1,107 @@
+//! Being asked to stop: signals, and a request that is not waited for any longer once somebody has.
+
+use crate::config::SkeinConfig;
+use crate::follow::Live;
+use crate::http_client::{dispatch, unknown_cost, Api, ModelReply, ReplyStatus};
+use crate::money::{BillingOutcome, PicoUsd};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::Duration;
+
+static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Both ends of a pipe that wakes whoever waits for a reply. Made once and never closed, so that a
+/// late signal cannot write into some other file.
+static WAKE: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
+
+fn wake() {
+    let fd = WAKE[1].load(Ordering::SeqCst);
+    if fd >= 0 {
+        unsafe { libc::write(fd, b"!".as_ptr().cast(), 1) };
+    }
+}
+
+/// The first signal asks the run to stop at the next safe boundary. A second one ends the
+/// process at once; the journal then shows the interrupted effect as unknown.
+extern "C" fn handle_cancel_signal(sig: libc::c_int) {
+    if CANCEL_REQUESTED.swap(true, Ordering::SeqCst) {
+        unsafe { libc::_exit(128 + sig) };
+    }
+    wake();
+}
+
+/// Install POSIX SIGINT/SIGTERM handlers that request cancellation strictly at safe boundaries.
+/// Uses SA_RESTART so in-flight durable log writes finish cleanly before aborting at the boundary.
+pub fn install_signal_handlers() {
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = handle_cancel_signal as *const () as usize;
+        sa.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut sa.sa_mask);
+        let _ = libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+        let _ = libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+    }
+}
+
+pub fn reset_cancel_flag() {
+    CANCEL_REQUESTED.store(false, Ordering::SeqCst);
+}
+
+pub fn request_cancel() {
+    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
+}
+
+pub fn is_cancelled() -> bool {
+    CANCEL_REQUESTED.load(Ordering::SeqCst)
+}
+
+/// Send a request and wait for the reply. If the operator asks to stop meanwhile, the rest of the
+/// reply is not waited for: what had arrived is kept, and the request counts as sent.
+pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &str, body: Vec<u8>, sane: Option<PicoUsd>, timeout: Duration, mut live: Live) -> ModelReply {
+    if WAKE[0].load(Ordering::SeqCst) < 0 {
+        let mut fds = [0; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            let error = format!("nothing was sent: no pipe to wait on: {}", std::io::Error::last_os_error());
+            let billing = BillingOutcome::VerifiedZero { reason: "not_sent".into() };
+            return ModelReply::without_reply(ReplyStatus::NotSent, billing, error);
+        }
+        for (fd, slot) in fds.into_iter().zip(&WAKE) {
+            unsafe {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
+            }
+            slot.store(fd, Ordering::SeqCst);
+        }
+    }
+    let so_far = live.text();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (route, key, session) = (cfg.route.clone(), api_key.map(str::to_string), session.to_string());
+    std::thread::spawn(move || {
+        let _ = tx.send(dispatch(&route, key.as_deref(), &session, &body, sane, timeout, &mut |l| live.hear(l)));
+        wake();
+    });
+    loop {
+        match rx.try_recv() {
+            Ok(reply) => return reply,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(e) => {
+                let error = format!("the reply could not be read: {e}");
+                return ModelReply::without_reply(ReplyStatus::NoReply, unknown_cost(Api::of(&cfg.route), &error), error);
+            }
+        }
+        if is_cancelled() {
+            let error = "you stopped it while the reply was on its way".to_string();
+            let mut reply = ModelReply::without_reply(ReplyStatus::Incomplete, unknown_cost(Api::of(&cfg.route), &error), error);
+            reply.text = so_far.lock().map(|t| t.clone()).unwrap_or_default();
+            if api_key.is_some_and(|k| !k.is_empty() && reply.text.contains(k)) {
+                reply.text.clear();
+            }
+            return reply;
+        }
+        let fd = WAKE[0].load(Ordering::SeqCst);
+        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        unsafe {
+            libc::poll(&mut p, 1, -1);
+            let mut taken = [0u8; 16];
+            libc::read(fd, taken.as_mut_ptr().cast(), taken.len());
+        }
+    }
+}

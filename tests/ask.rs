@@ -278,7 +278,7 @@ fn two_copies_at_once_cannot_both_go_on() {
         drop(Journal::open_for(&folders[0], Some("look")).unwrap());
         fs::create_dir_all(&folders[1]).unwrap();
         fs::copy(folders[0].join(journal::FILE), folders[1].join(journal::FILE)).unwrap();
-        let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap();
+        let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap().0;
         let start = std::sync::Barrier::new(2);
         let done = thread::scope(|s| {
             let runs = folders.each_ref().map(|dir| {
@@ -382,7 +382,7 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     home.write("routes/near.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "metered"}));
     home.write("roles/look.json", &json!({"routes": ["plan", "paid", "near"], "view": {"read": [".", "/usr/share"]},
         "limits": {"max_requests": 30, "max_tool_calls": 60, "max_wall_seconds": 900}, "stop": {"stop_usd": "2.00"}}));
-    let load = |route| settings(&home.config(), "look", route, &here);
+    let load = |route| settings(&home.config(), "look", route, &here).map(|s| s.0);
     let first = load(None).unwrap();
     assert_eq!(first.view.unwrap().read, [here.to_str().unwrap(), "/usr/share"]);
     assert!(first.stop.is_none(), "money limits do not apply to a plan");
@@ -430,6 +430,7 @@ fn call(id: &str, api: Api, billing: Option<BillingOutcome>) -> Vec<Record> {
     let request = ModelRequest {
         api,
         base_url: "x".into(),
+        billing: None,
         system: None,
         params: json!({}),
         request_sha256: "x".into(),
@@ -496,7 +497,7 @@ fn a_paid_run_stops_at_the_line_before_sending() {
     home.write("routes/paid.json", &json!({"base_url": "https://skein-test.invalid/v1", "model": "m",
         "billing": "metered", "credential_file": key}));
     home.write("roles/look.json", &json!({"routes": ["paid"]}));
-    let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap();
+    let cfg = settings(&home.config(), "look", None, Path::new("/")).unwrap().0;
     let dir = home.0.join("t");
     let mut j = Journal::open(&dir).unwrap();
     let paid = BillingOutcome::Settled { cost_picos: PicoUsd::parse_decimal_str("5.00", false).unwrap() };

@@ -336,6 +336,8 @@ fn kind(r: &Record) -> &'static str {
     match r {
         Record::Open { .. } => "open",
         Record::Say { .. } => "say",
+        Record::Terms(_) => "terms",
+        Record::End { .. } => "end",
         Record::Intent { effect: Effect::Model(_), .. } => "model_intent",
         Record::Intent { effect: Effect::Tool(_), .. } => "tool_intent",
         Record::Receipt { outcome: Outcome::Model(_), .. } => "model_receipt",
@@ -424,7 +426,7 @@ fn exit_corrupt_length_cannot_erase_committed_frames() {
     let cap = PicoUsd::from_picos(100).unwrap();
     let mut w = Journal::open(&dir.path).unwrap();
     for op in ["one", "two"] {
-        w.append(Record::Say { text: op.repeat(40) }).unwrap();
+        w.append(Record::say(op.repeat(40))).unwrap();
         ledger::reserve_atomic(
             &dir.path,
             op,
@@ -2247,7 +2249,7 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
         assert_eq!(reply.status, ReplyStatus::Failed);
         assert!(reply.error.as_deref().unwrap().contains("provider_escape"));
         assert!(
-            journal::render(None, &t.records).iter().all(|m| m.role != "assistant"),
+            journal::render(None, "", &t.records).iter().all(|m| m.role != "assistant"),
             "an escaped reply is never shown to the model again"
         );
     }

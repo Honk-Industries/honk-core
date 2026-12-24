@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -117,7 +117,7 @@ fn listed(locks: &str, major: u32, minor: u32, inode: u64) -> io::Result<bool> {
 
 /// Exclusive process lock (`flock`) enforcing single ownership across a whole operation.
 pub struct ExclusiveLock {
-    _file: File,
+    file: File,
 }
 
 impl ExclusiveLock {
@@ -135,6 +135,13 @@ impl ExclusiveLock {
         Self::lock(lock_path, libc::LOCK_EX)
     }
 
+    /// Write into the file who holds it. The system does not tell.
+    pub fn sign(&self) -> io::Result<()> {
+        let me = format!("{}\n", std::process::id());
+        self.file.write_all_at(me.as_bytes(), 0)?;
+        self.file.set_len(me.len() as u64)
+    }
+
     fn lock(lock_path: &Path, how: libc::c_int) -> io::Result<Self> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -146,7 +153,7 @@ impl ExclusiveLock {
             .write(true)
             .open(lock_path)?;
         match unsafe { libc::flock(file.as_raw_fd(), how) } {
-            0 => Ok(Self { _file: file }),
+            0 => Ok(Self { file }),
             _ => Err(io::Error::last_os_error()),
         }
     }

@@ -147,19 +147,26 @@ fn read_frame<'a>(
 
 /// Every intact frame, and how the log ends.
 pub fn parse<'a>(layout: &Layout, raw: &'a [u8]) -> (Vec<Frame<'a>>, Tail) {
+    let (frames, _, tail) = parse_after(layout, raw, 0, GENESIS);
+    (frames, tail)
+}
+
+/// The same for what follows frame number `seq` with hash `sha`. Also says how many bytes the
+/// intact frames take. Offsets in a tail count from the start of `raw`.
+pub fn parse_after<'a>(layout: &Layout, raw: &'a [u8], seq: u64, sha: &str) -> (Vec<Frame<'a>>, usize, Tail) {
     let mut frames: Vec<Frame<'a>> = Vec::new();
     let mut at = 0;
     while at < raw.len() {
-        let prev = frames.last().map_or(GENESIS, |f| f.sha);
-        match read_frame(layout, raw, at, frames.len() as u64 + 1, prev) {
+        let prev = frames.last().map_or(sha, |f| f.sha);
+        match read_frame(layout, raw, at, seq + frames.len() as u64 + 1, prev) {
             Ok((frame, end)) => {
                 frames.push(frame);
                 at = end;
             }
-            Err(tail) => return (frames, tail),
+            Err(tail) => return (frames, at, tail),
         }
     }
-    (frames, Tail::Clean)
+    (frames, at, Tail::Clean)
 }
 
 /// An open log positioned after its last intact frame. The caller holds the lock.

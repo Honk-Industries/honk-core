@@ -47,13 +47,14 @@ fn load<T: DeserializeOwned>(folder: &Path, kind: &str, name: &str) -> Result<T,
     serde_json::from_str(&raw).map_err(|e| bad(e.to_string()))
 }
 
-/// The settings for one run: a role, on one of its routes, started in `here`.
+/// The settings for one run: a role, on one of its routes, for the folder `here`. Also the name of
+/// that route.
 pub fn settings(
     folder: &Path,
     role: &str,
     route: Option<&str>,
     here: &Path,
-) -> Result<SkeinConfig, String> {
+) -> Result<(SkeinConfig, String), String> {
     let file: RoleFile = load(folder, "role", role)?;
     let route_name = match route {
         Some(name) if file.routes.iter().any(|r| r == name) => name,
@@ -62,7 +63,8 @@ pub fn settings(
         }
         None => file.routes.first().ok_or_else(|| format!("role {role:?} names no route"))?,
     };
-    let route: RouteConfig = load(folder, "route", route_name)?;
+    let route_name = route_name.to_string();
+    let route: RouteConfig = load(folder, "route", &route_name)?;
     if let Some(stop) = &file.stop {
         stop.amounts().map_err(|e| format!("role {role:?}: {e}"))?;
     }
@@ -87,5 +89,5 @@ pub fn settings(
         cfg.stop = None;
     }
     cfg.validate()?;
-    Ok(cfg)
+    Ok((cfg, route_name))
 }

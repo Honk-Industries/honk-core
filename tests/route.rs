@@ -163,6 +163,7 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
     assert_eq!(change(&[other("https://provider.example/v1"), ("provider_only", Value::Null)]), Ok(()));
     let local = [other("http://127.0.0.1:9/v1"), ("billing", json!("local"))];
     assert_eq!(change(&local), Ok(()));
+    assert_eq!(change(&[("reasoning_effort", json!("low"))]), Ok(()));
 
     for (pairs, why) in [
         (vec![("billing", Value::Null)], "missing field `billing`"),
@@ -173,6 +174,8 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
         (vec![("provider_only", json!([" "]))], "blank"),
         (vec![("expected_response_provider", json!(""))], "blank"),
         (vec![("expected_response_model", json!(""))], "blank"),
+        (vec![("reasoning_effort", json!("LOW"))], "plain word"),
+        (vec![other("https://provider.example/v1"), ("provider_only", Value::Null), ("reasoning_effort", json!("low"))], "provider_only"),
         (vec![("credential_file", Value::Null)], "credential_file"),
         (vec![("credential_file", json!("keys/provider"))], "absolute"),
         (vec![("provider_only", Value::Null)], "provider_only"),
@@ -385,6 +388,43 @@ fn tool_calls_arrive_whole_over_a_stream() {
     for (id, content) in [("a", "FIRST"), ("b", "SECOND")] {
         let m = messages.as_array().unwrap().iter().find(|m| m["tool_call_id"] == id).unwrap();
         assert!(m["content"].as_str().unwrap().contains(content), "{m}");
+    }
+}
+
+/// Claude over OpenRouter: the effort is sent so that no provider can drop it in silence, and the
+/// reasoning goes back as it came, to the model it came from and to no other.
+#[test]
+fn an_effort_is_sent_and_reasoning_goes_back_to_its_model_only() {
+    let dir = Dir::new();
+    let think = |v: Value| delta(json!({"reasoning_details": [v]}), Value::Null);
+    let first = stream(&[
+        think(json!({"type": "reasoning.text", "index": 0, "text": "Let me ", "signature": null, "format": "anthropic-claude-v1"})),
+        think(json!({"type": "reasoning.text", "index": 0, "text": "think."})),
+        think(json!({"type": "reasoning.text", "index": 0, "signature": "signed"})),
+        think(json!({"type": "reasoning.encrypted", "index": 1, "data": "opaque"})),
+        delta(json!({"content": "one"}), json!("stop")),
+    ]);
+    let (url, seen) = serve(vec![first, reply("mock", "two"), reply("else", "three")]);
+    let route = |model: &str| json!({"route": {"base_url": url, "model": model, "billing": "metered", "stream": true,
+        "provider_only": ["anthropic"], "reasoning_effort": "low"}});
+    let thread = dir.0.join("t");
+    ask(&route("mock"), "a", &thread).unwrap();
+    ask(&route("mock"), "b", &thread).unwrap();
+    ask(&route("else"), "c", &thread).unwrap();
+    let bodies: Vec<Value> = seen.lock().unwrap().iter().map(|r| body_of(r)).collect();
+    assert_eq!(bodies[0]["reasoning"], json!({"effort": "low"}));
+    assert_eq!(bodies[0]["provider"], json!({"only": ["anthropic"], "allow_fallbacks": false, "require_parameters": true}));
+    let answer = |b: &Value| b["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap().clone();
+    assert_eq!(answer(&bodies[1])["reasoning_details"], json!([
+        {"type": "reasoning.text", "index": 0, "text": "Let me think.", "signature": "signed", "format": "anthropic-claude-v1"},
+        {"type": "reasoning.encrypted", "index": 1, "data": "opaque"},
+    ]));
+    assert_eq!(answer(&bodies[2]), json!({"role": "assistant", "content": "one"}));
+    // What was sent can still be rebuilt from the record.
+    let (t, _) = journal::read(&thread).unwrap();
+    let sent = t.records.iter().enumerate().filter(|(_, r)| matches!(r, Record::Intent { .. }));
+    for ((i, _), body) in sent.zip(&bodies) {
+        assert_eq!(&serde_json::from_slice::<Value>(&journal::rebuild_request(&t.records, i).unwrap()).unwrap(), body);
     }
 }
 

@@ -2,14 +2,14 @@
 """The skein gate: every Rust test plus the ADR-0005 checks (Python 3 stdlib only).
 
 Checks:
-1. Handwritten core runtime LOC (<10,000 total, <1,000 per file review threshold)
-   plus whole-system maintenance metrics (ADR-0005 section 2).
+1. Handwritten core runtime LOC. Above 10,000 in all, or 1,000 in a file, it asks for a review and
+   an explanation; it does not fail (owner, 2026-12-24). Plus whole-system maintenance metrics.
 2. Explicit Cargo.toml direct dependency allowlist, Cargo.lock banned-crate audit,
    active host `cargo tree --offline` count, and local-cache SPDX license audit.
 3. One run of every test Cargo discovers. Fails on a failed, ignored or filtered test,
    on a test binary that reports no result, on an empty run, or if a dedicated
    zero-tolerance test (ADR-0005 section 9) did not pass.
-4. The application (ADR-0016): its own line limit and dependencies, and its two checks in a real
+4. The application (ADR-0016): its own line threshold and dependencies, and its two checks in a real
    terminal. They need `tmux`; without it the gate fails.
 
 Limits: it guards against accidents, not a hostile author.
@@ -94,7 +94,7 @@ REQUIRED_SUITE_TESTS = {
 
 def check_core_loc(src_dir: Path) -> dict[str, Any]:
     files: dict[str, dict[str, int]] = {}
-    violations: list[str] = []
+    review: list[str] = []
     total_physical = 0
     total_code = 0
 
@@ -111,22 +111,23 @@ def check_core_loc(src_dir: Path) -> dict[str, Any]:
         total_physical += phys
         total_code += code
         if phys >= MAX_FILE_LOC:
-            violations.append(f"{rel}: {phys} lines >= {MAX_FILE_LOC} file threshold")
+            review.append(f"{rel}: {phys} lines, review threshold {MAX_FILE_LOC}")
 
     if total_physical >= MAX_CORE_LOC:
-        violations.append(
-            f"total core LOC {total_physical} >= {MAX_CORE_LOC} ceiling"
+        review.append(
+            f"core: {total_physical} lines, review threshold {MAX_CORE_LOC}"
         )
 
     return {
-        "passed": len(violations) == 0 and len(files) > 0,
+        "passed": len(files) > 0,
         "core_file_count": len(files),
         "total_physical_lines": total_physical,
         "total_non_blank_non_comment_lines": total_code,
         "max_file_lines": max((v["physical_lines"] for v in files.values()), default=0),
         "limits": {"core_max_loc": MAX_CORE_LOC, "file_max_loc": MAX_FILE_LOC},
         "files": files,
-        "violations": violations,
+        "review": review,
+        "violations": [],
     }
 
 
@@ -437,8 +438,9 @@ def check_app(repo_root: Path) -> dict[str, Any]:
     """The application's size and dependencies, and what it does in a terminal."""
     violations: list[str] = []
     lines = sum(len(f.read_text(encoding="utf-8").splitlines()) for f in (repo_root / "app/src").rglob("*.rs"))
-    if not 0 < lines < MAX_APP_LOC:
-        violations.append(f"application: {lines} lines, limit {MAX_APP_LOC}")
+    review = [f"application: {lines} lines, review threshold {MAX_APP_LOC}"] if lines >= MAX_APP_LOC else []
+    if not lines:
+        violations.append("application: no source")
     metadata, err = load_cargo_metadata(repo_root)
     own = [p for p in (metadata or {}).get("packages", []) if p.get("name") == "skein-app"]
     deps = sorted({d["name"] for p in own for d in p["dependencies"]})
@@ -466,7 +468,7 @@ def check_app(repo_root: Path) -> dict[str, Any]:
             violations.append(f"application: {' '.join(cmd[-2:])} failed (exit {proc.returncode})")
             tail += "\n".join(l for l in (proc.stdout + proc.stderr).splitlines() if not l.startswith("ok "))[-6000:]
             break
-    return {"passed": not violations, "lines": lines, "limit": MAX_APP_LOC, "direct_dependencies": deps, "checks_passed": passed, "violations": violations, "output_tail": tail}
+    return {"passed": not violations, "lines": lines, "limit": MAX_APP_LOC, "direct_dependencies": deps, "checks_passed": passed, "review": review, "violations": violations, "output_tail": tail}
 
 
 def run_login_tests(repo_root: Path) -> dict[str, Any]:
@@ -512,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
             "active_host_external_crates": deps["active_host_external_count"],
             "cargo_lock_external_crates": deps["cargo_lock_external_count"],
             "release_binary_bytes": bin_bytes,
-            "cli_subcommand_contracts": ["desk --json", "open --json", "run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
+            "cli_subcommand_contracts": ["desk --json", "open --json", "watch --json", "ask --request", "stop", "run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
             "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],
@@ -532,6 +534,8 @@ def main(argv: list[str] | None = None) -> int:
     print(text)
     for violation in loc["violations"] + deps["violations"] + invs["violations"] + login["violations"] + app["violations"]:
         print(f"gate: {violation}", file=sys.stderr)
+    for notice in loc["review"] + app["review"]:
+        print(f"gate: needs a look, not a failure: {notice}", file=sys.stderr)
     if invs["tests_not_ok"]:
         print(f"gate: not ok: {', '.join(invs['tests_not_ok'])}", file=sys.stderr)
     if app["output_tail"]:

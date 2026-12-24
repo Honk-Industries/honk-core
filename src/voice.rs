@@ -1,0 +1,216 @@
+//! What `skein ask` and `skein watch` say in the terminal. The answer goes to standard output,
+//! everything else to standard error. Text from the model or from a program is cleaned of control
+//! characters first, so that it cannot imitate Skein.
+
+use skein::config::Billing;
+use skein::events::{Event, Reason};
+use skein::spend::Spend;
+use skein::terms::Terms;
+use std::io::{IsTerminal, Write};
+
+/// Text that did not come from Skein, made harmless for a terminal.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            // Also the characters that silently reorder a line.
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
+/// For Skein's own lines: foreign text inside them cannot start a new one.
+pub fn one_line(text: &str) -> String {
+    clean(text).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(2000).collect()
+}
+
+/// The first line of something, short enough to read.
+fn line(text: &str) -> String {
+    let text = text.trim();
+    let first = text.lines().next().unwrap_or("");
+    let short: String = one_line(first).chars().take(100).collect();
+    let cut = short.len() < one_line(text).len();
+    short + if cut { " …" } else { "" }
+}
+
+/// Write an answer. A reader that has seen enough is no error: the answer is in the thread.
+pub fn say(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(format!("standard output: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// A sum over replies that may not all report it.
+#[derive(Default)]
+struct Count {
+    sum: u64,
+    known: bool,
+    missing: bool,
+}
+
+impl Count {
+    fn add(&mut self, n: Option<u64>) {
+        self.sum = self.sum.saturating_add(n.unwrap_or(0));
+        self.known |= n.is_some();
+        self.missing |= n.is_none();
+    }
+
+    fn show(&self) -> String {
+        match (self.known, self.missing) {
+            (true, false) => self.sum.to_string(),
+            (true, true) => format!("at least {}", self.sum),
+            (false, _) => "unknown".to_string(),
+        }
+    }
+}
+
+/// How a piece of work ended.
+#[derive(Clone, PartialEq)]
+pub enum Ending {
+    Finished,
+    Failed(String),
+    Stopped(Reason, String),
+}
+
+#[derive(Default)]
+pub struct Voice {
+    /// Whether the answer is shown while it is written.
+    live: bool,
+    requests: u32,
+    input: Count,
+    cached: Count,
+    output: Count,
+    /// The command under way, as it is shown.
+    command: String,
+    /// The last words of the model, until it is known whether they are the answer.
+    words: String,
+    /// What of them is on the screen already.
+    shown: String,
+    pub ending: Option<Ending>,
+    pub failed: Option<String>,
+}
+
+impl Voice {
+    pub fn new() -> Self {
+        Self { live: std::io::stdout().is_terminal(), ..Self::default() }
+    }
+
+    /// Text that is still being written.
+    pub fn partial(&mut self, text: &str) {
+        if self.live {
+            self.put(&clean(text));
+            self.shown += text;
+        }
+    }
+
+    fn put(&mut self, text: &str) {
+        if let Err(e) = say(text) {
+            self.failed.get_or_insert(e);
+        }
+    }
+
+    /// The words are complete. If they were shown on the way, only what is missing follows.
+    fn settle(&mut self) {
+        let (words, shown) = (std::mem::take(&mut self.words), std::mem::take(&mut self.shown));
+        match words.strip_prefix(shown.as_str()) {
+            Some(rest) if !shown.is_empty() => self.put(&format!("{}\n", clean(rest.trim_end()))),
+            _ => {
+                let gap = if shown.is_empty() { "" } else { "\n" };
+                self.put(&format!("{gap}{}\n", clean(words.trim_end())));
+            }
+        }
+    }
+
+    pub fn event(&mut self, e: &Event) {
+        match e {
+            Event::Said { .. } => self.ending = None,
+            Event::Tool { name, argument, .. } => {
+                // What the model says before it uses a tool.
+                if !self.shown.is_empty() {
+                    self.settle();
+                } else if !self.words.trim().is_empty() {
+                    eprintln!("  {}", line(&self.words));
+                }
+                self.words.clear();
+                let what = argument.as_deref().map(line).unwrap_or_default();
+                self.command = if *name == "exec" { format!("$ {what}") } else { format!("> {} {what}", line(name)) };
+            }
+            Event::ToolEnd { ms, end, omitted_bytes, .. } => {
+                let cut = match omitted_bytes {
+                    0 => String::new(),
+                    n => format!(", output cut for the model: {n} bytes left out"),
+                };
+                eprintln!("{}\n    {}{cut}  {ms} ms", self.command, line(end));
+            }
+            Event::Reply { text, tokens_in, tokens_cached, tokens_out, .. } => {
+                self.requests += 1;
+                self.input.add(*tokens_in);
+                self.cached.add(*tokens_cached);
+                self.output.add(*tokens_out);
+                self.words = text.to_string();
+            }
+            Event::Renewed => eprintln!("  ChatGPT sign-in renewed"),
+            Event::Finished => {
+                self.settle();
+                self.ending = Some(Ending::Finished);
+            }
+            Event::Failed { why } => self.broke(Ending::Failed(why.to_string())),
+            Event::Stopped { reason, why } => self.broke(Ending::Stopped(*reason, why.to_string())),
+            Event::Began { .. } | Event::Terms { .. } | Event::Model { .. } | Event::Request { .. } | Event::Lost { .. } => {}
+        }
+    }
+
+    fn broke(&mut self, ending: Ending) {
+        if !std::mem::take(&mut self.shown).is_empty() {
+            self.put("\n");
+            eprintln!("  … it broke off here. This is not an answer.");
+        }
+        self.words.clear();
+        self.ending = Some(ending);
+    }
+
+    /// What this run took, and what the thread has cost.
+    pub fn footer(&self, terms: Option<&Terms>, spend: Option<Spend>, seconds: f32) -> Option<String> {
+        if self.requests == 0 {
+            return None;
+        }
+        let mut out = format!("{} request(s) · tokens in: {}", self.requests, self.input.show());
+        let counted = !self.input.missing && !self.cached.missing && self.input.sum > 0;
+        if let Some(all) = self.cached.sum.checked_mul(100).filter(|_| counted) {
+            out += &format!(" ({}% cached)", all / self.input.sum);
+        }
+        out += &format!(", out: {} · {seconds:.1} s", self.output.show());
+        if terms.is_some_and(|t| t.route.billing == Billing::Subscription) {
+            out += " · plan allowance used: unknown";
+        }
+        match spend {
+            None => out += " · cost so far: unknown",
+            // A thread keeps what it has cost, whatever route it uses now.
+            Some(s) if terms.is_some_and(|t| t.route.spends_money()) || !s.is_nothing() => {
+                out += &format!(" · this thread cost {}", s.settled);
+                if s.unknown > 0 {
+                    out += &format!(" and {} unknown amount(s)", s.unknown);
+                    if let Ok(Some(e)) = s.estimate() {
+                        out += &format!(", at a guess {e}, which bounds nothing");
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+        Some(out)
+    }
+}
+
+pub fn header(role: &str, terms: &Terms, name: &str) -> String {
+    let payer = match terms.route.billing {
+        Billing::Subscription => "your ChatGPT plan",
+        Billing::Metered => "paid per request",
+        Billing::Local => "local",
+    };
+    let effort = terms.route.effort.as_ref().map(|e| format!(" ({e})")).unwrap_or_default();
+    let sees = if terms.reads.is_empty() { "sees no files".to_string() } else { format!("can read {}", terms.reads.join(", ")) };
+    one_line(&format!("{role} · {}{effort} · {payer} · {sees} · thread {name}", terms.route.model))
+}

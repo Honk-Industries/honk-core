@@ -1,19 +1,26 @@
 //! The journal: one append-only record of a thread, and the only authority over it (`I-8`).
 //!
-//! Four record kinds. An intent is written before an effect and a receipt after it (`I-9`).
-//! An assistant message is the receipt of a model call. Everything else is derived: what the
-//! model sees (`render`), what happens next (`next`) and which effects are open.
+//! An intent is written before an effect and a receipt after it (`I-9`). An assistant message is
+//! the receipt of a model call. Everything else is derived: what the model sees (`render`), what
+//! happens next (`next`) and which effects are open.
+//!
+//! Every record carries the time it was written. Records from before that have none, and nothing
+//! here makes one up.
 
+use crate::config::Billing;
 use crate::durability::{is_locked, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
 use crate::responses;
+use crate::terms::Terms;
 use crate::v1;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -36,10 +43,85 @@ pub enum Record {
         /// The role the thread belongs to. Its routes are the only ones meant to see it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         role: Option<String>,
+        /// The Skein that began it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forked_from: Option<Origin>,
     },
-    Say { text: String },
+    /// What the thread goes by from here on.
+    Terms(Terms),
+    Say {
+        text: String,
+        /// Whose words these are (`I-20`). Not known for older threads.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Speaker>,
+        /// Text that came through a pipe beside the words. Never the speaker's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        piped: Option<String>,
+        /// The number a front end gave its request, so that it counts once (`ADR-0008` section 7).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
+    },
     Intent { id: String, effect: Effect },
     Receipt { id: String, duration_ms: u64, outcome: Outcome },
+    /// The work ended without an answer, and Skein was still there to say why.
+    End { why: Why, detail: String },
+}
+
+impl Record {
+    /// Words of the operator.
+    pub fn say(text: impl Into<String>) -> Self {
+        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, request: None }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speaker {
+    /// Whoever started Skein as him. A program that does so cannot be told apart from him.
+    Owner,
+    /// The question itself came through a pipe.
+    Piped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The operator stopped it, and meant to.
+    Stopped,
+    Limit,
+    Failed,
+}
+
+/// Where the records at the start of a fork come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    pub thread: String,
+    /// How many records were copied, the first one not counted.
+    pub records: u64,
+}
+
+/// A record as it is stored: with the time it was written, if that is known.
+#[derive(Serialize)]
+struct Stamped<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
+    #[serde(flatten)]
+    record: &'a Record,
+}
+
+#[derive(Deserialize)]
+struct Stored {
+    #[serde(default)]
+    at: Option<u64>,
+    #[serde(flatten)]
+    record: Record,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// An action whose outcome Skein must learn.
@@ -70,11 +152,21 @@ pub struct ModelRequest {
     #[serde(default)]
     pub api: Api,
     pub base_url: String,
+    /// Who pays. Not recorded by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing: Option<Billing>,
     pub system: Option<String>,
     /// The request body without its messages.
     pub params: Value,
     pub request_sha256: String,
     pub reserved: PicoUsd,
+}
+
+impl ModelRequest {
+    /// Whether money may be owed for it if its outcome is unknown (`ADR-0009`).
+    pub fn may_cost(&self) -> bool {
+        self.api == Api::Chat
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +211,8 @@ pub struct Thread {
     pub records: Vec<Record>,
     /// The frame hash of each record. Empty for a thread that is not stored.
     pub shas: Vec<String>,
+    /// When each record was written, where that is known.
+    pub times: Vec<Option<u64>>,
     /// Effect id to (the only outcome that fits it, has a receipt).
     effects: HashMap<String, (fn(&Outcome) -> bool, bool)>,
 }
@@ -139,7 +233,7 @@ impl Thread {
             }
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
-            Record::Say { .. } => {}
+            Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -169,6 +263,19 @@ impl Thread {
             Some(Record::Open { role, .. }) => role.as_deref(),
             _ => None,
         }
+    }
+
+    /// What it goes by now. `None` for a thread from before that was recorded.
+    pub fn terms(&self) -> Option<&Terms> {
+        self.records.iter().rev().find_map(|r| match r {
+            Record::Terms(t) => Some(t),
+            _ => None,
+        })
+    }
+
+    /// Whether a front end's request has already been taken.
+    pub fn has_request(&self, id: &str) -> bool {
+        self.records.iter().any(|r| matches!(r, Record::Say { request: Some(r), .. } if r == id))
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -270,8 +377,9 @@ fn tool_answer(after: &[Record], call_id: &str) -> String {
 
 /// One step of the conversation as the model sees it, in no particular wire format.
 pub enum Turn<'a> {
-    User(&'a str),
-    Reply(&'a ModelReply),
+    User(Cow<'a, str>),
+    /// Also the model that was asked for it.
+    Reply(&'a ModelReply, &'a str),
     Answer(&'a ToolCall, String),
 }
 
@@ -279,11 +387,18 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let mut out = Vec::new();
     for (i, r) in records.iter().enumerate() {
         match r {
-            Record::Say { text } => out.push(Turn::User(text)),
+            Record::Say { text, piped, .. } => out.push(Turn::User(match piped {
+                None => Cow::Borrowed(text),
+                Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{p}\n</stdin>")),
+            })),
             Record::Receipt { outcome: Outcome::Model(m), .. }
                 if m.status == ReplyStatus::Completed =>
             {
-                out.push(Turn::Reply(m));
+                let asked = records[..i].iter().rev().find_map(|r| match r {
+                    Record::Intent { effect: Effect::Model(m), .. } => m.params["model"].as_str(),
+                    _ => None,
+                });
+                out.push(Turn::Reply(m, asked.unwrap_or_default()));
                 let answers = m.tool_calls.iter();
                 out.extend(answers.map(|c| Turn::Answer(c, tool_answer(&records[i + 1..], &c.id))));
             }
@@ -293,15 +408,23 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     out
 }
 
-/// The history as chat messages. The same records always give the same bytes.
-pub fn render(system: Option<&str>, records: &[Record]) -> Vec<ChatMessage> {
+/// The history as chat messages for `model`. The same records always give the same bytes.
+pub fn render(system: Option<&str>, model: &str, records: &[Record]) -> Vec<ChatMessage> {
     let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
     let turns = turns(records).into_iter().map(|turn| match turn {
-        Turn::User(text) => ChatMessage::text("user", text),
-        Turn::Reply(m) if m.tool_calls.is_empty() => ChatMessage::text("assistant", &m.text),
-        Turn::Reply(m) => {
-            let text = (!m.text.is_empty()).then(|| m.text.clone());
-            ChatMessage::assistant_tool_calls(text, m.tool_calls.clone())
+        Turn::User(text) => ChatMessage::text("user", text.into_owned()),
+        Turn::Reply(m, asked) => {
+            let mut message = if m.tool_calls.is_empty() {
+                ChatMessage::text("assistant", &m.text)
+            } else {
+                ChatMessage::assistant_tool_calls((!m.text.is_empty()).then(|| m.text.clone()), m.tool_calls.clone())
+            };
+            // Output items of the other format are no reasoning beside a message.
+            let kept = |v: &&Value| v["type"].as_str().is_some_and(|t| t.starts_with("reasoning."));
+            if asked == model {
+                message.reasoning_details = m.items.iter().filter(kept).cloned().collect();
+            }
+            message
         }
         Turn::Answer(c, content) => ChatMessage::tool_result(&c.id, &c.function.name, content),
     });
@@ -316,7 +439,10 @@ pub fn request(
     records: &[Record],
 ) -> Result<Vec<u8>, String> {
     match api {
-        Api::Chat => request_body(params, "messages", json!(render(system, records))),
+        Api::Chat => {
+            let model = params["model"].as_str().unwrap_or_default();
+            request_body(params, "messages", json!(render(system, model, records)))
+        }
         Api::Responses => {
             let input = responses::input(system, &params["model"], &turns(records));
             request_body(params, "input", Value::Array(input))
@@ -336,27 +462,63 @@ pub fn rebuild_request(records: &[Record], index: usize) -> Result<Vec<u8>, Stri
 
 /// Read a thread without writing, locking or creating anything (`I-11`).
 pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
-    let raw = fs::read(dir.join(FILE)).map_err(|e| format!("read {FILE}: {e}"))?;
-    let (frames, tail) = frame::parse(&LAYOUT, &raw);
-    let mut t = Thread::default();
-    for f in frames {
-        let bad = |e: String| format!("refused_corruption: record {}: {e}", f.seq);
-        let stored;
-        let bytes = match serde_json::from_slice::<BlobRef>(f.payload) {
-            Ok(b) => {
-                stored = verify_blob_readonly(dir, &b.blob, b.len)
-                    .map_err(|e| format!("refused_dangling_blob (seq={}): {e}", f.seq))?;
-                stored.as_slice()
-            }
-            Err(_) => f.payload,
-        };
-        t.admit(serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?).map_err(bad)?;
-        t.shas.push(f.sha.to_string());
+    let mut r = Reader::new(dir);
+    let tail = r.more()?;
+    Ok((r.thread, tail))
+}
+
+/// Reads a thread, and later only what was added since.
+pub struct Reader {
+    dir: PathBuf,
+    pub thread: Thread,
+    at: u64,
+}
+
+impl Reader {
+    pub fn new(dir: &Path) -> Self {
+        Self { dir: dir.to_path_buf(), thread: Thread::default(), at: 0 }
     }
-    if !t.records.is_empty() && t.id().is_empty() {
-        return Err("refused_corruption: a stored thread has no id".to_string());
+
+    /// Take what is there now. While something writes, a torn tail is only a record on its way.
+    pub fn more(&mut self) -> Result<Tail, String> {
+        let bad = |e: std::io::Error| format!("read {FILE}: {e}");
+        let mut file = File::open(self.dir.join(FILE)).map_err(bad)?;
+        if file.metadata().map_err(bad)?.len() < self.at {
+            return Err(format!("refused_corruption: {FILE} became shorter while it was read"));
+        }
+        file.seek(SeekFrom::Start(self.at)).map_err(bad)?;
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw).map_err(bad)?;
+        let t = &mut self.thread;
+        let last = t.shas.last().map_or(frame::GENESIS, |s| s).to_string();
+        let (frames, taken, tail) = frame::parse_after(&LAYOUT, &raw, t.shas.len() as u64, &last);
+        for f in frames {
+            let bad = |e: String| format!("refused_corruption: record {}: {e}", f.seq);
+            let stored;
+            let bytes = match serde_json::from_slice::<BlobRef>(f.payload) {
+                Ok(b) => {
+                    stored = verify_blob_readonly(&self.dir, &b.blob, b.len)
+                        .map_err(|e| format!("refused_dangling_blob (seq={}): {e}", f.seq))?;
+                    stored.as_slice()
+                }
+                Err(_) => f.payload,
+            };
+            let s: Stored = serde_json::from_slice(bytes).map_err(|e| bad(e.to_string()))?;
+            t.admit(s.record).map_err(bad)?;
+            t.times.push(s.at);
+            t.shas.push(f.sha.to_string());
+        }
+        if !t.records.is_empty() && t.id().is_empty() {
+            return Err("refused_corruption: a stored thread has no id".to_string());
+        }
+        let from = self.at;
+        self.at += taken as u64;
+        Ok(match tail {
+            Tail::Clean => Tail::Clean,
+            Tail::Torn { offset, detail } => Tail::Torn { offset: from + offset, detail },
+            Tail::Corrupt { offset, detail } => Tail::Corrupt { offset: from + offset, detail },
+        })
     }
-    Ok((t, tail))
 }
 
 /// Whether a process works on this thread. Asks without taking the lock or creating it (`I-11`).
@@ -364,10 +526,17 @@ pub fn in_use(dir: &Path) -> Result<bool, String> {
     is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
 }
 
+/// The process that works on it, by its own word. Only true while the lock is held.
+pub fn worker(dir: &Path) -> Option<libc::pid_t> {
+    fs::read_to_string(dir.join(LOCK)).ok()?.trim().parse().ok().filter(|&p| p > 0)
+}
+
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
-    ExclusiveLock::try_acquire(&dir.join(LOCK))
+    let held = ExclusiveLock::try_acquire(&dir.join(LOCK))
         .map_err(|e| format!("flock error: {e}"))?
-        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())
+        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())?;
+    held.sign().map_err(|e| format!("write {LOCK}: {e}"))?;
+    Ok(held)
 }
 
 /// The single writer of a thread, or a thread kept only in memory.
@@ -386,7 +555,7 @@ impl Journal {
     /// Nothing is read, written or created.
     pub fn in_memory() -> Result<Self, String> {
         let mut j = Self { thread: Thread::default(), store: None, anchor: None, watch: None };
-        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0, role: None })?;
+        j.append(Record::Open { thread: String::new(), renderer: RENDERER, unix_ms: 0, role: None, version: None, forked_from: None })?;
         Ok(j)
     }
 
@@ -397,6 +566,10 @@ impl Journal {
 
     /// The same, for a role. An existing thread stays with the role it was started in.
     pub fn open_for(dir: &Path, role: Option<&str>) -> Result<Self, String> {
+        Self::open_or_begin(dir, role, None)
+    }
+
+    fn open_or_begin(dir: &Path, role: Option<&str>, forked_from: Option<Origin>) -> Result<Self, String> {
         if v1::exists(dir) {
             return Err("this thread uses the old read-only format: `skein export` still reads it; \
                         start a new thread to continue"
@@ -425,11 +598,9 @@ impl Journal {
         let log = Log::attach(&path, &LAYOUT, last)?;
         let mut j = Self { thread, store: Some((dir.to_path_buf(), log, held)), anchor: None, watch: None };
         if j.thread.records.is_empty() {
-            let unix_ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64);
+            let version = Some(env!("CARGO_PKG_VERSION").to_string());
             let role = role.map(str::to_string);
-            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms, role })?;
+            j.append(Record::Open { thread: random_hex()?, renderer: RENDERER, unix_ms: now_ms(), role, version, forked_from })?;
         }
         if j.thread.role() != role {
             return Err(match j.thread.role() {
@@ -509,14 +680,21 @@ impl Journal {
         if to.join(FILE).exists() {
             return Err("the new thread already exists".to_string());
         }
-        let mut new = Self::open_for(to, t.role())?;
-        t.records.into_iter().skip(1).try_for_each(|r| new.append(r))
+        let origin = Origin { thread: t.id().to_string(), records: t.records.len() as u64 - 1 };
+        let mut new = Self::open_or_begin(to, t.role(), Some(origin))?;
+        // With their own times, or none.
+        t.records.into_iter().zip(t.times).skip(1).try_for_each(|(r, at)| new.put(r, at))
     }
 
     /// Append one record durably. A record that does not fit the thread is refused unwritten.
     pub fn append(&mut self, r: Record) -> Result<(), String> {
-        let bytes = serde_json::to_vec(&r).map_err(|e| format!("encode record: {e}"))?;
+        self.put(r, Some(now_ms()))
+    }
+
+    fn put(&mut self, r: Record, at: Option<u64>) -> Result<(), String> {
+        let bytes = serde_json::to_vec(&Stamped { at, record: &r }).map_err(|e| format!("encode record: {e}"))?;
         self.thread.admit(r)?;
+        self.thread.times.push(at);
         let Some((dir, log, _)) = &mut self.store else {
             self.thread.shas.push(sha256_hex(&bytes));
             self.stored();
@@ -569,17 +747,13 @@ pub fn export(dir: &Path) -> Result<Value, String> {
         (1, json!(events), tail)
     } else {
         let (t, tail) = read(dir)?;
-        (2, serde_json::to_value(&t.records).map_err(|e| e.to_string())?, tail)
+        let records: Vec<Stamped> = t.records.iter().zip(&t.times).map(|(record, &at)| Stamped { at, record }).collect();
+        (2, serde_json::to_value(records).map_err(|e| e.to_string())?, tail)
     };
-    Ok(exported(format, records, tail))
-}
-
-/// The export of a thread that was read already.
-pub fn exported(format: u32, records: Value, tail: Tail) -> Value {
     let tail = match tail {
         Tail::Clean => "clean".to_string(),
         Tail::Torn { detail, .. } => format!("torn: {detail}"),
         Tail::Corrupt { detail, .. } => format!("corrupt: {detail}"),
     };
-    json!({"skein_export": 1, "format": format, "tail": tail, "records": records})
+    Ok(json!({"skein_export": 1, "format": format, "tail": tail, "records": records}))
 }

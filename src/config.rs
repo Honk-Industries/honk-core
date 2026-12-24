@@ -237,7 +237,7 @@ fn default_max_wall_seconds() -> u64 {
 const PLAN_BASE_URL: &str = "https://api.openai.com/v1";
 
 /// How a route is paid for (`I-6`). It is always stated, never guessed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Billing {
     /// A request can cost money.
@@ -272,7 +272,7 @@ pub struct RouteConfig {
     /// (`YYYY-MM-DD`). Required on a subscription route, because Skein cannot check it.
     #[serde(default)]
     pub credits_blocked_on: Option<String>,
-    /// How much the model should reason. Subscription routes only.
+    /// How much the model should reason. For a ChatGPT plan and for OpenRouter, which say how.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     /// Optional explicit max_tokens ceiling sent on the wire (required for bounded strict-cap routes).
@@ -439,8 +439,12 @@ impl RouteConfig {
         if self.billing == Billing::Subscription {
             return self.validate_subscription();
         }
-        if self.credits_blocked_on.is_some() || self.reasoning_effort.is_some() {
-            return Err("credits_blocked_on and reasoning_effort are for subscription routes".into());
+        if self.credits_blocked_on.is_some() {
+            return Err("credits_blocked_on is for subscription routes".into());
+        }
+        self.validate_effort()?;
+        if self.reasoning_effort.is_some() && self.provider_only.is_empty() {
+            return Err("reasoning_effort needs a subscription route, or an OpenRouter route with route.provider_only".into());
         }
         if is_loopback_base_url(&self.base_url) {
             return Ok(());
@@ -473,6 +477,14 @@ impl RouteConfig {
         Ok(())
     }
 
+    fn validate_effort(&self) -> Result<(), String> {
+        let effort = self.reasoning_effort.as_deref();
+        if effort.is_some_and(|e| e.is_empty() || !e.bytes().all(|b| b.is_ascii_lowercase())) {
+            return Err("route.reasoning_effort must be a plain word such as \"low\"".to_string());
+        }
+        Ok(())
+    }
+
     /// Settings this API does not accept are refused, never dropped silently.
     fn validate_subscription(&self) -> Result<(), String> {
         if self.base_url.trim_end_matches('/') != PLAN_BASE_URL && !is_loopback_base_url(&self.base_url)
@@ -495,10 +507,7 @@ impl RouteConfig {
                         limit is below 100%, and that automatic credit purchases are off"
                 .to_string());
         }
-        let effort = self.reasoning_effort.as_deref();
-        if effort.is_some_and(|e| e.is_empty() || !e.bytes().all(|b| b.is_ascii_lowercase())) {
-            return Err("route.reasoning_effort must be a plain word such as \"low\"".to_string());
-        }
+        self.validate_effort()?;
         for (set, name) in [
             (self.max_tokens.is_some(), "max_tokens"),
             (self.pricing_bound.is_some(), "pricing_bound"),

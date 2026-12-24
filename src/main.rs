@@ -1,11 +1,11 @@
-//! Minimal native `skein` CLI (Phase 1 Milestone 1B — Layer 1-2).
+//! The `skein` command.
 //!
 //! Strict manual argument parser (zero clap/proc-macro bloat): fails closed on unknown,
 //! duplicate, or conflicting flags.
 //!
 //! Subcommands:
 //!   skein ask, skein fork: see `ask.rs`
-//!   skein, skein desk, skein open: see `desk.rs`
+//!   skein, skein desk, open, watch, stop: see `desk.rs`
 //!   skein run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
 //!       Without --prompt, an interrupted thread continues from its last record. If that would
 //!       repeat a model call that may have been billed, it stops; --resend allows it.
@@ -19,12 +19,14 @@
 
 mod ask;
 mod desk;
+mod voice;
 
 use skein::config::SkeinConfig;
 use skein::engine::{
-    execute, install_signal_handlers, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Extras, Go,
+    execute, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Extras, Go,
 };
 use skein::frame::Tail;
+use skein::interrupt::install_signal_handlers;
 use skein::journal::{self, Next};
 use skein::ledger;
 use skein::money::PicoUsd;
@@ -78,27 +80,37 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 && !desk::is_for_a_person() {
-        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|ledger>, see README.md", ask::USAGE);
+        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|ledger|version>, see README.md", ask::USAGE);
         std::process::exit(2);
     }
     let word = args.get(1).map_or("", String::as_str);
+    let plain = |done: Result<(), String>| done.map(|()| 0).map_err(|error| ask::Fail { code: 1, error });
     let res = match word {
         "" | "desk" | "open" | "all" | "turns" | "cost" | "refs" | "find" | "copy" | "goose" | "help" => {
             desk::data(&args[1..]).unwrap_or_else(|| desk::app(&args[1..]))
         }
         "ask" => ask::ask(&args[2..]),
+        "new" => ask::ask(&[&["--detach".to_string()], &args[2..]].concat()),
+        "again" => ask::again(&args[2..]),
+        "watch" => desk::watch(&args[2..]),
+        "stop" => desk::stop(&args[2..]),
         "fork" => ask::fork(&args[2..]),
-        "run" => cmd_run(&args[2..]),
-        "inspect" => cmd_inspect(&args[2..]),
-        "export" => cmd_export(&args[2..]),
-        "recover" => cmd_recover(&args[2..]),
-        "ledger" => cmd_ledger(&args[2..]),
-        "__confined-read" => cmd_confined_read(&args[2..]),
-        other => Err(format!("unknown subcommand: {other}")),
+        "version" | "--version" => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
+        "run" => plain(cmd_run(&args[2..])),
+        "inspect" => plain(cmd_inspect(&args[2..])),
+        "export" => plain(cmd_export(&args[2..])),
+        "recover" => plain(cmd_recover(&args[2..])),
+        "ledger" => plain(cmd_ledger(&args[2..])),
+        "__work" => ask::worker(),
+        "__confined-read" => plain(cmd_confined_read(&args[2..])),
+        other => Err(format!("unknown subcommand: {other}").into()),
     };
-    if let Err(e) = res {
-        eprintln!("ERROR: {e}");
-        std::process::exit(1);
+    match res {
+        Ok(code) => std::process::exit(code),
+        Err(f) => {
+            eprintln!("ERROR: {}", f.error);
+            std::process::exit(f.code);
+        }
     }
 }
 

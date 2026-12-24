@@ -2080,7 +2080,7 @@ fn p2a_recover_truncated_header() {
     let dir = TestDir::new("recover-torn-header");
     for (i, torn) in ["H", "HJNL2", "HJNL2 ", "HJNL2 3", "HJNL2 3 12", "HJNL2 3 120 "].iter().enumerate() {
         let td = dir.join(&format!("case-{i}"));
-        Journal::open(&td).unwrap().append(Record::Say { text: "hello".into() }).unwrap();
+        Journal::open(&td).unwrap().append(Record::say("hello")).unwrap();
         let mut f = OpenOptions::new().append(true).open(td.join("journal.hlog")).unwrap();
         f.write_all(torn.as_bytes()).unwrap();
         f.sync_all().unwrap();

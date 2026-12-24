@@ -251,7 +251,8 @@ fn unlock(folder: &Path) {
 
 /// Runs first, already confined. Standard input is a pipe that Skein holds open: if Skein dies,
 /// a companion process sees it close and ends the whole group. The rest limits processor time and
-/// file size, then becomes the command.
+/// file size, then becomes the command. Processor time adds up over threads, so the limit is what
+/// all cores together can give: only a process that outlives its command ever reaches it.
 /// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`.
 #[cfg(target_os = "macos")]
 const START: &str = "{ read -r _; kill -9 0; } <&0 >&- 2>&- & \
@@ -279,7 +280,8 @@ impl View {
             define("CREDENTIAL".into(), credential);
         }
         argv.extend(["--", "/bin/sh", "-c", START, "sh"].map(String::from));
-        argv.extend([limit.as_secs().max(1).to_string(), command.to_string()]);
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+        argv.extend([(limit.as_secs().max(1) * cores).to_string(), command.to_string()]);
         let env = [
             PATH.to_string(),
             format!("HOME={tmp_path}"),
