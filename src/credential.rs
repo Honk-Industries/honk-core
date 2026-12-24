@@ -51,6 +51,22 @@ pub(crate) fn begun(text: &str, key: &str) -> usize {
     (4..key.len()).rev().find(|&n| text.as_bytes().ends_with(&key.as_bytes()[..n])).unwrap_or(0)
 }
 
+/// Put a key where a route can name it, in place of an older one.
+pub fn save_key(path: &str, key: &str) -> Result<(), String> {
+    use std::io::Write;
+    if !is_plain(key) {
+        return Err("this is no key: at least 8 characters, without spaces or quotes".to_string());
+    }
+    let new = format!("{path}.new");
+    let write = || {
+        let _ = std::fs::remove_file(&new);
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+        writeln!(file, "{key}")?;
+        std::fs::rename(&new, path)
+    };
+    write().map_err(|e| bad(path, &e.to_string()))
+}
+
 /// The key of a metered or local route: the file holds nothing else.
 pub fn read_key(path: &str) -> Result<String, String> {
     let text = read_private(path)?;

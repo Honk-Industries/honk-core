@@ -1289,3 +1289,56 @@ fn a_stored_thread_never_runs_without_an_anchor() {
     assert!(c.env_remove("HOME").output().unwrap().status.success());
     assert!(!r.home.0.join(".local").exists());
 }
+
+#[test]
+fn a_first_run_is_told_what_to_do_and_config_does_it() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    fs::remove_dir_all(home.config()).unwrap();
+    // As it is installed: only the file's place counts here.
+    fs::create_dir_all(home.0.join(".local/bin")).unwrap();
+    fs::write(home.0.join(".local/bin/claude"), "").unwrap();
+    for words in [&["ask", "?"][..], &["model"], &["effort"]] {
+        let o = home.skein(words);
+        assert_eq!((o.status.code(), advice(&o)), (Some(2), vec!["config".to_string()]), "{o:?}");
+    }
+    let o = home.skein(&["config"]);
+    let said = text(&o.stdout);
+    assert_eq!(o.status.code(), Some(1), "nothing can be used yet: {said}");
+    assert!(said.contains("look with claude: cannot be used") && said.contains("extra usage is off"), "{said}");
+
+    // The day is his to fill in. After that it is ready, and nothing he wrote is replaced.
+    let file = home.config().join("routes/claude.json");
+    let mut route: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    route["credits_blocked_on"] = json!("2026-12-24");
+    let installed = route["claude_code"].take();
+    for (program, said) in [(json!("/nowhere/claude"), "Claude Code is not at /nowhere/claude"), (installed, "ready")] {
+        route["claude_code"] = program;
+        fs::write(&file, route.to_string()).unwrap();
+        let o = home.skein(&["config"]);
+        assert!(text(&o.stdout).contains(said), "{o:?}");
+    }
+    let o = home.skein(&["config"]);
+    let said = text(&o.stdout);
+    assert!(o.status.success() && said.contains("look with claude: ready") && !said.contains("new:"), "{said}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), route.to_string());
+
+    // Whoever has settings gets the new route, and is told which line is his to write.
+    fs::remove_file(&file).unwrap();
+    home.write("routes/mine.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}));
+    home.write("roles/look.json", &json!({"routes": ["mine"]}));
+    let said = text(&home.skein(&["config"]).stdout);
+    assert!(said.contains("look with mine: ready") && said.contains("claude: no role names it"), "{said}");
+    let o = home.skein(&["login", "gemini"]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+
+    // A key is saved for him alone, and is not repeated on the screen. It can be the first thing he does.
+    fs::remove_dir_all(home.config()).unwrap();
+    let mut login = Command::new(env!("CARGO_BIN_EXE_skein"));
+    login.args(["login", "openrouter"]).env("HOME", &home.0).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut login = login.spawn().unwrap();
+    login.stdin.take().unwrap().write_all(b"sk-or-planted\n").unwrap();
+    let said = text(&login.wait_with_output().unwrap().stdout);
+    let file = home.config().join("openrouter.key");
+    assert!(said.contains("credential_file") && !said.contains("planted"), "{said}");
+    assert_eq!(skein::credential::read_key(file.to_str().unwrap()).unwrap(), "sk-or-planted");
+}

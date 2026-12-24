@@ -21,24 +21,28 @@ You need Rust. The tests, `python3 scripts/check.py`, also need `tmux`.
 
 ```sh
 cargo build --release --locked
-install -m 755 target/release/skein target/release/skein-app ~/.local/bin/
+install -m 755 target/release/skein target/release/skein-app login/skein-login ~/.local/bin/
 install -d ~/.local/share/man/man1 && install -m 644 skein.1 ~/.local/share/man/man1/
 ```
 
-Skein reads two small files in `~/.config/skein`. A **route** is one way to reach one model. This is `routes/luna.json`, for a ChatGPT plan; sign in first with `login/skein-login`, which says what to check about credits:
+```sh
+skein config          # writes the first settings, and says what is missing
+skein login claude    # or chatgpt, or openrouter
+```
+
+The settings are small files in `~/.config/skein`. A **route** is one way to reach one model. This is `routes/claude.json`, for a Claude plan. It goes through your installed Claude Code; you confirm that extra usage is off:
 
 ```json
 {
-  "base_url": "https://api.openai.com/v1",
-  "model": "gpt-6-luna",
+  "base_url": "https://api.anthropic.com",
+  "model": "claude-sonnet-5-6",
   "billing": "subscription",
-  "stream": true,
-  "credential_file": "/absolute/path/to/.config/skein/chatgpt.json",
+  "claude_code": "/absolute/path/to/claude",
   "credits_blocked_on": "the date you checked, as YYYY-MM-DD"
 }
 ```
 
-A paid route through OpenRouter, with its key in a file only you can read (`chmod 600`):
+A paid route, through OpenRouter:
 
 ```json
 {
@@ -49,7 +53,7 @@ A paid route through OpenRouter, with its key in a file only you can read (`chmo
   "billing": "metered",
   "stream": true,
   "prompt_cache": true,
-  "credential_file": "/absolute/path/to/key"
+  "credential_file": "/absolute/path/to/.config/skein/openrouter.key"
 }
 ```
 
@@ -59,7 +63,7 @@ A **role** says what the model is told, what it may read and which routes may se
 
 ```json
 {
-  "routes": ["luna"],
+  "routes": ["claude", "luna"],
   "system_prompt": "Answer from the files, and name the file and line for each claim.",
   "view": {"read": ["."]},
   "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}
@@ -76,7 +80,9 @@ skein ask "Where are timeouts handled?"
 
 ## Before you point it at something
 
-**Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
+**Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.credentials.json`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
+
+**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing goes on once extra usage is reported. What exactly is sent, and who pays in the end, is up to Claude Code and Anthropic.
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 

@@ -271,7 +271,7 @@ impl Voice {
 /// The model, who is sent the thread, how hard the model thinks and who pays.
 pub fn route(r: &Route) -> String {
     let payer = match r.billing {
-        Billing::Subscription => "your ChatGPT plan",
+        Billing::Subscription => r.plan(),
         Billing::Metered => "paid per request",
         Billing::Local => "local",
     };

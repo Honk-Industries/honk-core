@@ -271,17 +271,18 @@ const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (subpath "/Library/Keychains")
   (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC]|[kK][uU][bB][eE])(/|$)")
   (regex #"/\.([nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[pP][gG][pP][aA][sS][sS]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS])$")
+  (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]$")
   (regex #"/\.[dD][oO][cC][kK][eE][rR]/[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]$")
   (regex #"/[iI][dD]_([rR][sS][aA]|[dD][sS][aA]|[eE][cC][dD][sS][aA]|[eE][dD]25519)$")
   (regex #"\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX])$")
   (regex #"/\.[eE][nN][vV]([rR][cC])?([./]|$)")
   (regex #"/[kK][eE][yY][cC][hH][aA][iI][nN][sS](/|$)"))"#;
 
-/// A folder of its own for each command.
-struct PrivateFolder(PathBuf);
+/// A folder of its own for each command, and for Claude Code.
+pub(crate) struct PrivateFolder(pub(crate) PathBuf);
 
 impl PrivateFolder {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         use std::os::unix::fs::DirBuilderExt;
         let base = fs::canonicalize(std::env::temp_dir()).map_err(|e| format!("temporary folder: {e}"))?;
         let path = base.join(format!("skein-{}", crate::durability::random_hex()?));

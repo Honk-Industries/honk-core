@@ -7,6 +7,7 @@
 //! Every record carries the time it was written. Records from before that have none, and nothing
 //! here makes one up.
 
+use crate::claude_code;
 use crate::config::Billing;
 use crate::durability::{
     is_locked, plain_file, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock,
@@ -404,8 +405,8 @@ fn tool_answer(after: &[Record], call_id: &str) -> String {
 /// One step of the conversation as the model sees it, in no particular wire format.
 pub enum Turn<'a> {
     User(Cow<'a, str>),
-    /// Also the model that was asked for it.
-    Reply(&'a ModelReply, &'a str),
+    /// Also the request that brought it.
+    Reply(&'a ModelReply, Option<&'a ModelRequest>),
     Answer(&'a ToolCall, String),
 }
 
@@ -420,10 +421,10 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
             })),
             Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let asked = records[..i].iter().rev().find_map(|r| match r {
-                    Record::Intent { effect: Effect::Model(m), .. } => m.params["model"].as_str(),
+                    Record::Intent { effect: Effect::Model(m), .. } => Some(m),
                     _ => None,
                 });
-                out.push(Turn::Reply(m, asked.unwrap_or_default()));
+                out.push(Turn::Reply(m, asked));
                 let answers = m.tool_calls.iter();
                 out.extend(answers.map(|c| Turn::Answer(c, tool_answer(&records[i + 1..], &c.id))));
             }
@@ -433,10 +434,27 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     out
 }
 
-/// The history as chat messages for `model`. The same records always give the same bytes.
-pub fn render(system: Option<&str>, model: &str, records: &[Record]) -> Vec<ChatMessage> {
+/// The results of the last reply's commands, by the id of the call.
+pub(crate) fn last_results(records: &[Record]) -> Vec<(String, String)> {
+    let last = turns(records).into_iter().rev().map_while(|t| match t {
+        Turn::Answer(call, content) => Some((call.id.clone(), content)),
+        _ => None,
+    });
+    last.collect()
+}
+
+/// The history as chat messages. The same records always give the same bytes.
+///
+/// Reasoning goes back to its model. Claude ties its own to the prompt and the tools, and refuses it
+/// once they are different. It also takes no gaps, so all from before such a change stays out.
+pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<ChatMessage> {
+    let turns = turns(records);
+    let of_model = |r: &ModelRequest| r.params["model"] == params["model"];
+    let fits = |r: &ModelRequest| r.system.as_deref() == system && r.params["tools"] == params["tools"];
+    let bound = params["model"].as_str().is_some_and(|m| m.contains("claude"));
+    let changed = turns.iter().rposition(|t| matches!(t, Turn::Reply(_, Some(r)) if bound && of_model(r) && !fits(r)));
     let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
-    let turns = turns(records).into_iter().map(|turn| match turn {
+    let turns = turns.into_iter().enumerate().map(|(i, turn)| match turn {
         Turn::User(text) => ChatMessage::text("user", text.into_owned()),
         Turn::Reply(m, asked) => {
             let mut message = if m.tool_calls.is_empty() {
@@ -446,7 +464,7 @@ pub fn render(system: Option<&str>, model: &str, records: &[Record]) -> Vec<Chat
             };
             // Output items of the other format are no reasoning beside a message.
             let kept = |v: &&Value| v["type"].as_str().is_some_and(|t| t.starts_with("reasoning."));
-            if asked == model {
+            if asked.is_some_and(of_model) && changed.is_none_or(|c| i > c) {
                 message.reasoning_details = m.items.iter().filter(kept).cloned().collect();
             }
             message
@@ -459,9 +477,11 @@ pub fn render(system: Option<&str>, model: &str, records: &[Record]) -> Vec<Chat
 /// The exact request body for a history. The only place that builds one.
 pub fn request(api: Api, system: Option<&str>, params: &Value, records: &[Record]) -> Result<Vec<u8>, String> {
     match api {
-        Api::Chat => {
-            let model = params["model"].as_str().unwrap_or_default();
-            request_body(params, "messages", json!(render(system, model, records)))
+        Api::Chat => request_body(params, "messages", json!(render(system, params, records))),
+        Api::ClaudeCode => {
+            let mut handed = params.clone();
+            handed["system"] = json!(system.unwrap_or_default());
+            request_body(&handed, "content", claude_code::content(&turns(records)))
         }
         Api::Responses => {
             let input = responses::input(system, &params["model"], &turns(records));

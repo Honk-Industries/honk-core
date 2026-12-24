@@ -4,6 +4,7 @@
 //! Nothing is ever sent or run twice by Skein itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread.
 
+use crate::claude_code;
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig};
 use crate::credential::read_key;
 use crate::durability::{sha256_hex, trigger_sigkill};
@@ -153,13 +154,20 @@ struct Call<'a> {
 }
 
 /// One model call, from intent to receipt. The only way Skein sends inference.
-fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Result<Step, String> {
+fn call_model(
+    call: &Call,
+    id: &str,
+    j: &mut Journal,
+    timeout: Duration,
+    claude: &mut Option<claude_code::Session>,
+) -> Result<Step, String> {
     let Call { cfg, api_key, tools, crash_step, live, prompt_stop } = *call;
     let api = Api::of(&cfg.route);
     let params = api.params(&cfg.route, tools);
     let records = &j.thread().records;
     let body = journal::request(api, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
+    let results = if api == Api::ClaudeCode { journal::last_results(records) } else { Vec::new() };
     let request = ModelRequest {
         api,
         base_url: cfg.route.base_url.clone(),
@@ -186,7 +194,9 @@ fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Resu
     let request_bytes = body.len();
     let mut text = Live::begin(live, id, api_key, api);
     let session = j.thread().id();
-    let mut reply = if prompt_stop {
+    let mut reply = if let Some(program) = &cfg.route.claude_code {
+        claude_code::step(claude, program, &body, &results, timeout, &mut text)
+    } else if prompt_stop {
         send_and_heed(cfg, api_key, session, body, sane, timeout, text)
     } else {
         dispatch(&cfg.route, api_key, session, &body, sane, timeout, &mut |l| text.hear(l))
@@ -195,7 +205,7 @@ fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Resu
         trigger_sigkill();
     }
 
-    if reply.is_2xx() {
+    if reply.is_2xx() || reply.status == ReplyStatus::Completed {
         if let Some(want) = &cfg.route.expected_response_provider {
             let got = reply.response_provider.as_deref();
             if !got.is_some_and(|g| g.eq_ignore_ascii_case(want)) {
@@ -428,6 +438,8 @@ pub fn execute(
             }
         }
     }
+    // At work only while this turn is.
+    let mut claude = None;
     let mut run = || -> Result<RunOutcome, Ended> {
         if let Some(file) = cfg.route.credential_file.as_deref() {
             // Only an expired ChatGPT sign-in gets here without a key.
@@ -494,7 +506,7 @@ pub fn execute(
                         live: live.as_ref(),
                         prompt_stop: attended,
                     };
-                    let step = call_model(&call, &id, &mut j, timeout).map_err(|error| Ended {
+                    let step = call_model(&call, &id, &mut j, timeout, &mut claude).map_err(|error| Ended {
                         why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed },
                         error,
                     })?;

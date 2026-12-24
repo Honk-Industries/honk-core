@@ -1,3 +1,4 @@
+pub mod claude_code;
 pub mod config;
 pub mod context;
 pub mod credential;

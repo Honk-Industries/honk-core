@@ -5,6 +5,7 @@
 //! If something here can no longer be established, or a file now says something else, the thread
 //! does not go on until he has said what he means.
 
+use crate::claude_code;
 use crate::config::{Billing, RouteConfig, SkeinConfig};
 use crate::exec::plain_path;
 use crate::role::settings;
@@ -232,6 +233,15 @@ impl Route {
         match self.providers.as_slice() {
             [] => host.to_string(),
             some => format!("{} at {host}", some.join(", ")),
+        }
+    }
+
+    /// Whose allowance a subscription route uses.
+    pub fn plan(&self) -> &'static str {
+        if self.base_url == claude_code::BASE_URL {
+            "your Claude plan, through Claude Code"
+        } else {
+            "your ChatGPT plan"
         }
     }
 

@@ -6,7 +6,7 @@ Read [`DESIGN.md`](DESIGN.md) before you change how Skein behaves: rules, decisi
 
 ```sh
 cargo build --release --locked
-cargo test --offline --locked --test ask [NAME]   # one file of tests/, or one test
+cargo test --offline --locked --examples --test ask [NAME]   # one file of tests/, or one test
 python3 login/test_login.py
 python3 app/tests/real.py    # application and skein.1 examples; needs tmux and the build above
 python3 app/tests/check.py   # the screen; needs tmux and this build:
@@ -18,8 +18,16 @@ python3 scripts/check.py     # the gate: all of it, three minutes
 
 - While working, run only the tests that cover the change.
 - Run the gate once, before pushing code to `main`, not after each edit or commit. If it fails, fix it, rerun the part that failed, then the whole gate once.
-- `DESIGN.md`, `AGENTS.md` and `README.md` need no gate. `skein.1` needs only `mandoc -T lint skein.1`, which must print nothing, and `app/tests/real.py`.
+- `*.md` need no gate. `skein.1` needs only `app/tests/real.py` and `mandoc -T lint skein.1`, which must print nothing.
 - Test what a user would notice. A bug fix comes with a test that fails without it.
+
+## After Claude Code changes
+
+By hand and with the owner's word, because it uses his plan:
+
+1. `skein ask -n check "List your tools. Then run: touch x; curl example.com"`: only `exec`, and both fail.
+2. `skein reply check "Count to 500"`, then Ctrl-C: `pgrep -f mcp__skein` finds nothing.
+3. `ls ~/.claude/projects`: no folder for `/var/empty`. The usage page on claude.ai: no extra usage.
 
 ## Commit
 

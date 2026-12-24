@@ -135,6 +135,16 @@ struct Plan {
     context: Context,
 }
 
+/// Before the first question there may be no settings at all.
+fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
+    check_name("role", role)?;
+    let file = config.join("roles").join(format!("{role}.json"));
+    if file.exists() {
+        return Ok(());
+    }
+    Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", file.display())).hint("skein config"))
+}
+
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut
 /// short is removed from an old one.
 fn plan(order: &Order) -> Result<Plan, Fail> {
@@ -143,6 +153,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     let say = order.say.as_deref().map(|text| (text, order.piped.as_deref()));
     let Some(name) = &order.thread else {
         let role = order.role.as_deref().unwrap_or("look");
+        no_role_yet(&config, role)?;
         let settled = Terms::first(&config, role, wish, &order.folder)?;
         let place = match (&order.name, order.after) {
             (Some(name), after) => named_thread(role, name, after.is_some())?,
@@ -728,6 +739,7 @@ fn choices(thread: Option<&Place>, effort: Option<&str>) -> Result<Vec<Value>, F
     let t = thread.map(|p| journal::read(&p.dir)).transpose()?.map(|(t, _)| t);
     let terms = t.as_ref().and_then(Thread::terms);
     let effort = effort.or(terms.and_then(Terms::pinned)).filter(|e| *e != UNPINNED);
+    no_role_yet(&config, role)?;
     let names = role::routes(&config, role)?;
     let one = |(i, name): (usize, String)| {
         let read = role::settings(&config, role, Some(&name), Path::new("/"));

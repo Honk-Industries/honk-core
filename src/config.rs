@@ -5,6 +5,7 @@
 //! - Rejects unknown keys fail-closed (`#[serde(deny_unknown_fields)]`).
 //! - The key comes only from the private file named in the config, never from the environment.
 
+use crate::claude_code;
 use crate::money::PicoUsd;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -154,7 +155,7 @@ const PLAN_BASE_URL: &str = "https://api.openai.com/v1";
 pub enum Billing {
     /// A request can cost money.
     Metered,
-    /// Each request uses a ChatGPT plan's allowance.
+    /// Each request uses the allowance of a ChatGPT or Claude plan.
     Subscription,
     /// No provider is paid. Loopback only.
     Local,
@@ -168,6 +169,9 @@ pub struct RouteConfig {
     /// Exact pinned model identifier (never inferred).
     pub model: String,
     pub billing: Billing,
+    /// Where Claude Code is, for a Claude plan: it makes the requests, with its own sign-in.
+    #[serde(default)]
+    pub claude_code: Option<String>,
     /// The model name a reply must carry, if the provider reports it differently from `model`.
     #[serde(default)]
     pub expected_response_model: Option<String>,
@@ -180,7 +184,7 @@ pub struct RouteConfig {
     /// Absolute path of a file that holds only the key and that only its owner can read.
     #[serde(default)]
     pub credential_file: Option<String>,
-    /// The day the owner confirmed that ChatGPT credits cannot pay for this app's requests
+    /// The day the owner confirmed that ChatGPT credits, or Claude's extra usage, cannot pay
     /// (`YYYY-MM-DD`). Required on a subscription route, because Skein cannot check it.
     #[serde(default)]
     pub credits_blocked_on: Option<String>,
@@ -354,6 +358,9 @@ impl RouteConfig {
         if !self.base_url.bytes().all(plain) || self.base_url.split('/').any(|p| p == "..") {
             return Err("route.base_url may hold only a host, a port and a plain path".to_string());
         }
+        if self.claude_code.is_some() {
+            return self.validate_claude_code();
+        }
         if self.billing == Billing::Subscription {
             return self.validate_subscription();
         }
@@ -416,7 +423,7 @@ impl RouteConfig {
         }
         match &self.reasoning_effort {
             // OpenRouter would take the nearest one without a word.
-            Some(_) if self.efforts.is_empty() && self.billing != Billing::Subscription => {
+            Some(_) if self.efforts.is_empty() && !self.refuses_efforts() => {
                 Err("route.reasoning_effort needs route.efforts, the efforts this model takes".to_string())
             }
             Some(e) if !self.efforts.is_empty() && !self.efforts.contains(e) => {
@@ -430,9 +437,63 @@ impl RouteConfig {
     /// would refuse the wrong one.
     pub fn levels(&self) -> Vec<String> {
         match self.billing {
-            Billing::Subscription if self.efforts.is_empty() => EFFORTS.map(String::from).to_vec(),
+            Billing::Subscription if self.efforts.is_empty() && self.refuses_efforts() => {
+                EFFORTS.map(String::from).to_vec()
+            }
             _ => self.efforts.clone(),
         }
+    }
+
+    /// Whether whoever is asked refuses an effort the model does not take.
+    fn refuses_efforts(&self) -> bool {
+        self.billing == Billing::Subscription && self.claude_code.is_none()
+    }
+
+    /// Claude Code brings its own address, sign-in and limits, so most settings have no use here.
+    fn validate_claude_code(&self) -> Result<(), String> {
+        if self.billing != Billing::Subscription || self.base_url != claude_code::BASE_URL {
+            return Err(format!(
+                "a route through claude_code needs billing \"subscription\" and base_url {:?}",
+                claude_code::BASE_URL
+            ));
+        }
+        if !self.claude_code.as_deref().is_some_and(|p| Path::new(p).is_absolute()) {
+            return Err("route.claude_code must be an absolute path".to_string());
+        }
+        if !self.model.starts_with("claude-") {
+            return Err("a route through claude_code needs the full name of a model, as claude-opus-5-6".to_string());
+        }
+        if self.credits_blocked_on.as_deref().and_then(day).is_none() {
+            return Err("a route through claude_code needs route.credits_blocked_on: the date (YYYY-MM-DD) you saw \
+                        in the usage settings of claude.ai that extra usage is off"
+                .to_string());
+        }
+        self.validate_effort()?;
+        if let Some(e) = self.efforts.iter().find(|e| !claude_code::EFFORTS.contains(&e.as_str())) {
+            return Err(format!("route.efforts: Claude Code knows {}, not {e:?}", claude_code::EFFORTS.join(", ")));
+        }
+        if self.credential_file.is_some() {
+            return Err("route.credential_file does not apply to a route through claude_code".to_string());
+        }
+        self.refuse_what_no_plan_takes()
+    }
+
+    /// Settings that mean nothing on a plan are refused, never dropped silently.
+    fn refuse_what_no_plan_takes(&self) -> Result<(), String> {
+        for (set, name) in [
+            (self.max_tokens.is_some(), "max_tokens"),
+            (self.disable_provider_cache, "disable_provider_cache"),
+            (self.prompt_cache, "prompt_cache"),
+            // It takes one, and its replies say `default` whatever was used, so nothing could tell.
+            (self.service_tier.is_some(), "service_tier"),
+            (!self.provider_only.is_empty(), "provider_only"),
+            (self.expected_response_provider.is_some(), "expected_response_provider"),
+        ] {
+            if set {
+                return Err(format!("route.{name} does not apply to a subscription route"));
+            }
+        }
+        Ok(())
     }
 
     /// Settings this API does not accept are refused, never dropped silently.
@@ -450,19 +511,7 @@ impl RouteConfig {
                 .to_string());
         }
         self.validate_effort()?;
-        for (set, name) in [
-            (self.max_tokens.is_some(), "max_tokens"),
-            (self.disable_provider_cache, "disable_provider_cache"),
-            (self.prompt_cache, "prompt_cache"),
-            // It takes one, and its replies say `default` whatever was used, so nothing could tell.
-            (self.service_tier.is_some(), "service_tier"),
-            (!self.provider_only.is_empty(), "provider_only"),
-            (self.expected_response_provider.is_some(), "expected_response_provider"),
-        ] {
-            if set {
-                return Err(format!("route.{name} does not apply to a subscription route"));
-            }
-        }
+        self.refuse_what_no_plan_takes()?;
         if !self.stream {
             return Err("a subscription route needs route.stream: true".to_string());
         }

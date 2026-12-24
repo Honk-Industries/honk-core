@@ -526,3 +526,68 @@ fn a_reply_cut_short_or_malformed_is_not_an_answer() {
         assert_eq!(last_reply(&thread).status, ReplyStatus::Failed, "{why}");
     }
 }
+
+/// Claude refuses its own reasoning once the prompt or the tools before it are different.
+#[test]
+fn a_claude_thread_goes_on_after_its_tools_changed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let log = Arc::clone(&seen);
+    thread::spawn(move || {
+        for (n, stream) in listener.incoming().enumerate() {
+            let mut s = stream.unwrap();
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 65_536]);
+            let body = loop {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let whole = String::from_utf8_lossy(&buf).into_owned();
+                if let Some(v) = whole.split_once("\r\n\r\n").and_then(|(_, b)| serde_json::from_str::<Value>(b).ok()) {
+                    break v;
+                }
+            };
+            let mut log = log.lock().unwrap();
+            // Its signature names the tools and the prompt it was written under.
+            let bound = json!([body["tools"], body["messages"][0]]).to_string();
+            let sent = body["messages"].as_array().unwrap().iter().flat_map(|m| m["reasoning_details"].as_array());
+            let sound = body["model"] != "claude" || sent.flatten().all(|r| r["signature"] == bound);
+            let model = body["model"].clone();
+            log.push(body);
+            let (status, reply) = if sound {
+                let message = json!({"content": format!("a{n}"),
+                    "reasoning_details": [{"type": "reasoning.text", "text": "hm", "signature": bound}]});
+                (200, json!({"model": model, "choices": [{"message": message, "finish_reason": "stop"}]}))
+            } else {
+                (400, json!({"error": {"message": "thinking is bound to a different conversation"}}))
+            };
+            let reply = reply.to_string();
+            let head = "content-type: application/json\r\nconnection: close";
+            let _ = write!(s, "HTTP/1.1 {status} X\r\n{head}\r\ncontent-length: {}\r\n\r\n{reply}", reply.len());
+        }
+    });
+    let dir = Dir::new();
+    let thread = dir.0.join("t");
+    let with = |model: &str, max: usize| {
+        json!({"route": {"base_url": url, "model": model, "billing": "local"}, "system_prompt": "Be brief.",
+            "view": {"read": [dir.0], "max_output_bytes": max}})
+    };
+    // The third goes back to the first settings: what lies before the change stays out all the same.
+    for (n, max) in [4096, 4096, 8192, 8192, 4096, 4096].into_iter().enumerate() {
+        ask(&with("claude", max), &format!("op{n}"), &thread).unwrap();
+    }
+    // Any other model gets back what it wrote.
+    let other = dir.0.join("other");
+    for (n, max) in [4096, 8192].into_iter().enumerate() {
+        ask(&with("gemini", max), &format!("op{n}"), &other).unwrap();
+    }
+    let seen = seen.lock().unwrap();
+    let kept = |body: &Value| -> Vec<bool> {
+        let messages = body["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant");
+        messages.map(|m| m["reasoning_details"].is_array()).collect()
+    };
+    assert_eq!(kept(&seen[1]), [true]);
+    assert_eq!(kept(&seen[2]), [false, false]);
+    assert_eq!(kept(&seen[3]), [false, false, true]);
+    assert_eq!(kept(&seen[5]), [false, false, false, false, true]);
+    assert_eq!(kept(&seen[7]), [true]);
+}

@@ -80,6 +80,7 @@ impl Live {
             Api::Responses => {
                 data.contains("response.output_text.delta") || data.contains("response.output_item.added")
             }
+            Api::ClaudeCode => data.contains("\"text\""),
         };
         let Some(v) = wanted.then(|| serde_json::from_str::<Value>(data).ok()).flatten() else { return };
         let mut text = self.text.lock().unwrap_or_else(|e| e.into_inner());
@@ -91,6 +92,8 @@ impl Live {
             // A second message is set apart, as in the reply that is recorded.
             Api::Responses if v["item"]["type"] == "message" && !text.is_empty() => text.push_str("\n\n"),
             Api::Responses => {}
+            Api::ClaudeCode if v["content_block"]["type"] == "text" && !text.is_empty() => text.push_str("\n\n"),
+            Api::ClaudeCode => text.push_str(v["delta"]["text"].as_str().unwrap_or_default()),
         }
         let end = match &self.key {
             Some(key) if text.contains(key.as_str()) => {

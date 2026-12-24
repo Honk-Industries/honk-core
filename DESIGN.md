@@ -17,7 +17,7 @@ A **role** is a file that names a prompt, a view, limits and the routes that may
 
 ## What it isn't
 
-A personal assistant platform, a chat gateway, a plugin marketplace, a vector database or a resident service. It isn't a wrapper around another agent. It doesn't gain a feature because another agent has it.
+A personal assistant platform, a chat gateway, a plugin marketplace, a vector database or a resident service. It isn't a wrapper around another agent: Claude Code carries requests on one route and decides nothing. It doesn't gain a feature because another agent has it.
 
 ## Rules
 
@@ -72,6 +72,24 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - A goose that was sent away stays away. (`app/tests/check.py`)
 - Direct dependencies are on a list, and a licence that is not permissive fails the gate. (`scripts/check.py`)
 
+### Through Claude Code
+
+Here Claude Code sends the requests. It is a replaceable transport: the journal, commands, limits and permissions stay Skein's, and any thread can go on with another route. The rules above hold for the native routes. On this one Skein enforces (`src/claude_code.rs`, `tests/claude_code.rs`):
+
+- It is told nothing unless it reports a Claude plan and no key. Its environment holds none.
+- `exec` is its only tool. Skein runs each command, on record first.
+- The system lets it start nothing but Apple's Keychain tool, and in home folders open only its own files and keychains.
+- Once it reports that extra usage is on, that is an error and nothing more is sent.
+- Stopping ends it. It gets the conversation from the journal and keeps none.
+
+It only observes, or can't see:
+
+- What is sent. The record holds what Skein handed over, and Claude Code adds lines of its own and the date.
+- How often. Retries are off, but after a refusal, or a call to a tool it lacks, it may ask again by itself.
+- Who pays. Plan, model and extra usage are what it reports, the last only with the first reply.
+- What a killed Skein leaves: that one reply is finished, and no command runs.
+- What its next version does. `AGENTS.md` has a check by hand.
+
 ## Decisions in force
 
 ### Shape
@@ -91,7 +109,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, tier and who pays. The choice goes on record at once, so the shell and the application share it.
 - An effort can be pinned to a thread. The pin outlasts messages, other models and changed files until he takes it off, and it is always shown as one. A tier has a price of its own, so it belongs to the route.
 - Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
-- The whole conversation is sent each time. Nothing is summarized or dropped, and OpenRouter is told not to either.
+- The whole conversation is sent each time. Nothing is summarized or dropped, and OpenRouter is told not to either. Only Claude's reasoning from before a change of prompt or tools stays out, because Claude refuses it.
 
 ### Storage
 
@@ -117,7 +135,8 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - In the estimate, each unknown cost counts as the largest one known in the thread.
 - A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check.
 - Money limits don't apply to a plan. Its brakes are the limits on requests, commands and time.
-- Signing in is a separate program. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
+- A Claude plan is used through the installed Claude Code and its own sign-in, which Skein never sees.
+- Signing in is a separate program, which `skein login` starts. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
 - OpenRouter takes the nearest effort for one a model lacks and does not say so. Such a route lists the efforts its model takes. A ChatGPT plan refuses the wrong one itself, and its report of the tier says nothing.
 - OpenRouter routes name their provider. Prompt caching is off unless the route asks for it.
 - Skein trusts the certificate roots compiled into it, not the system's.
@@ -140,4 +159,4 @@ Nothing enforces these yet.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, only when it needs him, and never invents activity.
 - Nothing moves under his hand: not the selection, the order or the scroll position.
-- `login`, `config` and `rm` are reserved as command names.
+- `rm` is reserved as a command name.

@@ -953,7 +953,7 @@ fn a_reply_from_another_provider_is_refused() {
     assert_eq!(reply.status, ReplyStatus::Failed);
     assert!(reply.error.as_deref().unwrap().contains("provider_escape"));
     assert!(
-        journal::render(None, "", &t.records).iter().all(|m| m.role != "assistant"),
+        journal::render(None, &json!({}), &t.records).iter().all(|m| m.role != "assistant"),
         "an escaped reply is never shown to the model again"
     );
 }

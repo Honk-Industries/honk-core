@@ -16,6 +16,8 @@
 .Op Fl r Ar role
 .Ar question
 .Nm
+.Cm config
+.Nm
 .Cm cost
 .Nm
 .Cm effort
@@ -26,6 +28,9 @@
 .Nm
 .Cm list
 .Op Fl aj
+.Nm
+.Cm login
+.Cm claude | chatgpt | openrouter
 .Nm
 .Cm model
 .Op Fl j
@@ -99,6 +104,10 @@ Standard input is sent along with the
 .Ar question ,
 or is the question if that is
 .Sq - .
+.It Cm config
+Write the first settings where there are none, and print for each role and route
+whether it can be used, or why not.
+A file that exists is not changed.
 .It Cm cost
 Print what all threads have used, by day and model:
 what the providers charged, the number of requests whose cost is unknown, and
@@ -124,6 +133,18 @@ Copy a thread and print the name of the copy.
 A thread that was moved or restored continues only as a copy.
 .It Cm list
 List the threads, one per line: name, state, time and question.
+.It Cm login
+Sign in to a plan, or save an OpenRouter key.
+For
+.Cm claude ,
+Claude Code signs in and keeps the sign-in to itself.
+For
+.Cm chatgpt ,
+.Pa skein-login
+does.
+The key for
+.Cm openrouter
+is not shown when it is typed, and can come through a pipe.
 .It Cm model
 Print the routes a
 .Ar thread
@@ -246,6 +267,10 @@ The command was refused and nothing was sent.
 The work was stopped.
 .El
 .Sh EXAMPLES
+See whether everything is ready:
+.Pp
+.Dl $ skein config
+.Pp
 Ask a question and a second one:
 .Pp
 .Dl $ skein ask -n timeouts \(dqWhere are timeouts handled?\(dq
@@ -290,7 +315,10 @@ or
 another provider may receive all of it.
 It is named before that.
 .Pp
-Nothing is left out of a thread that has become too long: its requests fail.
+After a change of the folder or of what commands may print, Claude is not sent
+its earlier reasoning, which it would refuse.
+Nothing else is left out, and the requests of a thread that has become too long
+fail.
 From 80 percent on there is a warning.
 Text that no provider has counted yet is estimated.
 .Pp
@@ -300,6 +328,15 @@ What it takes is what the route file says.
 If the provider reports another effort or tier than it was asked for, that is
 printed.
 Not every provider reports it, and it can be wrong.
+.Pp
+On a Claude plan the requests are made by Claude Code.
+.Nm
+enforces that it is signed in to a plan, that it has no other tool than the
+commands
+.Nm
+runs, and that nothing more is sent once it reports extra usage.
+What exactly it sends, how often after a refusal, and who pays in the end can
+only be observed.
 .Pp
 A price is what the route file says, from the day it was checked, and no cost is
 worked out from it.

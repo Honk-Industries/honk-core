@@ -13,7 +13,7 @@ static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// late signal cannot write into some other file.
 static WAKE: [AtomicI32; 2] = [AtomicI32::new(-1), AtomicI32::new(-1)];
 
-fn wake() {
+pub(crate) fn wake() {
     let fd = WAKE[1].load(Ordering::SeqCst);
     if fd >= 0 {
         unsafe { libc::write(fd, b"!".as_ptr().cast(), 1) };
@@ -47,6 +47,45 @@ pub fn is_cancelled() -> bool {
     CANCEL_REQUESTED.load(Ordering::SeqCst)
 }
 
+/// Make the pipe, if there is none yet.
+fn prepare() -> Result<(), String> {
+    if WAKE[0].load(Ordering::SeqCst) >= 0 {
+        return Ok(());
+    }
+    let mut fds = [0; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(format!("no pipe to wait on: {}", std::io::Error::last_os_error()));
+    }
+    for (fd, slot) in fds.into_iter().zip(&WAKE) {
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
+        }
+        slot.store(fd, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+fn wait(ms: libc::c_int) {
+    let fd = WAKE[0].load(Ordering::SeqCst);
+    let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    unsafe {
+        libc::poll(&mut p, 1, ms);
+        let mut taken = [0u8; 16];
+        libc::read(fd, taken.as_mut_ptr().cast(), taken.len());
+    }
+}
+
+/// Until something wakes it, a signal too, or time runs out. Look again before the next one: what
+/// came before the pipe was there woke nobody.
+pub(crate) fn sleep(longest: Duration) -> Result<(), String> {
+    if WAKE[0].load(Ordering::SeqCst) < 0 {
+        return prepare();
+    }
+    wait(longest.as_millis().clamp(1, 60_000) as libc::c_int);
+    Ok(())
+}
+
 /// Send a request and wait for the reply. If the operator asks to stop meanwhile, the rest of the
 /// reply is not waited for: what had arrived is kept, and the request counts as sent.
 pub(crate) fn send_and_heed(
@@ -62,21 +101,8 @@ pub(crate) fn send_and_heed(
     if is_cancelled() {
         return ModelReply::not_sent("you stopped it before anything was sent".to_string());
     }
-    if WAKE[0].load(Ordering::SeqCst) < 0 {
-        let mut fds = [0; 2];
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return ModelReply::not_sent(format!(
-                "nothing was sent: no pipe to wait on: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        for (fd, slot) in fds.into_iter().zip(&WAKE) {
-            unsafe {
-                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
-            }
-            slot.store(fd, Ordering::SeqCst);
-        }
+    if let Err(e) = prepare() {
+        return ModelReply::not_sent(format!("nothing was sent: {e}"));
     }
     let so_far = live.text();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -110,12 +136,6 @@ pub(crate) fn send_and_heed(
             }
             return reply;
         }
-        let fd = WAKE[0].load(Ordering::SeqCst);
-        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        unsafe {
-            libc::poll(&mut p, 1, -1);
-            let mut taken = [0u8; 16];
-            libc::read(fd, taken.as_mut_ptr().cast(), taken.len());
-        }
+        wait(-1);
     }
 }

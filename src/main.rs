@@ -3,6 +3,7 @@
 mod ask;
 mod cost;
 mod desk;
+mod setup;
 mod voice;
 
 use ask::Fail;
@@ -37,6 +38,7 @@ const COMMANDS: &[Command] = &[
         spare: 0,
         run: ask::ask,
     },
+    Command { name: "config", usage: "", options: &[], takes: &[], spare: 0, run: setup::config },
     Command { name: "cost", usage: "", options: &[], takes: &[], spare: 0, run: cost::cost },
     Command {
         name: "effort",
@@ -48,6 +50,14 @@ const COMMANDS: &[Command] = &[
     },
     Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: ask::fork },
     Command { name: "list", usage: "[-aj]", options: &["-a", "-j"], takes: &[], spare: 0, run: desk::list },
+    Command {
+        name: "login",
+        usage: "claude | chatgpt | openrouter",
+        options: &[],
+        takes: &["claude, chatgpt or openrouter"],
+        spare: 0,
+        run: setup::login,
+    },
     Command {
         name: "model",
         usage: "[-j] [-e effort] [thread [route]]",

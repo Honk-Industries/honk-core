@@ -7,6 +7,7 @@
 //! - Exact `BillingOutcome` extraction: distinguishes verified `$0.00`, positive settled
 //!   `usage.cost`, and nullable `Unknown` (never substitutes `0.0` for missing/malformed cost).
 
+use crate::claude_code;
 use crate::config::{Billing, RouteConfig};
 use crate::credential::begun;
 use crate::money::{BillingOutcome, PicoUsd};
@@ -89,11 +90,14 @@ pub enum Api {
     #[default]
     Chat,
     Responses,
+    /// What Skein hands to Claude Code, which makes the request itself.
+    ClaudeCode,
 }
 
 impl Api {
     pub fn of(route: &RouteConfig) -> Self {
         match route.billing {
+            Billing::Subscription if route.claude_code.is_some() => Self::ClaudeCode,
             Billing::Subscription => Self::Responses,
             Billing::Metered | Billing::Local => Self::Chat,
         }
@@ -104,6 +108,7 @@ impl Api {
         match self {
             Self::Chat => request_params(route, tools),
             Self::Responses => responses::params(route, tools),
+            Self::ClaudeCode => claude_code::params(&route.model, route.reasoning_effort.as_deref(), tools),
         }
     }
 }
@@ -342,7 +347,7 @@ pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
 pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
     match api {
         Api::Chat => BillingOutcome::Unknown { reason: reason.to_string(), reported_cost_picos: None },
-        Api::Responses => BillingOutcome::NotMetered,
+        Api::Responses | Api::ClaudeCode => BillingOutcome::NotMetered,
     }
 }
 
@@ -362,6 +367,7 @@ pub fn dispatch(
     let path = match api {
         Api::Chat => "chat/completions",
         Api::Responses => "responses",
+        Api::ClaudeCode => return ModelReply::not_sent("Skein does not call Anthropic itself on a plan".to_string()),
     };
     let accept = if route.stream { "text/event-stream" } else { "application/json" };
     let mut req = agent(timeout)
@@ -397,7 +403,7 @@ pub fn dispatch(
                 read_reply(resp.into_reader(), sse && api == Api::Chat, if sse { line } else { &mut nobody });
             let mut reply = match api {
                 Api::Chat => parse_reply(&raw, sse, cut, route.billing == Billing::Local, max_sane_picos),
-                Api::Responses => responses::parse(&raw, cut),
+                _ => responses::parse(&raw, cut),
             };
             reply.request_id = id;
             reply.http_status = Some(status);
@@ -409,7 +415,7 @@ pub fn dispatch(
             let (raw, _) = read_reply(resp.into_reader(), false, &mut |_| {});
             let error = match api {
                 Api::Chat => raw.chars().take(400).collect(),
-                Api::Responses => responses::explain_http(status, &raw),
+                _ => responses::explain_http(status, &raw),
             };
             let billing = unknown_cost(api, &format!("http_error_{status}"));
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
