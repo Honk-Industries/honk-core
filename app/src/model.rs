@@ -613,41 +613,6 @@ impl Model {
             }
         }
     }
-
-    /// Conversations and workers in which all the words occur, with the first place they do.
-    pub fn search(&self, text: &str) -> Vec<(&Agent, String)> {
-        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
-        if words.is_empty() {
-            return Vec::new();
-        }
-        let mut hits = Vec::new();
-        for a in self.agents.iter().rev() {
-            let mut lines = vec![a.name.clone(), a.title.clone()];
-            for (_, e) in &a.entries {
-                match e {
-                    Entry::You { text, .. } | Entry::Prose(text) => lines.extend(text.lines().map(str::to_string)),
-                    Entry::Tool { arg, out, .. } => {
-                        lines.push(arg.clone());
-                        lines.extend(out.iter().cloned());
-                    }
-                    Entry::Judged { what, .. } => lines.push(what.clone()),
-                    Entry::Failed { why, .. } => lines.push(why.clone()),
-                    Entry::Ask(q) => lines.push(q.title.clone()),
-                    _ => {}
-                }
-            }
-            if let Some(b) = &a.back {
-                lines.push(b.answer.clone());
-                lines.extend(b.sources.iter().cloned());
-            }
-            let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
-            if words.iter().all(|w| low.iter().any(|l| l.contains(w))) {
-                let best = (0..lines.len()).max_by_key(|&i| (words.iter().filter(|w| low[i].contains(*w)).count(), usize::MAX - i));
-                hits.push((a, best.map(|i| lines[i].clone()).unwrap_or_default()));
-            }
-        }
-        hits
-    }
 }
 
 /// Whether plain words can settle the question. More reach and unknown outcomes need a number.

@@ -1139,22 +1139,6 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
     page
 }
 
-pub fn found(m: &Model, query: &str, w: usize) -> Page {
-    let w = w.min(110);
-    let hits = m.search(query);
-    let mut page = Page::new();
-    put(&mut page, vec![vec![p(S::Bold, format!("{} for ", plural(hits.len(), "result"))), p(S::Plain, one_line(query))]]);
-    gap(&mut page);
-    for (a, line) in hits {
-        let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
-        let head = vec![p(S::Plain, "  "), mark(a), p(S::YarnBold(a.yarn), format!(" {}", a.name)), p(S::Plain, format!("  {}", a.state_words()))];
-        let mut rows = spread(head, vec![p(S::Dim, clock(a.last, m.now))], w);
-        rows.push(vec![p(S::Dim, format!("    {}", cut(&one_line(&line), w.saturating_sub(4))))]);
-        link(&mut page, rows, to);
-    }
-    page
-}
-
 /// `steers`: whether words reach work that is under way, and whether work can ask back.
 pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     let w = w.min(PROSE);

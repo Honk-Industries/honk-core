@@ -43,14 +43,6 @@ pub fn install_signal_handlers() {
     }
 }
 
-pub fn reset_cancel_flag() {
-    CANCEL_REQUESTED.store(false, Ordering::SeqCst);
-}
-
-pub fn request_cancel() {
-    CANCEL_REQUESTED.store(true, Ordering::SeqCst);
-}
-
 pub fn is_cancelled() -> bool {
     CANCEL_REQUESTED.load(Ordering::SeqCst)
 }

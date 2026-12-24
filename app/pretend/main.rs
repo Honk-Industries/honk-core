@@ -34,7 +34,6 @@ Usage: skein-pretend [command]          Everything here is pretend.
   later NAME \"WORDS\"        say something once it is done
   stop | again NAME         stop it, or let it go on
   workers | cost | all NAME
-  find WORDS
   refs NAME                 whether the lines its answers name still say the same. Exit code 1 if not
   put-away NAME
   name NAME NEW-NAME
@@ -203,7 +202,6 @@ fn run(args: &[String]) -> Result<i32, String> {
             let a = name()?;
             page(if a.is_worker() { view::worker(&m, a, w) } else { view::all(&m, a, w) });
         }
-        "find" => page(view::found(&m, &words(0)?, w)),
         "refs" => {
             alone(1)?;
             let (p, sound) = view::refs_page(name()?, m.now, w, true);
@@ -289,7 +287,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 return Err(format!("{} is not over yet", a.name));
             }
             world.act(Act::PutAway { who: a.who.clone() })?;
-            println!("{} is off the desk. find still finds it.", a.name);
+            println!("{} is off the desk.", a.name);
         }
         "name" => {
             let a = name()?;
