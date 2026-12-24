@@ -59,9 +59,6 @@ pub enum Record {
         /// Text that came through a pipe beside the words. Never the speaker's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         piped: Option<String>,
-        /// The number a front end gave its request, so that it counts once (`ADR-0008` section 7).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        request: Option<String>,
     },
     Intent { id: String, effect: Effect },
     Receipt { id: String, duration_ms: u64, outcome: Outcome },
@@ -72,7 +69,7 @@ pub enum Record {
 impl Record {
     /// Words of the operator.
     pub fn say(text: impl Into<String>) -> Self {
-        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, request: None }
+        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None }
     }
 }
 
@@ -273,9 +270,19 @@ impl Thread {
         })
     }
 
-    /// Whether a front end's request has already been taken.
-    pub fn has_request(&self, id: &str) -> bool {
-        self.records.iter().any(|r| matches!(r, Record::Say { request: Some(r), .. } if r == id))
+    /// Whether a request that was made with the first `after` records in view has been taken
+    /// already: these very words came next or, for one without words, the work went on. An error
+    /// if something else happened. So a request counts once, however often it arrives
+    /// (`ADR-0008` section 7).
+    pub fn has_taken(&self, after: u64, say: Option<&str>) -> Result<bool, String> {
+        let after = usize::try_from(after).unwrap_or(usize::MAX);
+        let next = |r: &&Record| !matches!(r, Record::Open { .. } | Record::Terms(_));
+        match (self.records.get(after..).map(|new| new.iter().find(next)), say) {
+            (Some(None), _) => Ok(false),
+            (Some(Some(Record::Say { text, .. })), Some(words)) if text == words => Ok(true),
+            (Some(Some(Record::Intent { .. })), None) => Ok(true),
+            _ => Err("something else has happened in this thread since you looked; nothing was sent".to_string()),
+        }
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -527,17 +534,10 @@ pub fn in_use(dir: &Path) -> Result<bool, String> {
     is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
 }
 
-/// The process that works on it, by its own word. Only true while the lock is held.
-pub fn worker(dir: &Path) -> Option<libc::pid_t> {
-    fs::read_to_string(dir.join(LOCK)).ok()?.trim().parse().ok().filter(|&p| p > 0)
-}
-
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
-    let held = ExclusiveLock::try_acquire(&dir.join(LOCK))
+    ExclusiveLock::try_acquire(&dir.join(LOCK))
         .map_err(|e| format!("flock error: {e}"))?
-        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())?;
-    held.sign().map_err(|e| format!("write {LOCK}: {e}"))?;
-    Ok(held)
+        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())
 }
 
 /// The single writer of a thread, or a thread kept only in memory.

@@ -151,10 +151,12 @@ impl Home {
         assert!(o.status.success(), "{o:?}");
         text(&o.stdout).trim().to_string()
     }
-    fn request(&self, r: &Value) -> Output {
-        let mut c = self.command("one", &["ask", "--request"]).stdin(Stdio::piped()).spawn().unwrap();
-        c.stdin.take().unwrap().write_all(r.to_string().as_bytes()).unwrap();
-        c.wait_with_output().unwrap()
+    /// As a front end asks: the owner's words on standard input, and what he had in view.
+    fn typed(&self, args: &[&str], words: &str) -> Output {
+        self.piped(&[&["ask", "--detach", "--typed"], args, &["-"]].concat(), words.as_bytes())
+    }
+    fn worker(&self, name: &str) -> libc::pid_t {
+        skein::follow::worker(&self.thread(name)).unwrap().unwrap()
     }
     fn piped(&self, args: &[&str], words: &[u8]) -> Output {
         let mut c = self.command("one", args).stdin(Stdio::piped()).spawn().unwrap();
@@ -477,7 +479,7 @@ fn a_window_that_closes_at_any_moment_stops_no_work_and_repeats_nothing() {
         assert_eq!(s["answer"], whole(12).as_str(), "{name}");
         let requests = h.records(name).iter().filter(|r| matches!(r, Record::Intent { .. })).count();
         assert_eq!(requests, 1);
-        assert!(!h.thread(name).join("live").exists());
+        assert_eq!(fs::read(h.thread(name).join("live")).unwrap(), b"");
     }
     assert_eq!(m.asked(), 20, "one request for each question");
 }
@@ -517,7 +519,7 @@ fn waiting_costs_nothing() {
     let name = h.leave(&["HANG"]);
     let mut w = h.command("two", &["watch", &name, "--json"]).stdout(Stdio::null()).spawn().unwrap();
     thread::sleep(Duration::from_millis(500));
-    let worker = journal::worker(&h.thread(&name)).unwrap();
+    let worker = h.worker(&name);
     let wakeups = |pid: libc::pid_t| unsafe {
         let mut u: libc::rusage_info_v2 = std::mem::zeroed();
         assert_eq!(libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut u).cast()), 0);
@@ -551,7 +553,7 @@ fn a_follower_ends_when_nobody_reads_it_or_the_work_is_killed() {
     thread::sleep(Duration::from_millis(400));
     drop(unread.stdout.take());
     ends(&mut unread);
-    let worker = journal::worker(&h.thread(&name)).unwrap();
+    let worker = h.worker(&name);
     assert_eq!(unsafe { libc::kill(worker, libc::SIGKILL) }, 0);
     ends(&mut read);
     let mut out = String::new();
@@ -589,9 +591,7 @@ fn stopping_is_prompt_is_on_record_and_keeps_what_was_there() {
         let t = journal::read(&h.thread(&name)).unwrap().0;
         assert!(t.open_effects().is_empty(), "nothing is left unknown that is known");
         assert_eq!(t.last_call_unanswered(), question == "HANG", "a request that was sent may count");
-        for left in ["live", "stop"] {
-            assert!(!h.thread(&name).join(left).exists(), "{left}");
-        }
+        assert_eq!(fs::read(h.thread(&name).join("live")).unwrap(), b"");
         let o = h.skein("one", &["stop", &name]);
         assert!(o.status.success() && text(&o.stderr).contains("Nothing was working"), "{o:?}");
         // It goes on with new words.
@@ -609,43 +609,163 @@ fn stopping_is_prompt_is_on_record_and_keeps_what_was_there() {
     assert_eq!(o.status.code(), Some(130), "{o:?}");
 }
 
+/// A worker is frozen while it is asked to stop, then killed, and other work begins in the thread.
 #[test]
-fn a_front_ends_request_counts_once() {
+fn a_stop_never_reaches_work_that_began_later() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["HANG"]);
+    let first = h.worker(&name);
+    unsafe { libc::kill(first, libc::SIGSTOP) };
+    let stop = h.command("one", &["stop", &name]).spawn().unwrap();
+    thread::sleep(Duration::from_millis(200));
+    unsafe { libc::kill(first, libc::SIGKILL) };
+    assert!(stop.wait_with_output().unwrap().status.success(), "the one that was meant has ended");
+    // Killed: no lock, no worker, and what it had been writing is nobody's.
+    assert_eq!(skein::follow::worker(&h.thread(&name)).unwrap(), None);
+    assert_eq!(h.state(&name)["state"], "stopped");
+    assert!(h.typed(&["--thread", &name], "HANG again").status.success());
+    let second = h.worker(&name);
+    assert_ne!(first, second);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!((h.state(&name)["state"].as_str(), h.worker(&name)), (Some("working"), second));
+
+    // Many windows can stop it at once, and that is one stop.
+    let stops: Vec<Child> = (0..8).map(|_| h.command("one", &["stop", &name]).spawn().unwrap()).collect();
+    for s in stops {
+        assert!(s.wait_with_output().unwrap().status.success());
+    }
+    assert_eq!(h.state(&name)["detail"], "you stopped it");
+    assert_eq!(h.records(&name).iter().filter(|r| matches!(r, Record::End { .. })).count(), 1);
+}
+
+/// However early it is stopped, it says so, and what was never sent is not in doubt.
+#[test]
+fn a_stop_right_after_the_start_is_not_lost() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    for i in 0..12 {
+        let name = h.leave(&["HANG"]);
+        thread::sleep(Duration::from_millis(i));
+        let o = h.skein("one", &["stop", &name]);
+        assert!(text(&o.stderr).contains("has stopped"), "{o:?}");
+        let r = h.records(&name);
+        assert!(matches!(r.last(), Some(Record::End { why: journal::Why::Stopped, .. })), "{r:?}");
+        assert!(r.iter().filter(|r| matches!(r, Record::Intent { .. })).count() <= 1);
+    }
+}
+
+#[test]
+fn a_live_file_that_is_another_file_is_not_touched() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = name_in(&h.skein("one", &["ask", "hi"]));
+    let (mine, live) = (h.0.join("mine"), h.thread(&name).join("live"));
+    fs::write(&mine, "precious").unwrap();
+    let asked = m.asked();
+    for hard in [false, true] {
+        fs::remove_file(&live).unwrap();
+        if hard { fs::hard_link(&mine, &live) } else { std::os::unix::fs::symlink(&mine, &live) }.unwrap();
+        assert_eq!(h.skein("one", &["ask", "--thread", &name, "more"]).status.code(), Some(2));
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+    }
+    assert_eq!(m.asked(), asked);
+}
+
+/// Its reader was slow, and other work began before he had read to the end.
+#[test]
+fn a_slow_follower_does_not_say_that_it_is_over() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    // More than a pipe holds.
+    let o = h.piped(&["ask", "q"], &[b'x'; 1024 * 1024]);
+    let name = name_in(&o);
+    let mut w = h.command("one", &["watch", &name, "--json"]).spawn().unwrap();
+    thread::sleep(Duration::from_millis(300));
+    assert!(h.typed(&["--thread", &name], "HANG").status.success());
+    let mut lines = BufReader::new(w.stdout.take().unwrap()).lines().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+    let state = lines.find(|l| l["event"] == "said" && l["text"] == "HANG").and_then(|_| lines.find(|l| l["event"] == "state")).unwrap();
+    assert_eq!(state["state"], "working");
+    assert!(h.skein("one", &["stop", &name]).status.success());
+    assert_eq!(lines.last().unwrap()["state"], "stopped");
+    w.wait().unwrap();
+}
+
+#[test]
+fn the_same_request_counts_once() {
     let m = Model::new(3, Duration::from_millis(50));
     let h = Home::new(&m);
-    let id = |n: u32| format!("{n:032x}");
-    let ask = json!({"skein_request": 1, "id": id(1), "name": "what-this-is", "folder": h.0.join("one"), "say": "What is this?"});
-    let started = |o: Output| -> Value {
-        assert!(o.status.success(), "{o:?}");
-        serde_json::from_slice(&o.stdout).unwrap()
-    };
-    let v = started(h.request(&ask));
-    assert_eq!((&v["skein_started"], &v["thread"], &v["again"]), (&json!(1), &json!("what-this-is"), &json!(false)));
-    let v = started(h.request(&ask));
-    assert_eq!((&v["thread"], &v["again"]), (&json!("what-this-is"), &json!(true)), "the same request again");
-    h.until("what-this-is", "finished");
-    // Another question by the same name is another thread.
-    let v = started(h.request(&json!({"skein_request": 1, "id": id(2), "name": "what-this-is", "folder": h.0.join("one"), "say": "And this?"})));
-    assert_eq!(v["thread"], "what-this-is-2");
-    let more = json!({"skein_request": 1, "id": id(3), "thread": "what-this-is", "say": "More."});
-    assert_eq!(started(h.request(&more))["again"], false);
-    h.until("what-this-is", "finished");
-    assert_eq!(started(h.request(&more))["again"], true);
-    h.until("what-this-is-2", "finished");
-    assert_eq!(m.asked(), 3);
-    assert_eq!(h.records("what-this-is").iter().filter(|r| matches!(r, Record::Say { .. })).count(), 2);
+    let taken = |o: Output, name: &str| assert!(o.status.success() && text(&o.stdout).trim() == name, "{o:?}");
+    let begin = ["--name", "what-this-is"];
+    taken(h.typed(&begin, "What is this?"), "what-this-is");
+    taken(h.typed(&begin, "What is this?"), "what-this-is");
+    let s = h.until("what-this-is", "finished");
+    taken(h.typed(&begin, "What is this?"), "what-this-is");
+    assert_eq!(s["folder"], h.0.join("one").to_str().unwrap());
+    // Another question by a name that is in use is not mixed up with it.
+    let o = h.typed(&begin, "And this?");
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("another thread by the name"), "{o:?}");
+    assert_eq!(m.asked(), 1);
 
-    for (r, why) in [
-        (json!({"skein_request": 2, "id": id(4), "folder": "/", "say": "x"}), "version 2"),
-        (json!({"skein_request": 1, "id": "short", "folder": "/", "say": "x"}), "needs an id"),
-        (json!({"skein_request": 1, "id": id(4), "say": "x"}), "begins nothing"),
-        (json!({"skein_request": 1, "id": id(4), "folder": "/", "say": "x", "wish": 1}), "unknown field"),
-        (json!({"skein_request": 1, "id": id(4), "thread": "nobody", "say": "x"}), "no thread"),
-    ] {
-        let o = h.request(&r);
-        assert!(o.status.code() == Some(2) && o.stdout.is_empty() && text(&o.stderr).contains(why), "{r}: {o:?}");
+    let seen = h.records("what-this-is").len().to_string();
+    let more = ["--thread", "what-this-is", "--after", &seen];
+    taken(h.typed(&more, "More."), "what-this-is");
+    h.until("what-this-is", "finished");
+    taken(h.typed(&more, "More."), "what-this-is");
+    let o = h.typed(&more, "Something else.");
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("since you looked"), "{o:?}");
+    assert_eq!(m.asked(), 2);
+    let r = h.records("what-this-is");
+    assert!(r.iter().all(|r| !matches!(r, Record::Say { by, .. } if *by != Some(journal::Speaker::Owner))));
+    assert_eq!(r.iter().filter(|r| matches!(r, Record::Say { .. })).count(), 2);
+
+    // Without words: the first one sends again, the second one finds that done.
+    let name = name_in(&h.skein("one", &["ask", "FAIL"]));
+    let seen = h.records(&name).len().to_string();
+    let asked = m.asked();
+    for _ in 0..2 {
+        taken(h.skein("one", &["ask", "--detach", "--resend", "--thread", &name, "--after", &seen]), &name);
+        h.until(&name, "failed");
     }
-    assert_eq!(m.asked(), 3);
+    assert_eq!(m.asked(), asked + 1);
+
+    // All at once. Whoever comes too early for an answer is refused, and nothing is sent twice.
+    let asked = m.asked();
+    let all: Vec<Child> = (0..12).map(|_| {
+        let mut c = h.command("one", &["ask", "--detach", "--typed", "--name", "crowd", "-"]).stdin(Stdio::piped()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(b"Now.").unwrap();
+        c
+    }).collect();
+    let done: Vec<Output> = all.into_iter().map(|c| c.wait_with_output().unwrap()).collect();
+    assert!(done.iter().any(|o| o.status.success()));
+    assert!(done.iter().all(|o| o.status.success() || o.status.code() == Some(2)), "{done:?}");
+    h.until("crowd", "finished");
+    assert_eq!(m.asked(), asked + 1);
+    assert_eq!(h.records("crowd").iter().filter(|r| matches!(r, Record::Say { .. })).count(), 1);
+
+    for args in [&["--name", "x", "--thread", "crowd"][..], &["--after", "3"], &["--thread", "crowd", "--after", "x"], &["--name", "../x"]] {
+        assert_eq!(h.typed(args, "x").status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(h.skein("one", &["ask", "--typed", "x"]).status.code(), Some(2));
+}
+
+/// Two processes can both find that nothing was asked yet. The second one to get the lock looks again.
+#[test]
+fn whoever_holds_the_lock_looks_again_whether_it_was_asked() {
+    use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let cfg = json!({"route": {"base_url": m.url, "model": "mock", "billing": "local", "stream": true}}).to_string();
+    let cfg = skein::config::SkeinConfig::parse_strict_json(&cfg).unwrap();
+    let (dir, anchors) = (h.0.join("t"), h.0.join("anchors"));
+    let ask = |op: &str, words: &str| {
+        let extras = Extras { anchors: Some(&anchors), after: Some(0), ..Extras::default() };
+        execute(&cfg, op, Go::Say(words), Some(&dir), CrashStep::None, CancelBoundary::None, extras).map(|_| ())
+    };
+    assert_eq!(ask("a", "q"), Ok(()));
+    assert_eq!(ask("b", "q"), Err(TAKEN_ALREADY.to_string()));
+    assert!(ask("c", "other").unwrap_err().contains("since you looked"));
+    assert_eq!(m.asked(), 1);
 }
 
 #[test]
@@ -667,7 +787,8 @@ fn a_key_in_the_reply_is_not_shown_on_the_way_either() {
     use skein::http_client::Api;
     let dir = std::env::temp_dir().join(format!("skein-live-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let mut live = Live::begin(Some(&dir), "a", Some("sk-planted-key"), Api::Chat);
+    let file = skein::follow::attend(&dir).unwrap();
+    let mut live = Live::begin(Some(&file), "a", Some("sk-planted-key"), Api::Chat);
     let mut worst = String::new();
     for piece in ["your key is sk-pl", "anted", "-key, is it", " not?"] {
         live.hear(format!("data: {}\n", json!({"choices": [{"delta": {"content": piece}}]})).as_bytes());

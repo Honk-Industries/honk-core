@@ -101,7 +101,6 @@ fn main() {
         "export" => plain(cmd_export(&args[2..])),
         "recover" => plain(cmd_recover(&args[2..])),
         "ledger" => plain(cmd_ledger(&args[2..])),
-        "__work" => ask::worker(),
         "__confined-read" => plain(cmd_confined_read(&args[2..])),
         other => Err(format!("unknown subcommand: {other}").into()),
     };

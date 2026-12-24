@@ -58,7 +58,7 @@ pub enum Event<'a> {
     Terms { folder: &'a str, reads: &'a [String], route: &'a str, model: &'a str, base_url: &'a str, payer: Payer },
     /// Another model answers from here on.
     Model { model: &'a str, base_url: &'a str },
-    Said { text: &'a str, by: Option<Speaker>, piped: Option<&'a str>, request: Option<&'a str> },
+    Said { text: &'a str, by: Option<Speaker>, piped: Option<&'a str> },
     Request { id: &'a str, payer: Payer },
     Reply { id: &'a str, ms: u64, text: &'a str, cost: Cost, tokens_in: Option<u64>, tokens_cached: Option<u64>, tokens_out: Option<u64> },
     Tool { id: &'a str, name: &'a str, argument: Option<String> },
@@ -179,10 +179,10 @@ impl Teller {
                 base_url: &t.route.base_url,
                 payer: payer(t.route.billing),
             }),
-            Record::Say { text, by, piped, request } => {
+            Record::Say { text, by, piped } => {
                 out = self.rest();
                 (self.asked, self.over) = (true, false);
-                out.push(Event::Said { text, by: *by, piped: piped.as_deref(), request: request.as_deref() });
+                out.push(Event::Said { text, by: *by, piped: piped.as_deref() });
             }
             Record::Intent { id, effect: Effect::Model(m) } => {
                 // Work went on without a receipt for the step before: that one is lost.

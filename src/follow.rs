@@ -1,34 +1,58 @@
 //! Work that outlives its window: following a thread that another process works on, the text it is
 //! writing just now, and asking it to stop.
 //!
-//! Beside the journal, a thread that is worked on has at most two small files. `live` holds the
-//! reply being written and is gone when it is recorded. `stop` is there for the moment between
-//! asking and being heard. Neither is part of the record, and nobody waits by looking again and
-//! again: the system wakes whoever follows (`I-18`).
+//! Beside the journal a thread has one file for this, `live`. Whoever works holds a lock on it for
+//! as long as he works, and the system says which process that is, so no process number is ever
+//! written down that could be out of date. The file holds the reply being written, which is not
+//! part of the record. To stop the work is to send that process a SIGTERM. Nobody waits by looking
+//! again and again: the system wakes whoever follows (`I-18`).
 
-use crate::durability::random_hex;
+use crate::credential::begun;
+use crate::durability::{hold, holder};
 use crate::events::{Event, Teller};
 use crate::frame::Tail;
 use crate::http_client::Api;
+use crate::interrupt::is_cancelled;
 use crate::journal::{self, Reader, Thread};
 use serde_json::Value;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LIVE: &str = "live";
-const STOP: &str = "stop";
 /// Text is passed on at most this often.
 const GAP: Duration = Duration::from_millis(40);
 
 // ---- the reply being written ----
 
+/// For whoever works on a thread, once he is its writer. The lock is given back when *any*
+/// descriptor of this file is closed in the same process, so it is opened here once, shared, and
+/// never opened or duplicated again.
+pub fn attend(dir: &Path) -> Result<Arc<File>, String> {
+    let open = || {
+        let f = OpenOptions::new().read(true).append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join(LIVE))?;
+        // It is emptied below, so it must not be some other file by a second name.
+        if !f.metadata()?.is_file() || f.metadata()?.nlink() != 1 {
+            return Err(std::io::Error::other("it is not a file of its own"));
+        }
+        hold(&f)?;
+        f.set_len(0)?;
+        Ok(f)
+    };
+    open().map(Arc::new).map_err(|e: std::io::Error| format!("{LIVE}: {e}"))
+}
+
+/// The process that works on a thread and can be asked to stop.
+pub fn worker(dir: &Path) -> Result<Option<libc::pid_t>, String> {
+    holder(&dir.join(LIVE)).map_err(|e| format!("who works on it cannot be told: {LIVE}: {e}"))
+}
+
 /// Where a reply is written while it comes in. Failing to write it is no failure of the work.
 pub struct Live {
-    file: Option<File>,
+    file: Option<Arc<File>>,
     /// All of it so far, also for whoever stops waiting for the rest.
     text: Arc<Mutex<String>>,
     /// The provider's key never reaches a file. What could be the start of it waits.
@@ -38,16 +62,10 @@ pub struct Live {
 }
 
 impl Live {
-    /// `dir`: none for a thread that is not stored.
-    pub fn begin(dir: Option<&Path>, effect: &str, key: Option<&str>, api: Api) -> Self {
-        let make = |dir: &Path| -> Result<File, String> {
-            let new = dir.join(format!("{LIVE}.{}", random_hex()?));
-            let mut f = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new).map_err(|e| e.to_string())?;
-            writeln!(f, "{effect}").and_then(|()| fs::rename(&new, dir.join(LIVE))).map_err(|e| e.to_string())?;
-            Ok(f)
-        };
-        let key = key.filter(|k| !k.is_empty()).map(str::to_string);
-        Self { file: dir.and_then(|d| make(d).ok()), text: Arc::default(), key, written: 0, api }
+    /// `file`: none for work that nobody else follows.
+    pub fn begin(file: Option<&Arc<File>>, effect: &str, key: Option<&str>, api: Api) -> Self {
+        let file = file.filter(|f| f.set_len(0).and_then(|()| writeln!(&***f, "{effect}")).is_ok()).cloned();
+        Self { file, text: Arc::default(), key: key.filter(|k| !k.is_empty()).map(str::to_string), written: 0, api }
     }
 
     pub fn text(&self) -> Arc<Mutex<String>> {
@@ -75,11 +93,12 @@ impl Live {
                 self.file = None;
                 return;
             }
-            Some(key) => text.len() - crate::credential::begun(&text, key),
+            Some(key) => text.len() - begun(&text, key),
             None => text.len(),
         };
-        if let Some(f) = self.file.as_mut().filter(|_| end > self.written) {
-            if f.write_all(&text.as_bytes()[self.written..end]).is_err() {
+        // Once it is being stopped nobody waits for the rest, and the file is no longer this reply's.
+        if let Some(f) = self.file.as_ref().filter(|_| end > self.written && !is_cancelled()) {
+            if (&**f).write_all(&text.as_bytes()[self.written..end]).is_err() {
                 self.file = None;
             }
             self.written = end;
@@ -87,47 +106,38 @@ impl Live {
     }
 
     /// It is recorded now, or never will be.
-    pub fn end(dir: Option<&Path>) {
-        if let Some(dir) = dir {
-            let _ = fs::remove_file(dir.join(LIVE));
+    pub fn end(file: Option<&Arc<File>>) {
+        if let Some(f) = file {
+            let _ = f.set_len(0);
         }
     }
 }
 
-/// Reads `live` as it grows.
+/// How much of the reply being written has been told.
 #[derive(Default)]
 struct Partial {
-    file: Option<(File, u64)>,
     effect: String,
-    /// The start of a character whose end is still to come.
-    rest: Vec<u8>,
+    told: usize,
 }
 
 impl Partial {
-    /// What was added, if it belongs to a request that is still open.
-    fn more(&mut self, dir: &Path, open: impl Fn(&str) -> bool) -> Option<(&str, String)> {
-        let now = fs::metadata(dir.join(LIVE)).ok()?;
-        if self.file.as_ref().is_none_or(|(_, inode)| *inode != now.ino()) {
-            let mut f = File::open(dir.join(LIVE)).ok()?;
-            let mut head = Vec::new();
-            f.read_to_end(&mut head).ok()?;
-            let end = head.iter().position(|&b| b == b'\n')?;
-            self.effect = String::from_utf8(head[..end].to_vec()).ok()?;
-            f.seek(SeekFrom::Start(end as u64 + 1)).ok()?;
-            self.file = Some((f, now.ino()));
-            self.rest.clear();
+    /// What was added, if it belongs to a request that is still open. The file is read from its
+    /// start each time: it is small, and may hold another reply by now.
+    fn more(&mut self, live: &File, open: impl Fn(&str) -> bool) -> Option<(&str, String)> {
+        let mut raw = vec![0; live.metadata().ok()?.len() as usize];
+        let n = live.read_at(&mut raw, 0).ok()?;
+        raw.truncate(n);
+        let end = raw.iter().position(|&b| b == b'\n')?;
+        let effect = std::str::from_utf8(&raw[..end]).ok().filter(|id| open(id))?;
+        let text = &raw[end + 1..];
+        // The end of the last character may still be to come.
+        let whole = std::str::from_utf8(text).map_or_else(|e| e.valid_up_to(), str::len);
+        if effect != self.effect {
+            (self.effect, self.told) = (effect.to_string(), 0);
         }
-        self.file.as_mut()?.0.read_to_end(&mut self.rest).ok()?;
-        if !open(&self.effect) {
-            return None;
-        }
-        let whole = match std::str::from_utf8(&self.rest) {
-            Ok(_) => self.rest.len(),
-            Err(e) => e.valid_up_to(),
-        };
-        let later = self.rest.split_off(whole);
-        let text = String::from_utf8(std::mem::replace(&mut self.rest, later)).ok()?;
-        (!text.is_empty()).then_some((&self.effect, text))
+        let new = String::from_utf8(text.get(self.told..whole)?.to_vec()).ok().filter(|t| !t.is_empty())?;
+        self.told = whole;
+        Some((&self.effect, new))
     }
 }
 
@@ -160,7 +170,7 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
         // In this order, so that nothing is missed: what happens from here on wakes the waiter, and
         // if nobody holds the thread now, everything he wrote is read below.
         if let Some(w) = &mut waiter {
-            w.arm(dir);
+            w.arm(dir)?;
         }
         let working = journal::in_use(dir);
         let tail = reader.more();
@@ -173,15 +183,19 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
                 }
             }
         }
+        let new = t.records.len() > told;
         told = t.records.len();
+        if new && working == Ok(false) && tail == Ok(Tail::Clean) {
+            // Telling can take long, if the reader is slow. Somebody may have begun meanwhile.
+            continue;
+        }
         let sound = matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }));
-        let more = match &working {
-            Ok(true) if sound => partial.more(dir, |id| teller.is_open(id)),
-            _ => None,
+        let some = match waiter.as_ref().and_then(|w| w.live.as_ref()).filter(|_| working == Ok(true) && sound) {
+            Some(live) => partial.more(live, |id| teller.is_open(id)),
+            None => None,
         };
-        let some = more.is_some();
-        if let Some((id, text)) = more {
-            ear.hear(t, News::Partial { id, text: &text })?;
+        if let Some((id, text)) = &some {
+            ear.hear(t, News::Partial { id, text })?;
         }
         let Some(w) = waiter.as_mut().filter(|_| working == Ok(true) && sound) else {
             if working == Ok(false) {
@@ -199,10 +213,10 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
             return Ok(());
         }
         let began = Instant::now();
-        if !w.wait(None)? {
+        if !w.wait()? {
             return Ok(());
         }
-        if some {
+        if some.is_some() {
             std::thread::sleep(GAP.saturating_sub(began.elapsed()));
         }
     }
@@ -210,157 +224,209 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
 
 // ---- stopping ----
 
-/// Ask whoever works on a thread to stop. Says nothing about whether he has.
-pub fn ask_to_stop(dir: &Path) -> Result<(), String> {
-    match OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join(STOP)) {
-        Ok(_) => Ok(()),
-        Err(e) => Err(format!("ask it to stop: {e}")),
+/// The end of one process.
+pub struct Ending(Queue);
+
+impl Ending {
+    /// `false`: it is taking longer than that.
+    pub fn wait(&self, most: Duration) -> Result<bool, String> {
+        let until = Instant::now() + most;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if self.0.wait(Some(left))?.iter().any(|e| e.filter == EXIT) {
+                return Ok(true);
+            }
+            if left.is_zero() {
+                return Ok(false);
+            }
+        }
     }
 }
 
-/// Ask, and wait until the work has ended. `Ok(false)`: nothing was working on it.
-pub fn stop(dir: &Path, patience: Duration) -> Result<bool, String> {
-    let mut w = Waiter::new(dir)?;
+/// Ask whoever works on a thread to stop. `None`: nobody did.
+pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
     let began = Instant::now();
-    let mut asked = false;
     loop {
-        w.arm(dir);
+        if let Some(pid) = worker(dir)? {
+            // First watched, then asked for once more: from here on the number means this process
+            // until it ends, and a later run by the same number is not the one that is meant.
+            let queue = Queue::new()?;
+            let there = queue.add(pid as usize, EXIT, NOTE_EXIT).is_ok();
+            if there && worker(dir)? == Some(pid) {
+                return match unsafe { libc::kill(pid, libc::SIGTERM) } {
+                    0 => Ok(Some(Ending(queue))),
+                    _ => Err(format!("ask it to stop: {}", std::io::Error::last_os_error())),
+                };
+            }
+            // It ended by itself just now. What begins after that was not meant.
+            return Ok(None);
+        }
         if !journal::in_use(dir)? {
-            let _ = fs::remove_file(dir.join(STOP));
-            return Ok(asked);
+            return Ok(None);
         }
-        if began.elapsed() >= patience {
-            return Err("it was asked to stop and has not ended yet".to_string());
+        // Whoever has just become the writer opens `live` next.
+        if began.elapsed() > Duration::from_secs(1) {
+            return Err("something works on it that cannot be asked to stop from here".to_string());
         }
-        // Again after a while, in case the work had only just begun and had not listened yet.
-        ask_to_stop(dir)?;
-        asked = true;
-        w.wait(Some(Duration::from_secs(1)))?;
+        std::thread::sleep(Duration::from_millis(5));
     }
-}
-
-/// For whoever works on a thread: from now on, being asked to stop is a Ctrl-C.
-pub fn heed(dir: &Path) -> Result<(), String> {
-    let file = dir.join(STOP);
-    // Meant for work that is over.
-    let _ = fs::remove_file(&file);
-    let (dir, mut w): (PathBuf, _) = (dir.to_path_buf(), Waiter::new(dir)?);
-    std::thread::spawn(move || loop {
-        if file.exists() {
-            let _ = fs::remove_file(&file);
-            unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
-            return;
-        }
-        w.arm(&dir);
-        if !file.exists() && w.wait(None).is_err() {
-            return;
-        }
-    });
-    Ok(())
 }
 
 // ---- being woken ----
 
-/// Sleeps until a thread's folder, journal or live text changes, its worker ends, somebody presses
-/// Ctrl-C, or nobody reads standard output any more.
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+#[cfg(target_os = "macos")]
+use kqueue::{Queue, EXIT, NOTE_EXIT};
+
+#[cfg(target_os = "macos")]
+mod kqueue {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::time::Duration;
+
+    pub const EXIT: i16 = libc::EVFILT_PROC;
+    pub const NOTE_EXIT: u32 = libc::NOTE_EXIT;
+
+    fn bad(e: std::io::Error) -> String {
+        format!("follow the thread: {e}")
+    }
+
+    pub struct Queue(OwnedFd);
+
+    impl Queue {
+        pub fn new() -> Result<Self, String> {
+            match unsafe { libc::kqueue() } {
+                -1 => Err(bad(std::io::Error::last_os_error())),
+                fd => unsafe {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                    Ok(Self(OwnedFd::from_raw_fd(fd)))
+                },
+            }
+        }
+
+        pub fn add(&self, ident: usize, filter: i16, fflags: u32) -> Result<(), String> {
+            let mut e: libc::kevent = unsafe { std::mem::zeroed() };
+            (e.ident, e.filter, e.flags, e.fflags) = (ident, filter, libc::EV_ADD | libc::EV_CLEAR, fflags);
+            match unsafe { libc::kevent(self.0.as_raw_fd(), &e, 1, std::ptr::null_mut(), 0, std::ptr::null()) } {
+                0 => Ok(()),
+                _ => Err(bad(std::io::Error::last_os_error())),
+            }
+        }
+
+        /// Nothing, if a signal or the end of the time came first.
+        pub fn wait(&self, most: Option<Duration>) -> Result<Vec<libc::kevent>, String> {
+            let time = most.map(|d| libc::timespec { tv_sec: d.as_secs() as libc::time_t, tv_nsec: d.subsec_nanos() as libc::c_long });
+            let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const libc::timespec);
+            let mut got: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
+            match unsafe { libc::kevent(self.0.as_raw_fd(), std::ptr::null(), 0, got.as_mut_ptr(), 8, time) } {
+                n if n >= 0 => Ok(got[..n as usize].to_vec()),
+                _ => match std::io::Error::last_os_error() {
+                    e if e.kind() == std::io::ErrorKind::Interrupted => Ok(Vec::new()),
+                    e => Err(bad(e)),
+                },
+            }
+        }
+    }
+}
+
+/// Sleeps until a thread's journal or live text changes, its worker ends, somebody presses Ctrl-C,
+/// or nobody reads standard output any more.
+#[cfg(target_os = "macos")]
 struct Waiter {
-    queue: std::os::fd::OwnedFd,
-    /// Watched files must stay open. The journal, the folder, and `live` with its inode.
-    _held: [File; 2],
-    live: Option<(File, u64)>,
+    queue: Queue,
+    /// Watched files must stay open.
+    _journal: File,
+    live: Option<File>,
     worker: Option<libc::pid_t>,
 }
 
-#[cfg(any(target_os = "macos", target_os = "freebsd"))]
+#[cfg(target_os = "macos")]
 impl Waiter {
     fn new(dir: &Path) -> Result<Self, String> {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        let bad = |e: std::io::Error| format!("follow the thread: {e}");
-        let queue = match unsafe { libc::kqueue() } {
-            -1 => return Err(bad(std::io::Error::last_os_error())),
-            fd => unsafe { OwnedFd::from_raw_fd(fd) },
-        };
-        unsafe { libc::fcntl(queue.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        let held = [File::open(dir.join(journal::FILE)).map_err(bad)?, File::open(dir).map_err(bad)?];
-        let w = Self { queue, _held: held, live: None, worker: None };
-        for f in &w._held {
-            w.watch_file(f).map_err(bad)?;
-        }
+        let queue = Queue::new()?;
+        let journal = File::open(dir.join(journal::FILE)).map_err(|e| format!("follow the thread: {e}"))?;
+        watch(&queue, &journal)?;
         for signal in [libc::SIGINT, libc::SIGTERM] {
-            w.add(signal as usize, libc::EVFILT_SIGNAL, 0).map_err(bad)?;
+            queue.add(signal as usize, libc::EVFILT_SIGNAL, 0)?;
         }
         let pipe = unsafe {
             let mut s: libc::stat = std::mem::zeroed();
             libc::fstat(1, &mut s) == 0 && s.st_mode & libc::S_IFMT == libc::S_IFIFO
         };
         if pipe {
-            w.add(1, libc::EVFILT_WRITE, 0).map_err(bad)?;
+            queue.add(1, libc::EVFILT_WRITE, 0)?;
         }
-        Ok(w)
+        Ok(Self { queue, _journal: journal, live: None, worker: None })
     }
 
-    fn add(&self, ident: usize, filter: i16, fflags: u32) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd;
-        let e = libc::kevent { ident, filter, flags: libc::EV_ADD | libc::EV_CLEAR, fflags, data: 0, udata: std::ptr::null_mut() };
-        match unsafe { libc::kevent(self.queue.as_raw_fd(), &e, 1, std::ptr::null_mut(), 0, std::ptr::null()) } {
-            0 => Ok(()),
-            _ => Err(std::io::Error::last_os_error()),
-        }
-    }
-
-    fn watch_file(&self, f: &File) -> std::io::Result<()> {
-        use std::os::fd::AsRawFd;
-        self.add(f.as_raw_fd() as usize, libc::EVFILT_VNODE, libc::NOTE_WRITE | libc::NOTE_EXTEND)
-    }
-
-    /// Watch what has come since the last time. Nothing that is missing is an error here.
-    fn arm(&mut self, dir: &Path) {
-        let inode = fs::metadata(dir.join(LIVE)).ok().map(|m| m.ino());
-        if inode != self.live.as_ref().map(|l| l.1) {
-            self.live = inode.zip(File::open(dir.join(LIVE)).ok()).map(|(i, f)| (f, i));
-            if let Some((f, _)) = &self.live {
-                let _ = self.watch_file(f);
+    /// Watch what has come since the last time.
+    fn arm(&mut self, dir: &Path) -> Result<(), String> {
+        if self.live.is_none() {
+            self.live = File::open(dir.join(LIVE)).ok();
+            if let Some(f) = &self.live {
+                watch(&self.queue, f)?;
             }
         }
-        let worker = journal::worker(dir);
+        let worker = worker(dir)?;
         if worker != self.worker {
             // If that one is gone already there will be no news of it, so it is asked for again.
-            self.worker = worker.filter(|&p| self.add(p as usize, libc::EVFILT_PROC, libc::NOTE_EXIT).is_ok());
+            self.worker = worker.filter(|&p| self.queue.add(p as usize, EXIT, NOTE_EXIT).is_ok());
         }
+        Ok(())
     }
 
     /// `false`: nobody reads what is told.
-    fn wait(&mut self, most: Option<Duration>) -> Result<bool, String> {
-        use std::os::fd::AsRawFd;
+    fn wait(&mut self) -> Result<bool, String> {
         // Without a worker to watch, its end would go unnoticed.
-        let most = most.or(self.worker.is_none().then_some(Duration::from_secs(1)));
-        let time = most.map(|d| libc::timespec { tv_sec: d.as_secs() as libc::time_t, tv_nsec: d.subsec_nanos() as libc::c_long });
-        let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const libc::timespec);
-        let mut got: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
-        match unsafe { libc::kevent(self.queue.as_raw_fd(), std::ptr::null(), 0, got.as_mut_ptr(), 8, time) } {
-            n if n >= 0 => Ok(!got[..n as usize].iter().any(|e| e.filter == libc::EVFILT_WRITE && e.flags & libc::EV_EOF != 0)),
-            _ => match std::io::Error::last_os_error() {
-                e if e.kind() == std::io::ErrorKind::Interrupted => Ok(true),
-                e => Err(format!("follow the thread: {e}")),
-            },
+        let most = self.worker.is_none().then_some(Duration::from_secs(1));
+        let got = self.queue.wait(most)?;
+        Ok(!got.iter().any(|e| e.filter == libc::EVFILT_WRITE && e.flags & libc::EV_EOF != 0))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn watch(queue: &Queue, f: &File) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    queue.add(f.as_raw_fd() as usize, libc::EVFILT_VNODE, libc::NOTE_WRITE | libc::NOTE_EXTEND)
+}
+
+/// Not on Linux yet (`ADR-0016`): there the work stays in its window.
+#[cfg(not(target_os = "macos"))]
+mod elsewhere {
+    use std::time::Duration;
+    pub const EXIT: i16 = 0;
+    pub const NOTE_EXIT: u32 = 0;
+    const NOT_HERE: &str = "following work in another process needs macOS for now";
+    pub struct Event {
+        pub filter: i16,
+    }
+    pub struct Queue;
+    impl Queue {
+        pub fn new() -> Result<Self, String> {
+            Err(NOT_HERE.to_string())
+        }
+        pub fn add(&self, _: usize, _: i16, _: u32) -> Result<(), String> {
+            Err(NOT_HERE.to_string())
+        }
+        pub fn wait(&self, _: Option<Duration>) -> Result<Vec<Event>, String> {
+            Err(NOT_HERE.to_string())
+        }
+    }
+    pub struct Waiter {
+        pub live: Option<std::fs::File>,
+    }
+    impl Waiter {
+        pub fn new(_: &std::path::Path) -> Result<Self, String> {
+            Err(NOT_HERE.to_string())
+        }
+        pub fn arm(&mut self, _: &std::path::Path) -> Result<(), String> {
+            Ok(())
+        }
+        pub fn wait(&mut self) -> Result<bool, String> {
+            Ok(false)
         }
     }
 }
-
-#[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
-struct Waiter;
-
-#[cfg(not(any(target_os = "macos", target_os = "freebsd")))]
-impl Waiter {
-    fn new(_: &Path) -> Result<Self, String> {
-        Err("following work in another process needs macOS for now".to_string())
-    }
-    fn arm(&mut self, _: &Path) {}
-    fn wait(&mut self, _: Option<Duration>) -> Result<bool, String> {
-        Ok(false)
-    }
-}
+#[cfg(not(target_os = "macos"))]
+use elsewhere::{Queue, Waiter, EXIT, NOTE_EXIT};
 
 /// Whether work can be left to a process of its own and followed here.
-pub const POSSIBLE: bool = cfg!(any(target_os = "macos", target_os = "freebsd"));
+pub const POSSIBLE: bool = cfg!(target_os = "macos");

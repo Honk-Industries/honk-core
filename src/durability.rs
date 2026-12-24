@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -70,19 +70,42 @@ pub fn durable_sync_dir(dir: &Path) -> io::Result<DirSyncOutcome> {
 /// On macOS and FreeBSD a `flock` is seen by `fcntl` from another process (flock(2), NOTES).
 #[cfg(not(target_os = "linux"))]
 pub fn is_locked(path: &Path) -> io::Result<bool> {
+    in_the_way(path).map(|l| l.is_some())
+}
+
+/// All of a file, for one writer.
+fn whole() -> libc::flock {
+    let mut all: libc::flock = unsafe { std::mem::zeroed() };
+    all.l_type = libc::F_WRLCK as libc::c_short;
+    all.l_whence = libc::SEEK_SET as libc::c_short;
+    all
+}
+
+/// The lock that keeps this process from locking a file, if there is one.
+fn in_the_way(path: &Path) -> io::Result<Option<libc::flock>> {
     let file = match File::open(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    unsafe {
-        let mut ask: libc::flock = std::mem::zeroed();
-        ask.l_type = libc::F_WRLCK as libc::c_short;
-        ask.l_whence = libc::SEEK_SET as libc::c_short;
-        match libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut ask) {
-            0 => Ok(ask.l_type != libc::F_UNLCK as libc::c_short),
-            _ => Err(io::Error::last_os_error()),
-        }
+    let mut ask = whole();
+    match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut ask) } {
+        0 => Ok(Some(ask).filter(|l| l.l_type != libc::F_UNLCK as libc::c_short)),
+        _ => Err(io::Error::last_os_error()),
     }
+}
+
+/// Take the POSIX lock of a file, whose holder the system can name. It belongs to the process: a
+/// fork does not inherit it, and closing any descriptor of the file gives it back.
+pub fn hold(file: &File) -> io::Result<()> {
+    match unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &whole()) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// The process that has taken it with `hold`. Never to be asked by that process itself.
+pub fn holder(path: &Path) -> io::Result<Option<libc::pid_t>> {
+    Ok(in_the_way(path)?.map(|l| l.l_pid).filter(|&p| p > 0))
 }
 
 /// Linux keeps the two kinds of locks apart, but lists both.
@@ -117,7 +140,7 @@ fn listed(locks: &str, major: u32, minor: u32, inode: u64) -> io::Result<bool> {
 
 /// Exclusive process lock (`flock`) enforcing single ownership across a whole operation.
 pub struct ExclusiveLock {
-    file: File,
+    _file: File,
 }
 
 impl ExclusiveLock {
@@ -135,16 +158,6 @@ impl ExclusiveLock {
         Self::lock(lock_path, libc::LOCK_EX)
     }
 
-    /// Write into the file who holds it. The system does not tell.
-    pub fn sign(&self) -> io::Result<()> {
-        if self.file.metadata()?.nlink() != 1 {
-            return Err(io::Error::other("this lock file has a second name, so it could be some other file"));
-        }
-        let me = format!("{}\n", std::process::id());
-        self.file.write_all_at(me.as_bytes(), 0)?;
-        self.file.set_len(me.len() as u64)
-    }
-
     fn lock(lock_path: &Path, how: libc::c_int) -> io::Result<Self> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -154,10 +167,9 @@ impl ExclusiveLock {
             .truncate(false)
             .read(true)
             .write(true)
-            .custom_flags(libc::O_NOFOLLOW)
             .open(lock_path)?;
         match unsafe { libc::flock(file.as_raw_fd(), how) } {
-            0 => Ok(Self { file }),
+            0 => Ok(Self { _file: file }),
             _ => Err(io::Error::last_os_error()),
         }
     }

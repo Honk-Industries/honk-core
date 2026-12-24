@@ -52,6 +52,7 @@ fn number(n: &str) -> Result<u64, String> {
     n.parse().map_err(|_| format!("--after takes the number of a record, not {n:?}"))
 }
 
+#[derive(Clone)]
 pub struct Place {
     pub role: String,
     pub name: String,
@@ -293,9 +294,14 @@ pub fn stop(args: &[String]) -> Result<i32, Fail> {
     let [name] = args else { return Err("usage: skein stop NAME".to_string().into()) };
     let place = find(name, None)?;
     let name = name_of(&place)?;
-    match follow::stop(&place.dir, Duration::from_secs(10)).map_err(|error| Fail { code: 1, error })? {
-        true => eprintln!("{name} has stopped. What is done is kept."),
-        false => eprintln!("Nothing was working on {name}."),
+    let failed = |error: String| Fail { code: 1, error };
+    let Some(end) = follow::ask_to_stop(&place.dir).map_err(failed)? else {
+        eprintln!("Nothing was working on {name}.");
+        return Ok(0);
+    };
+    if !end.wait(Duration::from_secs(10)).map_err(failed)? {
+        return Err(failed(format!("{name} was asked to stop and has not ended yet")));
     }
+    eprintln!("{name} has stopped. What is done is kept.");
     Ok(0)
 }

@@ -20,10 +20,11 @@ fn wake() {
     }
 }
 
-/// The first signal asks the run to stop at the next safe boundary. A second one ends the
-/// process at once; the journal then shows the interrupted effect as unknown.
+/// The first signal asks the run to stop at the next safe boundary. A second Ctrl-C ends the
+/// process at once; the journal then shows the interrupted effect as unknown. A SIGTERM can come
+/// from two windows that stop the same work, and twice means no more than once.
 extern "C" fn handle_cancel_signal(sig: libc::c_int) {
-    if CANCEL_REQUESTED.swap(true, Ordering::SeqCst) {
+    if CANCEL_REQUESTED.swap(true, Ordering::SeqCst) && sig == libc::SIGINT {
         unsafe { libc::_exit(128 + sig) };
     }
     wake();

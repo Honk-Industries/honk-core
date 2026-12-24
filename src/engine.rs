@@ -8,7 +8,7 @@ use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLi
 use crate::credential::{is_credential, read_key};
 use crate::exec::{End, View};
 use crate::durability::{sha256_hex, trigger_sigkill};
-use crate::follow::{heed, Live};
+use crate::follow::{attend, Live};
 use crate::http_client::{
     dispatch, read_tool_wire_schema, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall,
 };
@@ -24,7 +24,9 @@ use crate::terms::Terms;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Narrow test-only crash-injection points covering EVERY pair of B3 steps (1->2..5->6)
@@ -285,7 +287,7 @@ struct Call<'a> {
     tools: &'a [Value],
     crash_step: CrashStep,
     /// Where the text is shown while it comes in, for a stored thread.
-    live: Option<&'a Path>,
+    live: Option<&'a Arc<File>>,
     /// Being asked to stop does not wait for the reply.
     prompt_stop: bool,
 }
@@ -595,11 +597,11 @@ pub struct Extras<'a> {
     pub watch: Option<Watch>,
     /// What the thread goes by from now on, and what it went by when that was worked out.
     pub terms: Option<(Terms, Option<Terms>)>,
-    /// What belongs to the message of `Go::Say`: whose it is, what was piped in beside it, and the
-    /// number of the request that brought it.
+    /// What belongs to the message of `Go::Say`: whose it is, and what was piped in beside it.
     pub by: Option<Speaker>,
     pub piped: Option<String>,
-    pub request: Option<String>,
+    /// How many records the thread had when this was asked for. The same is not done twice.
+    pub after: Option<u64>,
     /// Let others follow this run and stop it, and do not wait for a reply once it is stopped.
     pub attended: bool,
 }
@@ -653,7 +655,7 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let Extras { watch, terms, by, piped, request, attended, accept_unknown_cost, .. } = extras;
+    let Extras { watch, terms, by, piped, after, attended, accept_unknown_cost, .. } = extras;
     let mut j = match place {
         None => Journal::in_memory()?,
         Some((dir, anchors)) => {
@@ -666,18 +668,19 @@ pub fn execute(
         }
     };
     // Now that nobody else can write: what was worked out before must still be true.
+    if let Some(after) = after {
+        let words = if let Go::Say(text) = go { Some(text) } else { None };
+        if j.thread().has_taken(after, words)? {
+            return Err(TAKEN_ALREADY.to_string());
+        }
+    }
     if let Some((_, seen)) = &terms {
         if j.thread().terms() != seen.as_ref() {
             return Err("the thread was changed by somebody else just now; try again".to_string());
         }
     }
-    if request.as_deref().is_some_and(|r| j.thread().has_request(r)) {
-        return Err(TAKEN_ALREADY.to_string());
-    }
-    let live = place.map(|(dir, _)| dir);
-    if let (Some(dir), true) = (live, attended) {
-        heed(dir)?;
-    }
+    // From here on others can follow this run and stop it.
+    let live = place.filter(|_| attended).map(|(dir, _)| attend(dir)).transpose()?;
     if let Some(watch) = watch {
         j.watch(watch);
     }
@@ -692,7 +695,7 @@ pub fn execute(
                 j.append(Record::Terms(t))?;
             }
             let by = by.or(Some(Speaker::Owner));
-            j.append(Record::Say { text: text.to_string(), by, piped, request })?
+            j.append(Record::Say { text: text.to_string(), by, piped })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
             return Err("the last model call gave no usable reply and may have been paid for: \
@@ -746,7 +749,8 @@ pub fn execute(
                     });
                 }
                 Next::CallModel => {
-                    if tool_calls > 0 {
+                    // Whoever attends may have stopped it before anything was sent.
+                    if tool_calls > 0 || attended {
                         check_cancel(
                             CancelBoundary::AfterToolBeforeFinalRequest,
                             cancel_at,
@@ -766,7 +770,7 @@ pub fn execute(
                         .min(check_wall_remaining(start, max_wall).map_err(limit)?);
                     requests += 1;
                     let id = model_id(requests);
-                    let call = Call { cfg, api_key: api_key.as_deref(), tools: &tools, crash_step, live, prompt_stop: attended };
+                    let call = Call { cfg, api_key: api_key.as_deref(), tools: &tools, crash_step, live: live.as_ref(), prompt_stop: attended };
                     let step = call_model(&call, &id, &mut j, timeout)
                         .map_err(|error| Ended { why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed }, error })?;
                     settled = match (settled, &step.reply.billing) {
