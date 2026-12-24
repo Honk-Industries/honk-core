@@ -15,11 +15,23 @@
 .Op Fl r Ar role
 .Ar question
 .Nm
+.Cm cost
+.Nm
 .Cm fork
 .Ar thread
 .Nm
 .Cm list
+.Op Fl aj
+.Nm
+.Cm model
 .Op Fl j
+.Op Ar thread Op Ar route
+.Nm
+.Cm name
+.Ar thread name
+.Nm
+.Cm put-away
+.Ar thread
 .Nm
 .Cm reply
 .Op Fl d
@@ -73,18 +85,39 @@ Without a command,
 opens an application that shows the same threads.
 .Pp
 The commands are as follows:
-.Bl -tag -width search
+.Bl -tag -width put-away
 .It Cm ask
 Begin a thread.
 Standard input is sent along with the
 .Ar question ,
 or is the question if that is
 .Sq - .
+.It Cm cost
+Print what all threads have used, by day and model:
+what the providers charged, the number of requests whose cost is unknown, and
+the number of requests on a plan.
+Requests of an older version are
+.Sq undated .
+A copied request counts once.
 .It Cm fork
 Copy a thread and print the name of the copy.
 A thread that was moved or restored continues only as a copy.
 .It Cm list
 List the threads, one per line: name, state, time and question.
+.It Cm model
+Print the routes a
+.Ar thread
+can use, or those of a new one, with a
+.Sq *
+at the one it uses.
+With a
+.Ar route ,
+use that from now on.
+Nothing is sent.
+.It Cm name
+Give a thread another name.
+.It Cm put-away
+Take a thread off the list until something is said in it.
 .It Cm reply
 Continue a thread in the folder it began in.
 Standard input is treated as by
@@ -111,6 +144,8 @@ The options are as follows:
 .It Fl -accept-unknown-cost
 Continue although an earlier cost is unknown and cannot be estimated.
 The default is to refuse.
+.It Fl a
+List also the threads that were put away.
 .It Fl C Ar dir
 Continue in
 .Ar dir ,
@@ -164,7 +199,9 @@ If set, do not use colour.
 .It Pa ~/.config/skein/roles
 What the model is told, what it may read and when to stop spending.
 .It Pa ~/.config/skein/routes
-How to reach each model.
+How to reach each model, how much it takes in, and its price.
+.It Pa ~/.local/state/skein/drafts
+What was typed in the application and not sent.
 .It Pa ~/.local/state/skein/threads
 The threads.
 .El
@@ -174,7 +211,8 @@ In particular:
 .Pp
 .Bl -tag -width 130 -compact
 .It 1
-The work failed or reached a limit, or nothing was found or running.
+The work failed or reached a limit, nothing was found or running, or not every
+thread could be counted.
 .It 2
 The command was refused and nothing was sent.
 .It 130
@@ -190,6 +228,12 @@ Ask about a change and save the answer:
 .Pp
 .Dl $ git diff | skein ask \(dqWhat could break?\(dq > answer.md
 .Pp
+Use another name and see who can answer, and what all of it cost:
+.Pp
+.Dl $ skein name timeouts handling
+.Dl $ skein model handling
+.Dl $ skein cost
+.Pp
 Leave the work running, stop it, finish it and save the answer:
 .Pp
 .Dl $ skein ask -d -n review \(dqReview the error handling.\(dq
@@ -200,7 +244,7 @@ Leave the work running, stop it, finish it and save the answer:
 Find a thread again and read all of it:
 .Pp
 .Dl $ skein search timeout
-.Dl $ skein show timeouts
+.Dl $ skein show handling
 .Pp
 Ask about something that looks like an option:
 .Pp
@@ -208,8 +252,18 @@ Ask about something that looks like an option:
 .Sh CAVEATS
 The provider receives the whole thread and everything the commands read.
 With
-.Fl m ,
+.Fl m
+or
+.Cm model ,
 another provider may receive all of it.
+It is named before that.
+.Pp
+Nothing is left out of a thread that has become too long: its requests fail.
+From 80 percent on there is a warning.
+Text that no provider has counted yet is estimated.
+.Pp
+A price is what the route file says, from the day it was checked, and no cost is
+worked out from it.
 .Pp
 Files that usually hold secrets, such as
 .Pa .env

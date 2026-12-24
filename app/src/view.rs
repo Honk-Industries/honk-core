@@ -1336,6 +1336,39 @@ pub fn report(m: &Model, since: Ms, w: usize) -> Page {
     page
 }
 
+/// The model that answers, what the thread has cost and how full its context is, always in sight.
+/// `rows`: how many there is room for.
+pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize) -> Vec<Row> {
+    let route = if rows > 1 { a.route.as_str() } else { a.route.split(" · ").next().unwrap_or("") };
+    let mut row = vec![p(S::Dim, format!("{} · {}", one_line(route), cost(&m.total(&a.who))))];
+    let mut full = false;
+    if let Some((c, limit)) = &a.context {
+        full = c.is_nearly_full(*limit);
+        row.push(p(S::Dim, " · "));
+        row.push(p(if full { S::Need } else { S::Dim }, c.words(*limit)));
+    }
+    let mut out = wrap_row(&row, w);
+    if full {
+        // Rather this than all of the names.
+        out.splice(0..0, wrap_row(&vec![p(S::Need, format!("! {}.", crate::context::NEARLY))], w));
+    }
+    out.truncate(rows);
+    out
+}
+
+/// What `skein cost` prints, as it stands there.
+pub fn costs(text: &str, w: usize) -> Page {
+    let mut page = Page::new();
+    for (i, l) in text.lines().enumerate() {
+        let style = if i == 0 || l.starts_with("total") { S::Bold } else { S::Plain };
+        put(&mut page, wrap_row(&vec![p(style, crate::text::clean(l))], w));
+    }
+    gap(&mut page);
+    let what = "SETTLED is what providers reported. UNKNOWN counts requests whose cost nobody reported. PLAN counts requests on your plan. /cost and a name shows one thread.";
+    put(&mut page, prose(what, S::Dim, 0, w.min(PROSE)));
+    page
+}
+
 pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
     let w = w.min(PROSE);
     let s = m.total(&a.who);
@@ -1445,7 +1478,7 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     rows.push(Row::new());
     rows.push(vec![p(
         S::Dim,
-        "ask, show, list, search, stop and retry are the same in the shell, without the slash. skein(1) has the rest.",
+        "ask, show, list, search, stop, retry, model, cost, name and put-away are in the shell too. See skein(1).",
     )]);
     rows.push(Row::new());
     for v in verbs {

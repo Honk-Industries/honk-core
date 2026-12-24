@@ -1,6 +1,7 @@
 //! What is known, folded from events. Nothing here is guessed: every state has an event behind it.
 
 use crate::cited::Evidence;
+use crate::context::Context;
 pub use crate::event::Ms;
 use crate::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
 use std::collections::HashMap;
@@ -218,6 +219,9 @@ pub struct Agent {
     /// See `Fact`.
     pub here: bool,
     pub resend: bool,
+    pub new_provider: Option<String>,
+    /// How full its context is, and how much its model takes in, as far as Skein says so.
+    pub context: Option<(Context, Option<u64>)>,
     /// What its outputs showed of which file. Read only when a reference is looked at.
     evidence: std::cell::OnceCell<Evidence>,
 }
@@ -344,7 +348,8 @@ impl Model {
                     _ => State::Stopped,
                 };
                 (a.detail, a.go_on, a.folder) = (f.detail.clone(), f.go_on.clone(), f.folder.clone());
-                (a.here, a.resend) = (f.here, f.resend);
+                (a.here, a.resend, a.away) = (f.here, f.resend, f.away);
+                (a.new_provider, a.context) = (f.new_provider.clone(), Some((f.context, f.limit)));
                 a.pulse += f.beats;
                 if !f.live {
                     (a.last, a.since, a.seen) = (f.changed, f.changed, f.changed);
@@ -416,6 +421,8 @@ impl Model {
                 folder: None,
                 here: false,
                 resend: false,
+                new_provider: None,
+                context: None,
                 go_on: None,
                 pulse: 0,
                 evidence: Default::default(),

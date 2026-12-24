@@ -4,7 +4,7 @@ What `skein` without a word opens, and what prints a thread as text for `skein s
 
 | Part | |
 |---|---|
-| `src/skein.rs` | The real world: runs `skein list -j`, `show -j`, `ask`, `reply`, `retry` and `stop` beside it, and nothing else. It opens no file of a thread |
+| `src/skein.rs` | The real world: runs `skein` beside it, and nothing else. It opens no file of a thread. Keeps unsent drafts |
 | `src/real.rs` | From the event lines of a thread to what the pages need |
 | `src/event.rs` | What can happen and what can be done. The `World` everything above it talks to |
 | `src/model.rs` | From what happened to how things stand |

@@ -4,6 +4,9 @@
 pub mod app;
 pub mod cited;
 pub mod code;
+/// The same file as in Skein, so that both say it in the same words.
+#[path = "../../src/context.rs"]
+pub mod context;
 pub mod dogs;
 pub mod event;
 pub mod goose;
@@ -40,8 +43,8 @@ pub const VERBS: &[Verb] = &[
     v("later", "WORDS", "say something that is read only when the work is done"),
     v("unsend", "", "take back the last thing that was not read yet"),
     v("report", "", "what happened while you were away"),
-    v("model", "NAME", "let another model go on with this thread"),
-    v("cost", "[NAME]", "what was spent, what is open and what is unknown"),
+    v("model", "[NAME]", "choose the model, its provider and who pays, for this thread or for a new one"),
+    v("cost", "[NAME]", "what all threads have used, by day and model. With a name, that thread"),
     v("refs", "[NAME]", "whether the lines its answers name still say the same"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
     v("name", "WORDS", "give the thread another name"),

@@ -4,9 +4,11 @@
 //! that closing the terminal ends the following and not the work.
 
 use crate::desk::{self, Place};
-use crate::voice::{clean, header, note, one_line, say, Ending, Voice};
+use crate::voice::{self, clean, header, note, one_line, say, Ending, Voice};
 use crate::Given;
+use serde_json::{json, Value};
 use skein::config::Billing;
+use skein::context::Context;
 use skein::durability::random_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
 use skein::events::{Reason, Teller};
@@ -15,9 +17,9 @@ use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Effect, Journal, Next, Record, Speaker, Thread, Watch, Why};
 use skein::name::slug;
-use skein::role::check_name;
+use skein::role::{self, check_name};
 use skein::spend::Spend;
-use skein::terms::{Settled, Terms, Wish};
+use skein::terms::{Route, Settled, Terms, Wish};
 use std::cell::RefCell;
 use std::fmt;
 use std::fs::DirBuilder;
@@ -27,6 +29,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 /// An error, the exit code that goes with it, and a command that helps.
@@ -78,7 +81,7 @@ fn plain(error: &str) -> &str {
     }
 }
 
-fn home() -> Result<PathBuf, String> {
+pub fn home() -> Result<PathBuf, String> {
     let home = std::env::var("HOME").ok().filter(|h| Path::new(h).is_absolute());
     Ok(PathBuf::from(home.ok_or("HOME is not set to a folder")?))
 }
@@ -110,6 +113,8 @@ struct Order {
     piped: Option<String>,
     accept_unknown_cost: bool,
     detach: bool,
+    /// Who has not seen the thread, as the application showed it to him.
+    told: Option<String>,
 }
 
 /// Where the work happens and what it goes by.
@@ -125,6 +130,8 @@ struct Plan {
     taken: bool,
     /// Who is sent the thread for the first time, if others were sent it before.
     stranger: Option<String>,
+    /// What it holds without the new words.
+    context: Context,
 }
 
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut
@@ -144,7 +151,9 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         // thread. Whatever is decided here is decided once more by whoever holds the lock.
         let (t, _) = journal::read(&place.dir).unwrap_or((Thread::default(), Tail::Clean));
         let taken = t.has_taken(0, say).map_err(|_| taken_name(&place.name))?;
-        return Ok(Plan { place, settled, seen: None, after: 0, taken, stranger: None });
+        let mut context = Context::default();
+        context.take(&Record::Terms(settled.terms.clone()));
+        return Ok(Plan { place, settled, seen: None, after: 0, taken, stranger: None, context });
     };
     let place = desk::find(name)?;
     if place.role.is_empty() {
@@ -173,19 +182,24 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         None => false,
     };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(refused)?;
-    let stranger = stranger(&t, &settled.terms);
-    Ok(Plan { settled, seen: t.terms().cloned(), after: t.records.len() as u64, place, taken, stranger })
+    let stranger = stranger(&t, &settled.terms.route);
+    // The application has shown who that is, or nothing is sent. The shell says it on the way.
+    if let Some(who) = stranger.as_ref().filter(|w| order.after.is_some() && !taken && order.told.as_ref() != Some(w)) {
+        return Err(format!("{who} has not seen this thread and would be sent all of it; nothing was sent").into());
+    }
+    let context = Context::of(&t);
+    Ok(Plan { settled, seen: t.terms().cloned(), after: t.records.len() as u64, place, taken, stranger, context })
 }
 
 /// Whoever answers from now on, if the thread was sent to others and never to him.
-fn stranger(t: &Thread, new: &Terms) -> Option<String> {
+pub fn stranger(t: &Thread, new: &Route) -> Option<String> {
     let (mut route, mut sent, mut knows) = (None, false, Vec::new());
     for r in &t.records {
         match r {
             Record::Terms(t) => route = Some(&t.route),
             Record::Intent { effect: Effect::Model(m), .. } => {
                 sent = true;
-                if m.base_url == new.route.base_url {
+                if m.base_url == new.base_url {
                     knows.push(route.map_or(&[][..], |r| &r.providers));
                 }
             }
@@ -193,17 +207,11 @@ fn stranger(t: &Thread, new: &Terms) -> Option<String> {
         }
     }
     // A route that names nobody was seen only by whoever answers for routes that name nobody.
-    let known = match new.route.providers.as_slice() {
+    let known = match new.providers.as_slice() {
         [] => knows.iter().any(|k| k.is_empty()),
         named => named.iter().all(|p| knows.iter().any(|k| k.contains(p))),
     };
-    let host = new.route.base_url.split('/').nth(2).unwrap_or(&new.route.base_url);
-    let who = if new.route.providers.is_empty() {
-        host.to_string()
-    } else {
-        format!("{} at {host}", new.route.providers.join(", "))
-    };
-    (sent && !known).then_some(who)
+    (sent && !known).then(|| new.provider())
 }
 
 // ---- a place for a new thread ----
@@ -426,8 +434,8 @@ impl Listener for Window {
 
 /// The command that goes on with a thread as it stands, if one does without words of his.
 pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<String> {
-    let at_the_line =
-        matches!(t.records.last(), Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
+    let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_)));
+    let at_the_line = matches!(last, Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
     if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }))
         || t.next() == Next::Wait
         || at_the_line
@@ -535,6 +543,7 @@ fn order(g: &Given) -> Result<Order, Fail> {
         moves: g.value("-C").is_some(),
         accept_unknown_cost: g.has("--accept-unknown-cost"),
         detach: g.has("-d"),
+        told: g.value("--told").map(str::to_string),
         ..Order::default()
     })
 }
@@ -582,6 +591,11 @@ fn begin(order: &Order) -> Result<i32, Fail> {
     }
     let began = Instant::now();
     let warned = stranger.is_some();
+    let mut context = p.context;
+    context.add(order.say.as_ref().map_or(0, String::len) + order.piped.as_ref().map_or(0, String::len));
+    let limit = settled.cfg.route.context_tokens;
+    let mut voice = Voice::new(limit);
+    voice.holds(context);
     let say_header = {
         let place = place.clone();
         move || {
@@ -615,7 +629,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         if !warned {
             say_header();
         }
-        let mut window = Window { voice: Voice::new(), dir: place.dir.clone(), asked: false };
+        let mut window = Window { voice, dir: place.dir.clone(), asked: false };
         let followed = follow::follow(&place.dir, after, true, &mut window);
         let watch = format!("skein show -f {}", place.typed());
         let done = match (followed, &window.voice.ending) {
@@ -626,7 +640,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         (window.voice, done)
     } else {
         // Not on Linux yet: there the work ends with this process.
-        let voice = Rc::new(RefCell::new(Voice::new()));
+        let voice = Rc::new(RefCell::new(voice));
         let (speaking, mut teller) = (Rc::clone(&voice), Teller::default());
         let hear = move |r: &Record| teller.tell(r).iter().for_each(|e| speaking.borrow_mut().event(e));
         // The name comes first: whatever happens next, it leads back here.
@@ -678,5 +692,109 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
         let _ = std::fs::remove_dir(&to.dir);
     })?;
     say(&format!("{}\n", clean(&to.name)))?;
+    Ok(0)
+}
+
+// ---- the model of a thread, and its name ----
+
+/// The routes a thread may use. Without a thread, those of a new one.
+fn choices(thread: Option<&Place>) -> Result<Vec<Value>, Fail> {
+    let config = home()?.join(".config/skein");
+    let role = thread.map_or("look", |p| p.role.as_str());
+    let t = thread.map(|p| journal::read(&p.dir)).transpose()?.map(|(t, _)| t);
+    let current = t.as_ref().and_then(Thread::terms).map(|t| &t.route);
+    let names = role::routes(&config, role)?;
+    Ok(names
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| match role::settings(&config, role, Some(&name), Path::new("/")) {
+            Ok((cfg, _)) => {
+                let route = Route::of(name.clone(), &cfg.route);
+                // Skein asks for no tier, so it is whatever the provider gives without being asked.
+                let mut about = vec![voice::route(&route), "default tier".into()];
+                if route.billing == Billing::Metered {
+                    about.push(cfg.route.price.as_ref().map_or("price not in its route file".into(), |p| p.words()));
+                }
+                json!({
+                    "name": name,
+                    "about": one_line(&about.join(" · ")),
+                    "current": if t.is_some() { current == Some(&route) } else { i == 0 },
+                    "new_provider": t.as_ref().and_then(|t| stranger(t, &route)),
+                    "trouble": null,
+                })
+            }
+            Err(e) => {
+                json!({"name": name, "about": null, "current": false, "new_provider": null, "trouble": one_line(&e)})
+            }
+        })
+        .collect())
+}
+
+/// Say what a thread may go on with, or choose it. The choice is on record at once.
+pub fn model(g: &Given) -> Result<i32, Fail> {
+    let place = g.operands.first().map(|name| desk::find(name)).transpose()?;
+    let (Some(place), Some(route)) = (&place, g.operands.get(1)) else {
+        let all = choices(place.as_ref())?;
+        if g.has("-j") {
+            say(&format!("{}\n", json!({"skein_model": 1, "routes": all})))?;
+            return Ok(0);
+        }
+        let text = |r: &Value, k: &str| r[k].as_str().unwrap_or("").to_string();
+        let wide = all.iter().map(|r| text(r, "name").len()).max().unwrap_or(0);
+        for r in &all {
+            let mark = if r["current"] == true { "*" } else { " " };
+            let what = r["trouble"].as_str().map_or_else(|| text(r, "about"), |e| format!("cannot be used: {e}"));
+            say(&format!("{mark} {:wide$}  {what}\n", text(r, "name")))?;
+        }
+        return Ok(0);
+    };
+    if g.has("-j") {
+        return Err("-j goes without a route".into());
+    }
+    let p = plan(&Order {
+        thread: Some(place.path.clone().unwrap_or_else(|| format!("{}:{}", place.role, place.name))),
+        route: Some(route.clone()),
+        folder: PathBuf::from("/"),
+        ..Order::default()
+    })?;
+    if p.seen.as_ref() == Some(&p.settled.terms) {
+        return Ok(0);
+    }
+    let (_held, mut j) = take(&p.place)?;
+    if j.thread().terms() != p.seen.as_ref() {
+        return Err("the thread was changed by somebody else just now; try again".into());
+    }
+    j.append(Record::Terms(p.settled.terms)).map_err(Fail::failed)?;
+    Ok(0)
+}
+
+/// A thread for this process alone, as work takes it: nobody can begin on it meanwhile, not even by
+/// a name it is about to lose.
+fn take(place: &Place) -> Result<(Arc<File>, Journal), Fail> {
+    let open = || {
+        let held = follow::attend(&place.dir)?;
+        let mut j = Journal::open_existing(&place.dir, Some(&place.role))?;
+        j.anchor(&state_folder()?.join("anchors"))?;
+        Ok((held, j))
+    };
+    open().map_err(|e: String| kept(place, e.into(), false))
+}
+
+pub fn name(g: &Given) -> Result<i32, Fail> {
+    let (place, new) = (desk::find(&g.operands[0])?, &g.operands[1]);
+    check_name("name", new)?;
+    if place.path.is_some() || place.role.is_empty() {
+        return Err(
+            Fail::from("this thread is not where Skein keeps threads").hint(format!("skein fork {}", place.typed()))
+        );
+    }
+    if place.name == *new {
+        return Ok(0);
+    }
+    if desk::places()?.iter().any(|p| p.name == *new) {
+        return Err(taken_name(new));
+    }
+    let (_held, j) = take(&place)?;
+    j.rename(&place.dir.with_file_name(new)).map_err(Fail::failed)?;
     Ok(0)
 }

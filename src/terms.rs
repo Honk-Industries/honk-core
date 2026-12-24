@@ -5,7 +5,7 @@
 //! If something here can no longer be established, or a file now says something else, the thread
 //! does not go on until he has said what he means.
 
-use crate::config::{Billing, SkeinConfig};
+use crate::config::{Billing, RouteConfig, SkeinConfig};
 use crate::exec::plain_path;
 use crate::role::settings;
 use serde::{Deserialize, Serialize};
@@ -87,22 +87,11 @@ fn settled(config: &Path, role: &str, route: Option<&str>, here: &str) -> Result
 
 impl Terms {
     fn of(cfg: &SkeinConfig, folder: String, route: String) -> Self {
-        let r = &cfg.route;
         Self {
             folder,
             system: cfg.system_prompt.clone(),
             reads: cfg.view.as_ref().map(|v| v.read.clone()).unwrap_or_default(),
-            route: Route {
-                name: route,
-                base_url: r.base_url.clone(),
-                model: r.model.clone(),
-                billing: r.billing,
-                providers: r.provider_only.clone(),
-                effort: r.reasoning_effort.clone(),
-                key_file: r.credential_file.clone(),
-                only_from: r.expected_response_provider.clone(),
-                only_as: r.expected_response_model.clone(),
-            },
+            route: Route::of(route, &cfg.route),
         }
     }
 
@@ -173,6 +162,29 @@ fn list(folders: &[String]) -> String {
 }
 
 impl Route {
+    pub fn of(name: String, r: &RouteConfig) -> Self {
+        Self {
+            name,
+            base_url: r.base_url.clone(),
+            model: r.model.clone(),
+            billing: r.billing,
+            providers: r.provider_only.clone(),
+            effort: r.reasoning_effort.clone(),
+            key_file: r.credential_file.clone(),
+            only_from: r.expected_response_provider.clone(),
+            only_as: r.expected_response_model.clone(),
+        }
+    }
+
+    /// Who is sent the thread: the address and, where the route names them, the providers behind it.
+    pub fn provider(&self) -> String {
+        let host = self.base_url.split('/').nth(2).unwrap_or(&self.base_url);
+        match self.providers.as_slice() {
+            [] => host.to_string(),
+            some => format!("{} at {host}", some.join(", ")),
+        }
+    }
+
     /// Enough to tell two apart.
     fn describe(&self) -> String {
         let billing = match self.billing {

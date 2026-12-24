@@ -206,6 +206,8 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     }
     if !route.provider_only.is_empty() {
         p["provider"] = json!({"only": route.provider_only, "allow_fallbacks": false});
+        // For small models OpenRouter cuts out the middle of what is too long, unless told not to.
+        p["plugins"] = json!([{"id": "context-compression", "enabled": false}]);
     }
     if route.prompt_cache {
         // The provider moves the mark to the end of each longer conversation by itself.

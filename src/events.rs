@@ -9,6 +9,7 @@
 //! stand. Fields may be added. A client refuses a version or an event it does not know.
 
 use crate::config::{is_loopback_base_url, Billing};
+use crate::context::Context;
 use crate::http_client::{ModelReply, ReplyStatus};
 use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thread, Why};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -67,6 +68,9 @@ pub enum Event<'a> {
         route: &'a str,
         model: &'a str,
         base_url: &'a str,
+        /// Whoever is sent the thread, by name.
+        provider: String,
+        effort: Option<&'a str>,
         payer: Payer,
     },
     /// Another model answers from here on.
@@ -91,6 +95,9 @@ pub enum Event<'a> {
         tokens_in: Option<u64>,
         tokens_cached: Option<u64>,
         tokens_out: Option<u64>,
+        /// What the thread holds now (`Context`).
+        context_measured: Option<u64>,
+        context_estimated: u64,
     },
     Tool {
         id: &'a str,
@@ -175,6 +182,7 @@ pub struct Teller {
     /// Whether something was asked, and whether it came to an end.
     asked: bool,
     over: bool,
+    context: Context,
 }
 
 impl Teller {
@@ -217,6 +225,7 @@ impl Teller {
 
     pub fn tell<'a>(&mut self, r: &'a Record) -> Vec<Event<'a>> {
         let mut out = Vec::new();
+        self.context.take(r);
         match r {
             Record::Open { role, version, forked_from, .. } => out.push(Event::Began {
                 role: role.as_deref(),
@@ -229,6 +238,8 @@ impl Teller {
                 route: &t.route.name,
                 model: &t.route.model,
                 base_url: &t.route.base_url,
+                provider: t.route.provider(),
+                effort: t.route.effort.as_deref(),
                 payer: payer(t.route.billing),
             }),
             Record::Say { text, by, piped } => {
@@ -285,6 +296,8 @@ impl Teller {
                     tokens_in: count(m.prompt_tokens),
                     tokens_cached: count(m.cached_tokens),
                     tokens_out: count(m.completion_tokens),
+                    context_measured: self.context.measured,
+                    context_estimated: self.context.estimated,
                 });
                 match trouble(m) {
                     Some(why) => out.push(Event::Failed { why }),

@@ -4,9 +4,10 @@
 //! that nothing can imitate them.
 
 use skein::config::Billing;
+use skein::context::{Context, NEARLY};
 use skein::events::{Event, Reason};
 use skein::spend::Spend;
-use skein::terms::Terms;
+use skein::terms::{Route, Terms};
 use std::io::{IsTerminal, Write};
 
 /// Text that did not come from Skein, made harmless for a terminal.
@@ -122,11 +123,23 @@ pub struct Voice {
     shown: String,
     pub ending: Option<Ending>,
     pub failed: Option<String>,
+    /// How much the model takes in, and what the thread holds.
+    limit: Option<u64>,
+    context: Option<Context>,
+    warned: bool,
 }
 
 impl Voice {
-    pub fn new() -> Self {
-        Self { live: std::io::stdout().is_terminal(), ..Self::default() }
+    pub fn new(limit: Option<u64>) -> Self {
+        Self { live: std::io::stdout().is_terminal(), limit, ..Self::default() }
+    }
+
+    /// Said once, before the request it matters for or as soon as it is so.
+    pub fn holds(&mut self, context: Context) {
+        self.context = Some(context);
+        if context.is_nearly_full(self.limit) && !std::mem::replace(&mut self.warned, true) {
+            note(&format!("  {}. {NEARLY}", context.words(self.limit)));
+        }
     }
 
     /// Text that is still being written.
@@ -177,7 +190,10 @@ impl Voice {
                 };
                 note(&format!("{}\n    {}{cut}  {ms} ms", self.command, line(end)));
             }
-            Event::Reply { text, tokens_in, tokens_cached, tokens_out, .. } => {
+            Event::Reply {
+                text, tokens_in, tokens_cached, tokens_out, context_measured, context_estimated, ..
+            } => {
+                self.holds(Context { measured: *context_measured, estimated: *context_estimated });
                 self.requests += 1;
                 self.input.add(*tokens_in);
                 self.cached.add(*tokens_cached);
@@ -232,21 +248,29 @@ impl Voice {
             }
             Some(_) => {}
         }
+        if let Some(c) = self.context {
+            out += &format!(" · {}", c.words(self.limit));
+        }
         Some(out)
     }
 }
 
-pub fn header(role: &str, terms: &Terms, name: &str) -> String {
-    let payer = match terms.route.billing {
+/// The model, who is sent the thread, how hard the model thinks and who pays.
+pub fn route(r: &Route) -> String {
+    let payer = match r.billing {
         Billing::Subscription => "your ChatGPT plan",
         Billing::Metered => "paid per request",
         Billing::Local => "local",
     };
-    let effort = terms.route.effort.as_ref().map(|e| format!(" ({e})")).unwrap_or_default();
+    let effort = r.effort.as_deref().unwrap_or("not set");
+    format!("{} · {} · effort {effort} · {payer}", r.model, r.provider())
+}
+
+pub fn header(role: &str, terms: &Terms, name: &str) -> String {
     let sees = if terms.reads.is_empty() {
         "sees no files".to_string()
     } else {
         format!("can read {}", terms.reads.join(", "))
     };
-    one_line(&format!("{role} · {}{effort} · {payer} · {sees} · thread {name}", terms.route.model))
+    one_line(&format!("{role} · {} · {sees} · thread {name}", route(&terms.route)))
 }

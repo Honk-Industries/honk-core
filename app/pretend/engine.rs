@@ -6,7 +6,7 @@
 
 use crate::script;
 use serde_json::{json, Value};
-use skein_app::event::{now, Act, Cost, Did, Ev, Event, Ms, World};
+use skein_app::event::{now, Act, Choice, Cost, Did, Ev, Event, Ms, World};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
@@ -137,8 +137,10 @@ impl World for Pretend {
             .then(|| "This is a recording of a real thread. Nothing can be sent to it.".into())
     }
 
-    fn routes(&self) -> Vec<String> {
-        script::ROUTES.iter().map(|r| r.to_string()).collect()
+    fn routes(&self, who: &str) -> Vec<Choice> {
+        let all = script::ROUTES.iter().filter(|_| !who.is_empty());
+        all.map(|r| Choice { name: r.to_string(), new_provider: Some("Its provider".into()), ..Choice::default() })
+            .collect()
     }
 
     fn since(&self) -> Ms {

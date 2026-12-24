@@ -53,7 +53,7 @@ A paid route through OpenRouter, with its key in a file only you can read (`chmo
 }
 ```
 
-`prompt_cache` makes new text dearer and repeated text much cheaper, so it suits conversations of several steps.
+Any route can say `"context_tokens": 922000`, so that Skein shows how full a thread is and warns, and a paid one its price for a million tokens: `"price": {"input_usd": "…", "cached_input_usd": "…", "output_usd": "…", "checked_on": "YYYY-MM-DD"}`.
 
 A **role** says what the model is told, what it may read and which routes may see it. This is `roles/look.json`:
 

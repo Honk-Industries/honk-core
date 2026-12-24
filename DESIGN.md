@@ -29,13 +29,15 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - A reply from another model or provider than the route names is refused, and its cost is kept. (`tests/route.rs`)
 - Unknown settings, unknown options and missing protection are refused before anything is sent. (`src/config.rs`, `src/exec.rs`, `tests/ask.rs`)
 - A role works only with the routes it names. (`tests/ask.rs`)
-- A provider that has not seen a thread is named before it is sent one. (`tests/attended.rs`)
+- A provider that has not seen a thread is named before it is sent one, once. What the application did not show, Skein does not send. (`tests/attended.rs`, `tests/ask.rs`)
 - The same request, sent twice by accident, counts once. (`tests/attended.rs`)
 
 ### Money
 
 - A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
 - A paid thread warns at $1 and stops at $5 unless its role says otherwise. This goes by an estimate and is never called a cap. (`src/spend.rs`, `tests/ask.rs`)
+- Totals keep what was settled, what is unknown and what went on a plan apart, and count a copied request once. (`tests/ask.rs`)
+- A price comes from the route file, with the day it was checked. No cost is worked out from it. (`tests/ask.rs`)
 - If an unknown cost can't be estimated, a paid thread goes on only with `--accept-unknown-cost`. (`tests/ask.rs`)
 
 ### The record
@@ -46,6 +48,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Killing Skein at any step loses no finished record and invents none. Tested with SIGKILL; nothing is claimed about power loss. (`tests/b3_b5_invariants.rs`)
 - An older or second copy of a thread is refused, and `skein fork` goes on with it. This holds within one home folder only. (`tests/ask.rs`)
 - Looking at threads writes nothing and asks no model. (`tests/journal_v2.rs`, `app/tests/real.py`)
+- Nothing is left out of what is sent. How full the context is is always in sight, measured and estimated apart, and from 80% on there is a warning. (`tests/ask.rs`, `tests/route.rs`, `app/tests/real.py`)
 - The owner's words and text from a pipe are recorded as what they are. (`tests/attended.rs`)
 - Threads in the first format can still be read, and not continued. (`tests/journal_v2.rs`)
 
@@ -61,6 +64,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 - Closing the window stops no work, and stopping is prompt. (`tests/attended.rs`)
 - Waiting costs nothing: no polling, and an idle screen is still. (`tests/attended.rs`, `app/tests/real.py`)
+- Leaving loses none of his words, unsent drafts included. (`app/tests/real.py`)
 - After a failure, Skein names a command that goes on from there. (`tests/ask.rs`)
 - What has been printed is not changed, and a moved reference says from where it moved. (`app/tests/real.py`, `app/tests/check.py`)
 - The application works without colour, and in ASCII. (`app/tests/check.py`)
@@ -83,9 +87,9 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - The engine runs one turn and exits. There is no daemon.
 - Work is a forked child in a session of its own. It holds a lock on a file called `live`, and the kernel says which process that is.
 - To stop work is to send that process a SIGTERM. Followers sleep in a kqueue until something changes.
-- A thread keeps the folder, prompt and route it began with until the owner says otherwise.
+- A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, effort and who pays. The choice goes on record at once, so the shell and the application share it.
 - Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
-- The whole conversation is sent each time. Nothing is summarized or dropped.
+- The whole conversation is sent each time. Nothing is summarized or dropped, and OpenRouter is told not to either.
 
 ### Storage
 
@@ -93,6 +97,8 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Stored contents are never shared between threads, so deleting a thread's folder deletes what it held.
 - A content file is complete before a record refers to it.
 - A small anchor outside the thread holds its last known position. That is how an old copy is noticed.
+- A thread's name is its folder's. A thread that is put away holds a mark with its number of records, so whatever happens next brings it back.
+- Drafts are the application's, one file for each thread, by its id. They are not on record.
 
 ### Reach
 
@@ -131,5 +137,4 @@ Nothing enforces these yet.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, only when it needs him, and never invents activity.
 - Nothing moves under his hand: not the selection, the order or the scroll position.
-- Leaving loses none of his words, unsent drafts included.
 - `login`, `config` and `rm` are reserved as command names.

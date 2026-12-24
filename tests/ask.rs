@@ -151,7 +151,9 @@ fn a_question_is_answered_and_the_thread_goes_on() {
     assert_eq!(text(&first.stdout), "Vienna.\n", "only the answer");
     let name = home.threads().pop().unwrap();
     assert_eq!(name, "capital-austria", "it is called by its question");
-    assert!(notes.starts_with(&format!("look · mock · local · sees no files · thread {name}\n")), "{notes}");
+    let host = url.split('/').nth(2).unwrap();
+    let head = format!("look · mock · {host} · effort not set · local · sees no files · thread {name}\n");
+    assert!(notes.starts_with(&head), "{notes}");
     assert!(notes.contains("1 request(s) · tokens in: 200 (25% cached), out: 5"), "{notes}");
     let second = home.skein(&["reply", &name, "And the language?"]);
     assert_eq!(text(&second.stdout), "German.\n");
@@ -212,7 +214,8 @@ fn what_looks_like_an_option_is_never_a_question() {
 fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
     let all = text(&home.skein(&["-h"]).stdout);
-    for word in ["ask", "fork", "list", "reply", "retry", "search", "show", "stop"] {
+    for word in ["ask", "cost", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "show", "stop"]
+    {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
             let said = text(&o.stdout);
@@ -230,6 +233,8 @@ fn every_command_explains_itself_and_does_nothing_else() {
         (&["ask", "two", "words"], "ask takes a question, in quotes; try: skein ask -h"),
         (&["reply", "x"], "reply takes a thread and a question; try: skein reply -h"),
         (&["list", "x"], "list takes nothing"),
+        (&["model", "x", "y", "z"], "model takes a thread and a route; try: skein model -h"),
+        (&["name", "x"], "name takes a thread and a name"),
         (&["lst"], "unknown command \"lst\"; try: skein -h"),
         (&["-x"], "unknown option -x"),
         (&[], "the application needs a terminal; try: skein -h"),
@@ -543,6 +548,289 @@ fn an_old_copy_of_a_thread_is_refused_and_can_be_forked() {
     assert!(last.contains("first") && last.contains("third") && !last.contains("second"), "{last}");
     let id = |n: &str| journal::read(&home.thread(n)).unwrap().0.id().to_string();
     assert_ne!(id(&new), id(&name));
+}
+
+/// Two ways to one address: `mock`, and `dear`, which names a provider, a price and a small context.
+fn two_routes(home: &Home, url: &str, checked: &str) {
+    home.write(
+        "routes/dear.json",
+        &json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["acme"],
+        "reasoning_effort": "high", "context_tokens": 250,
+        "price": {"input_usd": "3.00", "cached_input_usd": "0.30", "output_usd": "15.00", "checked_on": checked}}),
+    );
+    home.write("roles/look.json", &json!({"routes": ["mock", "dear"], "system_prompt": "Be brief."}));
+}
+
+#[test]
+fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    two_routes(&home, &url, "2020-01-31");
+    let host = url.split('/').nth(2).unwrap();
+    let sent = || seen.lock().unwrap().len();
+    let model = |args: &[&str]| home.skein(&[&["model"], args].concat());
+
+    let all = text(&model(&[]).stdout);
+    let dear = format!(
+        "dear  mock · acme at {host} · effort high · paid per request · default tier · \
+         $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date\n"
+    );
+    assert_eq!(all, format!("* mock  mock · {host} · effort not set · local · default tier\n  {dear}"));
+    assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
+    assert_eq!(text(&model(&["x"]).stdout), all);
+
+    // Choosing sends nothing, and is there for whoever goes on: the shell and the application alike.
+    let o = model(&["x", "dear"]);
+    assert!(o.status.success() && o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");
+    assert!(text(&model(&["x"]).stdout).ends_with(&format!("* {dear}")));
+    assert_eq!(sent(), 1);
+    let state = |name: &str| -> Value {
+        let list: Value = serde_json::from_slice(&home.skein(&["list", "-aj"]).stdout).unwrap();
+        list["threads"].as_array().unwrap().iter().find(|t| t["name"] == name).unwrap().clone()
+    };
+    let who = format!("acme at {host}");
+    assert_eq!((&state("x")["state"], &state("x")["new_provider"]), (&json!("finished"), &json!(who)));
+
+    // The application must have shown him who that is. Nothing is sent or written until then.
+    let after = state("x")["records"].to_string();
+    for told in [&[][..], &["--told", "somebody else"]] {
+        let o = home.skein(&[&["reply", "-d", "--after", &after], told, &["x", "two"]].concat());
+        assert!(o.status.code() == Some(2) && text(&o.stderr).contains(&format!("{who} has not seen this")), "{o:?}");
+    }
+    assert_eq!((sent(), state("x")["records"].to_string()), (1, after.clone()));
+    let told = home.skein(&["reply", "--after", &after, "--told", &who, "x", "two"]);
+    assert!(told.status.success(), "{told:?}");
+    // From here on he has seen it, and it stays with that route, effort and all.
+    let o = home.skein(&["reply", "--accept-unknown-cost", "x", "three"]);
+    assert!(o.status.success() && !text(&o.stderr).contains("has not seen"), "{o:?}");
+    for body in &seen.lock().unwrap()[1..] {
+        assert_eq!((&body["reasoning"]["effort"], &body["provider"]["only"]), (&json!("high"), &json!(["acme"])));
+    }
+
+    // Other defaults, other files: a thread keeps what it had, or says that it cannot.
+    home.write("roles/look.json", &json!({"routes": ["dear", "mock"]}));
+    assert!(home.skein(&["ask", "-n", "y", "-m", "mock", "one"]).status.success());
+    home.write("roles/look.json", &json!({"routes": ["mock", "dear"]}));
+    assert_eq!(state("x")["new_provider"], Value::Null);
+    assert!(model(&["y", "nope"]).status.code() == Some(2) && sent() == 4);
+    home.write("routes/dear.json", &json!({"base_url": url, "model": "mock", "billing": "metered"}));
+    assert!(text(&home.skein(&["reply", "x", "?"]).stderr).contains("has changed since"));
+    assert_eq!(sent(), 4, "no other route is taken instead");
+    // One that cannot be used is shown with the reason, beside the others.
+    home.write("routes/dear.json", &json!({"base_url": url, "model": "mock", "billing": "free"}));
+    let all = text(&model(&["y"]).stdout);
+    assert!(all.starts_with("* mock  mock") && all.contains("  dear  cannot be used: route"), "{all}");
+}
+
+#[test]
+fn a_price_names_a_day_and_belongs_to_a_paid_route() {
+    let load = |billing: &str, price: Value| {
+        let route = json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": billing, "price": price});
+        skein::config::SkeinConfig::parse_strict_json(&json!({"route": route}).to_string())
+            .map(|c| c.route.price.unwrap().words())
+    };
+    let price = |day: &str| json!({"input_usd": "1", "output_usd": "2.50", "checked_on": day});
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as libc::time_t;
+    let ago = |days: libc::time_t| unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::gmtime_r(&(now - days * 86_400), &mut t);
+        format!("{}-{:02}-{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday)
+    };
+    let words = |day: &str| load("metered", price(day)).unwrap();
+    assert_eq!(words(&ago(29)), format!("$1 in, $2.50 out per million tokens, checked {}", ago(29)));
+    assert!(words(&ago(32)).ends_with("may be out of date") && words("2024-02-29").ends_with("out of date"));
+    for day in ["", "today", "2026-13-01", "2026-02-29", "2026-04-31", "2026-1-011", "2026/12/01"] {
+        assert!(load("metered", price(day)).unwrap_err().contains("checked_on"), "{day}");
+    }
+    assert!(load("local", price("2026-12-24")).unwrap_err().contains("metered"));
+    assert!(load("metered", json!({"input_usd": "-1", "output_usd": "1", "checked_on": "2026-12-24"})).is_err());
+}
+
+#[test]
+fn a_full_context_is_announced_and_never_shortened() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    two_routes(&home, &url, "2026-12-24");
+    let ask = |args: &[&str]| text(&home.skein(args).stderr);
+    // 205 of 250, as the provider counted it.
+    let err = ask(&["ask", "-n", "x", "-m", "dear", "hi"]);
+    let warning = "Skein leaves nothing out: once it is full, requests fail.";
+    assert!(err.contains("context 82% full: 205 of 250 tokens") && err.matches(warning).count() == 1, "{err}");
+    // The words of the role are sent too, and belong to the first guess.
+    home.write("roles/look.json", &json!({"routes": ["mock", "dear"], "system_prompt": "b".repeat(960)}));
+    let err = ask(&["ask", "-n", "long", "-m", "dear", "hi"]);
+    assert!(err.starts_with("  context 96% full: about 241 of 250 tokens"), "{err}");
+    fs::remove_dir_all(home.thread("long")).unwrap();
+    // Before the next one: what was counted, and what it will grow by at a guess.
+    let err = ask(&["reply", "--accept-unknown-cost", "x", &"a".repeat(80)]);
+    let (before, _) = err.split_once("effort high").unwrap();
+    assert!(before.contains("context 90% full: 205 measured + about 20 of 250 tokens"), "{err}");
+    assert_eq!(err.matches(warning).count(), 1, "{err}");
+    assert_eq!(seen.lock().unwrap()[2]["messages"].as_array().unwrap().len(), 4, "all of it is sent");
+    // For another model that count is only a guess, and without a limit nothing is claimed.
+    home.skein(&["model", "x", "mock"]);
+    let err = ask(&["reply", "x", "hi"]);
+    assert!(err.contains("context 205 tokens, limit not in the route file") && !err.contains(warning), "{err}");
+    let list: Value = serde_json::from_slice(&home.skein(&["list", "-j"]).stdout).unwrap();
+    let t = &list["threads"][0];
+    assert_eq!((&t["context_measured"], &t["context_estimated"]), (&json!(205), &json!(0)));
+    home.skein(&["model", "x", "dear"]);
+    let list: Value = serde_json::from_slice(&home.skein(&["list", "-j"]).stdout).unwrap();
+    let t = &list["threads"][0];
+    assert_eq!((&t["context_measured"], &t["context_estimated"]), (&Value::Null, &json!(205)));
+}
+
+/// A journal as it is stored, from records with the times they are given.
+fn store(home: &Home, name: &str, records: &[Value]) {
+    let (mut out, mut prev) = (String::new(), "0".repeat(64));
+    for (i, r) in records.iter().enumerate() {
+        let (seq, payload) = (i + 1, r.to_string());
+        let sha = skein::durability::sha256_hex(format!("HJNL2|{seq}|{prev}|{payload}").as_bytes());
+        out += &format!("HJNL2 {seq} {} {prev} {sha}\n{payload}\nEND {sha}\n", payload.len());
+        prev = sha;
+    }
+    fs::create_dir_all(home.thread(name)).unwrap();
+    fs::write(home.thread(name).join(journal::FILE), out).unwrap();
+}
+
+#[test]
+fn what_was_used_is_added_up_by_day_and_model_and_kinds_are_kept_apart() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    let open =
+        |n: u32| json!({"kind": "open", "thread": format!("{n:032x}"), "renderer": 1, "unix_ms": 1, "role": "look"});
+    let sent = |at: Option<u64>, id: &str, api: &str, model: &str| {
+        let mut r = json!({"kind": "intent", "id": id, "effect": {"effect": "model", "api": api, "base_url": "x",
+            "params": {"model": model}, "request_sha256": "x", "reserved": 0}});
+        at.into_iter().for_each(|at| r["at"] = json!(at));
+        r
+    };
+    let got = |id: &str, status: &str, billing: Value| {
+        json!({"kind": "receipt", "id": id, "duration_ms": 1, "outcome": {"outcome": "model", "status": status,
+            "text": "", "tool_calls": [], "billing": billing, "raw": "", "error": null}})
+    };
+    let paid = |picos: u64| json!({"status": "settled", "cost_picos": picos});
+    let unknown = || json!({"status": "unknown", "reason": "x"});
+    // 2026-12-24 at 03:00 in Greenwich, when it is still the 23rd in New York.
+    let night = Some(1_798_081_200_000);
+    let day = Some(1_798_081_200_000 + 12 * 3_600_000);
+    store(
+        &home,
+        "one",
+        &[
+            open(1),
+            sent(night, "a", "chat", "big/model"),
+            got("a", "completed", paid(1_500_000_000)),
+            sent(day, "b", "chat", "big/model"),
+            got("b", "completed", paid(20_000_000_000)),
+            sent(day, "c", "chat", "big/model"),
+            got("c", "failed", unknown()),
+            sent(day, "d", "chat", "big/model"),
+            got("d", "not_sent", json!({"status": "verified_zero", "reason": "not_sent"})),
+        ],
+    );
+    // A copy that was made while `b` and `d` were on their way, and went on.
+    store(
+        &home,
+        "one-2",
+        &[
+            open(2),
+            sent(night, "a", "chat", "big/model"),
+            got("a", "completed", paid(1_500_000_000)),
+            sent(day, "b", "chat", "big/model"),
+            sent(day, "d", "chat", "big/model"),
+            sent(day, "e", "chat", "big/model"),
+        ],
+    );
+    store(
+        &home,
+        "old",
+        &[
+            open(3),
+            sent(None, "f", "responses", "plan-model"),
+            got("f", "completed", json!({"status": "not_metered"})),
+            sent(None, "g", "responses", "plan-model"),
+            sent(day, "h", "chat", "here"),
+            got("h", "completed", json!({"status": "verified_zero", "reason": "local"})),
+            {
+                // It broke off, and nobody was to be paid for it.
+                let mut r = sent(day, "i", "chat", "here");
+                r["effect"]["billing"] = json!("local");
+                r
+            },
+        ],
+    );
+    let cost = |zone: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
+        c.arg("cost").env("HOME", &home.0).env("TZ", zone).output().unwrap()
+    };
+    let o = cost("UTC");
+    assert!(o.status.success() && o.stderr.is_empty(), "{o:?}");
+    assert_eq!(
+        text(&o.stdout),
+        "\
+DAY         MODEL       SETTLED  UNKNOWN   PLAN
+undated     plan-model        -        -      2
+2026-12-24  big/model   $0.0215        2      -
+2026-12-24  here          $0.00        -      -
+total                   $0.0215        2      2
+"
+    );
+    let o = text(&cost("America/New_York").stdout);
+    assert!(
+        o.contains("2026-12-23  big/model   $0.0015        -") && o.contains("2026-12-24  big/model     $0.02"),
+        "{o}"
+    );
+
+    // What cannot be read is missing from the total, and that is said.
+    let file = home.thread("old").join(journal::FILE);
+    let whole = fs::read_to_string(&file).unwrap();
+    fs::write(&file, whole.replacen("\"here\"", "\"hera\"", 1)).unwrap();
+    let o = cost("UTC");
+    assert!(o.status.code() == Some(1) && text(&o.stderr).contains("not all of old could be counted"), "{o:?}");
+    assert!(text(&o.stdout).contains("$0.0215        2      2"), "{o:?}");
+}
+
+#[test]
+fn a_thread_with_another_name_goes_on_and_one_that_is_put_away_comes_back() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let list = |args: &[&str]| -> Vec<String> {
+        let o = text(&home.skein(&[&["list"], args].concat()).stdout);
+        o.lines().map(|l| l.split(' ').next().unwrap().to_string()).collect()
+    };
+    for name in ["one", "two"] {
+        assert!(home.skein(&["ask", "-n", name, "hi"]).status.success());
+    }
+    let o = home.skein(&["name", "one", "first"]);
+    assert!(o.status.success() && o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");
+    assert_eq!(list(&[]), ["first", "two"], "in the same place");
+    let o = home.skein(&["reply", "first", "more"]);
+    assert!(o.status.success(), "it is still the same thread, and no copy: {o:?}");
+    assert_eq!(seen.lock().unwrap().last().unwrap()["messages"].as_array().unwrap().len(), 4);
+    for (args, why) in [
+        (["name", "first", "two"], "there is already a thread called two"),
+        (["name", "first", "No Way"], "lower-case"),
+        (["name", "one", "x"], "there is no thread"),
+    ] {
+        let o = home.skein(&args);
+        assert!(o.status.code() == Some(2) && text(&o.stderr).contains(why), "{args:?}: {o:?}");
+    }
+    // Somebody works on it.
+    let held = unlocked(|| Journal::open_for(&home.thread("first"), Some("look"))).unwrap();
+    for args in [&["name", "first", "x"][..], &["model", "first", "mock"], &["put-away", "first"]] {
+        let o = home.skein(args);
+        assert!(args[0] == "model" || o.status.code() == Some(2), "{o:?}");
+    }
+    drop(held);
+    assert_eq!(list(&["-a"]), ["first", "two"]);
+
+    assert!(home.skein(&["put-away", "first"]).status.success());
+    assert_eq!((list(&[]), list(&["-a"])), (vec!["two".to_string()], vec!["first".to_string(), "two".to_string()]));
+    assert!(text(&home.skein(&["search", "more"]).stdout).starts_with("first: "));
+    assert!(home.skein(&["name", "first", "third"]).status.success());
+    assert_eq!(list(&[]), ["two"], "another name does not bring it back");
+    assert!(home.skein(&["reply", "third", "again"]).status.success());
+    assert_eq!(list(&[]), ["third", "two"], "but words do");
 }
 
 fn call(id: &str, api: Api, billing: Option<BillingOutcome>) -> Vec<Record> {

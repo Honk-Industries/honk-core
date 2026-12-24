@@ -788,7 +788,7 @@ def reading():
     ok("a model in one burst with Enter changes nothing", "from here on gpt-6-luna" not in t.history() and "Not decided yet" in t.screen(), t.screen())
     t.key("C-c")
     t.type("/model astra")
-    ok("another model: who gets what is said first", "sent this whole thread" in " ".join(t.screen().split()), t.screen())
+    ok("another model: who gets what is said first", "has not seen this thread and is sent all of it" in " ".join(t.screen().split()), t.screen())
     t.key("Enter")
     ok("and then it says so", t.until("from here on gpt-6.3-astra"), t.screen())
     t.type("see @src/spa")

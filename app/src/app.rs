@@ -3,7 +3,7 @@
 use crate::cited::Stands;
 use crate::code;
 use crate::dogs;
-use crate::event::{now, Act, Event, Ms, World};
+use crate::event::{now, Act, Choice, Event, Ms, World};
 use crate::goose;
 use crate::model::{words_settle, Agent, Entry, Model, State};
 use crate::name::slug;
@@ -31,6 +31,8 @@ pub enum Place {
     All(String),
     Detail(String, usize),
     Cost(String),
+    /// All threads, by day and model.
+    Costs,
     Refs(String),
     Report,
     Help,
@@ -53,6 +55,29 @@ impl Place {
             | Self::Lines(w, ..)
             | Self::Turn(w, _) => Some(w),
             _ => None,
+        }
+    }
+
+    /// The thread has another name now.
+    fn rename(&mut self, old: &str, new: &str) {
+        match self {
+            Self::Talk(w)
+            | Self::Workers(w)
+            | Self::Worker(w)
+            | Self::All(w)
+            | Self::Detail(w, _)
+            | Self::Cost(w)
+            | Self::Refs(w)
+            | Self::Code(w, _)
+            | Self::Saw(w, ..)
+            | Self::Turns(w)
+            | Self::Lines(w, ..)
+            | Self::Turn(w, _)
+                if w == old =>
+            {
+                *w = new.to_string()
+            }
+            _ => {}
         }
     }
 }
@@ -190,6 +215,10 @@ pub struct App {
     stack: Vec<Screen>,
     board: Board,
     drafts: HashMap<String, Editor>,
+    /// What of them is kept for the next time, and whether a command stands over it just now.
+    kept: HashMap<String, (String, bool)>,
+    /// What `/cost` showed last.
+    costs: String,
     history: Vec<String>,
     /// Entries of each conversation that are in the scrollback, and rows of the reply under way.
     printed: HashMap<String, usize>,
@@ -247,6 +276,8 @@ impl App {
             stack: Vec::new(),
             board: Board { open: None, more: false },
             drafts: HashMap::new(),
+            kept: HashMap::new(),
+            costs: String::new(),
             history: Vec::new(),
             printed: HashMap::new(),
             streamed: 0,
@@ -306,11 +337,19 @@ impl App {
                     if let Some((_, awake)) = &mut self.goose.dogs {
                         awake.get_or_insert(now());
                     }
-                    if self.key(k)? {
+                    // `/m` is enough to mean it.
+                    let choosing = self.line().starts_with("/m");
+                    let leaves = self.key(k)?;
+                    self.keep_drafts();
+                    if leaves {
                         break;
                     }
                     if self.line().starts_with("/search ") {
                         self.world.need_all();
+                    }
+                    if !choosing && self.line().starts_with("/m") {
+                        let who = self.model_of().map_or(String::new(), |a| a.who.clone());
+                        self.note = self.world.need_routes(&who).err();
                     }
                 }
                 Wake::Resize => {
@@ -398,12 +437,67 @@ impl App {
             Some(why) => Err(why),
             None => self.world.act(act),
         };
+        let renamed = match &done {
+            Ok(did) => {
+                if let Act::Name { who, name } = &did.act {
+                    Some((who.clone(), name.clone()))
+                } else {
+                    None
+                }
+            }
+            Err(_) => None,
+        };
+        let printed = renamed.as_ref().and_then(|(old, _)| self.printed.get(old).copied());
         self.changed();
+        if let Some((old, new)) = renamed.filter(|(old, _)| self.m.get(old).is_none()) {
+            self.renamed(&old, &new, printed);
+        }
         match done {
             Ok(did) => Some(did.act),
             Err(e) => {
                 self.note = Some(e);
                 None
+            }
+        }
+    }
+
+    /// Where a name is what a thread goes by, everything he had of it stays with it.
+    fn renamed(&mut self, old: &str, new: &str, printed: Option<usize>) {
+        for s in &mut self.stack {
+            s.place.rename(old, new);
+            if s.sel == Some(Target::Talk(old.to_string())) {
+                s.sel = Some(Target::Talk(new.to_string()));
+            }
+        }
+        if let Some(d) = self.drafts.remove(old) {
+            self.drafts.insert(new.to_string(), d);
+        }
+        if let Some(k) = self.kept.remove(old) {
+            self.kept.insert(new.to_string(), k);
+        }
+        self.printed.remove(old);
+        if let Some(n) = printed {
+            self.printed.insert(new.to_string(), n);
+        }
+        if self.last_talk.as_deref() == Some(old) {
+            self.last_talk = Some(new.to_string());
+        }
+    }
+
+    /// After every key, so that nothing he typed depends on how this program ends. A command is not
+    /// a draft. The words it stood over are there again after it.
+    fn keep_drafts(&mut self) {
+        for (who, e) in &mut self.drafts {
+            let (kept, covered) = self.kept.entry(who.clone()).or_default();
+            if e.text.starts_with('/') {
+                *covered = true;
+            } else if std::mem::take(covered) && e.text.is_empty() {
+                e.set(kept);
+            } else if e.text != *kept {
+                match self.world.keep_draft(who, &e.text) {
+                    Ok(()) => kept.clone_from(&e.text),
+                    Err(why) => self.note = Some(why),
+                }
             }
         }
     }
@@ -454,6 +548,13 @@ impl App {
             self.world.leave();
         }
         match place {
+            Place::Costs => match self.world.costs() {
+                Ok(text) => self.costs = text,
+                Err(e) => {
+                    self.note = Some(e);
+                    return false;
+                }
+            },
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
             Place::Desk => self.look(None),
@@ -483,6 +584,14 @@ impl App {
         self.goose.dogs = None;
         if !self.has(&place) {
             return;
+        }
+        let who = place.who().unwrap_or("").to_string();
+        if !self.drafts.contains_key(&who) {
+            let text = self.world.draft(&who);
+            let mut e = Editor::default();
+            e.set(&text);
+            self.drafts.insert(who.clone(), e);
+            self.kept.insert(who, (text, false));
         }
         // Coming back to somewhere already open returns there, scroll position and all.
         if let Some(i) = self.stack.iter().position(|s| s.place == place) {
@@ -665,6 +774,7 @@ impl App {
             Place::All(a) => view::all(&self.m, agent(a)?, w),
             Place::Detail(a, i) => view::detail_page(agent(a)?, *i, w),
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
+            Place::Costs => view::costs(&self.costs, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Report => view::report(&self.m, self.since, w),
             Place::Help => view::help(&self.verbs(), self.world.knows("later"), w),
@@ -711,9 +821,20 @@ impl App {
         match &what {
             Do::Act(act) => match self.world.refuses(act) {
                 Some(why) => (Do::Nothing, why),
-                None => (what, words),
+                None => {
+                    let new = self.new_provider(act).map_or(String::new(), |p| format!(". {}", unseen(p)));
+                    (what, words + &new)
+                }
             },
             _ => (what, words),
+        }
+    }
+
+    /// Who would be sent a thread for the first time by this.
+    fn new_provider(&self, act: &Act) -> Option<&str> {
+        match act {
+            Act::Tell { who, .. } | Act::Again { who } => self.m.get(who)?.new_provider.as_deref(),
+            _ => None,
         }
     }
 
@@ -1013,7 +1134,10 @@ impl App {
             "show" => {
                 let a = which!();
                 if here.is_some_and(|h| h.who == a.who) {
-                    return (Do::Show(Place::All(a.who.clone())), format!("Enter shows all of {}, from the start", a.name));
+                    return (
+                        Do::Show(Place::All(a.who.clone())),
+                        format!("Enter shows all of {}, from the start", a.name),
+                    );
                 }
                 let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
                 (Do::Go(to), format!("Enter opens {}", a.name))
@@ -1028,7 +1152,10 @@ impl App {
             }
             "later" => match here {
                 _ if args.is_empty() => no("Say what: /later ..."),
-                Some(a) => (Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true }), format!("Enter: {} gets this when it is done", a.short())),
+                Some(a) => (
+                    Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true }),
+                    format!("Enter: {} gets this when it is done", a.short()),
+                ),
                 None => no("Open the thread it is meant for first."),
             },
             "unsend" => match here.and_then(|a| a.pending.last()) {
@@ -1043,8 +1170,22 @@ impl App {
                 let n = self.m.workers(&a.who).iter().filter(|w| w.busy() || w.ask.is_some()).count();
                 let with = if n > 0 { format!(" and {}", view::plural(n, "worker")) } else { String::new() };
                 let sent = self.m.total(&a.who).open;
-                let open = if sent > 0 { format!(" {} may still be paid for.", if sent == 1 { "1 request already sent".into() } else { format!("{sent} requests already sent") }) } else { String::new() };
-                (Do::Act(Act::Stop { who: a.who.clone() }), format!("Enter stops {}{with}. What is done is kept.{open}", a.name))
+                let open = if sent > 0 {
+                    format!(
+                        " {} may still be paid for.",
+                        if sent == 1 {
+                            "1 request already sent".into()
+                        } else {
+                            format!("{sent} requests already sent")
+                        }
+                    )
+                } else {
+                    String::new()
+                };
+                (
+                    Do::Act(Act::Stop { who: a.who.clone() }),
+                    format!("Enter stops {}{with}. What is done is kept.{open}", a.name),
+                )
             }
             "retry" => {
                 let a = which!();
@@ -1054,19 +1195,44 @@ impl App {
                 if a.here && a.state == State::Finished {
                     return (Do::Nothing, format!("{} is finished. Say something to go on.", a.name));
                 }
-                let twice = if a.resend { ". It sends the last request once more, which may already count" } else { "" };
-                (Do::Act(Act::Again { who: a.who.clone() }), format!("Enter lets {} go on from where it ended{twice}", a.name))
+                let twice =
+                    if a.resend { ". It sends the last request once more, which may already count" } else { "" };
+                (
+                    Do::Act(Act::Again { who: a.who.clone() }),
+                    format!("Enter lets {} go on from where it ended{twice}", a.name),
+                )
             }
-            "model" => match self.model_of() {
-                None => no("Open a thread first."),
-                Some(a) => match self.routes(args).get(self.pick) {
-                    Some(r) if *r == a.route => (Do::Nothing, format!("{} already answers with this one · ↑ ↓ choose", a.name)),
+            "model" => {
+                let (who, name) = self.model_of().map_or(("", "A new thread"), |a| (&a.who, &a.name));
+                match self.routes(args).get(self.pick) {
+                    Some(r) if r.current => (Do::Nothing, format!("{name} already goes by this one · ↑ ↓ choose")),
+                    Some(Choice { name: r, trouble: Some(why), .. }) => {
+                        (Do::Nothing, format!("{r} cannot be used: {why}"))
+                    }
                     // He names the provider, sees what it will be sent and who pays, and says yes.
-                    Some(r) => (Do::Act(Act::Route { who: a.who.clone(), route: r.to_string() }), format!("Enter lets {} go on with {r}. It is sent this whole thread, and nothing of it is cached there.", a.name)),
+                    Some(r) => {
+                        let new = r.new_provider.as_deref().map_or(String::new(), |p| format!(" {}", unseen(p)));
+                        let what = if who.is_empty() {
+                            "Enter begins the next thread with"
+                        } else {
+                            "Enter lets this thread go on with"
+                        };
+                        (
+                            Do::Act(Act::Route { who: who.into(), route: r.name.clone() }),
+                            format!("{what} {}.{new}", r.name),
+                        )
+                    }
+                    None if who.is_empty() && self.routes("").is_empty() => no("Open a thread first."),
                     None => no("This role allows no model by that name."),
-                },
-            },
-            "report" => (Do::Show(Place::Report), format!("Enter shows what happened since {}", view::clock(self.since, self.m.now))),
+                }
+            }
+            "report" => (
+                Do::Show(Place::Report),
+                format!("Enter shows what happened since {}", view::clock(self.since, self.m.now)),
+            ),
+            "cost" if args.is_empty() && self.world.looked().is_some() => {
+                (Do::Show(Place::Costs), "Enter shows what all threads have used, by day and model".into())
+            }
             "cost" => {
                 let a = which!();
                 (Do::Show(Place::Cost(a.who.clone())), format!("Enter shows what {} has used", a.name))
@@ -1074,11 +1240,31 @@ impl App {
             "search" if args.is_empty() => no("Say what to look for: /search ..."),
             "search" => {
                 let found = self.found(args);
-                let more = if self.world.is_reading() { " · still reading the threads" } else if self.world.unread() > 0 { " · not every thread could be read" } else if !code::ready() { " · still reading the file names" } else if !code::named() { " · not every file name is known" } else { "" };
+                let more = if self.world.is_reading() {
+                    " · still reading the threads"
+                } else if self.world.unread() > 0 {
+                    " · not every thread could be read"
+                } else if !code::ready() {
+                    " · still reading the file names"
+                } else if !code::named() {
+                    " · not every file name is known"
+                } else {
+                    ""
+                };
                 match self.chosen(&found).and_then(|i| found.get(i)) {
                     Some((row, t)) => {
                         let name = row.get(1).map_or("", |x| x.1.trim());
-                        (Do::Go(t.clone()), format!("Enter opens {name}{}{more}", if found.len() > 1 { format!(" · ↑ ↓ choose from {}", found.len()) } else { String::new() }))
+                        (
+                            Do::Go(t.clone()),
+                            format!(
+                                "Enter opens {name}{}{more}",
+                                if found.len() > 1 {
+                                    format!(" · ↑ ↓ choose from {}", found.len())
+                                } else {
+                                    String::new()
+                                }
+                            ),
+                        )
                     }
                     None if !code::ready() => no("Still reading the file names in this folder."),
                     None if !found.is_empty() => no("What you had marked is gone. ↑ ↓ mark another."),
@@ -1092,7 +1278,10 @@ impl App {
                     if self.m.agents.iter().any(|x| x.name == name || x.who == name) {
                         return (Do::Nothing, format!("{name} is taken."));
                     }
-                    (Do::Act(Act::Name { who: a.who.clone(), name: name.clone() }), format!("Enter renames {} to {name}", a.name))
+                    (
+                        Do::Act(Act::Name { who: a.who.clone(), name: name.clone() }),
+                        format!("Enter renames {} to {name}", a.name),
+                    )
                 }
                 None => no("Open the thread first."),
             },
@@ -1104,7 +1293,10 @@ impl App {
                 if a.away {
                     return (Do::PutBack(a.who.clone()), format!("{} is already put away.", a.name));
                 }
-                (Do::Act(Act::PutAway { who: a.who.clone() }), format!("Enter takes {} off the list. /search still finds it.", a.name))
+                (
+                    Do::Act(Act::PutAway { who: a.who.clone() }),
+                    format!("Enter takes {} off the list. /search still finds it.", a.name),
+                )
             }
             "copy" => {
                 let Some(a) = here else { return no("Open a thread first.") };
@@ -1117,9 +1309,19 @@ impl App {
             "list" => (Do::Show(Place::Desk), "Enter goes to the list".into()),
             "refs" => {
                 let a = which!();
-                (Do::Show(Place::Refs(a.who.clone())), format!("Enter shows whether the lines {} names still say the same", a.name))
+                (
+                    Do::Show(Place::Refs(a.who.clone())),
+                    format!("Enter shows whether the lines {} names still say the same", a.name),
+                )
             }
-            "goose" => (Do::Goose, if self.goose.here { "Enter sends Gossamer away until you call her".into() } else { "Enter calls Gossamer back".into() }),
+            "goose" => (
+                Do::Goose,
+                if self.goose.here {
+                    "Enter sends Gossamer away until you call her".into()
+                } else {
+                    "Enter calls Gossamer back".into()
+                },
+            ),
             "quit" => (Do::Leave, "Enter leaves. Work goes on.".into()),
             _ => no("That one is for the shell."),
         }
@@ -1157,6 +1359,7 @@ impl App {
                             | Place::Saw(..)
                             | Place::Help
                             | Place::Report
+                            | Place::Costs
                             | Place::Refs(_)
                             | Place::Worker(_)
                     ) =>
@@ -1479,8 +1682,9 @@ impl App {
 
     fn enter(&mut self, after: bool) -> Result<bool, String> {
         let (what, hint) = self.intent(after);
+        let discloses = matches!(&what, Do::Act(act) if self.new_provider(act).is_some());
         // A number and Enter that arrive together were pasted or sent, not read and decided.
-        if what.careful()
+        if (what.careful() || discloses)
             && (self.term.burst || hint != self.hint || (!self.by_key_since() && now() - self.hint_moved < 700))
         {
             self.note = Some("Not decided yet. Look at the choice, then press Enter again.".into());
@@ -1591,8 +1795,14 @@ impl App {
         self.m.get(self.place().who()?.split('/').next()?)
     }
 
-    fn routes(&self, part: &str) -> Vec<String> {
-        self.world.routes().into_iter().filter(|r| r.contains(part.trim())).collect()
+    fn routes(&self, part: &str) -> Vec<Choice> {
+        let a = self.model_of();
+        let mut all = self.world.routes(a.map_or("", |a| &a.who));
+        all.retain(|r| r.name.contains(part.trim()) || r.about.contains(part.trim()));
+        for r in &mut all {
+            r.current |= a.is_some_and(|a| a.route == r.name);
+        }
+        all
     }
 
     /// Only what was painted as marked. `paint` marks the first; if the marked one is gone, none is.
@@ -1633,17 +1843,43 @@ impl App {
             }
             return out;
         }
-        if let (Some(part), Some(a)) = (line.strip_prefix("/model"), self.model_of()) {
-            let rows = self.routes(part).into_iter().enumerate().map(|(i, r)| {
-                let now = if r == a.route { "  · answers now" } else { "" };
-                let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.to_string()), (S::Dim, now.to_string())];
-                if i == self.pick {
-                    selected(row, false)
-                } else {
-                    row
+        if let Some(part) = line.strip_prefix("/model") {
+            let mut all: Vec<Vec<Row>> = Vec::new();
+            for (i, r) in self.routes(part).into_iter().enumerate() {
+                let now = if r.current { "  · answers now" } else { "" };
+                let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.name.clone()), (S::Dim, now.to_string())];
+                let mut rows = vec![if i == self.pick { selected(row, false) } else { row }];
+                // Whole, however narrow it is: who is sent the thread and who pays decide.
+                let about =
+                    vec![(if r.trouble.is_some() { S::Bad } else { S::Dim }, clean(&r.about).replace('\n', " "))];
+                for l in
+                    wrap_row(&about, self.term.w.saturating_sub(5).min(110)).into_iter().filter(|_| !r.about.is_empty())
+                {
+                    rows.push([vec![(S::Plain, "    ".to_string())], l].concat());
                 }
-            });
-            return rows.collect();
+                all.push(rows);
+            }
+            // As many as there is room for, up to the chosen one.
+            let most = (self.term.h / 2).max(3);
+            let mut from = 0;
+            while from < self.pick
+                && all[from..=self.pick.min(all.len() - 1)].iter().map(Vec::len).sum::<usize>() > most
+            {
+                from += 1;
+            }
+            let (count, mut out) = (all.len(), Vec::new());
+            let mut shown = from;
+            for rows in all.into_iter().skip(from) {
+                if !out.is_empty() && out.len() + rows.len() > most {
+                    break;
+                }
+                out.extend(rows);
+                shown += 1;
+            }
+            if from > 0 || shown < count {
+                out.push(vec![(S::Dim, format!("  {} more · ↑ ↓", count - (shown - from)))]);
+            }
+            return out;
         }
         if let Some(query) = line.strip_prefix("/search ").filter(|q| !q.trim().is_empty()) {
             let found = self.found(query);
@@ -1701,7 +1937,25 @@ impl App {
             row.extend(r);
             out.push(row);
         }
+        out.extend(self.standing().into_iter().map(|r| [vec![(S::Plain, "  ".to_string())], r].concat()));
         (out, at)
+    }
+
+    /// Below everything: the model, the cost so far and how full the context is or, where a new
+    /// thread would begin, the model it would begin with.
+    fn standing(&self) -> Vec<Row> {
+        let (w, rows) = (self.term.w.saturating_sub(3).min(110), if self.term.h >= 20 { 4 } else { 1 });
+        if self.term.h < 8 {
+            return Vec::new();
+        }
+        if let Some(a) = self.model_of() {
+            return view::standing(&self.m, a, w, rows);
+        }
+        let new = self.routes("").into_iter().find(|r| r.current);
+        let mut out =
+            new.map_or(Vec::new(), |r| wrap_row(&vec![(S::Dim, format!("new threads: {} · {}", r.name, r.about))], w));
+        out.truncate(rows);
+        out
     }
 
     /// Start on the first thing that needs him; after that the selection is his.
@@ -1995,6 +2249,10 @@ impl App {
         let at = (live.len().saturating_sub(bottom.len()) + cur.0, cur.1);
         self.term.print(&lines, &live, at);
     }
+}
+
+fn unseen(provider: &str) -> String {
+    format!("{provider} has not seen this thread and is sent all of it.")
 }
 
 /// The open question of an assignment with every word of it.

@@ -3,6 +3,7 @@
 //! Older threads have no time for single records. Times shown for those are the sum of what each
 //! step took and leave out any pauses.
 
+use crate::context::Context;
 use crate::event::{now, Cost, Ev, Event, Ms, UNKNOWN_END};
 use serde_json::Value;
 
@@ -44,6 +45,15 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
 
 fn number(v: &Value, k: &str) -> Result<u64, String> {
     v[k].as_u64().ok_or_else(|| format!("`skein` said nothing this program understands about {k:?} of an event"))
+}
+
+/// How full the context is, where an event or a thread says so.
+pub fn context(v: &Value) -> Result<Context, String> {
+    let measured = match v.get("context_measured") {
+        Some(Value::Null) => None,
+        _ => Some(number(v, "context_measured")?),
+    };
+    Ok(Context { measured, estimated: number(v, "context_estimated")? })
 }
 
 fn cost(v: &Value) -> Result<Cost, String> {
@@ -210,7 +220,8 @@ impl Story {
             _ => "who pays is not recorded",
         };
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
-        let route = format!("{model} · {payer}");
+        let effort = v["effort"].as_str().unwrap_or("not set");
+        let route = format!("{model} · {} · effort {effort} · {payer}", text(v, "provider")?);
         let reach = format!("{} · in {folder} · {sees}", self.role);
         let moved = folder != self.folder;
         (self.folder, self.reach) = (folder, reach.clone());

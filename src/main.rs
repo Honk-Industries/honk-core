@@ -1,6 +1,7 @@
 //! The `skein` command. What it does is in `skein.1`; here is only how it is read.
 
 mod ask;
+mod cost;
 mod desk;
 mod voice;
 
@@ -11,11 +12,20 @@ struct Command {
     name: &'static str,
     /// As in the manual.
     usage: &'static str,
-    /// With a colon, an option takes a value. `--after` and `--typed` are the application's: they
-    /// keep the same request from counting twice, and say whose words come through the pipe.
+    /// With a colon, an option takes a value. `--after`, `--told` and `--typed` are the
+    /// application's: they keep the same request from counting twice, and say which new provider he
+    /// was shown and whose words come through the pipe.
     options: &'static [&'static str],
     takes: &'static [&'static str],
+    /// How many of them can be left out.
+    spare: usize,
     run: fn(&Given) -> Result<i32, Fail>,
+}
+
+impl Command {
+    fn line(&self) -> String {
+        format!("skein {} {}", self.name, self.usage).trim_end().to_string()
+    }
 }
 
 const COMMANDS: &[Command] = &[
@@ -24,33 +34,55 @@ const COMMANDS: &[Command] = &[
         usage: "[-d] [-m route] [-n name] [-r role] question",
         options: &["-d", "-m:", "-n:", "-r:", "--after:", "--typed"],
         takes: &["a question"],
+        spare: 0,
         run: ask::ask,
     },
-    Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], run: ask::fork },
-    Command { name: "list", usage: "[-j]", options: &["-j"], takes: &[], run: desk::list },
+    Command { name: "cost", usage: "", options: &[], takes: &[], spare: 0, run: cost::cost },
+    Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: ask::fork },
+    Command { name: "list", usage: "[-aj]", options: &["-a", "-j"], takes: &[], spare: 0, run: desk::list },
+    Command {
+        name: "model",
+        usage: "[-j] [thread [route]]",
+        options: &["-j"],
+        takes: &["a thread", "a route"],
+        spare: 2,
+        run: ask::model,
+    },
+    Command {
+        name: "name",
+        usage: "thread name",
+        options: &[],
+        takes: &["a thread", "a name"],
+        spare: 0,
+        run: ask::name,
+    },
+    Command { name: "put-away", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::put_away },
     Command {
         name: "reply",
         usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread question",
-        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--typed"],
+        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--told:", "--typed"],
         takes: &["a thread", "a question"],
+        spare: 0,
         run: ask::reply,
     },
     Command {
         name: "retry",
         usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread",
-        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:"],
+        options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--told:"],
         takes: &["a thread"],
+        spare: 0,
         run: ask::retry,
     },
-    Command { name: "search", usage: "string", options: &[], takes: &["a string"], run: desk::search },
+    Command { name: "search", usage: "string", options: &[], takes: &["a string"], spare: 0, run: desk::search },
     Command {
         name: "show",
         usage: "[-fjl] thread",
         options: &["-f", "-j", "-l"],
         takes: &["a thread"],
+        spare: 0,
         run: desk::show,
     },
-    Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], run: desk::stop },
+    Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::stop },
 ];
 
 /// The options and operands of a command.
@@ -113,7 +145,7 @@ impl Given {
 }
 
 fn usage() -> String {
-    let all: String = COMMANDS.iter().map(|c| format!("       skein {} {}\n", c.name, c.usage)).collect();
+    let all: String = COMMANDS.iter().map(|c| format!("       {}\n", c.line())).collect();
     format!("usage: skein [-hV]\n{all}See skein(1).\n")
 }
 
@@ -121,9 +153,9 @@ fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
     let help = |error: String| Fail::from(error).hint(format!("skein {} -h", c.name));
     let given = Given::read(args, c.options).map_err(help)?;
     if given.has("-h") || given.has("--help") {
-        return voice::say(&format!("usage: skein {} {}\n", c.name, c.usage)).map(|()| 0).map_err(Into::into);
+        return voice::say(&format!("usage: {}\n", c.line())).map(|()| 0).map_err(Into::into);
     }
-    if given.operands.len() != c.takes.len() {
+    if !(c.takes.len() - c.spare..=c.takes.len()).contains(&given.operands.len()) {
         let takes = if c.takes.is_empty() { "nothing".to_string() } else { c.takes.join(" and ") };
         let quotes =
             if given.operands.len() > c.takes.len() && c.takes.contains(&"a question") { ", in quotes" } else { "" };

@@ -4,7 +4,7 @@
 //! The desk is as it was when it was looked at. Only the open conversation is followed, by one
 //! `skein show -fj` that ends with the work, with the conversation or with this program.
 
-use crate::event::{now, Act, Did, Ev, Event, Fact, Ms, World};
+use crate::event::{now, Act, Choice, Did, Ev, Event, Fact, Ms, World};
 use crate::real::{self, Story};
 use crate::term;
 use crate::text::one_line;
@@ -17,11 +17,15 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
-const KNOWN: &[&str] =
-    &["ask", "show", "list", "search", "stop", "retry", "cost", "refs", "copy", "goose", "help", "quit"];
+const KNOWN: &[&str] = &[
+    "ask", "show", "list", "search", "stop", "retry", "model", "cost", "refs", "copy", "name", "put-away", "goose",
+    "help", "quit",
+];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
 struct Assignment {
+    /// Stays the same when the name changes. Empty if the record cannot be read.
+    id: String,
     name: String,
     role: String,
     asked: String,
@@ -58,6 +62,61 @@ pub struct Skein {
     coming: Option<Receiver<Coming>>,
     /// Those that could not be read for a search, with the reason.
     unread: HashMap<String, String>,
+    /// The models a new thread can begin with, and the one he chose for the next.
+    fresh: Result<Vec<Choice>, String>,
+    chosen: Option<String>,
+    /// Those of the thread for which he is choosing.
+    routes: (String, Vec<Choice>),
+}
+
+/// What he has typed and not sent, one file for each thread, and what he chose for a new one.
+const DRAFTS: &str = ".local/state/skein/drafts";
+const NEW: &str = "new";
+const NEW_MODEL: &str = "new.model";
+
+fn drafts() -> Result<PathBuf, String> {
+    Ok(PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(DRAFTS))
+}
+
+fn kept(file: &str) -> String {
+    drafts().ok().and_then(|d| std::fs::read_to_string(d.join(file)).ok()).unwrap_or_default()
+}
+
+/// Whole or not at all. Nothing to keep leaves no file.
+fn keep(file: &str, text: &str) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let (dir, private) = (drafts()?, 0o600);
+    let to = dir.join(file);
+    let done = if text.is_empty() {
+        std::fs::remove_file(&to).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+    } else {
+        let part = dir.join(format!("{file}.{}", std::process::id()));
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).and_then(|()| {
+            let how = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(private).open(&part);
+            how?.write_all(text.as_bytes())?;
+            std::fs::rename(&part, &to)
+        })
+    };
+    done.map_err(|e| format!("What you typed could not be kept: {}: {e}", to.display()))
+}
+
+fn choices(program: &Path, who: &str) -> Result<Vec<Choice>, String> {
+    let args = ["model", "-j", who];
+    let all = ask(program, if who.is_empty() { &args[..2] } else { &args })?;
+    let v = all.first().unwrap_or(&Value::Null);
+    let list = v["routes"].as_array().filter(|_| v["skein_model"] == 1).ok_or(OTHER_VERSION)?;
+    let some = |v: &Value| v.as_str().map(str::to_string);
+    list.iter()
+        .map(|r| {
+            Ok(Choice {
+                name: some(&r["name"]).ok_or(OTHER_VERSION)?,
+                about: some(&r["about"]).or(some(&r["trouble"])).ok_or(OTHER_VERSION)?,
+                current: r["current"].as_bool().ok_or(OTHER_VERSION)?,
+                new_provider: some(&r["new_provider"]),
+                trouble: some(&r["trouble"]),
+            })
+        })
+        .collect()
 }
 
 impl Skein {
@@ -77,6 +136,9 @@ impl Skein {
             follower: None,
             coming: None,
             unread: HashMap::new(),
+            fresh: Ok(Vec::new()),
+            chosen: Some(kept(NEW_MODEL)).filter(|m| !m.is_empty()),
+            routes: Default::default(),
         })
     }
 
@@ -193,6 +255,9 @@ impl Skein {
     /// One line of the conversation that is followed.
     fn hear(&mut self, who: &str, v: &Value) -> Result<(), String> {
         let Some(old) = self.all.iter_mut().find(|a| a.name == who) else { return Ok(()) };
+        if v["event"] == "reply" {
+            old.fact.context = real::context(v)?;
+        }
         if v["event"] != "state" {
             old.fact.beats += u32::from(v["event"] == "partial");
             return old.all.as_mut().map_or(Ok(()), |s| s.hear(v));
@@ -227,6 +292,20 @@ impl Skein {
             }
         }
         Ok(())
+    }
+
+    /// The provider he was shown, for Skein to compare with whoever would get the thread.
+    fn told<'a>(&'a self, who: &str) -> impl Iterator<Item = &'a str> {
+        self.fact(who).and_then(|f| f.new_provider.as_deref()).into_iter().flat_map(|p| ["--told", p])
+    }
+
+    fn draft_file<'a>(&'a self, who: &str) -> Option<&'a str> {
+        let id = |a: &'a Assignment| Some(a.id.as_str()).filter(|id| !id.is_empty());
+        if who.is_empty() {
+            Some(NEW)
+        } else {
+            self.get(who).and_then(id)
+        }
     }
 
     /// The name of the thread that has it now. The words go through a pipe, so they are in no list
@@ -345,8 +424,16 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         records,
         live: false,
         beats: 0,
+        away: v["away"].as_bool().ok_or_else(|| bad("away"))?,
+        new_provider: some("new_provider")?,
+        context: real::context(v)?,
+        limit: match v.get("context_limit") {
+            Some(Value::Null) => None,
+            _ => Some(v["context_limit"].as_u64().ok_or_else(|| bad("context_limit"))?),
+        },
     };
     Ok(Assignment {
+        id: text("id")?,
         name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?,
         role: text("role")?,
         asked: or_null("asked")?,
@@ -396,12 +483,45 @@ impl World for Skein {
         let seen = |s: &Self, who: &str| s.get(who).and_then(|a| a.all.as_ref()).map_or(0, |s| s.seq).to_string();
         let (done, who) = match &act {
             Act::Start { name, text } => {
-                (self.tell(&["ask", "-d", "--typed", "--after", "0", "-n", name, "-"], text), name)
+                // By name, so that it is the one he was shown.
+                let shown = self.routes("").into_iter().find(|c| c.current).map(|c| c.name);
+                let model = shown.iter().flat_map(|m| ["-m", m]);
+                let args = ["ask", "-d", "--typed", "--after", "0", "-n", name].into_iter().chain(model);
+                (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
             Act::Tell { who, text, .. } => {
-                (self.tell(&["reply", "-d", "--typed", "--after", &seen(self, who), who, "-"], text), who)
+                let (seen, told) = (seen(self, who), self.told(who));
+                let args = ["reply", "-d", "--typed", "--after", &seen].into_iter().chain(told);
+                (self.tell(&args.chain([who, "-"]).collect::<Vec<_>>(), text), who)
             }
-            Act::Again { who } => (self.tell(&["retry", "-d", "--after", &seen(self, who), who], ""), who),
+            Act::Again { who } => {
+                let (seen, told) = (seen(self, who), self.told(who));
+                let args = ["retry", "-d", "--after", &seen].into_iter().chain(told);
+                (self.tell(&args.chain([who.as_str()]).collect::<Vec<_>>(), ""), who)
+            }
+            Act::Route { who, route } if who.is_empty() => {
+                let first = self.fresh.iter().flatten().next().is_some_and(|c| c.name == *route);
+                self.chosen = (!first).then(|| route.clone());
+                keep(NEW_MODEL, self.chosen.as_deref().unwrap_or(""))?;
+                return Ok(Did { at: now(), id: String::new(), act });
+            }
+            Act::Route { who, route } => (self.tell(&["model", who, route], "").map(|_| who.clone()), who),
+            Act::Name { who, name } => {
+                let done = self.tell(&["name", who, name], "").map(|_| name.clone());
+                if let (Ok(_), Some(a)) = (&done, self.all.iter_mut().find(|a| a.name == *who)) {
+                    // Where it stood in the list, it stays.
+                    a.name.clone_from(name);
+                    self.unread.remove(who);
+                }
+                (done, who)
+            }
+            Act::PutAway { who } => {
+                self.tell(&["put-away", who], "")?;
+                if let Some(a) = self.all.iter_mut().find(|a| a.name == *who) {
+                    a.fact.away = true;
+                }
+                return Ok(Did { at: now(), id: String::new(), act });
+            }
             Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
             _ => return Ok(Did { at: now(), id: String::new(), act }),
         };
@@ -418,7 +538,15 @@ impl World for Skein {
             // It is on record. If it cannot be shown just now, looking again will say why.
             let _ = self.follow(&name);
         }
-        let act = if let Act::Start { text, .. } = act { Act::Start { name, text } } else { act };
+        let act = if let Act::Start { text, .. } = act {
+            // It was chosen for this one.
+            if self.chosen.take().is_some() {
+                let _ = keep(NEW_MODEL, "");
+            }
+            Act::Start { name, text }
+        } else {
+            act
+        };
         Ok(Did { at: now(), id: String::new(), act })
     }
 
@@ -451,7 +579,7 @@ impl World for Skein {
     }
 
     fn look(&mut self) -> Result<(), String> {
-        let all = ask(&self.program, &["list", "-j"])?;
+        let all = ask(&self.program, &["list", "-aj"])?;
         let v = all.first().unwrap_or(&Value::Null);
         let list = v["threads"].as_array().filter(|_| v["skein_list"] == 1).ok_or(OTHER_VERSION)?;
         let mut all = list.iter().map(assignment).collect::<Result<Vec<_>, _>>()?;
@@ -463,6 +591,7 @@ impl World for Skein {
             }
         }
         (self.all, self.asked_at) = (all, now());
+        self.fresh = choices(&self.program, "");
         self.unread.clear();
         Ok(())
     }
@@ -522,6 +651,11 @@ impl World for Skein {
     fn refuses(&self, act: &Act) -> Option<String> {
         let who = match act {
             Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
+            Act::PutAway { .. } => return None,
+            Act::Route { who, .. } | Act::Name { who, .. } => {
+                let busy = self.fact(who).is_some_and(|f| f.state == "working");
+                return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
+            }
             Act::Tell { who, .. } | Act::Again { who } => who,
             _ => return Some("That cannot be done from here yet.".into()),
         };
@@ -544,6 +678,50 @@ impl World for Skein {
                 None => "Nothing can be added to it any more.".into(),
             },
         })
+    }
+
+    fn routes(&self, who: &str) -> Vec<Choice> {
+        if !who.is_empty() {
+            return if self.routes.0 == who { self.routes.1.clone() } else { Vec::new() };
+        }
+        let mut all = self.fresh.clone().unwrap_or_default();
+        if let Some(chosen) = &self.chosen {
+            all.iter_mut().for_each(|c| c.current = c.name == *chosen);
+        }
+        all
+    }
+
+    fn need_routes(&mut self, who: &str) -> Result<(), String> {
+        let all = choices(&self.program, who);
+        if who.is_empty() {
+            self.fresh = all;
+            return self.fresh.as_ref().map(|_| ()).map_err(Clone::clone);
+        }
+        self.routes = (who.to_string(), all?);
+        Ok(())
+    }
+
+    fn costs(&self) -> Result<String, String> {
+        let out = Command::new(&self.program)
+            .arg("cost")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("{}: {e}", self.program.display()))?;
+        // What could not be counted is said below what could.
+        let said = String::from_utf8_lossy(&out.stderr);
+        let table = String::from_utf8_lossy(&out.stdout);
+        if table.is_empty() {
+            return Err(reason(&said));
+        }
+        Ok(if said.is_empty() { table.into() } else { format!("{table}\n{}", said.replace("skein: ", "")) })
+    }
+
+    fn draft(&self, who: &str) -> String {
+        self.draft_file(who).map_or(String::new(), kept)
+    }
+
+    fn keep_draft(&self, who: &str, text: &str) -> Result<(), String> {
+        keep(self.draft_file(who).ok_or("What you type here is not kept: the record cannot be read.")?, text)
     }
 
     fn knows(&self, verb: &str) -> bool {

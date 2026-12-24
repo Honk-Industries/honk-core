@@ -696,6 +696,30 @@ impl Journal {
         Ok(())
     }
 
+    /// Give the thread's folder another name. It stays the same thread, so its anchor goes along. If
+    /// a crash comes between the two, it counts as moved, and a fork of it goes on.
+    pub fn rename(self, to: &Path) -> Result<(), String> {
+        let (Some((dir, ..)), Some((anchor, own))) = (&self.store, &self.anchor) else {
+            return Err("only a stored thread with an anchor can have another name".to_string());
+        };
+        let bad = |e: std::io::Error| format!("rename {}: {e}", dir.display());
+        // An empty folder would be replaced without a word.
+        if to.symlink_metadata().is_ok() {
+            return Err(format!("{} is there already", to.display()));
+        }
+        let new = Path::new(own).with_file_name(to.file_name().ok_or("a thread needs a name")?);
+        let new = new.to_str().ok_or("the thread folder's path is not plain text")?;
+        let old = fs::read_to_string(anchor).map_err(|e| format!("read anchor: {e}"))?;
+        let sha = old.lines().next().unwrap_or("");
+        let claim = anchor.with_extension(random_hex()?);
+        fs::write(&claim, format!("{sha}\n{new}")).map_err(|e| format!("write anchor: {e}"))?;
+        fs::rename(dir, to).map_err(bad).inspect_err(|_| drop(fs::remove_file(&claim)))?;
+        fs::rename(&claim, anchor).map_err(|e| {
+            let _ = fs::rename(to, dir);
+            format!("write anchor: {e}")
+        })
+    }
+
     /// Copy a thread's records into a new thread with an identity of its own.
     pub fn fork(from: &Path, to: &Path) -> Result<(), String> {
         let (t, tail) = read(from)?;

@@ -5,6 +5,7 @@
 //! already sent, or a cost nobody reported, can take the real total past it by any amount.
 
 use crate::config::StopConfig;
+use crate::context::Context;
 use crate::http_client::ReplyStatus;
 use crate::journal::{Effect, Outcome, Record, Thread};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -76,6 +77,40 @@ impl Spend {
                 self.settled, self.unknown
             )),
             Some(_) => Ok(()),
+        }
+    }
+}
+
+impl Context {
+    /// A thread as the next request would hold it.
+    pub fn of(thread: &Thread) -> Self {
+        let mut c = Self::default();
+        thread.records.iter().for_each(|r| c.take(r));
+        c
+    }
+
+    pub fn take(&mut self, r: &Record) {
+        match r {
+            // Another model may count the same text differently.
+            Record::Terms(t) => {
+                if *self == Self::default() {
+                    self.add(t.system.as_ref().map_or(0, String::len));
+                }
+                self.estimated = self.estimated.saturating_add(self.measured.take().unwrap_or(0));
+            }
+            Record::Say { text, piped, .. } => self.add(text.len() + piped.as_ref().map_or(0, String::len)),
+            Record::Receipt { outcome: Outcome::Tool(t), .. } => self.add(t.content.len()),
+            Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
+                let calls = m.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
+                if let Some(sent) = m.prompt_tokens {
+                    *self =
+                        Self { measured: Some(sent.saturating_add(m.completion_tokens.unwrap_or(0))), estimated: 0 };
+                }
+                if m.prompt_tokens.is_none() || m.completion_tokens.is_none() {
+                    self.add(m.text.len() + calls);
+                }
+            }
+            _ => {}
         }
     }
 }

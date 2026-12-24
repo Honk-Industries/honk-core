@@ -203,6 +203,68 @@ pub struct RouteConfig {
     /// Per-request HTTP timeout in seconds (default 90).
     #[serde(default = "default_timeout_s")]
     pub timeout_seconds: u64,
+    /// How much the model takes in, in tokens. To show how full a thread is, and to warn.
+    #[serde(default)]
+    pub context_tokens: Option<u64>,
+    /// What the provider asked for when somebody looked. Shown, and never used to work out a cost.
+    #[serde(default)]
+    pub price: Option<PriceConfig>,
+}
+
+/// Dollars for a million tokens.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceConfig {
+    pub input_usd: String,
+    #[serde(default)]
+    pub cached_input_usd: Option<String>,
+    pub output_usd: String,
+    /// The day it was looked up (`YYYY-MM-DD`).
+    pub checked_on: String,
+}
+
+/// A price that was checked longer ago than this is not passed off as today's.
+const PRICE_DAYS: i64 = 30;
+
+/// The number of a day, counted from 1970-01-01. `None`: not a date.
+fn day(date: &str) -> Option<i64> {
+    let shape = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| (b == b'-') == (i == 4 || i == 7));
+    let mut parts = date.split('-').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse::<i64>().ok())?);
+    let (Some(Some(y)), Some(Some(m)), Some(Some(d))) = (parts.next(), parts.next(), parts.next()) else { return None };
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        2 => 28 + i64::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !shape || !(1..=12).contains(&m) || !(1..=days).contains(&d) {
+        return None;
+    }
+    // The year begins in March, so that a leap day is its last.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    Some(y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d - 1 - 719_468)
+}
+
+impl PriceConfig {
+    fn validate(&self) -> Result<(), String> {
+        for amount in [&self.input_usd, &self.output_usd].into_iter().chain(&self.cached_input_usd) {
+            PicoUsd::parse_decimal_str(amount, false).map_err(|e| format!("route.price: {e}"))?;
+        }
+        day(&self.checked_on).map(|_| ()).ok_or("route.price.checked_on must be a date (YYYY-MM-DD)".to_string())
+    }
+
+    pub fn words(&self) -> String {
+        let cached = self.cached_input_usd.as_ref().map_or(String::new(), |c| format!("${c} cached, "));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let old = day(&self.checked_on).is_none_or(|d| (now / 86_400) as i64 - d > PRICE_DAYS);
+        format!(
+            "${} in, {cached}${} out per million tokens, checked {}{}",
+            self.input_usd,
+            self.output_usd,
+            self.checked_on,
+            if old { ", may be out of date" } else { "" }
+        )
+    }
 }
 
 fn default_timeout_s() -> u64 {
@@ -343,14 +405,7 @@ impl RouteConfig {
         if self.credential_file.is_none() {
             return Err("a subscription route needs route.credential_file".to_string());
         }
-        let is_date = |d: &str| {
-            d.len() == 10
-                && d.bytes().enumerate().all(|(i, b)| match i {
-                    4 | 7 => b == b'-',
-                    _ => b.is_ascii_digit(),
-                })
-        };
-        if !self.credits_blocked_on.as_deref().is_some_and(is_date) {
+        if self.credits_blocked_on.as_deref().and_then(day).is_none() {
             return Err("a subscription route needs route.credits_blocked_on: the date (YYYY-MM-DD) \
                         you confirmed in ChatGPT that apps may not use credits, that this app's \
                         limit is below 100%, and that automatic credit purchases are off"
@@ -407,6 +462,15 @@ impl SkeinConfig {
             return Err(format!("route.timeout_seconds out of bounds (1..=600): {}", self.route.timeout_seconds));
         }
         self.route.validate_destination()?;
+        if self.route.context_tokens == Some(0) {
+            return Err("route.context_tokens must be positive".to_string());
+        }
+        if let Some(price) = &self.route.price {
+            if self.route.billing != Billing::Metered {
+                return Err("route.price is for a metered route; this one is not paid per request".to_string());
+            }
+            price.validate()?;
+        }
         if let Some(stop) = &self.stop {
             stop.amounts()?;
             if !self.spends_money() {

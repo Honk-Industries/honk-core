@@ -1,6 +1,7 @@
 //! What happens to an assignment, as the interface is told it, and what the owner can do. Skein does
 //! not send all of these events yet; the pretend world of the checks does.
 
+use crate::context::Context;
 use std::path::PathBuf;
 
 pub type Ms = u64;
@@ -249,6 +250,25 @@ pub struct Fact {
     pub live: bool,
     /// How often some of a reply has come.
     pub beats: u32,
+    /// Taken off the list.
+    pub away: bool,
+    /// Who gets the next words, if he was not sent this thread before.
+    pub new_provider: Option<String>,
+    pub context: Context,
+    /// How much its model takes in, if its route says so.
+    pub limit: Option<u64>,
+}
+
+/// A model that can answer, with everything that belongs to the choice, as Skein says it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub name: String,
+    /// The model, the provider, the effort, the tier, who pays and the price.
+    pub about: String,
+    pub current: bool,
+    pub new_provider: Option<String>,
+    /// Why it cannot be used.
+    pub trouble: Option<String>,
 }
 
 /// Where assignments come from and where what the owner does goes to.
@@ -307,9 +327,24 @@ pub trait World {
     fn folder(&self) -> Option<String> {
         None
     }
-    /// The models a role allows.
-    fn routes(&self) -> Vec<String> {
+    /// The models he can choose from, for a thread or, without a name, for a new one.
+    fn routes(&self, _who: &str) -> Vec<Choice> {
         Vec::new()
+    }
+    /// They are about to be shown.
+    fn need_routes(&mut self, _who: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// What all threads have used, as text.
+    fn costs(&self) -> Result<String, String> {
+        Err("That cannot be told here.".into())
+    }
+    /// What he had typed for a thread, or for a new one, and not sent.
+    fn draft(&self, _who: &str) -> String {
+        String::new()
+    }
+    fn keep_draft(&self, _who: &str, _text: &str) -> Result<(), String> {
+        Ok(())
     }
     /// From when on a report tells, if no interface was closed before.
     fn since(&self) -> Ms {

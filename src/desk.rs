@@ -5,16 +5,17 @@
 //! (`skein::events`). A thread as text is printed by the application, `skein-app`, a program of its
 //! own beside this one, which keeps the size of an interface away from the provider's key.
 
-use crate::ask::{ended, kept, state_folder, way_on, Fail};
+use crate::ask::{ended, home, kept, state_folder, stranger, way_on, Fail};
 use crate::voice::{clean, one_line, say, Ending};
 use crate::Given;
 use serde_json::{json, Value};
+use skein::context::Context;
 use skein::events::{self, Event, Line, Teller};
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
-use skein::role::check_name;
+use skein::role::{check_name, context_limit};
 use skein::spend::Spend;
 use skein::v1;
 use std::fs;
@@ -137,7 +138,7 @@ pub fn find(name: &str) -> Result<Place, Fail> {
 }
 
 /// Why only the beginning of a thread could be read.
-fn part(tail: &Tail) -> Option<String> {
+pub fn part(tail: &Tail) -> Option<String> {
     match tail {
         Tail::Clean => None,
         Tail::Torn { detail, .. } | Tail::Corrupt { detail, .. } => Some(detail.clone()),
@@ -206,9 +207,13 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         }
         Some(_) => None,
     };
+    let context = Context::of(t);
     json!({
+        // It stays the same when the name changes.
+        "id": t.id(),
         "name": name,
         "role": p.role,
+        "away": is_away(&p.dir, t),
         "folder": t.terms().map(|t| &t.folder),
         "state": state,
         "detail": detail,
@@ -220,10 +225,38 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "records": t.records.len(),
         // Going on without new words would send a request again that may already count.
         "resend": t.last_call_unanswered(),
+        // Whoever gets the next question, if he was not sent this thread before.
+        "new_provider": t.terms().and_then(|terms| stranger(t, &terms.route)),
+        "context_measured": context.measured,
+        "context_estimated": context.estimated,
+        "context_limit": t.terms().and_then(|t| context_limit(&home().ok()?.join(".config/skein"), &t.route.name)),
         // What he has to say before it goes on at all: `-C` or `--accept-unknown-cost`.
         "needs": needs,
         "go_on": if idle { way_on(p, t, tail) } else { None },
     })
+}
+
+// ---- skein put-away ----
+
+const AWAY: &str = "away";
+
+/// It holds how many records there were. Once something happens in the thread, it is back.
+fn is_away(dir: &Path, t: &Thread) -> bool {
+    fs::read_to_string(dir.join(AWAY)).is_ok_and(|n| n == t.records.len().to_string())
+}
+
+pub fn put_away(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    if place.path.is_some() {
+        return Err("this thread is not where Skein keeps threads, so it is on no list".into());
+    }
+    let (t, _) = journal::read(&place.dir)?;
+    if journal::in_use(&place.dir)? {
+        return Err(Fail::from("something works on this thread").hint(format!("skein show -f {}", place.typed())));
+    }
+    let file = place.dir.join(AWAY);
+    fs::write(&file, t.records.len().to_string()).map_err(|e| Fail::failed(format!("{}: {e}", file.display())))?;
+    Ok(0)
 }
 
 // ---- skein list ----
@@ -237,7 +270,7 @@ fn all() -> Result<Vec<Value>, String> {
 }
 
 /// A time here, to the minute.
-fn when(unix_ms: u64) -> String {
+pub fn when(unix_ms: u64) -> String {
     let t = unsafe {
         let mut t: libc::tm = std::mem::zeroed();
         libc::localtime_r(&((unix_ms / 1000) as libc::time_t), &mut t);
@@ -247,7 +280,8 @@ fn when(unix_ms: u64) -> String {
 }
 
 pub fn list(g: &Given) -> Result<i32, Fail> {
-    let rows = all()?;
+    let mut rows = all()?;
+    rows.retain(|r| g.has("-a") || r["away"] != true);
     if g.has("-j") {
         return say(&format!("{}\n", json!({"skein_list": events::VERSION, "threads": rows})))
             .map(|()| 0)

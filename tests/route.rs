@@ -442,6 +442,8 @@ fn an_effort_is_sent_and_reasoning_goes_back_to_its_model_only() {
         bodies[0]["provider"],
         json!({"only": ["anthropic"], "allow_fallbacks": false, "require_parameters": true})
     );
+    // Where it is on unless switched off, it would cut out the middle of a long conversation.
+    assert_eq!(bodies[0]["plugins"], json!([{"id": "context-compression", "enabled": false}]));
     let answer =
         |b: &Value| b["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap().clone();
     assert_eq!(

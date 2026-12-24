@@ -64,6 +64,16 @@ fn keys(folder: &Path) -> Result<Vec<String>, String> {
     Ok(keys)
 }
 
+/// The names of the routes a role may use, in its order.
+pub fn routes(folder: &Path, role: &str) -> Result<Vec<String>, String> {
+    load::<RoleFile>(folder, "role", role).map(|r| r.routes)
+}
+
+/// How much the model of a route takes in, if its file says so.
+pub fn context_limit(folder: &Path, route: &str) -> Option<u64> {
+    load::<RouteConfig>(folder, "route", route).ok()?.context_tokens
+}
+
 /// The settings for one run: a role, on one of its routes, for the folder `here`. Also the name of
 /// that route.
 pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> Result<(SkeinConfig, String), String> {
