@@ -18,8 +18,8 @@ use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
-    "ask", "show", "list", "search", "stop", "retry", "model", "cost", "refs", "copy", "name", "put-away", "goose",
-    "help", "quit",
+    "ask", "show", "list", "search", "stop", "retry", "model", "effort", "cost", "refs", "copy", "name", "put-away",
+    "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -65,14 +65,19 @@ pub struct Skein {
     /// The models a new thread can begin with, and the one he chose for the next.
     fresh: Result<Vec<Choice>, String>,
     chosen: Option<String>,
+    pinned: Option<String>,
     /// Those of the thread for which he is choosing.
     routes: (String, Vec<Choice>),
 }
+
+/// As in Skein: the word for no effort of one's own.
+pub const UNPINNED: &str = "default";
 
 /// What he has typed and not sent, one file for each thread, and what he chose for a new one.
 const DRAFTS: &str = ".local/state/skein/drafts";
 const NEW: &str = "new";
 const NEW_MODEL: &str = "new.model";
+const NEW_EFFORT: &str = "new.effort";
 
 fn drafts() -> Result<PathBuf, String> {
     Ok(PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(DRAFTS))
@@ -100,23 +105,27 @@ fn keep(file: &str, text: &str) -> Result<(), String> {
     done.map_err(|e| format!("What you typed could not be kept: {}: {e}", to.display()))
 }
 
-fn choices(program: &Path, who: &str) -> Result<Vec<Choice>, String> {
-    let args = ["model", "-j", who];
-    let all = ask(program, if who.is_empty() { &args[..2] } else { &args })?;
+/// `pinned`: for a new thread, the effort he chose for it.
+fn choices(program: &Path, who: &str, pinned: Option<&str>) -> Result<Vec<Choice>, String> {
+    let who = Some(who).filter(|w| !w.is_empty());
+    let args: Vec<&str> = ["model", "-j"].into_iter().chain(pinned.iter().flat_map(|e| ["-e", e])).chain(who).collect();
+    let all = ask(program, &args)?;
     let v = all.first().unwrap_or(&Value::Null);
     let list = v["routes"].as_array().filter(|_| v["skein_model"] == 1).ok_or(OTHER_VERSION)?;
     let some = |v: &Value| v.as_str().map(str::to_string);
-    list.iter()
-        .map(|r| {
-            Ok(Choice {
-                name: some(&r["name"]).ok_or(OTHER_VERSION)?,
-                about: some(&r["about"]).or(some(&r["trouble"])).ok_or(OTHER_VERSION)?,
-                current: r["current"].as_bool().ok_or(OTHER_VERSION)?,
-                new_provider: some(&r["new_provider"]),
-                trouble: some(&r["trouble"]),
-            })
+    let level = |l: &Value| Some((some(&l["level"])?, some(&l["note"])?, l["counts"].as_bool()?));
+    let one = |r: &Value| {
+        Some(Choice {
+            name: some(&r["name"])?,
+            about: some(&r["about"]).or(some(&r["trouble"]))?,
+            current: r["current"].as_bool()?,
+            goes_by: r["goes_by"].as_bool()?,
+            levels: r["levels"].as_array()?.iter().map(level).collect::<Option<_>>()?,
+            new_provider: some(&r["new_provider"]),
+            trouble: some(&r["trouble"]),
         })
-        .collect()
+    };
+    list.iter().map(|r| one(r).ok_or(OTHER_VERSION.to_string())).collect()
 }
 
 impl Skein {
@@ -138,6 +147,7 @@ impl Skein {
             unread: HashMap::new(),
             fresh: Ok(Vec::new()),
             chosen: Some(kept(NEW_MODEL)).filter(|m| !m.is_empty()),
+            pinned: Some(kept(NEW_EFFORT)).filter(|m| !m.is_empty()),
             routes: Default::default(),
         })
     }
@@ -257,6 +267,7 @@ impl Skein {
         let Some(old) = self.all.iter_mut().find(|a| a.name == who) else { return Ok(()) };
         if v["event"] == "reply" {
             old.fact.context = real::context(v)?;
+            old.fact.effort_used = v["effort_used"].as_str().map(str::to_string);
         }
         if v["event"] != "state" {
             old.fact.beats += u32::from(v["event"] == "partial");
@@ -426,6 +437,7 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         beats: 0,
         away: v["away"].as_bool().ok_or_else(|| bad("away"))?,
         new_provider: some("new_provider")?,
+        effort_used: some("effort_used")?,
         context: real::context(v)?,
         limit: match v.get("context_limit") {
             Some(Value::Null) => None,
@@ -484,8 +496,9 @@ impl World for Skein {
         let (done, who) = match &act {
             Act::Start { name, text } => {
                 // By name, so that it is the one he was shown.
-                let shown = self.routes("").into_iter().find(|c| c.current).map(|c| c.name);
-                let model = shown.iter().flat_map(|m| ["-m", m]);
+                let shown = self.routes("").into_iter().find(|c| c.goes_by).map(|c| c.name);
+                let effort = self.pinned.iter().flat_map(|e| ["-e", e]);
+                let model = shown.iter().flat_map(|m| ["-m", m]).chain(effort);
                 let args = ["ask", "-d", "--typed", "--after", "0", "-n", name].into_iter().chain(model);
                 (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
@@ -505,6 +518,13 @@ impl World for Skein {
                 keep(NEW_MODEL, self.chosen.as_deref().unwrap_or(""))?;
                 return Ok(Did { at: now(), id: String::new(), act });
             }
+            Act::Effort { who, level } if who.is_empty() => {
+                self.pinned = (level != UNPINNED).then(|| level.clone());
+                keep(NEW_EFFORT, self.pinned.as_deref().unwrap_or(""))?;
+                self.fresh = choices(&self.program, "", self.pinned.as_deref());
+                return Ok(Did { at: now(), id: String::new(), act });
+            }
+            Act::Effort { who, level } => (self.tell(&["effort", who, level], "").map(|_| who.clone()), who),
             Act::Route { who, route } => (self.tell(&["model", who, route], "").map(|_| who.clone()), who),
             Act::Name { who, name } => {
                 let done = self.tell(&["name", who, name], "").map(|_| name.clone());
@@ -539,9 +559,13 @@ impl World for Skein {
             let _ = self.follow(&name);
         }
         let act = if let Act::Start { text, .. } = act {
-            // It was chosen for this one.
+            // They were chosen for this one.
             if self.chosen.take().is_some() {
                 let _ = keep(NEW_MODEL, "");
+            }
+            if self.pinned.take().is_some() {
+                let _ = keep(NEW_EFFORT, "");
+                self.fresh = choices(&self.program, "", None);
             }
             Act::Start { name, text }
         } else {
@@ -591,7 +615,7 @@ impl World for Skein {
             }
         }
         (self.all, self.asked_at) = (all, now());
-        self.fresh = choices(&self.program, "");
+        self.fresh = choices(&self.program, "", self.pinned.as_deref());
         self.unread.clear();
         Ok(())
     }
@@ -652,7 +676,7 @@ impl World for Skein {
         let who = match act {
             Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
             Act::PutAway { .. } => return None,
-            Act::Route { who, .. } | Act::Name { who, .. } => {
+            Act::Route { who, .. } | Act::Effort { who, .. } | Act::Name { who, .. } => {
                 let busy = self.fact(who).is_some_and(|f| f.state == "working");
                 return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
             }
@@ -686,13 +710,16 @@ impl World for Skein {
         }
         let mut all = self.fresh.clone().unwrap_or_default();
         if let Some(chosen) = &self.chosen {
-            all.iter_mut().for_each(|c| c.current = c.name == *chosen);
+            for c in &mut all {
+                c.goes_by = c.name == *chosen;
+                c.current = c.goes_by && c.trouble.is_none();
+            }
         }
         all
     }
 
     fn need_routes(&mut self, who: &str) -> Result<(), String> {
-        let all = choices(&self.program, who);
+        let all = choices(&self.program, who, self.pinned.as_deref().filter(|_| who.is_empty()));
         if who.is_empty() {
             self.fresh = all;
             return self.fresh.as_ref().map(|_| ()).map_err(Clone::clone);

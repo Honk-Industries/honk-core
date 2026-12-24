@@ -52,6 +52,9 @@ impl Home {
         let found = fs::read_dir(dir).into_iter().flatten().flatten();
         found.map(|e| e.file_name().into_string().unwrap()).collect()
     }
+    fn records(&self, name: &str) -> usize {
+        journal::read(&self.thread(name)).unwrap().0.records.len()
+    }
     fn thread(&self, name: &str) -> PathBuf {
         self.0.join(".local/state/skein/threads/look").join(name)
     }
@@ -186,10 +189,13 @@ fn what_looks_like_an_option_is_never_a_question() {
     let (url, seen) = serve(vec![says("Fine.")]);
     let home = Home::new(&url);
     let sent = || seen.lock().unwrap().len();
-    for typo in ["-help", "-resend", "-?", "--resnd", "-v is what?", "-dx", "--"] {
+    for typo in ["-effort", "-exec", "-resend", "-?", "--resnd", "-v is what?", "-dx", "--"] {
         let o = home.skein(&["ask", typo]);
         assert!(o.status.code() == Some(2) && o.stdout.is_empty(), "{typo}: {o:?}");
     }
+    // Read as `-h` and `-e lp`, it is a wish for help all the same.
+    let o = home.skein(&["ask", "-help"]);
+    assert!(o.status.success() && text(&o.stdout).starts_with("usage: skein ask"), "{o:?}");
     assert_eq!((sent(), home.threads().len()), (0, 0), "nothing is sent, and no thread is left behind");
 
     let asked = home.skein(&["ask", "--", "-h"]);
@@ -201,7 +207,8 @@ fn what_looks_like_an_option_is_never_a_question() {
     for (args, code) in [
         (["reply", &name, "-resend"], 2),
         (["reply", &name, "-h"], 0),
-        (["retry", &name, "-help"], 2),
+        (["retry", &name, "-help"], 0),
+        (["retry", &name, "-effort"], 2),
         (["retry", &name, "--help"], 0),
     ] {
         assert_eq!(home.skein(&args).status.code(), Some(code), "{args:?}");
@@ -214,8 +221,10 @@ fn what_looks_like_an_option_is_never_a_question() {
 fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
     let all = text(&home.skein(&["-h"]).stdout);
-    for word in ["ask", "cost", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "show", "stop"]
-    {
+    for word in [
+        "ask", "cost", "effort", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "show",
+        "stop",
+    ] {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
             let said = text(&o.stdout);
@@ -555,7 +564,7 @@ fn two_routes(home: &Home, url: &str, checked: &str) {
     home.write(
         "routes/dear.json",
         &json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["acme"],
-        "reasoning_effort": "high", "context_tokens": 250,
+        "reasoning_effort": "high", "efforts": ["high"], "context_tokens": 250,
         "price": {"input_usd": "3.00", "cached_input_usd": "0.30", "output_usd": "15.00", "checked_on": checked}}),
     );
     home.write("roles/look.json", &json!({"routes": ["mock", "dear"], "system_prompt": "Be brief."}));
@@ -572,10 +581,10 @@ fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
 
     let all = text(&model(&[]).stdout);
     let dear = format!(
-        "dear  mock · acme at {host} · effort high · paid per request · default tier · \
+        "dear  mock · acme at {host} · effort high · paid per request · tier not set · \
          $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date\n"
     );
-    assert_eq!(all, format!("* mock  mock · {host} · effort not set · local · default tier\n  {dear}"));
+    assert_eq!(all, format!("* mock  mock · {host} · effort not set · local · tier not set\n  {dear}"));
     assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
     assert_eq!(text(&model(&["x"]).stdout), all);
 
@@ -620,6 +629,139 @@ fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
     home.write("routes/dear.json", &json!({"base_url": url, "model": "mock", "billing": "free"}));
     let all = text(&model(&["y"]).stdout);
     assert!(all.starts_with("* mock  mock") && all.contains("  dear  cannot be used: route"), "{all}");
+}
+
+/// Three routes to one address, with other levels each; `bare` does not say which it takes.
+fn levels(home: &Home, url: &str) {
+    let route = |efforts: Value, own: Value| {
+        json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["acme"],
+            "efforts": efforts, "reasoning_effort": own})
+    };
+    home.write("routes/wide.json", &route(json!(["low", "high", "xhigh"]), json!("low")));
+    home.write("routes/slim.json", &route(json!(["low", "high"]), Value::Null));
+    home.write("routes/bare.json", &route(json!([]), Value::Null));
+    home.write("roles/look.json", &json!({"routes": ["wide", "slim", "bare"]}));
+}
+
+#[test]
+fn an_effort_is_pinned_to_the_thread_and_never_turned_into_another() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    levels(&home, &url);
+    let sent = || seen.lock().unwrap().len();
+    let last = || seen.lock().unwrap().last().unwrap()["reasoning"]["effort"].clone();
+    let run = |args: &[&str]| {
+        let o = home.skein(args);
+        (o.status.code().unwrap(), text(&o.stdout), text(&o.stderr))
+    };
+    let reply = |more: &[&str]| run(&[&["reply", "--accept-unknown-cost"], more, &["x", "hi"]].concat());
+    assert_eq!(run(&["effort"]).1, "* default  low\n  low\n  high\n  xhigh\n");
+
+    // Without a pin the route's own counts, and it is not called pinned.
+    let (_, _, err) = run(&["ask", "-n", "x", "one"]);
+    assert!(err.contains(" · effort low · ") && last() == "low", "{err}");
+    let before = home.records("x");
+    assert_eq!(run(&["effort", "x", "xhigh"]), (0, String::new(), String::new()));
+    assert_eq!((sent(), home.records("x")), (1, before + 1), "on record, and nothing sent");
+    assert_eq!(run(&["effort", "x"]).1, "  default  low\n  low\n  high\n* xhigh  pinned\n");
+    let (_, _, err) = reply(&[]);
+    assert!(err.contains(" · effort xhigh, pinned · ") && last() == "xhigh", "{err}");
+
+    // `slim` does not take it. OpenRouter would make it `high` without a word; Skein sends nothing.
+    let (count, before) = (sent(), home.records("x"));
+    let why = "route \"slim\" takes effort low, high, and not \"xhigh\"";
+    for args in [&["model", "x", "slim"][..], &["reply", "-m", "slim", "x", "hi"], &["retry", "-m", "slim", "x"]] {
+        let (code, _, err) = run(args);
+        assert!(code == 2 && err.contains(why) && err.contains("pinned to"), "{args:?}: {err}");
+    }
+    let all = run(&["model", "x"]).1;
+    assert!(all.contains("* wide") && all.contains(&format!("  slim  cannot be used: {why}")), "{all}");
+    for (args, why) in [
+        (["effort", "x", "medium"], "takes effort low, high, xhigh, and not \"medium\""),
+        (["effort", "x", "LOW"], "and not \"LOW\""),
+    ] {
+        let (code, _, err) = run(&args);
+        assert!(code == 2 && err.contains(why), "{err}");
+    }
+    assert!(run(&["ask", "-m", "bare", "-e", "high", "?"]).2.contains("does not say which efforts its model takes"));
+    assert_eq!((sent(), home.records("x"), home.threads().len()), (count, before, 1), "nothing sent, nothing written");
+
+    // One that both take goes along to the other model, and so does its being pinned.
+    assert_eq!(run(&["model", "-e", "high", "x", "slim"]).0, 0);
+    assert!(reply(&[]).2.contains(" · effort high, pinned · ") && last() == "high");
+    assert_eq!(run(&["model", "x", "wide"]).0, 0);
+    assert!(reply(&[]).2.contains(" · effort high, pinned · ") && last() == "high");
+    // Other defaults do not reach a pinned thread.
+    let mut wide: Value = serde_json::from_slice(&fs::read(home.config().join("routes/wide.json")).unwrap()).unwrap();
+    wide["reasoning_effort"] = json!("xhigh");
+    home.write("routes/wide.json", &wide);
+    assert_eq!((reply(&[]).0, last()), (0, json!("high")));
+    // The pin comes off, and the route counts again.
+    assert_eq!(reply(&["-e", "default"]).0, 0);
+    assert_eq!((last(), run(&["effort", "x"]).1.lines().next().unwrap()), (json!("xhigh"), "* default  xhigh"));
+    // From here on other defaults are news, as before, and not passed off for what the thread has.
+    wide["reasoning_effort"] = json!("low");
+    home.write("routes/wide.json", &wide);
+    assert!(run(&["effort", "x"]).1.starts_with("* default  xhigh, but low in the route file now\n"));
+    assert!(reply(&[]).2.contains("has changed since this thread last used it"));
+    // A fork is as pinned as the thread was.
+    assert_eq!(reply(&["-m", "wide", "-e", "low"]).0, 0);
+    assert_eq!(run(&["fork", "x"]).0, 0);
+    assert!(run(&["effort", "x-2"]).1.contains("* low  pinned"));
+    // The route does not take it any more: that is said, nothing is sent, and the pin comes off.
+    wide["efforts"] = json!([]);
+    wide.as_object_mut().unwrap().remove("reasoning_effort");
+    home.write("routes/wide.json", &wide);
+    let count = sent();
+    assert!(run(&["effort", "x"]).1.contains("* low  pinned, and not among what this route takes"));
+    assert!(reply(&[]).0 == 2 && sent() == count);
+    assert_eq!(run(&["effort", "x", "default"]).0, 0);
+    assert_eq!(run(&["effort", "x"]).1, "* default  not set\n");
+}
+
+#[test]
+fn what_a_provider_did_otherwise_is_said_and_what_it_cannot_do_is_refused() {
+    let tier = |t: &str| {
+        let mut r = says("ok");
+        r["service_tier"] = json!(t);
+        r
+    };
+    let (url, seen) = serve(vec![tier("default"), tier("flex"), tier("priority"), says("ok")]);
+    let home = Home::new(&url);
+    let route = |more: Value| {
+        let mut r = json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["acme"]});
+        r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        home.write("routes/mock.json", &r);
+    };
+    route(json!({"service_tier": "flex"}));
+    let reply =
+        |more: &[&str]| text(&home.skein(&[&["reply", "--accept-unknown-cost"], more, &["x", "hi"]].concat()).stderr);
+    let err = text(&home.skein(&["ask", "-n", "x", "hi"]).stderr);
+    assert!(err.contains(" · flex tier · "), "{err}");
+    assert!(err.contains("the flex tier was asked for, and the provider reports default"), "{err}");
+    let err = reply(&[]);
+    assert!(!err.contains("reports") && seen.lock().unwrap()[1]["service_tier"] == "flex", "{err}");
+    // Another tier has another price: the thread goes on with it only once he says so.
+    route(json!({}));
+    assert!(reply(&[]).contains("has changed since") && seen.lock().unwrap().len() == 2);
+    let err = reply(&["-m", "mock"]);
+    assert!(err.contains("no tier was asked for, and the provider reports priority"), "{err}");
+    assert!(seen.lock().unwrap()[2].get("service_tier").is_none());
+    // A provider that says nothing is not made to have said something.
+    assert!(!reply(&[]).contains("reports"));
+
+    for (more, why) in [
+        (json!({"service_tier": "ultrafast"}), "must be default, flex or priority"),
+        (json!({"service_tier": "flex", "provider_only": []}), "OpenRouter route"),
+        (json!({"efforts": ["low"], "reasoning_effort": "high"}), "not among route.efforts"),
+        (json!({"reasoning_effort": "high"}), "needs route.efforts"),
+        (json!({"efforts": ["default"]}), "plain words"),
+        (json!({"efforts": ["low"], "provider_only": []}), "need a subscription route"),
+    ] {
+        route(more);
+        let o = home.skein(&["ask", "?"]);
+        assert!(o.status.code() == Some(2) && text(&o.stderr).contains(why), "{o:?}");
+    }
 }
 
 #[test]

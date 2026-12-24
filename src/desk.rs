@@ -227,6 +227,7 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "resend": t.last_call_unanswered(),
         // Whoever gets the next question, if he was not sent this thread before.
         "new_provider": t.terms().and_then(|terms| stranger(t, &terms.route)),
+        "effort_used": events::effort_used(t),
         "context_measured": context.measured,
         "context_estimated": context.estimated,
         "context_limit": t.terms().and_then(|t| context_limit(&home().ok()?.join(".config/skein"), &t.route.name)),

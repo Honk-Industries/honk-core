@@ -28,6 +28,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - One step sends one request: no retry, no redirect, no proxy, no hidden second call. (`src/http_client.rs`, `tests/b3_b5_invariants.rs`)
 - A reply from another model or provider than the route names is refused, and its cost is kept. (`tests/route.rs`)
 - Unknown settings, unknown options and missing protection are refused before anything is sent. (`src/config.rs`, `src/exec.rs`, `tests/ask.rs`)
+- An effort the model does not take is refused before anything is sent, and never turned into another. What a provider reports to have used instead is shown. (`tests/ask.rs`, `tests/subscription.rs`)
 - A role works only with the routes it names. (`tests/ask.rs`)
 - A provider that has not seen a thread is named before it is sent one, once. What the application did not show, Skein does not send. (`tests/attended.rs`, `tests/ask.rs`)
 - The same request, sent twice by accident, counts once. (`tests/attended.rs`)
@@ -87,7 +88,8 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - The engine runs one turn and exits. There is no daemon.
 - Work is a forked child in a session of its own. It holds a lock on a file called `live`, and the kernel says which process that is.
 - To stop work is to send that process a SIGTERM. Followers sleep in a kqueue until something changes.
-- A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, effort and who pays. The choice goes on record at once, so the shell and the application share it.
+- A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, tier and who pays. The choice goes on record at once, so the shell and the application share it.
+- An effort can be pinned to a thread. The pin outlasts messages, other models and changed files until he takes it off, and it is always shown as one. A tier has a price of its own, so it belongs to the route.
 - Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
 - The whole conversation is sent each time. Nothing is summarized or dropped, and OpenRouter is told not to either.
 
@@ -116,6 +118,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check.
 - Money limits don't apply to a plan. Its brakes are the limits on requests, commands and time.
 - Signing in is a separate program. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
+- OpenRouter takes the nearest effort for one a model lacks and does not say so. Such a route lists the efforts its model takes. A ChatGPT plan refuses the wrong one itself, and its report of the tier says nothing.
 - OpenRouter routes name their provider. Prompt caching is off unless the route asks for it.
 - Skein trusts the certificate roots compiled into it, not the system's.
 

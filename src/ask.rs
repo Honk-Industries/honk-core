@@ -19,7 +19,7 @@ use skein::journal::{self, Effect, Journal, Next, Record, Speaker, Thread, Watch
 use skein::name::slug;
 use skein::role::{self, check_name};
 use skein::spend::Spend;
-use skein::terms::{Route, Settled, Terms, Wish};
+use skein::terms::{pin, Route, Settled, Terms, Wish, UNPINNED};
 use std::cell::RefCell;
 use std::fmt;
 use std::fs::DirBuilder;
@@ -97,6 +97,7 @@ pub fn state_folder() -> Result<PathBuf, String> {
 struct Order {
     role: Option<String>,
     route: Option<String>,
+    effort: Option<String>,
     /// An earlier thread. Otherwise a new one is begun.
     thread: Option<String>,
     /// What to call a new one.
@@ -137,7 +138,7 @@ struct Plan {
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut
 /// short is removed from an old one.
 fn plan(order: &Order) -> Result<Plan, Fail> {
-    let wish = Wish { route: order.route.as_deref(), here: order.moves };
+    let wish = Wish { route: order.route.as_deref(), effort: order.effort.as_deref(), here: order.moves };
     let config = home()?.join(".config/skein");
     let say = order.say.as_deref().map(|text| (text, order.piped.as_deref()));
     let Some(name) = &order.thread else {
@@ -537,6 +538,7 @@ fn order(g: &Given) -> Result<Order, Fail> {
     Ok(Order {
         role: g.value("-r").map(str::to_string),
         route: g.value("-m").map(str::to_string),
+        effort: g.value("-e").map(str::to_string),
         name: g.value("-n").map(str::to_string),
         after,
         folder,
@@ -697,44 +699,114 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
 
 // ---- the model of a thread, and its name ----
 
-/// The routes a thread may use. Without a thread, those of a new one.
-fn choices(thread: Option<&Place>) -> Result<Vec<Value>, Fail> {
+/// The efforts to choose from on one route, what is to be said of each, and which one counts.
+/// `recorded`: what a thread without a pin goes by, whatever the file says now.
+fn levels(takes: Vec<String>, own: Option<String>, pinned: Option<&str>, recorded: Option<Option<&str>>) -> Vec<Value> {
+    let word = |e: Option<&str>| e.unwrap_or("not set").to_string();
+    let own = own.as_deref();
+    let default = match recorded.filter(|r| pinned.is_none() && *r != own) {
+        Some(r) => format!("{}, but {} in the route file now", word(r), word(own)),
+        None => word(own),
+    };
+    let row = |level: &str, note: &str, counts: bool| json!({"level": level, "note": note, "counts": counts});
+    let mut out = vec![row(UNPINNED, &default, pinned.is_none())];
+    out.extend(takes.iter().map(|l| {
+        let is = pinned == Some(l);
+        row(l, if is { "pinned" } else { "" }, is)
+    }));
+    if let Some(p) = pinned.filter(|p| !takes.iter().any(|l| l == p)) {
+        out.push(row(p, "pinned, and not among what this route takes", true));
+    }
+    out
+}
+
+/// The routes a thread may use, each with the effort it would have. Without a thread, those of a
+/// new one. `effort`: as if he had pinned this.
+fn choices(thread: Option<&Place>, effort: Option<&str>) -> Result<Vec<Value>, Fail> {
     let config = home()?.join(".config/skein");
     let role = thread.map_or("look", |p| p.role.as_str());
     let t = thread.map(|p| journal::read(&p.dir)).transpose()?.map(|(t, _)| t);
-    let current = t.as_ref().and_then(Thread::terms).map(|t| &t.route);
+    let terms = t.as_ref().and_then(Thread::terms);
+    let effort = effort.or(terms.and_then(Terms::pinned)).filter(|e| *e != UNPINNED);
     let names = role::routes(&config, role)?;
-    Ok(names
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| match role::settings(&config, role, Some(&name), Path::new("/")) {
-            Ok((cfg, _)) => {
-                let route = Route::of(name.clone(), &cfg.route);
-                // Skein asks for no tier, so it is whatever the provider gives without being asked.
-                let mut about = vec![voice::route(&route), "default tier".into()];
+    let one = |(i, name): (usize, String)| {
+        let read = role::settings(&config, role, Some(&name), Path::new("/"));
+        let own = read.as_ref().ok().and_then(|(c, _)| c.route.reasoning_effort.clone());
+        let takes = read.as_ref().map(|(c, _)| c.route.levels()).unwrap_or_default();
+        // Which one it goes by does not depend on whether it could still be chosen.
+        let goes_by = terms.map_or(i == 0, |t| t.route.name == name);
+        let recorded = terms.filter(|_| goes_by).map(|t| t.route.effort.as_deref());
+        let mut out = json!({"name": name, "about": null, "current": false, "goes_by": goes_by,
+            "levels": levels(takes, own, effort, recorded), "new_provider": null, "trouble": null});
+        match read.and_then(|(mut cfg, _)| pin(&mut cfg, &name, effort).map(|()| cfg)) {
+            Ok(cfg) => {
+                let mut route = Route::of(name, &cfg.route);
+                route.effort_pinned = effort.is_some();
+                let mut about = vec![voice::route(&route)];
+                if route.tier.is_none() {
+                    about.push("tier not set".into());
+                }
                 if route.billing == Billing::Metered {
                     about.push(cfg.route.price.as_ref().map_or("price not in its route file".into(), |p| p.words()));
                 }
-                json!({
-                    "name": name,
-                    "about": one_line(&about.join(" · ")),
-                    "current": if t.is_some() { current == Some(&route) } else { i == 0 },
-                    "new_provider": t.as_ref().and_then(|t| stranger(t, &route)),
-                    "trouble": null,
-                })
+                out["about"] = json!(one_line(&about.join(" · ")));
+                out["current"] = json!(terms.map_or(i == 0, |t| t.route == route));
+                out["new_provider"] = json!(t.as_ref().and_then(|t| stranger(t, &route)));
             }
-            Err(e) => {
-                json!({"name": name, "about": null, "current": false, "new_provider": null, "trouble": one_line(&e)})
-            }
-        })
-        .collect())
+            Err(e) => out["trouble"] = json!(one_line(&e)),
+        }
+        out
+    };
+    Ok(names.into_iter().enumerate().map(one).collect())
+}
+
+/// Put on record what a thread goes by from here on. Nothing is sent.
+fn settle(place: &Place, route: Option<String>, effort: Option<String>) -> Result<i32, Fail> {
+    let p = plan(&Order {
+        thread: Some(place.path.clone().unwrap_or_else(|| format!("{}:{}", place.role, place.name))),
+        route,
+        effort,
+        folder: PathBuf::from("/"),
+        ..Order::default()
+    })?;
+    if p.seen.as_ref() == Some(&p.settled.terms) {
+        return Ok(0);
+    }
+    let (_held, mut j) = take(&p.place)?;
+    if j.thread().terms() != p.seen.as_ref() {
+        return Err("the thread was changed by somebody else just now; try again".into());
+    }
+    j.append(Record::Terms(p.settled.terms)).map_err(Fail::failed)?;
+    Ok(0)
+}
+
+/// Say how hard the model of a thread can think, or pin the thread to one of these.
+pub fn effort(g: &Given) -> Result<i32, Fail> {
+    let place = g.operands.first().map(|name| desk::find(name)).transpose()?;
+    if let (Some(place), Some(level)) = (&place, g.operands.get(1)) {
+        return settle(place, None, Some(level.clone()));
+    }
+    let all = choices(place.as_ref(), None)?;
+    let r = all.iter().find(|r| r["goes_by"] == true).ok_or("this thread goes by a route its role does not name")?;
+    let rows = r["levels"].as_array().map_or(&[][..], Vec::as_slice);
+    for l in rows {
+        let mark = if l["counts"] == true { "*" } else { " " };
+        let line = format!("{mark} {}  {}", l["level"].as_str().unwrap_or(""), l["note"].as_str().unwrap_or(""));
+        say(&format!("{}\n", line.trim_end()))?;
+    }
+    if let Some(why) = r["trouble"].as_str() {
+        note(why);
+    } else if rows.len() < 2 {
+        note(&format!("route {} does not say which efforts its model takes", r["name"]));
+    }
+    Ok(0)
 }
 
 /// Say what a thread may go on with, or choose it. The choice is on record at once.
 pub fn model(g: &Given) -> Result<i32, Fail> {
     let place = g.operands.first().map(|name| desk::find(name)).transpose()?;
     let (Some(place), Some(route)) = (&place, g.operands.get(1)) else {
-        let all = choices(place.as_ref())?;
+        let all = choices(place.as_ref(), g.value("-e"))?;
         if g.has("-j") {
             say(&format!("{}\n", json!({"skein_model": 1, "routes": all})))?;
             return Ok(0);
@@ -751,21 +823,7 @@ pub fn model(g: &Given) -> Result<i32, Fail> {
     if g.has("-j") {
         return Err("-j goes without a route".into());
     }
-    let p = plan(&Order {
-        thread: Some(place.path.clone().unwrap_or_else(|| format!("{}:{}", place.role, place.name))),
-        route: Some(route.clone()),
-        folder: PathBuf::from("/"),
-        ..Order::default()
-    })?;
-    if p.seen.as_ref() == Some(&p.settled.terms) {
-        return Ok(0);
-    }
-    let (_held, mut j) = take(&p.place)?;
-    if j.thread().terms() != p.seen.as_ref() {
-        return Err("the thread was changed by somebody else just now; try again".into());
-    }
-    j.append(Record::Terms(p.settled.terms)).map_err(Fail::failed)?;
-    Ok(0)
+    settle(place, Some(route.clone()), g.value("-e").map(str::to_string))
 }
 
 /// A thread for this process alone, as work takes it: nobody can begin on it meanwhile, not even by

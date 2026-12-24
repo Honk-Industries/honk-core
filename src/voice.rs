@@ -127,6 +127,8 @@ pub struct Voice {
     limit: Option<u64>,
     context: Option<Context>,
     warned: bool,
+    /// What the provider did otherwise, as it was last said.
+    differs: Option<String>,
 }
 
 impl Voice {
@@ -191,8 +193,19 @@ impl Voice {
                 note(&format!("{}\n    {}{cut}  {ms} ms", self.command, line(end)));
             }
             Event::Reply {
-                text, tokens_in, tokens_cached, tokens_out, context_measured, context_estimated, ..
+                text,
+                tokens_in,
+                tokens_cached,
+                tokens_out,
+                context_measured,
+                context_estimated,
+                differs,
+                ..
             } => {
+                if let Some(d) = differs.as_ref().filter(|_| self.differs != *differs) {
+                    note(&format!("  {}", one_line(d)));
+                }
+                self.differs.clone_from(differs);
                 self.holds(Context { measured: *context_measured, estimated: *context_estimated });
                 self.requests += 1;
                 self.input.add(*tokens_in);
@@ -263,7 +276,9 @@ pub fn route(r: &Route) -> String {
         Billing::Local => "local",
     };
     let effort = r.effort.as_deref().unwrap_or("not set");
-    format!("{} · {} · effort {effort} · {payer}", r.model, r.provider())
+    let pinned = if r.effort_pinned { ", pinned" } else { "" };
+    let tier = r.tier.as_ref().map_or(String::new(), |t| format!(" · {t} tier"));
+    format!("{} · {} · effort {effort}{pinned}{tier} · {payer}", r.model, r.provider())
 }
 
 pub fn header(role: &str, terms: &Terms, name: &str) -> String {

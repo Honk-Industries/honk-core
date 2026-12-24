@@ -133,6 +133,11 @@ pub struct ModelReply {
     pub http_status: Option<u16>,
     pub response_provider: Option<String>,
     pub response_model: Option<String>,
+    /// What the provider says it used, where it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_tier: Option<String>,
     pub response_id: Option<String>,
     pub prompt_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
@@ -162,6 +167,8 @@ impl ModelReply {
             http_status: None,
             response_provider: None,
             response_model: None,
+            response_effort: None,
+            response_tier: None,
             response_id: None,
             prompt_tokens: None,
             cached_tokens: None,
@@ -212,6 +219,9 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     if route.prompt_cache {
         // The provider moves the mark to the end of each longer conversation by itself.
         p["cache_control"] = json!({"type": "ephemeral"});
+    }
+    if let Some(tier) = &route.service_tier {
+        p["service_tier"] = json!(tier);
     }
     if let Some(effort) = &route.reasoning_effort {
         p["reasoning"] = json!({"effort": effort});
@@ -560,6 +570,7 @@ pub(crate) fn reply_object(raw: &str) -> Result<Value, String> {
 struct Parts {
     provider: Option<String>,
     model: Option<String>,
+    tier: Option<String>,
     id: Option<String>,
     usage: Option<Value>,
     text: Option<String>,
@@ -647,6 +658,9 @@ impl Parts {
     fn absorb(&mut self, obj: &Value) -> Result<(), String> {
         keep_first(&mut self.provider, &obj["provider"], "provider")?;
         keep_first(&mut self.model, &obj["model"], "model")?;
+        if let Some(tier) = obj["service_tier"].as_str() {
+            self.tier = Some(tier.into());
+        }
         if self.id.is_none() {
             self.id = obj["id"].as_str().map(Into::into);
         }
@@ -755,6 +769,8 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
         http_status: None,
         response_provider: p.provider,
         response_model: p.model,
+        response_effort: None,
+        response_tier: p.tier,
         response_id: p.id,
         prompt_tokens,
         cached_tokens,

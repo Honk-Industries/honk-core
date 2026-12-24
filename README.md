@@ -13,7 +13,7 @@ You ask about a folder. A model you chose looks through it with shell commands t
 
 ## Where it is
 
-Early, and on macOS (arm64) only. It asks, follows up and stops, in the shell and in an application, and goes on working when the window closes. It can't edit files or take instructions midway yet. Check the answers: on one harder question, two attempts gave no fully correct one.
+Early, on macOS (arm64). It asks, follows up and stops, in the shell and in an application, and goes on working when the window closes. It can't edit files or take instructions midway yet. Check the answers: on one harder question, neither of two was fully correct.
 
 ## Try it
 
@@ -53,7 +53,7 @@ A paid route through OpenRouter, with its key in a file only you can read (`chmo
 }
 ```
 
-Any route can say `"context_tokens": 922000`, so that Skein shows how full a thread is and warns, and a paid one its price for a million tokens: `"price": {"input_usd": "…", "cached_input_usd": "…", "output_usd": "…", "checked_on": "YYYY-MM-DD"}`.
+Any route can say `"context_tokens": 922000`, so that Skein warns before a thread is full, and `"efforts"`, a list of what `skein effort` may pin. A paid one can have a `"service_tier"` and its price for a million tokens: `"price": {"input_usd": "…", "cached_input_usd": "…", "output_usd": "…", "checked_on": "YYYY-MM-DD"}`.
 
 A **role** says what the model is told, what it may read and which routes may see it. This is `roles/look.json`:
 
@@ -80,10 +80,10 @@ skein ask "Where are timeouts handled?"
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 
-A goose may be asleep on your desk. `/goose` sends her away, and she stays away. She and the dogs have their portraits in [`art/`](art).
+A goose may be asleep on your desk. `/goose` sends her away, and she stays away. Her portrait, and the dogs', are in [`art/`](art).
 
 ## More
 
-[`DESIGN.md`](DESIGN.md) has the rules and the decisions, [`AGENTS.md`](AGENTS.md) how to work here. Much of this was written by language models, supervised by one person.
+[`DESIGN.md`](DESIGN.md) has the rules and the decisions, [`AGENTS.md`](AGENTS.md) how to work here. Mostly written by language models, supervised by one person.
 
 Apache-2.0.

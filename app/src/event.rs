@@ -94,6 +94,8 @@ pub enum Ev {
     Partial(String),
     /// Only in a recording: what the owner is typing.
     Draft(String),
+    /// The provider reports something else than was asked of it.
+    Differs(String),
     /// From here on another model answers.
     Route(String),
     /// From here on it is about another folder.
@@ -194,6 +196,11 @@ pub enum Act {
         who: String,
         route: String,
     },
+    /// Pin the thread to an effort, or take the pin off with `default`.
+    Effort {
+        who: String,
+        level: String,
+    },
     Stop {
         who: String,
     },
@@ -254,6 +261,8 @@ pub struct Fact {
     pub away: bool,
     /// Who gets the next words, if he was not sent this thread before.
     pub new_provider: Option<String>,
+    /// The effort the provider says it used, where none was asked for.
+    pub effort_used: Option<String>,
     pub context: Context,
     /// How much its model takes in, if its route says so.
     pub limit: Option<u64>,
@@ -265,7 +274,12 @@ pub struct Choice {
     pub name: String,
     /// The model, the provider, the effort, the tier, who pays and the price.
     pub about: String,
+    /// The thread goes by it, just as it is now.
     pub current: bool,
+    /// The thread goes by this name, whatever has become of it.
+    pub goes_by: bool,
+    /// The efforts to choose from, what is to be said of each, and which one counts.
+    pub levels: Vec<(String, String, bool)>,
     pub new_provider: Option<String>,
     /// Why it cannot be used.
     pub trouble: Option<String>,

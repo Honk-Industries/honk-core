@@ -95,6 +95,8 @@ fn terms() -> Terms {
         billing: Billing::Local,
         providers: vec![],
         effort: None,
+        effort_pinned: false,
+        tier: None,
         key_file: None,
         only_from: None,
         only_as: None,

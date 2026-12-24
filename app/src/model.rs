@@ -123,6 +123,7 @@ pub enum Entry {
         steer: bool,
     },
     Route(String),
+    Differs(String),
     Moved(String),
     Lost(String),
     Prose(String),
@@ -220,6 +221,7 @@ pub struct Agent {
     pub here: bool,
     pub resend: bool,
     pub new_provider: Option<String>,
+    pub effort_used: Option<String>,
     /// How full its context is, and how much its model takes in, as far as Skein says so.
     pub context: Option<(Context, Option<u64>)>,
     /// What its outputs showed of which file. Read only when a reference is looked at.
@@ -349,6 +351,7 @@ impl Model {
                 };
                 (a.detail, a.go_on, a.folder) = (f.detail.clone(), f.go_on.clone(), f.folder.clone());
                 (a.here, a.resend, a.away) = (f.here, f.resend, f.away);
+                a.effort_used.clone_from(&f.effort_used);
                 (a.new_provider, a.context) = (f.new_provider.clone(), Some((f.context, f.limit)));
                 a.pulse += f.beats;
                 if !f.live {
@@ -422,6 +425,7 @@ impl Model {
                 here: false,
                 resend: false,
                 new_provider: None,
+                effort_used: None,
                 context: None,
                 go_on: None,
                 pulse: 0,
@@ -473,6 +477,7 @@ impl Model {
                 a.route = r.clone();
                 put(a, Entry::Route(r.clone()));
             }
+            Ev::Differs(what) => put(a, Entry::Differs(what.clone())),
             Ev::Moved { folder, reach } => {
                 a.reach.clone_from(reach);
                 put(a, Entry::Moved(folder.clone()));

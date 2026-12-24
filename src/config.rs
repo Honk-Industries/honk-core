@@ -187,6 +187,14 @@ pub struct RouteConfig {
     /// How much the model should reason. For a ChatGPT plan and for OpenRouter, which say how.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// The efforts the model takes. OpenRouter turns any other into the nearest one without saying
+    /// so, so a thread can be pinned only to one of these.
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    /// The tier OpenRouter is asked for: `default`, `flex` or `priority`. It has a price of its own.
+    /// It can fall back; only a provider named with its tier, as `openai/flex`, cannot.
+    #[serde(default)]
+    pub service_tier: Option<String>,
     /// Optional explicit max_tokens ceiling sent on the wire.
     #[serde(default)]
     pub max_tokens: Option<u64>,
@@ -289,6 +297,9 @@ fn default_true() -> bool {
     true
 }
 
+/// The words OpenAI has for an effort. It refuses those a model does not take.
+const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 /// Whether requests stay on this computer.
 pub fn is_loopback_base_url(base_url: &str) -> bool {
     let Some(rest) = base_url.strip_prefix("http://").or_else(|| base_url.strip_prefix("https://")) else {
@@ -349,11 +360,20 @@ impl RouteConfig {
         if self.credits_blocked_on.is_some() {
             return Err("credits_blocked_on is for subscription routes".into());
         }
-        self.validate_effort()?;
-        if self.reasoning_effort.is_some() && self.provider_only.is_empty() {
+        if (self.reasoning_effort.is_some() || !self.efforts.is_empty()) && self.provider_only.is_empty() {
             return Err(
-                "reasoning_effort needs a subscription route, or an OpenRouter route with route.provider_only".into()
+                "reasoning_effort and efforts need a subscription route, or an OpenRouter route with route.provider_only"
+                    .into(),
             );
+        }
+        self.validate_effort()?;
+        if let Some(tier) = &self.service_tier {
+            if self.provider_only.is_empty() || self.billing != Billing::Metered {
+                return Err("service_tier is for a metered OpenRouter route with route.provider_only".into());
+            }
+            if !["default", "flex", "priority"].contains(&tier.as_str()) {
+                return Err(format!("route.service_tier must be default, flex or priority, not {tier:?}"));
+            }
         }
         if self.prompt_cache && self.provider_only.is_empty() {
             return Err("prompt_cache is for an OpenRouter route with route.provider_only".into());
@@ -390,11 +410,29 @@ impl RouteConfig {
     }
 
     fn validate_effort(&self) -> Result<(), String> {
-        let effort = self.reasoning_effort.as_deref();
-        if effort.is_some_and(|e| e.is_empty() || !e.bytes().all(|b| b.is_ascii_lowercase())) {
-            return Err("route.reasoning_effort must be a plain word such as \"low\"".to_string());
+        let plain = |e: &String| !e.is_empty() && e != "default" && e.bytes().all(|b| b.is_ascii_lowercase());
+        if !self.reasoning_effort.iter().chain(&self.efforts).all(plain) {
+            return Err("route.reasoning_effort and route.efforts take plain words such as \"low\"".to_string());
         }
-        Ok(())
+        match &self.reasoning_effort {
+            // OpenRouter would take the nearest one without a word.
+            Some(_) if self.efforts.is_empty() && self.billing != Billing::Subscription => {
+                Err("route.reasoning_effort needs route.efforts, the efforts this model takes".to_string())
+            }
+            Some(e) if !self.efforts.is_empty() && !self.efforts.contains(e) => {
+                Err(format!("route.reasoning_effort {e:?} is not among route.efforts"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What a thread can be pinned to. Nothing, if nobody has said what the model takes and nobody
+    /// would refuse the wrong one.
+    pub fn levels(&self) -> Vec<String> {
+        match self.billing {
+            Billing::Subscription if self.efforts.is_empty() => EFFORTS.map(String::from).to_vec(),
+            _ => self.efforts.clone(),
+        }
     }
 
     /// Settings this API does not accept are refused, never dropped silently.
@@ -416,6 +454,8 @@ impl RouteConfig {
             (self.max_tokens.is_some(), "max_tokens"),
             (self.disable_provider_cache, "disable_provider_cache"),
             (self.prompt_cache, "prompt_cache"),
+            // It takes one, and its replies say `default` whatever was used, so nothing could tell.
+            (self.service_tier.is_some(), "service_tier"),
             (!self.provider_only.is_empty(), "provider_only"),
             (self.expected_response_provider.is_some(), "expected_response_provider"),
         ] {

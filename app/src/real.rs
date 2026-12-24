@@ -27,6 +27,8 @@ pub struct Story {
     /// The model and address that answer, as last told.
     answers: Option<(String, String)>,
     said: usize,
+    /// What the provider did otherwise, as last told.
+    differs: Option<String>,
 }
 
 /// A home folder is written as `~`.
@@ -87,6 +89,7 @@ impl Story {
             route: None,
             answers: None,
             said: 0,
+            differs: None,
         }
     }
 
@@ -152,6 +155,11 @@ impl Story {
                     tout: count("tokens_out"),
                 };
                 self.put(reply);
+                let differs = v["differs"].as_str().map(str::to_string);
+                if let Some(d) = differs.clone().filter(|_| self.differs != differs) {
+                    self.put(Ev::Differs(d));
+                }
+                self.differs = differs;
                 let words = text(v, "text")?;
                 if !words.trim().is_empty() {
                     self.put(Ev::Text(words.into()));
@@ -221,7 +229,9 @@ impl Story {
         };
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
         let effort = v["effort"].as_str().unwrap_or("not set");
-        let route = format!("{model} · {} · effort {effort} · {payer}", text(v, "provider")?);
+        let pinned = if v["effort_pinned"] == true { ", pinned" } else { "" };
+        let tier = v["tier"].as_str().map_or(String::new(), |t| format!(" · {t} tier"));
+        let route = format!("{model} · {} · effort {effort}{pinned}{tier} · {payer}", text(v, "provider")?);
         let reach = format!("{} · in {folder} · {sees}", self.role);
         let moved = folder != self.folder;
         (self.folder, self.reach) = (folder, reach.clone());
@@ -248,6 +258,8 @@ impl Story {
         }
         if self.open.is_some() {
             self.put(Ev::Turn);
+            // Said once for each question.
+            self.differs = None;
             self.said += 1;
             let id = format!("say{}", self.said);
             self.put(Ev::Heard { id, text: words });

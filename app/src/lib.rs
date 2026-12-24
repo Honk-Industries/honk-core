@@ -44,6 +44,7 @@ pub const VERBS: &[Verb] = &[
     v("unsend", "", "take back the last thing that was not read yet"),
     v("report", "", "what happened while you were away"),
     v("model", "[NAME]", "choose the model, its provider and who pays, for this thread or for a new one"),
+    v("effort", "[LEVEL]", "pin how hard the model thinks, for this thread or for a new one"),
     v("cost", "[NAME]", "what all threads have used, by day and model. With a name, that thread"),
     v("refs", "[NAME]", "whether the lines its answers name still say the same"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),

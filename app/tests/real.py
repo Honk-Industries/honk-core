@@ -340,8 +340,8 @@ def main():
         r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
         ok(f"{what} is refused, not guessed at", r.returncode == 2 and not r.stdout, r)
     stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
-    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
-    for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on", "id", "away", "new_provider", "context_measured", "context_limit"):
+    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "effort_used": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
+    for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on", "id", "away", "new_provider", "effort_used", "context_measured", "context_limit"):
         part = {k: v for k, v in row.items() if k != gone}
         open(alone + "/skein", "w").write("#!/bin/sh\necho '" + stands(part).strip() + "'\n")
         r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
@@ -455,12 +455,12 @@ def choosing(url):
     """Models, what they cost and how full they are; names, putting away, and words not sent yet."""
     h = Home(url)
     conf = h.dir + "/.config/skein/"
-    json.dump({"base_url": url, "model": "mock", "billing": "metered", "stream": True, "provider_only": ["acme"], "reasoning_effort": "high", "context_tokens": 1500,
+    json.dump({"base_url": url, "model": "mock", "billing": "metered", "stream": True, "provider_only": ["acme"], "reasoning_effort": "high", "efforts": ["high"], "context_tokens": 1500,
                "price": {"input_usd": "3.00", "cached_input_usd": "0.30", "output_usd": "15.00", "checked_on": "2020-01-31"}}, open(conf + "routes/dear.json", "w"))
     json.dump({"routes": ["mock", "dear"], "view": {"read": ["."]}}, open(conf + "roles/look.json", "w"))
     host = url.split("/")[2]
     who, new = f"acme at {host}", "has not seen this thread and is sent all of it"
-    about = f"mock · {who} · effort high · paid per request · default tier · $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date"
+    about = f"mock · {who} · effort high · paid per request · tier not set · $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date"
     row = lambda name: next(a for a in json.loads(h.run("list", "-aj")[1])["threads"] if a["name"] == name)
     kill = lambda: (subprocess.run(["pkill", "-9", "-f", BIN + "/skein-app"]), time.sleep(0.2))
     drafts = lambda: sorted(os.listdir(h.state + "/drafts")) if os.path.isdir(h.state + "/drafts") else []
@@ -572,6 +572,9 @@ def choosing(url):
     t.close()
     t = Window(h, desk=False)
     ok("it was chosen for that one only", "new threads: mock" in t.flat(), t.screen())
+    t.type("/effort hi")
+    ok("a route that does not say what its model takes has nothing to pin", "does not say which efforts" in t.flat(), t.screen())
+    t.key("Escape")
     # Work under way keeps its model, and says so.
     Model.hold.clear()
     Model.replies[:] = [("Slow", "ly.")]
@@ -583,6 +586,7 @@ def choosing(url):
     Model.hold.set()
     ok("(it ends)", t.until("Slowly."), t.screen())
     t.close()
+    pinning(h, conf, url)
     # Nothing to choose from: it says why.
     open(conf + "roles/look.json", "w").write("{")
     t = Window(h, desk=False)
@@ -590,6 +594,67 @@ def choosing(url):
     ok("settings that cannot be read are named", 'role "look"' in t.flat(), t.screen())
     t.close()
     shutil.rmtree(h.dir)
+
+
+def pinning(h, conf, url):
+    """An effort, pinned to a thread: it stays, it shows, and no model turns it into another."""
+    def route(name, **more):
+        json.dump({"base_url": url, "model": "mock", "billing": "metered", "stream": True, "provider_only": ["acme"], **more}, open(f"{conf}routes/{name}.json", "w"))
+    old = open(conf + "roles/look.json").read()
+    route("wide", efforts=["low", "high", "xhigh"], reasoning_effort="low")
+    route("slim", efforts=["low", "high"])
+    json.dump({"routes": ["wide", "slim"], "view": {"read": ["."]}}, open(conf + "roles/look.json", "w"))
+    effort = lambda: Model.bodies[-1]["reasoning"]["effort"]
+    marked = lambda name: next(l for l in h.run("effort", name)[1].splitlines() if l.startswith("*"))
+    def choose(t, line):
+        t.type(line)
+        time.sleep(0.2)
+        t.key("Enter", wait=0.5)
+    t = Window(h, desk=False)
+    t.type("/effort")
+    ok("/effort shows what the model takes and what counts", re.search(r"default +low\n +low *\n +high *\n +xhigh", t.screen()) and "default is what counts now" in t.flat(), t.screen())
+    t.key("Escape")
+    choose(t, "/effort xh")
+    ok("a new thread can begin with a pin, and shows it", "effort xhigh, pinned" in t.flat(), t.screen())
+    t.key("C-d", wait=0.3)
+    t.close()
+    t = Window(h, desk=False)
+    ok("also after quitting", "effort xhigh, pinned" in t.flat(), t.screen())
+    Model.replies[:] = ["Thought hard."]
+    t.type("Pinned question")
+    t.key("Enter", wait=0)
+    ok("it is sent, and stands below the thread", t.until("Thought hard.") and effort() == "xhigh" and "effort xhigh, pinned" in t.flat() and marked("pinned-question") == "* xhigh  pinned", t.screen())
+    n = Model.asked
+    t.type("/model")
+    ok("a model that does not take it says so, before anything is chosen", 'route "slim" takes effort low, high, and not "xhigh"' in t.flat(), t.screen())
+    t.key("Down", wait=0.2)
+    t.key("Enter", wait=0.4)
+    ok("and cannot be chosen, nor is the effort changed for it", "slim cannot be used" in t.flat() and marked("pinned-question") == "* xhigh  pinned" and Model.asked == n, t.screen())
+    t.key("C-u")
+    choose(t, "/effort high")
+    ok("pinned to another, it says so in the thread", "from here on mock · acme at" in t.flat() and "effort high, pinned" in t.flat(), t.screen())
+    choose(t, "/model slim")
+    Model.replies[:] = ["As before."]
+    t.type("And now?")
+    t.key("Enter", wait=0)
+    ok("which goes along to the other model", t.until("As before.") and effort() == "high" and marked("pinned-question") == "* high  pinned", (Model.bodies[-1], t.screen()))
+    # The route does not take it any more, and he can still take it off.
+    route("slim", efforts=["low"])
+    t.type("/effort")
+    ok("a pin the route does not take any more is named", "high pinned, and not among what this route takes" in t.flat(), t.screen())
+    t.key("C-u")
+    t2 = Window(h, 60, 14, desk=False)
+    t2.type("/show pinned-question")
+    t2.key("Enter", wait=0.3)
+    ok("in a low window the pin is still in sight", "mock · effort high, pinned" in t2.flat(), t2.screen())
+    t2.close()
+    choose(t, "/effort default")
+    ok("until the pin comes off", marked("pinned-question") == "* default  not set" and "effort not set" in t.flat().split("% Say")[1], t.screen())
+    t.close()
+    t = Window(h, desk=False)
+    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("new threads:")[1], t.screen())
+    t.close()
+    open(conf + "roles/look.json", "w").write(old)
 
 
 def acting(h):

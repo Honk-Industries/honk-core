@@ -391,6 +391,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         }
         Entry::Lost(what) => steps.extend(headed("unknown", S::Bad, what, sw)),
         Entry::Route(r) => steps.extend(headed("model", S::Dim, &format!("from here on {r}"), sw)),
+        Entry::Differs(what) => steps.extend(headed("reported", S::Bad, what, sw)),
         Entry::Moved(f) => steps.extend(headed("folder", S::Dim, &format!("from here on {f}"), sw)),
         Entry::Tool { .. } if span(a, idx) > 1 => {
             let n = span(a, idx);
@@ -1339,8 +1340,12 @@ pub fn report(m: &Model, since: Ms, w: usize) -> Page {
 /// The model that answers, what the thread has cost and how full its context is, always in sight.
 /// `rows`: how many there is room for.
 pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize) -> Vec<Row> {
-    let route = if rows > 1 { a.route.as_str() } else { a.route.split(" · ").next().unwrap_or("") };
-    let mut row = vec![p(S::Dim, format!("{} · {}", one_line(route), cost(&m.total(&a.who))))];
+    // Where there is little room: the model, and the effort with its pin.
+    let short = |(i, part): &(usize, &str)| *i == 0 || part.starts_with("effort ");
+    let some: Vec<&str> = a.route.split(" · ").enumerate().filter(|p| rows > 2 || short(p)).map(|p| p.1).collect();
+    let route = &some.join(" · ");
+    let used = a.effort_used.as_ref().map_or(String::new(), |e| format!(" · provider reports effort {e}"));
+    let mut row = vec![p(S::Dim, format!("{}{} · {}", one_line(route), one_line(&used), cost(&m.total(&a.who))))];
     let mut full = false;
     if let Some((c, limit)) = &a.context {
         full = c.is_nearly_full(*limit);
@@ -1478,7 +1483,7 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     rows.push(Row::new());
     rows.push(vec![p(
         S::Dim,
-        "ask, show, list, search, stop, retry, model, cost, name and put-away are in the shell too. See skein(1).",
+        "ask, show, list, search, stop, retry, model, effort, cost, name and put-away are in the shell too. See skein(1).",
     )]);
     rows.push(Row::new());
     for v in verbs {

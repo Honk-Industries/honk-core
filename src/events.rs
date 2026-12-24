@@ -71,6 +71,8 @@ pub enum Event<'a> {
         /// Whoever is sent the thread, by name.
         provider: String,
         effort: Option<&'a str>,
+        effort_pinned: bool,
+        tier: Option<&'a str>,
         payer: Payer,
     },
     /// Another model answers from here on.
@@ -98,6 +100,10 @@ pub enum Event<'a> {
         /// What the thread holds now (`Context`).
         context_measured: Option<u64>,
         context_estimated: u64,
+        /// The effort the provider says it used where none was asked for.
+        effort_used: Option<String>,
+        /// What it says it did otherwise than it was asked.
+        differs: Option<String>,
     },
     Tool {
         id: &'a str,
@@ -183,6 +189,38 @@ pub struct Teller {
     asked: bool,
     over: bool,
     context: Context,
+    /// The effort and the tier the last request asked for.
+    wanted: (Option<String>, Option<String>),
+    /// See `Event::Reply`.
+    effort_used: Option<String>,
+}
+
+/// What a reply says of the effort and the tier, held against what was asked for. A provider can
+/// be wrong about itself, so it is its word that is passed on.
+fn held_against(wanted: &(Option<String>, Option<String>), m: &ModelReply) -> (Option<String>, Option<String>) {
+    let same = |t: &str| match t {
+        "fast" => "priority".to_string(),
+        "standard" => "default".to_string(),
+        t => t.to_string(),
+    };
+    let (mut used, mut differs) = (None, Vec::new());
+    match (&wanted.0, &m.response_effort) {
+        (Some(asked), Some(says)) if asked != says => {
+            differs.push(format!("effort {asked} was asked for, and the provider reports {says}"))
+        }
+        (None, Some(says)) => used = Some(says.clone()),
+        _ => {}
+    }
+    match (wanted.1.as_deref().map(same), m.response_tier.as_deref().map(same)) {
+        (Some(asked), Some(says)) if asked != says => {
+            differs.push(format!("the {asked} tier was asked for, and the provider reports {says}"))
+        }
+        (None, Some(says)) if says != "default" && says != "auto" => {
+            differs.push(format!("no tier was asked for, and the provider reports {says}"))
+        }
+        _ => {}
+    }
+    (used, (!differs.is_empty()).then(|| differs.join("; ")))
 }
 
 impl Teller {
@@ -213,6 +251,8 @@ impl Teller {
 
     fn request<'a>(&mut self, id: &'a str, m: &'a ModelRequest, out: &mut Vec<Event<'a>>) {
         let model = m.params["model"].as_str().unwrap_or("an unknown model");
+        let some = |v: &Value| v.as_str().map(str::to_string);
+        self.wanted = (some(&m.params["reasoning"]["effort"]), some(&m.params["service_tier"]));
         if self.model.as_ref().is_none_or(|(n, u)| (n.as_str(), u.as_str()) != (model, &m.base_url)) {
             self.model = Some((model.to_string(), m.base_url.clone()));
             out.push(Event::Model { model, base_url: &m.base_url });
@@ -232,16 +272,21 @@ impl Teller {
                 version: version.as_deref(),
                 forked_from: forked_from.as_ref(),
             }),
-            Record::Terms(t) => out.push(Event::Terms {
-                folder: &t.folder,
-                reads: &t.reads,
-                route: &t.route.name,
-                model: &t.route.model,
-                base_url: &t.route.base_url,
-                provider: t.route.provider(),
-                effort: t.route.effort.as_deref(),
-                payer: payer(t.route.billing),
-            }),
+            Record::Terms(t) => {
+                self.effort_used = None;
+                out.push(Event::Terms {
+                    folder: &t.folder,
+                    reads: &t.reads,
+                    route: &t.route.name,
+                    model: &t.route.model,
+                    base_url: &t.route.base_url,
+                    provider: t.route.provider(),
+                    effort: t.route.effort.as_deref(),
+                    effort_pinned: t.route.effort_pinned,
+                    tier: t.route.tier.as_deref(),
+                    payer: payer(t.route.billing),
+                })
+            }
             Record::Say { text, by, piped } => {
                 out = self.rest();
                 (self.asked, self.over) = (true, false);
@@ -288,6 +333,8 @@ impl Teller {
             Outcome::Model(m) => {
                 // What was never sent took nothing.
                 let count = |n: Option<u64>| n.or((m.status == ReplyStatus::NotSent).then_some(0));
+                let (used, differs) = held_against(&self.wanted, m);
+                self.effort_used.clone_from(&used);
                 out.push(Event::Reply {
                     id,
                     ms,
@@ -298,6 +345,8 @@ impl Teller {
                     tokens_out: count(m.completion_tokens),
                     context_measured: self.context.measured,
                     context_estimated: self.context.estimated,
+                    effort_used: used,
+                    differs,
                 });
                 match trouble(m) {
                     Some(why) => out.push(Event::Failed { why }),
@@ -332,6 +381,13 @@ impl Teller {
             Outcome::Renewal { error: None, .. } => out.push(Event::Renewed),
         }
     }
+}
+
+/// The effort the provider says it used, where none was asked for.
+pub fn effort_used(t: &Thread) -> Option<String> {
+    let mut teller = Teller { brief: true, ..Teller::default() };
+    t.records.iter().for_each(|r| drop(teller.tell(r)));
+    teller.effort_used
 }
 
 /// How a thread ended that nothing works on: `finished`, `failed` or `stopped`, and why.

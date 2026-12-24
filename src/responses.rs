@@ -101,6 +101,10 @@ fn event(ev: &Value, reply: &mut ModelReply, partial: &mut String, items: &mut V
     let response = &ev["response"];
     keep_first(&mut reply.response_model, &response["model"], "model")?;
     keep_first(&mut reply.response_id, &response["id"], "response id")?;
+    // The last one counts. Its tier is not kept: on a plan it says `default` whatever was used.
+    if let Some(effort) = response["reasoning"]["effort"].as_str() {
+        reply.response_effort = Some(effort.to_string());
+    }
     let usage = &response["usage"];
     if usage.is_object() {
         reply.prompt_tokens = usage["input_tokens"].as_u64();

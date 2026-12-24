@@ -10,12 +10,16 @@
 .Nm
 .Cm ask
 .Op Fl d
+.Op Fl e Ar effort
 .Op Fl m Ar route
 .Op Fl n Ar name
 .Op Fl r Ar role
 .Ar question
 .Nm
 .Cm cost
+.Nm
+.Cm effort
+.Op Ar thread Op Ar effort
 .Nm
 .Cm fork
 .Ar thread
@@ -25,6 +29,7 @@
 .Nm
 .Cm model
 .Op Fl j
+.Op Fl e Ar effort
 .Op Ar thread Op Ar route
 .Nm
 .Cm name
@@ -36,6 +41,7 @@
 .Cm reply
 .Op Fl d
 .Op Fl C Ar dir
+.Op Fl e Ar effort
 .Op Fl m Ar route
 .Op Fl -accept-unknown-cost
 .Ar thread
@@ -44,6 +50,7 @@
 .Cm retry
 .Op Fl d
 .Op Fl C Ar dir
+.Op Fl e Ar effort
 .Op Fl m Ar route
 .Op Fl -accept-unknown-cost
 .Ar thread
@@ -99,6 +106,19 @@ the number of requests on a plan.
 Requests of an older version are
 .Sq undated .
 A copied request counts once.
+.It Cm effort
+Print the efforts the model of a
+.Ar thread
+takes, or that of a new one, with a
+.Sq *
+at the one that counts.
+With an
+.Ar effort ,
+pin the thread to it.
+It stays pinned, also with another model, until this is changed;
+.Sq default
+goes by the route again.
+Nothing is sent.
 .It Cm fork
 Copy a thread and print the name of the copy.
 A thread that was moved or restored continues only as a copy.
@@ -153,6 +173,13 @@ with the role as it is now.
 The default is the folder and the role the thread began with.
 .It Fl d
 Print the name of the thread and leave the work running.
+.It Fl e Ar effort
+Pin the thread to
+.Ar effort ,
+as
+.Cm effort
+does.
+The default is what the thread is pinned to, or else what the route says.
 .It Fl f
 Keep printing until the work on the thread ends.
 .It Fl h
@@ -199,7 +226,7 @@ If set, do not use colour.
 .It Pa ~/.config/skein/roles
 What the model is told, what it may read and when to stop spending.
 .It Pa ~/.config/skein/routes
-How to reach each model, how much it takes in, and its price.
+How to reach each model, the efforts and how much text it takes, and its price.
 .It Pa ~/.local/state/skein/drafts
 What was typed in the application and not sent.
 .It Pa ~/.local/state/skein/threads
@@ -234,6 +261,11 @@ Use another name and see who can answer, and what all of it cost:
 .Dl $ skein model handling
 .Dl $ skein cost
 .Pp
+See how hard a model can think, and go by what the route says:
+.Pp
+.Dl $ skein effort handling
+.Dl $ skein effort handling default
+.Pp
 Leave the work running, stop it, finish it and save the answer:
 .Pp
 .Dl $ skein ask -d -n review \(dqReview the error handling.\(dq
@@ -261,6 +293,13 @@ It is named before that.
 Nothing is left out of a thread that has become too long: its requests fail.
 From 80 percent on there is a warning.
 Text that no provider has counted yet is estimated.
+.Pp
+An effort the model does not take is refused, and never turned into another:
+OpenRouter would take the nearest one without saying so.
+What it takes is what the route file says.
+If the provider reports another effort or tier than it was asked for, that is
+printed.
+Not every provider reports it, and it can be wrong.
 .Pp
 A price is what the route file says, from the day it was checked, and no cost is
 worked out from it.

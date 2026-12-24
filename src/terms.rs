@@ -37,6 +37,11 @@ pub struct Route {
     pub providers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// He chose it for this thread, whatever the route says. It stays with every route he chooses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub effort_pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
     /// Whose account pays: the file with the key, never the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
@@ -51,6 +56,8 @@ pub struct Route {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Wish<'a> {
     pub route: Option<&'a str>,
+    /// Pin the thread to this one, or with `UNPINNED` go by the route again.
+    pub effort: Option<&'a str>,
     /// Go on in another folder, with the role as it is now.
     pub here: bool,
 }
@@ -62,6 +69,24 @@ pub struct Settled {
     pub terms: Terms,
     /// The role's words have changed since; this thread keeps the old ones.
     pub kept_words: bool,
+}
+
+/// Not an effort but the word for having none of one's own.
+pub const UNPINNED: &str = "default";
+
+/// Set the effort a thread is pinned to. One the model does not take is refused and never turned
+/// into another.
+pub fn pin(cfg: &mut SkeinConfig, route: &str, effort: Option<&str>) -> Result<(), String> {
+    let Some(effort) = effort else { return Ok(()) };
+    let levels = cfg.route.levels();
+    if levels.iter().any(|l| l == effort) {
+        cfg.route.reasoning_effort = Some(effort.to_string());
+        return Ok(());
+    }
+    Err(match levels.as_slice() {
+        [] => format!("route {route:?} does not say which efforts its model takes, so {effort:?} cannot be pinned"),
+        some => format!("route {route:?} takes effort {}, and not {effort:?}", some.join(", ")),
+    })
 }
 
 fn resolved(folder: &Path) -> Result<String, String> {
@@ -98,15 +123,32 @@ impl Terms {
     /// For a thread that begins in `here`.
     pub fn first(config: &Path, role: &str, wish: Wish, here: &Path) -> Result<Settled, String> {
         let folder = resolved(here)?;
-        let (cfg, route) = settled(config, role, wish.route, &folder)?;
-        Ok(Settled { terms: Self::of(&cfg, folder, route), cfg, kept_words: false })
+        let (mut cfg, route) = settled(config, role, wish.route, &folder)?;
+        let effort = wish.effort.filter(|e| *e != UNPINNED);
+        pin(&mut cfg, &route, effort)?;
+        let mut terms = Self::of(&cfg, folder, route);
+        terms.route.effort_pinned = effort.is_some();
+        Ok(Settled { terms, cfg, kept_words: false })
+    }
+
+    /// The effort this thread is pinned to.
+    pub fn pinned(&self) -> Option<&str> {
+        self.route.effort.as_deref().filter(|_| self.route.effort_pinned)
     }
 
     /// For a thread that has gone by `old` until now. `None`: it is from before this was recorded.
     pub fn next(old: Option<&Self>, config: &Path, role: &str, wish: Wish, stands: &Path) -> Result<Settled, String> {
+        // What he pinned stays, whatever the files say, until he says otherwise.
+        let effort = wish.effort.or(old.and_then(Self::pinned));
         // Whoever takes another folder has not said anything about who receives the thread.
+        let same = |new: &Route, old: &Route| {
+            let asked = wish.effort.is_some();
+            let effort = if asked { new.effort.clone() } else { old.effort.clone() };
+            let effort_pinned = if asked { new.effort_pinned } else { old.effort_pinned };
+            *new == Route { effort, effort_pinned, ..old.clone() }
+        };
         let same_route = |new: &Self| match old {
-            Some(old) if wish.route.is_none() && new.route != old.route => Err(format!(
+            Some(old) if wish.route.is_none() && !same(&new.route, &old.route) => Err(format!(
                 "route {:?} has changed since this thread last used it, from {} to {}: accept that with -m {}",
                 old.route.name,
                 old.route.describe(),
@@ -117,7 +159,7 @@ impl Terms {
         };
         if wish.here {
             let route = wish.route.or(old.map(|t| t.route.name.as_str()));
-            let settled = Self::first(config, role, Wish { route, ..wish }, stands)?;
+            let settled = Self::first(config, role, Wish { route, effort, ..wish }, stands)?;
             same_route(&settled.terms)?;
             return Ok(settled);
         }
@@ -136,7 +178,13 @@ impl Terms {
         }
         let route = wish.route.unwrap_or(&old.route.name);
         let (mut cfg, route) = settled(config, role, Some(route), &old.folder)?;
+        let effort = effort.filter(|e| *e != UNPINNED);
+        pin(&mut cfg, &route, effort).map_err(|e| match wish.effort {
+            None => format!("{e}, which this thread is pinned to: choose another, or {UNPINNED}, with -e"),
+            Some(_) => e,
+        })?;
         let mut new = Self::of(&cfg, now, route);
+        new.route.effort_pinned = effort.is_some();
         same_route(&new)?;
         if new.reads != old.reads {
             return Err(format!(
@@ -170,6 +218,8 @@ impl Route {
             billing: r.billing,
             providers: r.provider_only.clone(),
             effort: r.reasoning_effort.clone(),
+            effort_pinned: false,
+            tier: r.service_tier.clone(),
             key_file: r.credential_file.clone(),
             only_from: r.expected_response_provider.clone(),
             only_as: r.expected_response_model.clone(),
@@ -198,6 +248,9 @@ impl Route {
         }
         if let Some(e) = &self.effort {
             out += &format!(", effort {e}");
+        }
+        if let Some(t) = &self.tier {
+            out += &format!(", {t} tier");
         }
         for (what, value) in
             [("key in", &self.key_file), ("answers from", &self.only_from), ("answers as", &self.only_as)]

@@ -161,7 +161,7 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
     assert_eq!(change(&[other("https://provider.example/v1"), ("provider_only", Value::Null)]), Ok(()));
     let local = [other("http://127.0.0.1:9/v1"), ("billing", json!("local"))];
     assert_eq!(change(&local), Ok(()));
-    assert_eq!(change(&[("reasoning_effort", json!("low"))]), Ok(()));
+    assert_eq!(change(&[("reasoning_effort", json!("low")), ("efforts", json!(["low"]))]), Ok(()));
 
     for (pairs, why) in [
         (vec![("billing", Value::Null)], "missing field `billing`"),
@@ -430,7 +430,7 @@ fn an_effort_is_sent_and_reasoning_goes_back_to_its_model_only() {
     let (url, seen) = serve(vec![first, reply("mock", "two"), reply("else", "three")]);
     let route = |model: &str| {
         json!({"route": {"base_url": url, "model": model, "billing": "metered", "stream": true,
-        "provider_only": ["anthropic"], "reasoning_effort": "low"}})
+        "provider_only": ["anthropic"], "reasoning_effort": "low", "efforts": ["low"]}})
     };
     let thread = dir.0.join("t");
     ask(&route("mock"), "a", &thread).unwrap();

@@ -193,6 +193,7 @@ fn a_plan_route_refuses_what_it_cannot_honour() {
         ("expected_response_provider", json!("OpenAI"), "expected_response_provider"),
         ("disable_provider_cache", json!(true), "disable_provider_cache"),
         ("prompt_cache", json!(true), "prompt_cache"),
+        ("service_tier", json!("priority"), "service_tier"),
         ("reasoning_effort", json!("low\", \"x"), "reasoning_effort"),
         ("billing", json!("metered"), "for subscription routes"),
         ("billing", json!("local"), "for subscription routes"),
@@ -632,4 +633,39 @@ fn files_beside_the_sign_in_are_protected_too() {
         assert_eq!(done.output.text().contains("not permitted"), protected, "{name}");
     }
     assert_eq!(plan::token_url("https://api.openai.com/v1"), "https://auth.openai.com/api/accounts/oauth/token");
+}
+
+/// OpenAI's own backend has turned an effort into another one before, and answered as if nothing
+/// had happened. The reply says which it was, and so does Skein.
+#[test]
+fn an_effort_that_was_changed_on_the_way_is_noticed() {
+    let dir = Dir::new();
+    let with = |effort: Value| {
+        let made = json!({"type": "response.created", "response": {"model": "luna", "reasoning": {"effort": "low"}}});
+        let end = ended(
+            "response.completed",
+            json!({"output": [said("ok")], "reasoning": {"effort": effort}, "service_tier": "default"}),
+        );
+        sse(&[made, end])
+    };
+    let (url, _) = serve(vec![with(json!("medium")), with(json!("low")), with(json!("medium"))]);
+    let mut cfg = config(&url, &dir.sign_in());
+    let thread = dir.0.join("thread");
+    let told = || {
+        let t = journal::read(&thread).unwrap().0;
+        let mut teller = skein::events::Teller::default();
+        let events: Vec<Value> =
+            t.records.iter().flat_map(|r| teller.tell(r)).map(|e| serde_json::to_value(e).unwrap()).collect();
+        events.into_iter().rfind(|e| e["event"] == "reply").unwrap()
+    };
+    ask(&cfg, "a", &thread).unwrap();
+    assert_eq!(last_reply(&thread).response_effort.as_deref(), Some("medium"), "the last word counts");
+    assert_eq!(told()["differs"], "effort low was asked for, and the provider reports medium");
+    ask(&cfg, "b", &thread).unwrap();
+    assert_eq!((&told()["differs"], &told()["effort_used"]), (&Value::Null, &Value::Null));
+    // Nothing was asked for: what it used is news and no complaint. Its tier proves nothing here.
+    cfg["route"].as_object_mut().unwrap().remove("reasoning_effort");
+    ask(&cfg, "c", &thread).unwrap();
+    assert_eq!((&told()["differs"], &told()["effort_used"]), (&Value::Null, &json!("medium")));
+    assert_eq!(last_reply(&thread).response_tier, None);
 }

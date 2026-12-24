@@ -7,6 +7,7 @@ use crate::event::{now, Act, Choice, Event, Ms, World};
 use crate::goose;
 use crate::model::{words_settle, Agent, Entry, Model, State};
 use crate::name::slug;
+use crate::skein::UNPINNED;
 use crate::term::{Key, Term, Wake};
 use crate::text::{clean, clusters, cut, width, wrap_row, Row, S};
 use crate::view::{self, Board, Page, Target, PROSE};
@@ -202,7 +203,13 @@ impl Do {
     fn careful(&self) -> bool {
         matches!(
             self,
-            Do::Act(Act::Answer { pick: Some(_), .. } | Act::Stop { .. } | Act::PutAway { .. } | Act::Route { .. })
+            Do::Act(
+                Act::Answer { pick: Some(_), .. }
+                    | Act::Stop { .. }
+                    | Act::PutAway { .. }
+                    | Act::Route { .. }
+                    | Act::Effort { .. }
+            )
         )
     }
 }
@@ -337,8 +344,9 @@ impl App {
                     if let Some((_, awake)) = &mut self.goose.dogs {
                         awake.get_or_insert(now());
                     }
-                    // `/m` is enough to mean it.
-                    let choosing = self.line().starts_with("/m");
+                    // One letter is enough to mean `/model` or `/effort`.
+                    let chooses = |line: &str| line.starts_with("/m") || line.starts_with("/e");
+                    let choosing = chooses(self.line());
                     let leaves = self.key(k)?;
                     self.keep_drafts();
                     if leaves {
@@ -347,7 +355,7 @@ impl App {
                     if self.line().starts_with("/search ") {
                         self.world.need_all();
                     }
-                    if !choosing && self.line().starts_with("/m") {
+                    if !choosing && chooses(self.line()) {
                         let who = self.model_of().map_or(String::new(), |a| a.who.clone());
                         self.note = self.world.need_routes(&who).err();
                     }
@@ -1226,6 +1234,32 @@ impl App {
                     None => no("This role allows no model by that name."),
                 }
             }
+            "effort" => {
+                let who = self.model_of().map_or("", |a| &a.who).to_string();
+                let Some(route) = self.routes("").into_iter().find(|r| r.goes_by) else {
+                    return no("Open a thread first.");
+                };
+                if matches!(route.levels.as_slice(), [(_, _, true)]) {
+                    let name = route.name;
+                    return (Do::Nothing, format!("Route {name} does not say which efforts its model takes."));
+                }
+                match self.levels(args).get(self.pick) {
+                    Some(l) if l.2 => (Do::Nothing, format!("{} is what counts now · ↑ ↓ choose", l.0)),
+                    Some((level, note, _)) => {
+                        let what = if who.is_empty() { "the next thread" } else { "this thread" };
+                        let hint = if level == UNPINNED {
+                            format!("Enter takes the pin off: {what} goes by its route, effort {note}")
+                        } else {
+                            format!("Enter pins {what} to effort {level}, also with another model, until you change it")
+                        };
+                        (Do::Act(Act::Effort { who, level: level.clone() }), hint)
+                    }
+                    None => {
+                        let all: Vec<&str> = route.levels.iter().map(|l| l.0.as_str()).collect();
+                        (Do::Nothing, format!("{} takes effort {}.", route.name, all[1..].join(", ")))
+                    }
+                }
+            }
             "report" => (
                 Do::Show(Place::Report),
                 format!("Enter shows what happened since {}", view::clock(self.since, self.m.now)),
@@ -1492,6 +1526,11 @@ impl App {
     fn up(&mut self, by: isize) {
         if let Some(part) = self.line().strip_prefix("/model") {
             let n = self.routes(part).len();
+            self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
+            return;
+        }
+        if let Some(part) = self.line().strip_prefix("/effort") {
+            let n = self.levels(part).len();
             self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
             return;
         }
@@ -1805,6 +1844,13 @@ impl App {
         all
     }
 
+    /// The efforts he can choose from, what is to be said of each, and which one counts.
+    fn levels(&self, part: &str) -> Vec<(String, String, bool)> {
+        let mut all = self.routes("").into_iter().find(|r| r.goes_by).map_or(Vec::new(), |r| r.levels);
+        all.retain(|l| l.0.starts_with(part.trim()));
+        all
+    }
+
     /// Only what was painted as marked. `paint` marks the first; if the marked one is gone, none is.
     fn chosen(&self, found: &[(Row, Target)]) -> Option<usize> {
         found.iter().position(|(_, t)| Some(t) == self.picked.as_ref())
@@ -1881,6 +1927,17 @@ impl App {
             }
             return out;
         }
+        if let Some(part) = line.strip_prefix("/effort") {
+            let row = |(i, (level, note, _)): (usize, (String, String, bool))| {
+                let row = vec![(S::Plain, "  ".to_string()), (S::Plain, level), (S::Dim, format!("  {note}"))];
+                if i == self.pick {
+                    selected(row, false)
+                } else {
+                    row
+                }
+            };
+            return self.levels(part).into_iter().enumerate().map(row).collect();
+        }
         if let Some(query) = line.strip_prefix("/search ").filter(|q| !q.trim().is_empty()) {
             let found = self.found(query);
             let most = (self.term.h / 3).clamp(3, 9);
@@ -1944,14 +2001,21 @@ impl App {
     /// Below everything: the model, the cost so far and how full the context is or, where a new
     /// thread would begin, the model it would begin with.
     fn standing(&self) -> Vec<Row> {
-        let (w, rows) = (self.term.w.saturating_sub(3).min(110), if self.term.h >= 20 { 4 } else { 1 });
+        let (w, rows) = (
+            self.term.w.saturating_sub(3).min(110),
+            match self.term.h {
+                20.. => 4,
+                12.. => 2,
+                _ => 1,
+            },
+        );
         if self.term.h < 8 {
             return Vec::new();
         }
         if let Some(a) = self.model_of() {
             return view::standing(&self.m, a, w, rows);
         }
-        let new = self.routes("").into_iter().find(|r| r.current);
+        let new = self.routes("").into_iter().find(|r| r.goes_by);
         let mut out =
             new.map_or(Vec::new(), |r| wrap_row(&vec![(S::Dim, format!("new threads: {} · {}", r.name, r.about))], w));
         out.truncate(rows);
