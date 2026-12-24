@@ -2,7 +2,7 @@
 """Drives the application's interface in a real terminal (a private tmux server) with a pretend world
 behind it, and checks what is on the screen. What Skein itself delivers is checked in `real.py`.
 
-usage: check.py [EXPORT.json ...]     exports of real threads, from `skein export --thread DIR`
+usage: check.py [FILE ...]     real threads, from `skein open NAME --json`
 """
 from concurrent.futures import ThreadPoolExecutor
 import json, os, random, re, shutil, subprocess, sys, tempfile, time, unicodedata
@@ -28,6 +28,45 @@ def ok(name, cond, detail=""):
         failed.append(name)
         if detail:
             print("      " + str(detail).replace("\n", "\n      ")[:3000])
+
+
+def told(records):
+    """Records in short, as the event lines `skein open NAME --json` prints. What is an event already stays."""
+    out, model = [], None
+    for r in records:
+        e = r.get("effect", {})
+        o = r.get("outcome", {})
+        if "event" in r:
+            out.append(r)
+        elif r["kind"] == "open":
+            out.append({"event": "began", "role": None})
+        elif r["kind"] == "say":
+            out.append({"event": "said", "text": r["text"]})
+        elif e.get("effect") == "model":
+            now = (e["params"]["model"], e["base_url"])
+            if now != model:
+                out.append({"event": "model", "model": now[0], "base_url": now[1]})
+            model = now
+            out.append({"event": "request", "id": r["id"], "payer": "not_recorded"})
+        elif e.get("effect") == "tool":
+            args = json.loads(e["function"]["arguments"])
+            out.append({"event": "tool", "id": r["id"], "name": e["function"]["name"], "argument": args.get("command") or args.get("path")})
+        elif o["outcome"] == "model":
+            bill = o["billing"]
+            cost = {"kind": bill["status"], **({"picos": bill["cost_picos"]} if "cost_picos" in bill else {})}
+            out += [{"event": "reply", "id": r["id"], "ms": r["duration_ms"], "text": o["text"], "cost": cost}, {"event": "finished"}]
+        else:
+            c = json.loads(o["content"])
+            text = next((c[k] for k in ("output", "content", "stdout") if k in c), "")
+            cut = max(c.get("file_size", 0) - c.get("bytes_read", 0), 1) if c.get("truncated") else 0
+            end = o["error"] or (f"exit {c['exit_code']}" if "exit_code" in c else "ok")
+            out.append({"event": "tool_end", "id": r["id"], "ms": r["duration_ms"], "ok": not o["error"] and not c.get("exit_code"), "end": end, "output": text, "omitted_bytes": cut})
+    return "".join(json.dumps({"v": 1, "thread": "0" * 32, **e}) + "\n" for e in out)
+
+
+def keep(file, records):
+    with open(file, "w") as f:
+        f.write(told(records))
 
 
 class T:
@@ -290,17 +329,17 @@ def hostile():
         {"kind": "receipt", "id": text, "duration_ms": 5, "outcome": {"outcome": "model", "text": text, "billing": {"status": "unknown", "reason": "x"}}}]
     tool = [{"kind": "intent", "id": "t", "effect": {"effect": "tool", "function": {"name": evil, "arguments": "{}"}}},
             {"kind": "receipt", "id": "t", "duration_ms": 5, "outcome": {"outcome": "tool", "ran": True, "error": evil, "content": json.dumps({"stdout": evil})}}]
-    doc = {"skein_export": 1, "format": 2, "tail": "clean", "records": [{"kind": "open", "unix_ms": 1}, {"kind": "say", "text": evil}] + say("model-a", evil) + tool + say("model-b", "b")}
+    doc = [{"kind": "open"}, {"kind": "say", "text": evil}] + say("model-a", evil) + tool + say("model-b", "b")
     t = T(90, 30, shell=True)
     f = t.dir + "/evil.json"
-    json.dump(doc, open(f, "w"))
+    keep(f, doc)
     code, out = t.cli("read", f)
     ok("a hostile thread cannot steer the terminal", code == 0 and not re.search(r"[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e\u061c]", out), repr(out)[:600])
     ok("nor speak in Skein's place", not re.search(r"(?m)^\? forged", out), out)
     ok("a change of model in a thread is shown", "model-b" in out and "model-a" in out, out)
     # A wide end of a command on a narrow screen: the terminal itself never has to break a line.
     wide = [{**tool[0], "id": "w"}, {**tool[1], "id": "w", "outcome": {"outcome": "tool", "ran": True, "error": "? forged " * 7, "content": "{}"}}]
-    json.dump({**doc, "records": doc["records"] + wide}, open(f, "w"))
+    keep(f, doc + wide)
     n = T(16, 24, f"real {f}")
     n.key("Enter", wait=0.5)
     joined = n.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", "t").split("\n")
@@ -308,18 +347,19 @@ def hostile():
     ok("16 columns: no line is broken by the terminal, none starts with a forged mark", "forged" in "".join(joined) and max(map(len, joined)) <= 16 and not any(l.startswith("? f") for l in joined), "\n".join(joined))
     n.close()
     odd = " ".join(["e\u0301" * 30, "\u4e2d" * 20, "\U0001f986" * 20, "\u2713\u0301" * 30, "a\u202e" * 30])
-    json.dump({**doc, "records": doc["records"] + say("m", odd)}, open(f, "w"))
+    keep(f, doc + say("m", odd))
     cols = lambda l: sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l)
     for ascii in ("", "1"):
         out = subprocess.run([BIN, "read", f], env={**t.env, "COLUMNS": "24", "SKEIN_ASCII": ascii}, capture_output=True, text=True).stdout
         ok(f"wide, joined and replaced characters stay within 24 columns{' in ASCII' if ascii else ''}", len(out) > 200 and max(map(cols, out.split("\n"))) <= 24, out)
-    for what, extra in [("a second receipt", say("m", "b")[1:]), ("a receipt for nothing", [{**say("m", "z")[1]}]), ("a second request", say("m", "b")[:1])]:
-        json.dump({**doc, "records": doc["records"] + extra}, open(f, "w"))
+    for what, line in [("another version", {"v": 2, "event": "finished"}), ("an unknown event", {"event": "danced"}), ("an unknown cost", {"event": "reply", "id": "z", "text": "", "cost": {"kind": "cheap"}}),
+                       ("a sum left out", {"event": "reply", "id": "z", "text": "", "cost": {"kind": "settled"}}), ("a command without its end", {"event": "tool_end", "id": "t", "ok": True, "output": "", "omitted_bytes": 0})]:
+        keep(f, doc + [line])
         code, out = t.cli("read", f)
-        ok(f"{what} in an export is refused, not counted", code == 2 and "$" not in out, out)
-    json.dump({**doc, "records": []}, open(f, "w"))
+        ok(f"{what} is refused, not guessed at", code == 2 and "$" not in out, out)
+    keep(f, [])
     code, out = t.cli("read", f)
-    ok("an empty thread is an error, not a crash", code == 2 and "no records" in out, out)
+    ok("an empty thread is an error, not a crash", code == 2 and "nothing was said" in out, out)
     folder = tempfile.mkdtemp(prefix="skein-check-")
     os.mkdir(folder + "/.git")
     open(folder + "/big.rs", "w").write("x" * 2_000_001 + " unfindable\n")
@@ -456,7 +496,7 @@ def following():
     records += [{"kind": "intent", "id": "m", "effect": {"effect": "model", "base_url": "http://x", "params": {"model": "m"}}},
                 {"kind": "receipt", "id": "m", "duration_ms": 5, "outcome": {"outcome": "model", "text": text, "billing": {"status": "unknown", "reason": "x"}}}]
     f = folder + "/thread.json"
-    json.dump({"skein_export": 1, "format": 2, "tail": "clean", "records": records}, open(f, "w"))
+    keep(f, records)
 
     t = T(100, 30, f"real {f}", env=f"cd {folder};")
     flat = lambda: " ".join(t.screen().split())
@@ -532,7 +572,7 @@ def following():
     def thread(steps, text):
         end = [{"kind": "intent", "id": "m", "effect": {"effect": "model", "base_url": "http://x", "params": {"model": "m"}}},
                {"kind": "receipt", "id": "m", "duration_ms": 5, "outcome": {"outcome": "model", "text": text, "billing": {"status": "unknown", "reason": "x"}}}]
-        json.dump({"skein_export": 1, "format": 2, "tail": "clean", "records": [{"kind": "open", "unix_ms": 1}, {"kind": "say", "text": "Where?"}] + sum(steps, []) + end}, open(f, "w"))
+        keep(f, [{"kind": "open"}, {"kind": "say", "text": "Where?"}] + sum(steps, []) + end)
         r = subprocess.run([BIN, "refs", "--file", f], env={**t.env, "COLUMNS": "200"}, cwd=folder, capture_output=True, text=True)
         return r.returncode, r.stdout + r.stderr
 

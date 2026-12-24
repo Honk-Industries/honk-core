@@ -314,17 +314,18 @@ def main():
         r = subprocess.run([alone + "/skein-app", "desk"], env=h.env, capture_output=True, text=True)
         ok(f"an assignment without {gone} is refused", r.returncode == 2 and gone in r.stderr and not r.stdout, r)
     json.dump({"skein_desk": 1, "assignments": [row]}, open(alone + "/desk", "w"))
-    json.dump({**row, "skein_open": 1}, open(alone + "/x", "w"))
+    stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
+    open(alone + "/x", "w").write(check.told([{"kind": "open"}, {"kind": "say", "text": "q"}]))
     open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = desk ] && exec cat {alone}/desk\nexec cat {alone}/$2\n")
     r = subprocess.run([alone + "/skein-app", "open", "x"], env=h.env, capture_output=True, text=True)
-    ok("a conversation without its records is refused", r.returncode == 2 and "records" in r.stderr and not r.stdout, r)
+    ok("a conversation that does not say how it stands is refused", r.returncode == 2 and "another version" in r.stderr and not r.stdout, r)
 
     # Records as odd as a journal can hold: a plan and a paid route, a time far ahead, sums too large.
     model = lambda i, api: {"kind": "intent", "id": i, "effect": {"effect": "model", "api": api, "base_url": "http://x", "params": {"model": "m"}}}
     done = lambda i, bill, ms=5: {"kind": "receipt", "id": i, "duration_ms": ms, "outcome": {"outcome": "model", "status": "completed", "text": f"answer {i}", "tool_calls": [], "billing": bill}}
     say = lambda t: {"kind": "say", "text": t}
     odd = {
-        "mixed": [say("q"), model("a", "responses"), done("a", {"status": "not_metered"}), say("r"), model("b", "chat")],
+        "mixed": [say("q"), model("a", "responses"), done("a", {"status": "not_metered"}), say("r"), model("b", "chat"), {"event": "lost", "id": "b", "cost": {"kind": "unknown"}}, {"event": "stopped", "reason": "broke_off", "why": "x"}],
         "ahead": [say("q"), model("a", "chat"), done("a", {"status": "settled", "cost_picos": 2**63}, 2**63), say("r"), model("b", "chat"), done("b", {"status": "settled", "cost_picos": 2**63}, 2**63)],
         "guess": [say("q"), model("a", "chat"), done("a", {"status": "settled", "cost_picos": 2**63}, 1500)] + [x for i in "bcd" for x in (say(i), model(i, "chat"), done(i, {"status": "unknown", "reason": "x"}, 1500))],
         "quick": [say("q"), {"kind": "intent", "id": "t", "effect": {"effect": "tool", "function": {"name": "exec", "arguments": json.dumps({"command": "ls"})}}}, {"kind": "receipt", "id": "t", "duration_ms": 0, "outcome": {"outcome": "tool", "ran": True, "error": None, "content": json.dumps({"exit_code": 0, "output": "x"})}}, model("a", "chat"), done("a", {"status": "unknown", "reason": "x"})],
@@ -333,7 +334,7 @@ def main():
     rows = [{**row, "name": n, "began_unix_ms": i + 1} for i, n in enumerate(odd)]
     json.dump({"skein_desk": 1, "assignments": rows}, open(alone + "/desk", "w"))
     for r, (n, records) in zip(rows, odd.items()):
-        json.dump({**r, "skein_open": 1, "export": {"skein_export": 1, "format": 2, "tail": "clean", "records": [{"kind": "open", "unix_ms": 1}] + records}}, open(f"{alone}/{n}", "w"))
+        open(f"{alone}/{n}", "w").write(check.told([{"kind": "open"}] + records) + stands(r))
     open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = desk ] && exec cat {alone}/desk\nexec cat {alone}/$2\n")
     app = lambda *a: subprocess.run([alone + "/skein-app", *a], env=h.env, capture_output=True, text=True)
     cost = " ".join(app("cost", "mixed").stdout.split())
@@ -352,11 +353,11 @@ def main():
 
     # A slow reading for a search ends after a newer one of the same conversation.
     old, new = {**row, "name": "x"}, {**row, "name": "x", "answer": "NEWER", "changed_unix_ms": 2}
-    export = lambda *r: {"skein_export": 1, "format": 2, "tail": "clean", "records": [{"kind": "open", "unix_ms": 1}, say("q"), model("a", "chat"), done("a", {"status": "unknown", "reason": "x"}), *r]}
+    talk = lambda *r: check.told([{"kind": "open"}, say("q"), model("a", "chat"), done("a", {"status": "unknown", "reason": "x"}), *r])
     more = [say("r"), model("b", "chat"), {**done("b", {"status": "unknown", "reason": "x"}), "outcome": {"outcome": "model", "status": "completed", "text": "NEWER", "tool_calls": [], "billing": {"status": "unknown", "reason": "x"}}}]
     json.dump({"skein_desk": 1, "assignments": [old]}, open(alone + "/desk", "w"))
-    json.dump({**old, "skein_open": 1, "export": export()}, open(alone + "/old", "w"))
-    json.dump({**new, "skein_open": 1, "export": export(*more)}, open(alone + "/new", "w"))
+    open(alone + "/old", "w").write(talk() + stands(old))
+    open(alone + "/new", "w").write(talk(*more) + stands(new))
     open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = desk ] && exec cat desk\nmkdir once 2>/dev/null && {{ sleep 1.5; exec cat old; }}\nexec cat new\n")
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")

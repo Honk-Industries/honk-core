@@ -1,180 +1,194 @@
-//! Real threads, from what Skein prints of them. Reads only, and only what it is given.
-//! The journal has no time for single records, only the beginning of the thread and how long each
-//! step took. Times shown for a real thread are the sum of these and leave out any pauses.
+//! Real threads, from the event lines Skein prints of them. What a reply cost, what was lost and how
+//! it ended is worked out there. Here it only gets the shape the pages need.
+//! Older threads have no time for single records. Times shown for those are the sum of what each
+//! step took and leave out any pauses.
 
-use crate::event::{now, UNKNOWN_END, Cost, Ev, Event, Ms};
+use crate::event::{Cost, Ev, Event, Ms, UNKNOWN_END};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
 
-enum Call {
-    Command,
-    Request { plan: bool },
+pub const VERSION: u64 = 1;
+
+/// One conversation, line by line.
+pub struct Story {
+    name: String,
+    at: Ms,
+    pub events: Vec<Event>,
+    /// Where its `Open` stands, once something was said.
+    open: Option<usize>,
+    role: String,
+    folder: String,
+    reach: String,
+    route: Option<String>,
+    /// The model and address that answer, as last told.
+    answers: Option<(String, String)>,
+    said: usize,
 }
 
-/// `play`: begin now instead of when it happened, this many times faster, and write replies out
-/// at the pace their length and duration give. `working`: it has not ended yet.
-pub fn events(v: &Value, name: &str, play: Option<(Ms, u64)>, working: bool) -> Result<Vec<Event>, String> {
-    if v["skein_export"] != 1 || v["format"] != 2 {
-        return Err("only the current export format can be shown here".into());
+/// A home folder is written as `~`.
+pub fn short(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    match path.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+        _ => path.to_string(),
     }
-    let records = v["records"].as_array().filter(|r| !r.is_empty()).ok_or("the export has no records")?;
-    let mut out: Vec<Event> = Vec::new();
-    let (mut at, mut calls, mut n) = (0, HashMap::new(), 0);
-    let mut push = |at: u64, ev: Ev| out.push(Event { at, who: name.into(), ev });
-    let (mut asked, mut answered) = (HashSet::new(), HashSet::new());
-    let speed = play.map_or(1, |p| p.1.max(1));
-    // Whether a piece of work was begun, and whether it came to an answer or to an error.
-    let (mut opened, mut busy, mut over) = (false, false, false);
-    let mut route = String::from("route not recorded yet");
-    let named = |r: &Value| r["effect"]["params"]["model"].as_str().map(|m| format!("{m} at {}", r["effect"]["base_url"].as_str().unwrap_or("an unknown address")));
-    if let Some(first) = records.iter().find_map(named) {
-        // The first model asked. What was said before it was said to nobody in particular.
-        route = first;
+}
+
+/// What has to be there. Left out in silence, it would be shown as something it is not.
+fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
+    v[k].as_str().ok_or_else(|| format!("`skein` said nothing this program understands about {k:?} of an event"))
+}
+
+fn number(v: &Value, k: &str) -> Result<u64, String> {
+    v[k].as_u64().ok_or_else(|| format!("`skein` said nothing this program understands about {k:?} of an event"))
+}
+
+fn cost(v: &Value) -> Result<Cost, String> {
+    Ok(match text(v, "kind")? {
+        "settled" => Cost::Settled(v["picos"].as_u64().or_else(|| v["picos"].as_str()?.parse().ok()).ok_or("`skein` named a cost without a sum")?),
+        "zero" => Cost::Settled(0),
+        "not_metered" => Cost::NotMetered,
+        "unknown" => Cost::Unknown,
+        other => return Err(format!("`skein` named a cost this program does not know: {other}")),
+    })
+}
+
+impl Story {
+    /// `began`: when, for threads that do not say it themselves.
+    pub fn new(name: &str, began: Ms) -> Self {
+        Self { name: name.into(), at: began, events: Vec::new(), open: None, role: String::new(), folder: String::new(), reach: String::new(), route: None, answers: None, said: 0 }
     }
-    let lost = |calls: &mut HashMap<String, Call>, at: u64, push: &mut dyn FnMut(u64, Ev)| {
-        let any = !calls.is_empty();
-        for (id, call) in calls.drain() {
-            let what = match call {
-                Call::Command => {
-                    push(at, Ev::ToolEnd { id, end: UNKNOWN_END.into(), ok: false, out: Vec::new(), cut: 0, ms: 0 });
-                    "a command was started"
-                }
-                Call::Request { plan } => {
-                    push(at, Ev::Reply { id, cost: if plan { Cost::NotMetered } else { Cost::Unknown }, tin: None, cached: None, tout: None });
-                    "a request was sent"
-                }
-            };
-            push(at, Ev::Lost(format!("{what}, and nothing is recorded about how it ended.")));
+
+    pub fn put(&mut self, ev: Ev) {
+        self.events.push(Event { at: self.at, who: self.name.clone(), ev });
+    }
+
+    /// One line, except those that say how things stand.
+    pub fn hear(&mut self, v: &Value) -> Result<(), String> {
+        if v["v"] != VERSION {
+            return Err("this `skein` is another version than its application".into());
         }
-        any
-    };
-    let ends = |lost: bool| Ev::Stopped(if lost { "nothing went on from there" } else { "it ended before there was an answer" }.into());
-    let role = records[0]["role"].as_str().map_or("no role recorded".to_string(), |r| format!("role {r}"));
-    for r in records {
-        let id = r["id"].as_str().unwrap_or("").to_string();
-        // Work went on without a receipt for the step before: that one is lost.
-        let gone = (r["kind"] == "say" || r["effect"]["effect"] == "model") && lost(&mut calls, at, &mut push);
-        match r["kind"].as_str() {
-            Some("open") => at = play.map_or(r["unix_ms"].as_u64().unwrap_or(0).min(now()), |p| p.0),
-            Some("say") => {
-                let text = r["text"].as_str().unwrap_or("").to_string();
-                if busy && !over {
-                    push(at, ends(gone));
-                }
-                if opened {
-                    push(at, Ev::Turn);
-                    n += 1;
-                    push(at, Ev::Heard { id: format!("say{n}"), text });
-                } else {
-                    push(at, Ev::Open { title: text, role: role.clone(), route: format!("first asked: {route}"), reach: role.clone(), question: None, timed: false });
-                    push(at, Ev::Turn);
-                }
-                (opened, busy, over) = (true, true, false);
+        let ms = v["ms"].as_u64().unwrap_or(0);
+        // A clock that was set back does not turn the conversation round.
+        self.at = v["at"].as_u64().map_or(self.at.saturating_add(ms), |at| at.max(self.at));
+        match text(v, "event")? {
+            "began" => {
+                self.role = v["role"].as_str().map_or("no role recorded".into(), |r| format!("role {r}"));
+                self.reach.clone_from(&self.role);
             }
-            Some("intent") if !asked.insert(id.clone()) => return Err(format!("the export asks twice under the same number: {}", crate::text::one_line(&id))),
-            Some("receipt") if !asked.contains(&id) || !answered.insert(id.clone()) => return Err(format!("the export has a receipt for nothing that was asked, or a second one: {}", crate::text::one_line(&id))),
-            Some("intent") if r["effect"]["effect"] == "tool" => {
-                let f = &r["effect"]["function"];
-                let args: Value = serde_json::from_str(f["arguments"].as_str().unwrap_or("")).unwrap_or_default();
-                let (verb, arg) = match f["name"].as_str() {
-                    Some("exec") => ("ran", args["command"].as_str()),
-                    Some("read") => ("read", args["path"].as_str()),
-                    _ => ("used", f["name"].as_str()),
+            "terms" => self.terms(v)?,
+            "model" => {
+                let now = (text(v, "model")?.to_string(), text(v, "base_url")?.to_string());
+                if self.answers.as_ref() != Some(&now) {
+                    let words = format!("{} at {}", now.0, now.1);
+                    match self.open.filter(|_| self.answers.is_none()) {
+                        // The first one asked. What was said before it was said to nobody in particular.
+                        Some(i) => {
+                            if let Ev::Open { route, .. } = &mut self.events[i].ev {
+                                *route = format!("first asked: {words}");
+                            }
+                        }
+                        None => self.put(Ev::Route(words)),
+                    }
+                    self.answers = Some(now);
+                }
+            }
+            "said" => self.words(v)?,
+            "request" => self.put(Ev::Request { id: text(v, "id")?.into(), hold: 0 }),
+            "reply" => {
+                let count = |k: &str| v[k].as_u64();
+                let reply = Ev::Reply { id: text(v, "id")?.into(), cost: cost(&v["cost"])?, tin: count("tokens_in"), cached: count("tokens_cached"), tout: count("tokens_out") };
+                self.put(reply);
+                let words = text(v, "text")?;
+                if !words.trim().is_empty() {
+                    self.put(Ev::Text(words.into()));
+                }
+            }
+            "tool" => {
+                let name = text(v, "name")?;
+                let (verb, arg) = match name {
+                    "exec" => ("ran", v["argument"].as_str().unwrap_or("?")),
+                    "read" => ("read", v["argument"].as_str().unwrap_or("?")),
+                    _ => ("used", name),
                 };
-                calls.insert(id.clone(), Call::Command);
-                push(at, Ev::Tool { id, verb: verb.into(), arg: arg.unwrap_or("?").into() });
+                self.put(Ev::Tool { id: text(v, "id")?.into(), verb: verb.into(), arg: arg.into() });
             }
-            Some("intent") if r["effect"]["effect"] == "model" => {
-                if let Some(now) = named(r).filter(|n| *n != route) {
-                    route = now.clone();
-                    push(at, Ev::Route(now));
-                }
-                // Only a plan is spoken to in this format (`ADR-0009`), so nothing was billed.
-                calls.insert(id.clone(), Call::Request { plan: r["effect"]["api"] == "responses" });
-                over = false;
-                push(at, Ev::Request { id, hold: 0 });
+            "tool_end" => {
+                let ok = v["ok"].as_bool().ok_or("`skein` did not say whether a command succeeded")?;
+                let out = text(v, "output")?.lines().map(str::to_string).collect();
+                self.put(Ev::ToolEnd { id: text(v, "id")?.into(), end: text(v, "end")?.into(), ok, out, cut: number(v, "omitted_bytes")?, ms });
             }
-            Some("receipt") => {
-                let ms = r["duration_ms"].as_u64().unwrap_or(0);
-                let (began, o) = (at, &r["outcome"]);
-                at = at.saturating_add(ms / speed);
-                if let (Some(_), Some(t)) = (play, o["text"].as_str().filter(|t| t.len() > 1)) {
-                    // The first third is spent waiting for the first word.
-                    let parts = (t.len() / 24).clamp(1, 400);
-                    let (from, span) = (began + ms / speed / 3, ms / speed * 2 / 3);
-                    for i in 1..parts {
-                        let mut end = t.len() * i / parts;
-                        while !t.is_char_boundary(end) {
-                            end += 1;
-                        }
-                        push(from + span * i as u64 / parts as u64, Ev::Partial(t[..end].to_string()));
-                    }
-                }
-                let o = &r["outcome"];
-                calls.remove(&id);
-                match o["outcome"].as_str() {
-                    Some("model") => {
-                        let b = &o["billing"];
-                        let picos = b["cost_picos"].as_u64().or_else(|| b["cost_picos"].as_str().and_then(|s| s.parse().ok()));
-                        let cost = match (b["status"].as_str(), picos) {
-                            (Some("not_metered"), _) => Cost::NotMetered,
-                            (Some("settled"), Some(p)) => Cost::Settled(p),
-                            (Some("verified_zero"), _) => Cost::Settled(0),
-                            _ => Cost::Unknown,
-                        };
-                        // What was never sent took nothing.
-                        let t = |k: &str| o[k].as_u64().or((o["status"] == "not_sent").then_some(0));
-                        push(at, Ev::Reply { id: id.clone(), cost, tin: t("prompt_tokens"), cached: t("cached_tokens"), tout: t("completion_tokens") });
-                        if let Some(text) = o["text"].as_str().filter(|t| !t.trim().is_empty()) {
-                            push(at, Ev::Text(text.into()));
-                        }
-                        let whole = o["status"].as_str().is_none_or(|s| s == "completed");
-                        let said = o["error"].as_str().filter(|e| !e.is_empty());
-                        if said.is_some() || !whole {
-                            let why = match (o["http_status"].as_u64().filter(|_| o["status"] == "refused"), said) {
-                                (Some(n), Some(e)) => format!("The provider refused the request, HTTP {n}: {e}"),
-                                (Some(n), None) => format!("The provider refused the request, HTTP {n}"),
-                                (None, e) => e.unwrap_or("The last request gave no usable reply.").into(),
-                            };
-                            push(at, Ev::Failed { why, way: "The thread is kept.".into() });
-                            over = true;
-                        } else if o["tool_calls"].as_array().is_none_or(Vec::is_empty) {
-                            push(at, Ev::Done);
-                            over = true;
-                        }
-                    }
-                    Some("tool") => {
-                        let c: Value = o["content"].as_str().and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
-                        let code = c["exit_code"].as_i64();
-                        let err = o["error"].as_str();
-                        let end = err.map(str::to_string).or(code.map(|c| format!("exit {c}"))).unwrap_or_else(|| "ok".into());
-                        let text = ["stdout", "stderr", "output", "content"].iter().filter_map(|k| c[*k].as_str()).collect::<Vec<_>>().join("\n");
-                        let out = text.lines().map(str::to_string).collect();
-                        // Commands say how much was left out, a read says that it stopped.
-                        let left = c["file_size"].as_u64().unwrap_or(0).saturating_sub(c["bytes_read"].as_u64().unwrap_or(0)).max(1);
-                        let cut = c["omitted_bytes"].as_u64().unwrap_or(if c["truncated"] == true { left } else { 0 });
-                        push(at, Ev::ToolEnd { id, end, ok: err.is_none() && code.unwrap_or(0) == 0, out, cut, ms });
-                    }
-                    Some("renewal") => {
-                        if let Some(e) = o["error"].as_str() {
-                            push(at, Ev::Failed { why: e.into(), way: "The thread is kept.".into() });
-                            over = true;
-                        }
-                    }
-                    _ => {}
-                }
+            "lost" => {
+                let id = text(v, "id")?.to_string();
+                let what = if v["cost"].is_null() {
+                    self.put(Ev::ToolEnd { id, end: UNKNOWN_END.into(), ok: false, out: Vec::new(), cut: 0, ms: 0 });
+                    "a command was started"
+                } else {
+                    self.put(Ev::Reply { id, cost: cost(&v["cost"])?, tin: None, cached: None, tout: None });
+                    "a request was sent"
+                };
+                self.put(Ev::Lost(format!("{what}, and nothing is recorded about how it ended.")));
             }
-            _ => {}
+            "failed" => {
+                // It begins inside a sentence for the shell, and stands alone here.
+                let why = text(v, "why")?;
+                let why = why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect();
+                self.put(Ev::Failed { why, way: "The thread is kept.".into() });
+            }
+            "stopped" => self.put(Ev::Stopped(text(v, "why")?.into())),
+            "finished" => self.put(Ev::Done),
+            "renewed" => {}
+            other => return Err(format!("this `skein` tells of {other:?}, which its application does not know")),
         }
+        Ok(())
     }
-    if busy && !working {
-        let gone = lost(&mut calls, at, &mut push);
-        if gone || !over {
-            push(at, ends(gone));
+
+    /// What the thread goes by from here on.
+    fn terms(&mut self, v: &Value) -> Result<(), String> {
+        let reads: Vec<String> = v["reads"].as_array().ok_or("`skein` did not say what commands may read")?.iter().filter_map(Value::as_str).map(short).collect();
+        let sees = if reads.is_empty() { "sees no files".into() } else { format!("can read {}", reads.join(", ")) };
+        let payer = match text(v, "payer")? {
+            "plan" => "on your plan",
+            "metered" => "paid per request",
+            "local" => "on this computer",
+            _ => "who pays is not recorded",
+        };
+        let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
+        let route = format!("{model} · {payer}");
+        let reach = format!("{} · in {folder} · {sees}", self.role);
+        let moved = folder != self.folder;
+        (self.folder, self.reach) = (folder, reach.clone());
+        self.answers = Some((model.into(), text(v, "base_url")?.into()));
+        if self.open.is_some() {
+            if self.route.as_ref() != Some(&route) {
+                self.put(Ev::Route(route.clone()));
+            }
+            if moved {
+                self.put(Ev::Moved { folder: self.folder.clone(), reach });
+            }
         }
+        self.route = Some(route);
+        Ok(())
     }
-    if !opened {
-        return Err("nothing was said in this thread".into());
+
+    fn words(&mut self, v: &Value) -> Result<(), String> {
+        let mut words = text(v, "text")?.to_string();
+        if let Some(p) = v["piped"].as_str() {
+            words += &format!("\n\n[{} bytes came through a pipe with this]", p.len());
+        }
+        if v["by"] == "piped" {
+            words += "\n\n[this came through a pipe]";
+        }
+        if self.open.is_some() {
+            self.put(Ev::Turn);
+            self.said += 1;
+            let id = format!("say{}", self.said);
+            self.put(Ev::Heard { id, text: words });
+        } else {
+            self.open = Some(self.events.len());
+            let route = self.route.clone().unwrap_or("route not recorded yet".into());
+            self.put(Ev::Open { title: words, role: self.role.clone(), route, reach: self.reach.clone(), question: None, timed: v["at"].is_u64() });
+            self.put(Ev::Turn);
+        }
+        Ok(())
     }
-    Ok(out)
 }

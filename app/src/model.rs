@@ -118,6 +118,7 @@ pub enum Entry {
     /// `steer`: said while the work was under way.
     You { text: String, steer: bool },
     Route(String),
+    Moved(String),
     Lost(String),
     Prose(String),
     Tool { id: String, verb: String, arg: String, end: Option<(String, bool)>, out: Vec<String>, cut: u64, ms: Ms },
@@ -408,6 +409,10 @@ impl Model {
             Ev::Route(r) => {
                 a.route = r.clone();
                 put(a, Entry::Route(r.clone()));
+            }
+            Ev::Moved { folder, reach } => {
+                a.reach.clone_from(reach);
+                put(a, Entry::Moved(folder.clone()));
             }
             Ev::Partial(t) => a.partial = Some(t.clone()),
             Ev::Text(t) => {

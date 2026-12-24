@@ -13,7 +13,7 @@ use skein_app::event::{self, now, Act, Ev, World};
 use skein_app::model::{self, Agent, Entry, Model, State};
 use skein_app::shell::{columns, page, show};
 use skein_app::text::{self, S};
-use skein_app::{app, code, real, term, view};
+use skein_app::{app, code, term, view};
 use std::io::{IsTerminal, Read};
 
 const SHELL: &str = "\
@@ -89,14 +89,14 @@ fn run(args: &[String]) -> Result<i32, String> {
                 files => (None, files),
             };
             if files.is_empty() {
-                return Err("which files? make them with: skein export --thread DIR > FILE".into());
+                return Err("which files? make them with: skein open NAME --json > FILE".into());
             }
             let mut all = Vec::new();
             let mut last = String::new();
             for f in files {
                 let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
                 last = std::path::Path::new(f).file_stem().map_or("thread".into(), |s| app::slug(&s.to_string_lossy(), 24));
-                all.extend(real::events(&file::parse(&text)?, &last, speed.map(|s| (now(), s)), false).map_err(|e| format!("{f}: {e}"))?);
+                all.extend(file::events(&text, &last, speed.map(|s| (now(), s))).map_err(|e| format!("{f}: {e}"))?.0);
             }
             // Its own small world, so that the pretend morning is left alone.
             let mut world = Pretend::open(Pretend::default_dir().join("real"), None)?;

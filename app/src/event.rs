@@ -78,6 +78,8 @@ pub enum Ev {
     Draft(String),
     /// From here on another model answers.
     Route(String),
+    /// From here on it is about another folder.
+    Moved { folder: String, reach: String },
     Text(String),
     Tool { id: String, verb: String, arg: String },
     ToolEnd { id: String, end: String, ok: bool, out: Vec<String>, cut: u64, ms: Ms },

@@ -2,7 +2,8 @@
 //! nothing here can change one.
 
 use crate::event::{now, Act, Did, Ev, Event, Fact, Ms, World};
-use crate::{real, term};
+use crate::real::{self, Story};
+use crate::term;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -60,27 +61,28 @@ impl Skein {
     }
 }
 
-fn ask(program: &Path, args: &[&str]) -> Result<Value, String> {
+fn ask(program: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
     let out = Command::new(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("{}: {e}", program.display()))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
         return Err(crate::text::one_line(why.trim().trim_start_matches("ERROR: ")));
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("skein {} did not print what this program understands: {e}", args.join(" ")))
+    let lines = serde_json::Deserializer::from_slice(&out.stdout).into_iter::<Value>();
+    lines.collect::<Result<_, _>>().map_err(|e| format!("skein {} did not print what this program understands: {e}", args.join(" ")))
 }
 
 fn open(program: &Path, name: &str) -> Result<Assignment, String> {
-    let v = ask(program, &["open", name, "--json"])?;
-    if v["skein_open"] != 1 {
-        return Err("this `skein` is another version than its application".into());
+    let mut lines = ask(program, &["open", name, "--json"])?;
+    // The last one says how it stands.
+    let state = lines.pop().filter(|v| v["v"] == real::VERSION && v["event"] == "state").ok_or("this `skein` is another version than its application")?;
+    let mut a = assignment(&state)?;
+    let mut story = Story::new(name, a.began);
+    // Text that is still being written is not on record, and this page does not follow it.
+    for v in lines.iter().filter(|v| v["event"] != "partial") {
+        story.hear(v)?;
     }
-    let mut a = assignment(&v)?;
-    let mut events = match v.get("export").ok_or("`skein` said nothing about the records of an assignment")? {
-        Value::Null => a.known(),
-        // Before anything was said there is nothing to export.
-        _ if a.asked.is_empty() => a.known(),
-        export => real::events(export, name, None, matches!(a.fact.state.as_str(), "working" | "unknown"))?,
-    };
+    // Before anything was said there is nothing to tell.
+    let mut events = if a.asked.is_empty() { a.known() } else { story.events };
     let last = match a.fact.state.as_str() {
         "damaged" => Some((format!("The record is damaged: {}", a.fact.detail), "What stands above could still be read.")),
         // It may be going on, so nothing here says that it ended.
@@ -170,7 +172,8 @@ impl World for Skein {
     }
 
     fn look(&mut self) -> Result<(), String> {
-        let v = ask(&self.program, &["desk", "--json"])?;
+        let all = ask(&self.program, &["desk", "--json"])?;
+        let v = all.first().unwrap_or(&Value::Null);
         let list = v["assignments"].as_array().filter(|_| v["skein_desk"] == 1).ok_or("this `skein` is another version than its application")?;
         let mut all = list.iter().map(assignment).collect::<Result<Vec<_>, _>>()?;
         for a in &mut all {
