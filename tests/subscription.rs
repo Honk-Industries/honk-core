@@ -558,8 +558,8 @@ fn a_renewal_cut_off_by_a_crash_is_not_repeated() {
     let cfg = config(&format!("http://{}/v1", stuck.local_addr().unwrap()), &file);
     let cfg_file = dir.private("cfg.json", &cfg.to_string());
     let thread = dir.0.join("thread");
-    let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_skein"))
-        .args(["run", "--prompt", "hi", "--config"])
+    let mut run = std::process::Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"))
+        .args(["--prompt", "hi", "--config"])
         .arg(&cfg_file)
         .arg("--thread")
         .arg(&thread)

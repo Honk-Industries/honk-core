@@ -334,8 +334,8 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
     write_cfg(&format!("http://{}/v1", stuck.local_addr().unwrap()));
     let thread = dir.0.join("thread");
     let skein = |prompt: &str| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
-        c.args(["run", "--config", file.to_str().unwrap(), "--prompt", prompt, "--thread"]);
+        let mut c = Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"));
+        c.args(["--config", file.to_str().unwrap(), "--prompt", prompt, "--thread"]);
         c.arg(&thread).env("HOME", &dir.0);
         c
     };

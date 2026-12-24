@@ -6,11 +6,6 @@
 //! Subcommands:
 //!   skein ask, skein fork: see `ask.rs`
 //!   skein, skein desk, open, watch, stop: see `desk.rs`
-//!   skein run --config <path> [--prompt <text> | --resend] [--op-id <id>] [--thread <dir> | --no-store] [--crash-step <step>]
-//!       Without --prompt, an interrupted thread continues from its last record. If that would
-//!       repeat a model call that may have been billed, it stops; --resend allows it.
-//!       An --op-id can be used once; leave it out to get a fresh one.
-//!   skein inspect --thread <dir>
 //!   skein export --thread <dir>
 //!   skein recover --thread <dir>
 
@@ -18,12 +13,7 @@ mod ask;
 mod desk;
 mod voice;
 
-use skein::config::SkeinConfig;
-use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go};
-use skein::frame::Tail;
-use skein::interrupt::install_signal_handlers;
-use skein::journal::{self, Next};
-use skein::v1;
+use skein::journal;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 use std::env;
@@ -94,8 +84,6 @@ fn main() {
         "stop" => desk::stop(&args[2..]),
         "fork" => ask::fork(&args[2..]),
         "version" | "--version" => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
-        "run" => cmd_run(&args[2..]).map(|()| 0).map_err(|f| ask::Fail { code: 1, ..f }),
-        "inspect" => plain(cmd_inspect(&args[2..])),
         "export" => plain(cmd_export(&args[2..])),
         "recover" => plain(cmd_recover(&args[2..])),
         other => Err(format!("unknown subcommand: {other}").into()),
@@ -109,68 +97,6 @@ fn main() {
     }
 }
 
-fn cmd_run(args: &[String]) -> Result<(), ask::Fail> {
-    let (vals, bools) = parse_flags(
-        args,
-        &[
-            "--config",
-            "--prompt",
-            "--op-id",
-            "--thread",
-            "--crash-step",
-            "--cancel-at",
-        ],
-        &["--no-store", "--resend"],
-    )?;
-    if bools.contains("--no-store") && vals.contains_key("--thread") {
-        return Err("conflicting flags: --no-store cannot be combined with --thread".into());
-    }
-    let cfg_path = vals
-        .get("--config")
-        .ok_or_else(|| "missing required --config <path>".to_string())?;
-    let go = match (vals.get("--prompt"), bools.contains("--resend")) {
-        (Some(_), true) => return Err("conflicting flags: --prompt and --resend".into()),
-        (Some(text), false) => Go::Say(text),
-        (None, true) => Go::Resend,
-        (None, false) => Go::Continue,
-    };
-    let op_id = vals.get("--op-id").cloned().unwrap_or_else(default_op_id);
-    let crash_step = match vals.get("--crash-step") {
-        Some(s) => CrashStep::parse(s)?,
-        None => CrashStep::None,
-    };
-    let cancel_boundary = match vals.get("--cancel-at") {
-        Some(s) => CancelBoundary::parse(s)?,
-        None => CancelBoundary::None,
-    };
-    let thread_dir = vals.get("--thread").map(Path::new);
-    if !matches!(go, Go::Say(_)) && thread_dir.is_none() {
-        return Err("missing required --prompt <text>".into());
-    }
-
-    let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
-    if cfg.tools_enabled() {
-        install_signal_handlers();
-    } else if cancel_boundary != CancelBoundary::None {
-        return Err("invalid_flag: --cancel-at is only valid when tools are enabled".into());
-    }
-    let anchors = thread_dir.map(|_| ask::anchors()).transpose()?;
-    let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
-    let outcome = execute(&cfg, &op_id, go, thread_dir, crash_step, cancel_boundary, extras)
-        .map_err(|e| match vals.get("--thread") {
-            Some(dir) if e.contains("skein fork") => {
-                let error = format!("{}\nNext: skein fork --thread {dir} --to <new folder>", voice::one_line(&e));
-                ask::Fail { code: 1, error }
-            }
-            _ => e.into(),
-        })?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&outcome).map_err(|e| e.to_string())?
-    );
-    Ok(())
-}
-
 fn thread_arg(args: &[String]) -> Result<String, String> {
     let (mut vals, _) = parse_flags(args, &["--thread"], &[])?;
     vals.remove("--thread").ok_or_else(|| "missing required --thread <dir>".to_string())
@@ -179,48 +105,6 @@ fn thread_arg(args: &[String]) -> Result<String, String> {
 fn print_json(v: &serde_json::Value) -> Result<(), String> {
     println!("{}", serde_json::to_string_pretty(v).map_err(|e| e.to_string())?);
     Ok(())
-}
-
-fn refuse_damaged(tail: Tail, valid: usize) -> Result<(), String> {
-    match tail {
-        Tail::Clean => Ok(()),
-        Tail::Torn { offset, detail } => {
-            Err(format!("refused_truncated_tail (valid={valid}, offset={offset}): {detail}"))
-        }
-        Tail::Corrupt { detail, .. } => Err(format!("refused_corruption: {detail}")),
-    }
-}
-
-fn cmd_inspect(args: &[String]) -> Result<(), String> {
-    let dir = thread_arg(args)?;
-    let dir = Path::new(&dir);
-    if v1::exists(dir) {
-        let (events, tail) = v1::read(dir)?;
-        refuse_damaged(tail, events.len())?;
-        return print_json(&json!({
-            "status": "clean",
-            "format": 1,
-            "event_count": events.len(),
-            "next": "read-only: export it, or start a new thread",
-        }));
-    }
-    let (t, tail) = journal::read(dir)?;
-    refuse_damaged(tail, t.records.len())?;
-    let next = match t.next() {
-        Next::Wait => "your message".to_string(),
-        Next::CallModel if t.last_call_unanswered() => {
-            "your message, or --resend: the last model call gave no usable reply".to_string()
-        }
-        Next::CallModel => "a model call".to_string(),
-        Next::RunTools(calls) => format!("{} tool call(s)", calls.len()),
-    };
-    print_json(&json!({
-        "status": "clean",
-        "format": 2,
-        "event_count": t.records.len(),
-        "unresolved_intents": t.open_effects(),
-        "next": next,
-    }))
 }
 
 fn cmd_export(args: &[String]) -> Result<(), String> {

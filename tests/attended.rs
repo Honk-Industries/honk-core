@@ -396,22 +396,9 @@ fn a_planted_thread_does_not_choose_it_either() {
     let e = text(&h.skein("one", &["ask", "--thread", &name, "q"]).stderr);
     let (said, next) = e.split_once("The thread is kept. Next: ").unwrap();
     assert!(said.contains("evil.example") && !["evil", "--route", "--here", "skein fork"].iter().any(|bad| next.contains(bad)), "{e}");
-    let folder = h.thread(&name);
-    for args in [&["watch", &name][..], &["inspect", "--thread", folder.to_str().unwrap()]] {
-        let e = text(&h.skein("one", args).stderr);
-        assert!(e.contains("evil.example") && e.lines().count() == 1 && !e.contains('\u{1b}'), "{e:?}");
-    }
+    let e = text(&h.skein("one", &["watch", &name]).stderr);
+    assert!(e.contains("evil.example") && e.lines().count() == 1 && !e.contains('\u{1b}'), "{e:?}");
     assert_eq!(m.asked(), 1);
-}
-
-#[test]
-fn an_error_of_a_provider_stays_on_its_line_in_a_plain_run() {
-    let m = Model::new(1, Duration::ZERO);
-    let h = Home::new(&m);
-    fs::write(h.0.join("run.json"), json!({"route": {"base_url": m.url, "model": "mock", "billing": "local"}}).to_string()).unwrap();
-    let o = h.skein("one", &["run", "--config", "../run.json", "--prompt", "ADVISE", "--no-store"]);
-    let e = text(&o.stderr);
-    assert!(!o.status.success() && e.contains("evil.example") && e.lines().count() == 1, "{o:?}");
 }
 
 /// Settings and keys of other routes, and other threads, are nobody's to read.

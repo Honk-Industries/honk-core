@@ -377,8 +377,8 @@ fn tool_calls_arrive_whole_over_a_stream() {
         &dir.0,
     );
     let file = dir.file("cfg.json", 0o600, &cfg.to_string());
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_skein"))
-        .args(["run", "--no-store", "--prompt", "hi", "--config"])
+    let out = std::process::Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"))
+        .args(["--no-store", "--prompt", "hi", "--config"])
         .arg(file)
         .output()
         .unwrap();

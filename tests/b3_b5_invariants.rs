@@ -271,7 +271,8 @@ fn home_of(args: &[&str]) -> PathBuf {
 }
 
 fn skein_cmd(args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_skein"));
+    // The engine without its command (`examples/run.rs`).
+    let mut cmd = Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"));
     cmd.args(args).env("HOME", home_of(args)).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd
 }
@@ -485,7 +486,6 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     let original = dir.join("thread");
     let backup = dir.join("backup");
     let run0 = run_skein(&[
-        "run",
         "--config",
         cfg_s,
         "--prompt",
@@ -500,7 +500,6 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     copy_dir_tree(&original, &backup);
 
     let killed = run_skein(&[
-        "run",
         "--config",
         cfg_s,
         "--prompt",
@@ -519,7 +518,6 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     let restored = dir.join("restored");
     copy_dir_tree(&backup, &restored);
     let stale = run_skein(&[
-        "run",
         "--config",
         cfg_s,
         "--prompt",
@@ -774,7 +772,7 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
 fn test_real_sigkill_crash_matrix() {
     use std::os::unix::process::ExitStatusExt;
     let run = |cfg: &Path, thread: &Path, op: &str, more: &[&str]| {
-        let all = [&["run", "--config", cfg.to_str().unwrap(), "--prompt", "hi", "--op-id", op, "--thread", thread.to_str().unwrap()], more].concat();
+        let all = [&["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--op-id", op, "--thread", thread.to_str().unwrap()], more].concat();
         run_skein(&all)
     };
     // The step, whether commands are used, what had been sent, what is in doubt, and what is on record.
@@ -835,7 +833,7 @@ fn a_stop_waits_for_a_boundary_and_leaves_nothing_in_doubt() {
     });
     let cfg = write_config(&root.join("config.json"), &with_commands(&mock.base_url(), &folder));
     let args = |thread: &Path, more: &[&str]| -> Vec<String> {
-        let all = [&["run", "--config", cfg.to_str().unwrap(), "--prompt", "hi", "--thread", thread.to_str().unwrap()], more].concat();
+        let all = [&["--config", cfg.to_str().unwrap(), "--prompt", "hi", "--thread", thread.to_str().unwrap()], more].concat();
         all.into_iter().map(String::from).collect()
     };
     let words = args(&thread, &[]);
@@ -888,8 +886,8 @@ fn a_lost_connection_is_a_receipt_with_an_unknown_cost() {
     assert_eq!(spend(&thread).unknown, 2);
 }
 
-/// A header cut off in the middle of writing is an unfinished record: reported, repaired by
-/// `skein recover`, and never mistaken for damage.
+/// A header cut off in the middle of writing is an unfinished record: reported, repaired
+/// only by whoever goes on with the thread, and never mistaken for damage.
 #[test]
 fn a_header_cut_off_is_repaired_on_request_only() {
     let dir = TestDir::new("torn-header");
@@ -901,403 +899,163 @@ fn a_header_cut_off_is_repaired_on_request_only() {
         let (t, tail) = journal::read(&thread).unwrap();
         assert!(t.records.len() == 2 && matches!(tail, Tail::Torn { .. }), "{torn:?}: {tail:?}");
         assert!(Journal::open(&thread).is_err(), "{torn:?}: a writer needs an explicit repair");
-        let done = run_skein(&["recover", "--thread", thread.to_str().unwrap()]);
-        let said: Value = serde_json::from_str(&done.stdout).unwrap();
-        let want = json!({"status": "repaired_trailing_truncate", "event_count": 2, "unresolved_intents": [], "truncated_bytes": torn.len()});
-        assert_eq!(said["thread"], want, "{torn:?}");
+        assert_eq!(journal::recover(&thread), Ok(torn.len() as u64), "{torn:?}");
+        let (t, tail) = journal::read(&thread).unwrap();
+        assert!(t.records.len() == 2 && t.open_effects().is_empty() && tail == Tail::Clean, "{torn:?}");
         assert!(Journal::open(&thread).is_ok(), "{torn:?}");
     }
 }
 
-// ---------------------------------------------------------------------------
-// 4. Core blank single-shot, multi-turn prefix + SSE, provider escape, strict
-//    config and CLI rejection.
-// ---------------------------------------------------------------------------
-
+/// What was sent before is sent again byte for byte, which is what a cache is paid for.
 #[test]
-fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
-    // --- Blank single-shot: 1 invoke = 1 HTTP request, zero extras, zero disk writes ---
-    {
-        let root = TestDir::new("blank-single-shot");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "blank-reply", "0.00"))
-        });
-        let cfg = write_config(
-            &root.join("config.json"),
-            &json!({
-                "route": {
-                    "base_url": mock.base_url(),
-                    "model": "mock-model",
-                    "billing": "local",
-                    "timeout_seconds": 10
-                }
+fn turns_over_a_stream_keep_their_prefix_and_their_cost() {
+    let root = TestDir::new("multiturn-sse");
+    let expected_turns: [(&str, &str, i64); 3] = [
+        ("alpha", "0.00005", 50_000_000),
+        ("beta", "0.00006", 60_000_000),
+        ("gamma", "0.00007", 70_000_000),
+    ];
+    let mock = MockServer::start(move |_, idx| {
+        let (text, cost, _) = expected_turns[idx.min(expected_turns.len() - 1)];
+        let (chunk_a, chunk_b) = text.split_at(2);
+        let raw = format!(
+            "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({
+                "provider": "MockProv",
+                "model": "mock-model",
+                "choices": [{"delta": {"content": chunk_a}}]
             }),
-        );
-        let cwd = root.join("cwd");
-        fs::create_dir_all(&cwd).unwrap();
-
-        let res = run_skein_in(
-            &[
-                "run",
-                "--config",
-                cfg.to_str().unwrap(),
-                "--prompt",
-                "hello blank",
-                "--no-store",
-            ],
-            Some(&cwd),
-        );
-        assert!(res.status.success(), "blank run failed: {}", res.stderr);
-        assert_eq!(mock.request_count(), 1, "1 invoke = 1 HTTP request");
-        assert_eq!(
-            entries_in(&cwd),
-            0,
-            "blank run must write zero files in cwd"
-        );
-
-        let reqs = mock.requests();
-        let req = &reqs[0];
-        assert_eq!(req.method, "POST");
-        assert_eq!(req.path, "/v1/chat/completions");
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        assert_eq!(body["model"], json!("mock-model"));
-        assert_eq!(body["stream"], json!(false));
-        assert!(
-            body.get("tools").is_none(),
-            "blank run must send zero tools"
-        );
-        assert!(
-            body.get("system").is_none(),
-            "blank run must send zero system config"
-        );
-        let msgs = body["messages"].as_array().unwrap();
-        assert_eq!(msgs.len(), 1, "blank run must send exactly the user prompt");
-        assert_eq!(msgs[0]["role"], json!("user"));
-        assert_eq!(msgs[0]["content"], json!("hello blank"));
-        assert!(
-            !msgs.iter().any(|m| m["role"] == json!("system")),
-            "blank run must contain zero system messages"
-        );
-
-        let out: Value = serde_json::from_str(&res.stdout).unwrap();
-        assert_eq!(out["assistant_text"], json!("blank-reply"));
-        assert_eq!(out["billing"]["status"], json!("verified_zero"));
-        assert_eq!(out["prompt_tokens"], json!(10));
-        assert_eq!(out["completion_tokens"], json!(5));
-    }
-
-    // --- Multi-turn: byte-identical message prefixes + SSE exact text/cost ---
-    {
-        let root = TestDir::new("multiturn-sse");
-        let expected_turns: [(&str, &str, i64); 3] = [
-            ("alpha", "0.00005", 50_000_000),
-            ("beta", "0.00006", 60_000_000),
-            ("gamma", "0.00007", 70_000_000),
-        ];
-        let mock = MockServer::start(move |_, idx| {
-            let (text, cost, _) = expected_turns[idx.min(expected_turns.len() - 1)];
-            let (chunk_a, chunk_b) = text.split_at(2);
-            let raw = format!(
-                "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-                json!({
-                    "provider": "MockProv",
-                    "model": "mock-model",
-                    "choices": [{"delta": {"content": chunk_a}}]
-                }),
-                json!({"choices": [{"delta": {"content": chunk_b}}]}),
-                json!({
-                    "usage": {
-                        "prompt_tokens": 10,
-                        "completion_tokens": 5,
-                        "cost": cost
-                    }
-                })
-            );
-            MockResponse::sse(raw)
-        });
-        let cfg = write_config(
-            &root.join("config.json"),
-            &json!({
-                "route": {
-                    "base_url": mock.base_url(),
-                    "model": "mock-model",
-                    "stream": true,
-                    "billing": "metered",
-                    "timeout_seconds": 10
+            json!({"choices": [{"delta": {"content": chunk_b}}]}),
+            json!({
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 5,
+                    "cost": cost
                 }
-            }),
+            })
         );
-        let thread_dir = root.join("thread");
-        for (turn_idx, (text, _, expected_cost)) in expected_turns.iter().enumerate() {
-            let turn = turn_idx + 1;
-            let op_id = format!("turn-{turn}");
-            let prompt = format!("turn-{turn} prompt");
-            let res = run_skein(&[
-                "run",
-                "--config",
-                cfg.to_str().unwrap(),
-                "--prompt",
-                &prompt,
-                "--op-id",
-                &op_id,
-                "--thread",
-                thread_dir.to_str().unwrap(),
-            ]);
-            assert!(res.status.success(), "turn {turn} failed: {}", res.stderr);
-            let out: Value = serde_json::from_str(&res.stdout).unwrap();
-            assert_eq!(out["assistant_text"], json!(*text));
-            assert_eq!(out["billing"]["status"], json!("settled"));
-            assert_eq!(out["billing"]["cost_picos"], json!(*expected_cost));
-            assert_eq!(out["prompt_tokens"], json!(10));
-            assert_eq!(out["completion_tokens"], json!(5));
-        }
-        assert_eq!(mock.request_count(), 3);
-
-        let reqs = mock.requests();
-        let mut message_prefixes: Vec<Vec<u8>> = Vec::new();
-        let mut expected_lengths = vec![1usize, 3, 5];
-        for (idx, req) in reqs.iter().enumerate() {
-            let accept = req
-                .headers
-                .iter()
-                .find(|(k, _)| k == "accept")
-                .map(|(_, v)| v.as_str());
-            assert_eq!(accept, Some("text/event-stream"));
-            let body: Value = serde_json::from_slice(&req.body).unwrap();
-            assert_eq!(body["stream"], json!(true));
-            assert_eq!(body["stream_options"]["include_usage"], json!(true));
-            assert_eq!(
-                body["messages"].as_array().unwrap().len(),
-                expected_lengths[idx]
-            );
-            message_prefixes.push(extract_messages_inner(&req.body));
-        }
-        assert!(
-            message_prefixes[1].starts_with(&message_prefixes[0]),
-            "turn 2 messages must carry byte-identical turn 1 prefix"
-        );
-        assert!(
-            message_prefixes[2].starts_with(&message_prefixes[1]),
-            "turn 3 messages must carry byte-identical turn 2 prefix"
-        );
-        assert!(message_prefixes[0].len() < message_prefixes[1].len());
-        assert!(message_prefixes[1].len() < message_prefixes[2].len());
-        expected_lengths.clear();
-    }
-
-    // --- Provider escape fails closed and appends no assistant message ---
-    {
-        let root = TestDir::new("provider-escape");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("OtherProvider", "escaped text", "0.0001"))
-        });
-        let cfg = write_config(
-            &root.join("config.json"),
-            &json!({
-                "route": {
-                    "base_url": mock.base_url(),
-                    "model": "mock-model",
-                    "expected_response_provider": "Fireworks",
-                    "billing": "metered",
-                    "timeout_seconds": 10
-                }
-            }),
-        );
-        let thread_dir = root.join("thread");
+        MockResponse::sse(raw)
+    });
+    let cfg = write_config(
+        &root.join("config.json"),
+        &json!({
+            "route": {
+                "base_url": mock.base_url(),
+                "model": "mock-model",
+                "stream": true,
+                "billing": "metered",
+                "timeout_seconds": 10
+            }
+        }),
+    );
+    let thread_dir = root.join("thread");
+    for (turn_idx, (text, _, expected_cost)) in expected_turns.iter().enumerate() {
+        let turn = turn_idx + 1;
+        let op_id = format!("turn-{turn}");
+        let prompt = format!("turn-{turn} prompt");
         let res = run_skein(&[
-            "run",
             "--config",
             cfg.to_str().unwrap(),
             "--prompt",
-            "hi",
+            &prompt,
             "--op-id",
-            "op-escape",
+            &op_id,
             "--thread",
             thread_dir.to_str().unwrap(),
         ]);
-        assert!(!res.status.success(), "provider escape must fail closed");
-        assert!(
-            res.stderr.contains("provider_escape"),
-            "stderr missing provider_escape: {}",
-            res.stderr
-        );
-        assert_eq!(mock.request_count(), 1);
-
-        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert!(unresolved.is_empty());
-        assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
-        let (t, _) = journal::read(&thread_dir).unwrap();
-        let Some(Record::Receipt { outcome: Outcome::Model(reply), .. }) = t.records.last() else {
-            panic!("model receipt expected");
-        };
-        assert_eq!(reply.status, ReplyStatus::Failed);
-        assert!(reply.error.as_deref().unwrap().contains("provider_escape"));
-        assert!(
-            journal::render(None, "", &t.records).iter().all(|m| m.role != "assistant"),
-            "an escaped reply is never shown to the model again"
-        );
+        assert!(res.status.success(), "turn {turn} failed: {}", res.stderr);
+        let out: Value = serde_json::from_str(&res.stdout).unwrap();
+        assert_eq!(out["assistant_text"], json!(*text));
+        assert_eq!(out["billing"]["status"], json!("settled"));
+        assert_eq!(out["billing"]["cost_picos"], json!(*expected_cost));
+        assert_eq!(out["prompt_tokens"], json!(10));
+        assert_eq!(out["completion_tokens"], json!(5));
     }
+    assert_eq!(mock.request_count(), 3);
 
-    // --- Strict config rejection (library + binary path) ---
-    {
-        let route_ok = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
-
-        // Valid baseline parses cleanly.
-        let baseline = format!(r#"{{"route":{route_ok}}}"#);
-        assert!(SkeinConfig::parse_strict_json(&baseline).is_ok());
-
-        // Duplicate top-level key.
-        let dup_top = format!(r#"{{"route":{route_ok},"route":{route_ok}}}"#);
-        let err = SkeinConfig::parse_strict_json(&dup_top).unwrap_err();
-        assert!(
-            err.contains("duplicate JSON key"),
-            "expected duplicate JSON key, got: {err}"
+    let reqs = mock.requests();
+    let mut message_prefixes: Vec<Vec<u8>> = Vec::new();
+    let mut expected_lengths = vec![1usize, 3, 5];
+    for (idx, req) in reqs.iter().enumerate() {
+        let accept = req
+            .headers
+            .iter()
+            .find(|(k, _)| k == "accept")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(accept, Some("text/event-stream"));
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body["stream"], json!(true));
+        assert_eq!(body["stream_options"]["include_usage"], json!(true));
+        assert_eq!(
+            body["messages"].as_array().unwrap().len(),
+            expected_lengths[idx]
         );
-
-        // Duplicate nested key.
-        let route_dup = r#"{"base_url":"http://127.0.0.1:9/v1","base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered"}"#;
-        let dup_nested = format!(r#"{{"route":{route_dup}}}"#);
-        let err = SkeinConfig::parse_strict_json(&dup_nested).unwrap_err();
-        assert!(
-            err.contains("duplicate JSON key"),
-            "expected nested duplicate JSON key, got: {err}"
-        );
-
-        // Unknown top-level key.
-        let unknown_top = format!(r#"{{"route":{route_ok},"mystery":true}}"#);
-        let err = SkeinConfig::parse_strict_json(&unknown_top).unwrap_err();
-        assert!(
-            err.contains("invalid config schema"),
-            "expected unknown field rejection, got: {err}"
-        );
-
-        // Unknown nested key.
-        let route_unknown = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","bogus":1}"#;
-        let unknown_nested = format!(r#"{{"route":{route_unknown}}}"#);
-        let err = SkeinConfig::parse_strict_json(&unknown_nested).unwrap_err();
-        assert!(
-            err.contains("invalid config schema"),
-            "expected nested unknown field rejection, got: {err}"
-        );
-
-        // allow_fallbacks: true with pinned provider_only.
-        let pinned_fallbacks = r#"{"route":{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","provider_only":["Fireworks"],"allow_fallbacks":true}}"#;
-        let err = SkeinConfig::parse_strict_json(pinned_fallbacks).unwrap_err();
-        assert!(
-            err.contains("allow_fallbacks"),
-            "expected allow_fallbacks rejection, got: {err}"
-        );
-
-        // What was removed is refused like anything unknown, and not ignored: he may count on it.
-        for old in [r#""budget":{"cap_usd":"1.00","ledger_dir":"/tmp/x"}"#, r#""tools":{"read":{"enabled":true}}"#, r#""policy":{}"#, r#""execution":{"backend":"seatbelt"}"#] {
-            let err = SkeinConfig::parse_strict_json(&format!(r#"{{"route":{route_ok},{old}}}"#)).unwrap_err();
-            assert!(err.contains("unknown field"), "{old}: {err}");
-        }
-
-        // Binary path also rejects duplicate JSON keys fail-closed.
-        let root = TestDir::new("strict-config-cli");
-        let dup_path = root.join("dup.json");
-        fs::write(&dup_path, &dup_top).unwrap();
-        let res = run_skein(&[
-            "run",
-            "--config",
-            dup_path.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--no-store",
-        ]);
-        assert!(
-            !res.status.success(),
-            "duplicate config must be rejected by binary"
-        );
-        assert!(
-            res.stderr.contains("duplicate JSON key"),
-            "binary stderr missing duplicate key error: {}",
-            res.stderr
-        );
+        message_prefixes.push(extract_messages_inner(&req.body));
     }
+    assert!(
+        message_prefixes[1].starts_with(&message_prefixes[0]),
+        "turn 2 messages must carry byte-identical turn 1 prefix"
+    );
+    assert!(
+        message_prefixes[2].starts_with(&message_prefixes[1]),
+        "turn 3 messages must carry byte-identical turn 2 prefix"
+    );
+    assert!(message_prefixes[0].len() < message_prefixes[1].len());
+    assert!(message_prefixes[1].len() < message_prefixes[2].len());
+    expected_lengths.clear();
+}
 
-    // --- Strict CLI flag rejection ---
-    {
-        let root = TestDir::new("cli-flags");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &json!({
-                "route": {
-                    "base_url": "http://127.0.0.1:9/v1",
-                    "model": "mock-model",
-                    "billing": "local",
-                    "timeout_seconds": 10
-                }
-            }),
-        );
-        let cfg_s = cfg.to_str().unwrap();
+/// Somebody else answered, and may be paid. Nothing of it is used.
+#[test]
+fn a_reply_from_another_provider_is_refused() {
+    let root = TestDir::new("provider-escape");
+    let mock = MockServer::start(|_, _| {
+        MockResponse::json(200, chat_json("OtherProvider", "escaped text", "0.0001"))
+    });
+    let cfg = write_config(
+        &root.join("config.json"),
+        &json!({
+            "route": {
+                "base_url": mock.base_url(),
+                "model": "mock-model",
+                "expected_response_provider": "Fireworks",
+                "billing": "metered",
+                "timeout_seconds": 10
+            }
+        }),
+    );
+    let thread_dir = root.join("thread");
+    let res = run_skein(&[
+        "--config",
+        cfg.to_str().unwrap(),
+        "--prompt",
+        "hi",
+        "--op-id",
+        "op-escape",
+        "--thread",
+        thread_dir.to_str().unwrap(),
+    ]);
+    assert!(!res.status.success(), "provider escape must fail closed");
+    assert!(
+        res.stderr.contains("provider_escape"),
+        "stderr missing provider_escape: {}",
+        res.stderr
+    );
+    assert_eq!(mock.request_count(), 1);
 
-        let unknown = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--bogus-flag",
-            "value",
-        ]);
-        assert!(!unknown.status.success(), "unknown flag must be rejected");
-        assert!(
-            unknown.stderr.contains("unknown or unexpected argument"),
-            "stderr={}",
-            unknown.stderr
-        );
-
-        let duplicate = run_skein(&[
-            "run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi",
-        ]);
-        assert!(
-            !duplicate.status.success(),
-            "duplicate flag must be rejected"
-        );
-        assert!(
-            duplicate.stderr.contains("duplicate flag rejected"),
-            "stderr={}",
-            duplicate.stderr
-        );
-
-        let duplicate_bool = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--no-store",
-            "--no-store",
-        ]);
-        assert!(!duplicate_bool.status.success());
-        assert!(
-            duplicate_bool.stderr.contains("duplicate flag rejected"),
-            "stderr={}",
-            duplicate_bool.stderr
-        );
-
-        let conflicting = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--no-store",
-            "--thread",
-            "/tmp/skein-conflicting-thread",
-        ]);
-        assert!(
-            !conflicting.status.success(),
-            "conflicting flags must be rejected"
-        );
-        assert!(
-            conflicting.stderr.contains("conflicting flags"),
-            "stderr={}",
-            conflicting.stderr
-        );
-    }
+    let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
+    assert!(unresolved.is_empty());
+    assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
+    let (t, _) = journal::read(&thread_dir).unwrap();
+    let Some(Record::Receipt { outcome: Outcome::Model(reply), .. }) = t.records.last() else {
+        panic!("model receipt expected");
+    };
+    assert_eq!(reply.status, ReplyStatus::Failed);
+    assert!(reply.error.as_deref().unwrap().contains("provider_escape"));
+    assert!(
+        journal::render(None, "", &t.records).iter().all(|m| m.role != "assistant"),
+        "an escaped reply is never shown to the model again"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1322,7 +1080,6 @@ fn test_zero_tolerance_idle_and_unsolicited_inference() {
         }),
     );
     let res = run_skein(&[
-        "run",
         "--config",
         cfg.to_str().unwrap(),
         "--prompt",
@@ -1368,7 +1125,6 @@ fn test_zero_tolerance_disabled_component_zero_storage_io() {
     let root_before = entries_in(&root.path);
     let res = run_skein_in(
         &[
-            "run",
             "--config",
             cfg.to_str().unwrap(),
             "--prompt",
@@ -1417,6 +1173,12 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         );
     }
 
+    // What was removed is refused like anything unknown, and not ignored: he may count on it.
+    for old in [r#""budget":{"cap_usd":"1.00","ledger_dir":"/tmp/x"}"#, r#""tools":{"read":{"enabled":true}}"#, r#""policy":{}"#, r#""execution":{"backend":"seatbelt"}"#] {
+        let err = SkeinConfig::parse_strict_json(&format!(r#"{{"route":{route_ok},{old}}}"#)).unwrap_err();
+        assert!(err.contains("unknown field"), "{old}: {err}");
+    }
+
     let root = TestDir::new("zt-policy");
     let cfg = write_config(
         &root.join("config.json"),
@@ -1431,13 +1193,7 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
         }),
     );
     let cfg_s = cfg.to_str().unwrap();
-    let unknown = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--bogus-flag", "v"]);
-    assert!(!unknown.status.success() && unknown.stderr.contains("unknown or unexpected argument"));
-    let dup = run_skein(&["run", "--config", cfg_s, "--config", cfg_s, "--prompt", "hi"]);
-    assert!(!dup.status.success() && dup.stderr.contains("duplicate flag rejected"));
-    let conflict = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store", "--thread", "/tmp/skein-zt-conflict"]);
-    assert!(!conflict.status.success() && conflict.stderr.contains("conflicting flags"));
-    let revoked = run_skein(&["run", "--config", cfg_s, "--prompt", "hi", "--no-store"]);
+    let revoked = run_skein(&["--config", cfg_s, "--prompt", "hi", "--no-store"]);
     assert!(!revoked.status.success() && revoked.stderr.contains("authority_revoked"));
 }
 

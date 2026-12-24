@@ -52,9 +52,8 @@ Usage: skein ask [options] \"question\"
   skein all | turns | cost | refs | copy <name>, skein find <words>, skein help
 
   skein fork --thread <name> [--role <name>]     continue a copy of a thread as a new one
-  skein fork --thread <folder> --to <new folder>   the same, for threads of `skein run`
 
-  Also: skein run | inspect | export | recover | version, see README.md
+  Also: skein export | recover | version, see README.md
 
 Roles and routes are files in ~/.config/skein. Threads are kept in ~/.local/state/skein.";
 
@@ -615,31 +614,8 @@ pub fn again(args: &[String]) -> Result<i32, Fail> {
 }
 
 pub fn fork(args: &[String]) -> Result<i32, Fail> {
-    let (vals, _) = super::parse_flags(args, &["--thread", "--role", "--to"], &[])?;
+    let (vals, _) = super::parse_flags(args, &["--thread", "--role"], &[])?;
     let thread = vals.get("--thread").ok_or(USAGE)?;
-    if let Some(to) = vals.get("--to") {
-        if vals.contains_key("--role") {
-            return Err("conflicting flags: --to is for threads of `skein run`, which have no role".into());
-        }
-        let from = Path::new(thread);
-        if !from.join(journal::FILE).is_file() {
-            return Err(format!("there is no thread in {thread:?}").into());
-        }
-        if let Some(own) = journal::read(from)?.0.role() {
-            return Err(format!("this thread belongs to role {own:?}; fork it by name, without --to").into());
-        }
-        let to = Path::new(to);
-        DirBuilder::new().mode(0o700).create(to).map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => format!("{to:?} already exists; name a new folder"),
-            _ => format!("create {to:?}: {e}"),
-        })?;
-        Journal::fork(from, to).inspect_err(|_| {
-            // Only if nothing was written, so that the same command can be tried again.
-            let _ = std::fs::remove_dir(to);
-        })?;
-        say(&format!("{}\n", to.display()))?;
-        return Ok(0);
-    }
     let from = desk::find(thread, vals.get("--role").map(String::as_str))?;
     // Checked first: a copy in the folder of another role would only make a fork nobody can use.
     let (t, _) = journal::read(&from.dir)?;

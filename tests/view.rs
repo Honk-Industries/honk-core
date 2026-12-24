@@ -368,8 +368,8 @@ fn stopped_by(signal: libc::c_int, marker: &str) -> (Dir, PathBuf) {
         "view": {"read": [dir.inside()]}, "limits": {"max_wall_seconds": 60}});
     fs::write(&cfg, settings.to_string()).unwrap();
     let thread_dir = dir.0.join("thread");
-    let mut run = Command::new(env!("CARGO_BIN_EXE_skein"))
-        .args(["run", "--prompt", "go", "--config"])
+    let mut run = Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"))
+        .args(["--prompt", "go", "--config"])
         .arg(&cfg)
         .arg("--thread")
         .arg(&thread_dir)
@@ -564,8 +564,8 @@ fn a_model_runs_commands_and_never_finds_the_key() {
     planted.wait().unwrap();
 
     let thread_dir = dir.0.join("thread");
-    let out = Command::new(env!("CARGO_BIN_EXE_skein"))
-        .args(["run", "--prompt", "go", "--config"])
+    let out = Command::new(Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run"))
+        .args(["--prompt", "go", "--config"])
         .arg(&cfg)
         .arg("--thread")
         .arg(&thread_dir)

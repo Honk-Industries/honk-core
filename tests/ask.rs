@@ -211,7 +211,7 @@ fn what_looks_like_a_flag_is_never_a_question() {
 #[test]
 fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
-    let words = "ask new again watch stop desk open all turns cost refs find copy goose help fork run inspect export recover version";
+    let words = "ask new again watch stop desk open all turns cost refs find copy goose help fork export recover version";
     for word in words.split(' ') {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
@@ -220,11 +220,8 @@ fn every_command_explains_itself_and_does_nothing_else() {
     }
     assert!(home.skein(&["-h"]).status.success() && home.skein(&["--help"]).status.success());
     // A flag where a value belongs is a value that was forgotten.
-    fs::write(home.0.join("work/run.json"), r#"{"route": {"base_url": "http://127.0.0.1:9/v1", "model": "mock", "billing": "local"}}"#).unwrap();
-    for rest in [["--no-store", "--prompt", "-help"], ["--prompt", "x", "--thread"]] {
-        let o = home.skein(&[&["run", "--config", "run.json"], &rest[..], &["-resend"]].concat());
-        assert!(text(&o.stderr).contains("missing value"), "{o:?}");
-    }
+    let o = home.skein(&["ask", "--name", "-resend", "q"]);
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("missing value"), "{o:?}");
     assert!(!home.0.join(".local").exists(), "nothing was written");
 }
 
@@ -663,7 +660,11 @@ fn a_crafted_thread_id_is_refused() {
     }
 }
 
-/// `skein run` keeps the same anchors as `skein ask`.
+/// The engine keeps the same anchors, whoever calls it (`examples/run.rs`).
+fn engine() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_skein")).with_file_name("examples/run")
+}
+
 struct Runs {
     home: Home,
     settings: PathBuf,
@@ -680,8 +681,8 @@ impl Runs {
         Self { home, settings, seen }
     }
     fn command(&self, thread: &Path, more: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
-        c.arg("run").arg("--config").arg(&self.settings).arg("--thread").arg(thread).args(more);
+        let mut c = Command::new(engine());
+        c.arg("--config").arg(&self.settings).arg("--thread").arg(thread).args(more);
         c.env("HOME", &self.home.0).stdout(Stdio::piped()).stderr(Stdio::piped());
         c
     }
@@ -689,7 +690,7 @@ impl Runs {
         unlocked(|| {
             let out = self.command(thread, more).output().unwrap();
             let err = text(&out.stderr);
-            if out.status.success() { Ok(()) } else { Err(err.trim_start_matches("ERROR: ").to_string()) }
+            if out.status.success() { Ok(()) } else { Err(err) }
         })
     }
     fn copy(&self, from: &Path, name: &str) -> PathBuf {
@@ -706,7 +707,7 @@ impl Runs {
 }
 
 #[test]
-fn run_refuses_an_older_copy_instead_of_sending_again() {
+fn the_engine_refuses_an_older_copy_instead_of_sending_again() {
     let r = Runs::new(3);
     let thread = r.home.0.join("thread");
     r.run(&thread, &["--prompt", "do it once"]).unwrap();
@@ -728,12 +729,9 @@ fn run_refuses_an_older_copy_instead_of_sending_again() {
     assert_eq!(r.requests(), 1);
     fs::write(thread.join(journal::FILE), &whole).unwrap();
 
-    // The advice works, and only the operator's own command sends the message again.
-    let err = r.run(&old, &[]).unwrap_err();
-    let advice = err.lines().find_map(|l| l.strip_prefix("Next: skein ")).unwrap();
+    // A fork goes on, and only the operator's own command sends the message again.
     let new = r.home.0.join("new");
-    let advice = advice.replace("<new folder>", new.to_str().unwrap());
-    assert!(r.home.skein(&advice.split(' ').collect::<Vec<_>>()).status.success(), "{advice}");
+    Journal::fork(&old, &new).unwrap();
     assert_eq!(r.requests(), 1);
     r.run(&new, &[]).unwrap();
     r.run(&thread, &["--prompt", "the original goes on too"]).unwrap();
@@ -741,7 +739,7 @@ fn run_refuses_an_older_copy_instead_of_sending_again() {
 }
 
 #[test]
-fn run_refuses_a_second_copy_while_the_original_goes_on() {
+fn the_engine_refuses_a_second_copy_while_the_original_goes_on() {
     let r = Runs::new(2);
     let thread = r.home.0.join("thread");
     r.run(&thread, &["--prompt", "one"]).unwrap();
@@ -779,37 +777,8 @@ fn a_stored_thread_never_runs_without_an_anchor() {
     assert!(!thread.exists() && r.requests() == 0, "refused before anything is created");
 
     // Nothing is stored, so there is nothing to copy, and no folder is made.
-    let mut c = Command::new(env!("CARGO_BIN_EXE_skein"));
-    c.arg("run").arg("--config").arg(&r.settings).args(["--prompt", "hi", "--no-store"]);
+    let mut c = Command::new(engine());
+    c.arg("--config").arg(&r.settings).args(["--prompt", "hi", "--no-store"]);
     assert!(c.env_remove("HOME").output().unwrap().status.success());
     assert!(!r.home.0.join(".local").exists());
-}
-
-#[test]
-fn fork_to_a_folder_is_only_for_threads_without_a_role() {
-    let r = Runs::new(1);
-    assert!(r.home.skein(&["ask", "?"]).status.success());
-    let name = r.home.threads().pop().unwrap();
-    let (asked, to) = (r.home.thread(&name), r.home.0.join("to"));
-    let (asked, to) = (asked.to_str().unwrap(), to.to_str().unwrap());
-    let plain = r.home.0.join("plain");
-    drop(Journal::open(&plain).unwrap());
-    let torn = r.home.0.join("torn");
-    drop(Journal::open(&torn).unwrap());
-    let half = [&fs::read(torn.join(journal::FILE)).unwrap()[..], b"HJNL2 "].concat();
-    fs::write(torn.join(journal::FILE), half).unwrap();
-    let work = r.home.0.join("work"); // an ordinary folder that already exists
-    let (plain, torn, work) = (plain.to_str().unwrap(), torn.to_str().unwrap(), work.to_str().unwrap());
-    for (args, why) in [
-        (vec!["fork", "--thread", torn, "--to", to], "skein recover"),
-        (vec!["fork", "--thread", plain, "--to", work], "already exists"),
-        (vec!["fork", "--thread", asked, "--to", to], "belongs to role \"look\""),
-        (vec!["fork", "--thread", plain, "--to", to, "--role", "look"], "conflicting flags"),
-        (vec!["fork", "--thread", "/nowhere", "--to", to], "no thread in"),
-        (vec!["fork", "--thread", plain, "--to", plain], "already exists"),
-    ] {
-        let out = r.home.skein(&args);
-        assert!(!out.status.success() && text(&out.stderr).contains(why), "{args:?}: {out:?}");
-        assert!(!Path::new(to).exists());
-    }
 }
