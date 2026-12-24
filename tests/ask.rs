@@ -178,6 +178,57 @@ fn advice(o: &Output) -> Vec<String> {
 }
 
 #[test]
+fn what_looks_like_a_flag_is_never_a_question() {
+    let (url, seen) = serve(vec![says("Fine.")]);
+    let home = Home::new(&url);
+    let sent = || seen.lock().unwrap().len();
+    for command in ["ask", "new"] {
+        for help in ["-h", "--help"] {
+            let o = home.skein(&[command, help]);
+            assert!(o.status.success() && text(&o.stdout).starts_with("Usage: ") && o.stderr.is_empty(), "{command} {help}: {o:?}");
+        }
+        for typo in ["-help", "-resend", "-?", "--resnd", "-v is what?"] {
+            let o = home.skein(&[command, typo]);
+            assert!(o.status.code() == Some(2) && o.stdout.is_empty(), "{command} {typo}: {o:?}");
+        }
+    }
+    assert_eq!(sent(), 0);
+    assert!(home.threads().is_empty(), "no thread is left behind");
+
+    let asked = home.skein(&["ask", "--", "-h"]);
+    assert_eq!((text(&asked.stdout).as_str(), sent()), ("Fine.\n", 1), "{asked:?}");
+    assert_eq!(seen.lock().unwrap()[0]["messages"][1]["content"], "-h");
+
+    let name = home.threads().pop().unwrap();
+    let before = fs::read(home.thread(&name).join(journal::FILE)).unwrap();
+    for (typo, code) in [("-resend", 2), ("-help", 2), ("-h", 0), ("--help", 0)] {
+        assert_eq!(home.skein(&["ask", "--thread", &name, typo]).status.code(), Some(code), "{typo}");
+    }
+    assert_eq!((sent(), home.threads().len()), (1, 1));
+    assert_eq!(fs::read(home.thread(&name).join(journal::FILE)).unwrap(), before, "nor is anything written");
+}
+
+#[test]
+fn every_command_explains_itself_and_does_nothing_else() {
+    let home = Home::new("http://127.0.0.1:9/v1");
+    let words = "ask new again watch stop desk open all turns cost refs find copy goose help fork run inspect export recover version";
+    for word in words.split(' ') {
+        for help in ["-h", "--help"] {
+            let o = home.skein(&[word, help]);
+            assert!(o.status.success() && text(&o.stdout).starts_with("Usage: ") && o.stderr.is_empty(), "{word} {help}: {o:?}");
+        }
+    }
+    assert!(home.skein(&["-h"]).status.success() && home.skein(&["--help"]).status.success());
+    // A flag where a value belongs is a value that was forgotten.
+    fs::write(home.0.join("work/run.json"), r#"{"route": {"base_url": "http://127.0.0.1:9/v1", "model": "mock", "billing": "local"}}"#).unwrap();
+    for rest in [["--no-store", "--prompt", "-help"], ["--prompt", "x", "--thread"]] {
+        let o = home.skein(&[&["run", "--config", "run.json"], &rest[..], &["-resend"]].concat());
+        assert!(text(&o.stderr).contains("missing value"), "{o:?}");
+    }
+    assert!(!home.0.join(".local").exists(), "nothing was written");
+}
+
+#[test]
 fn the_advice_after_a_failure_works() {
     // A useless reply: the question is kept, and repeating it needs a word from the operator.
     let (url, seen) = serve(vec![json!({"error": "busy"}), says("fine")]);

@@ -41,7 +41,8 @@ fn parse_flags(
     while i < args.len() {
         let flag = args[i].as_str();
         if value_flags.contains(&flag) {
-            if i + 1 >= args.len() {
+            // A lone `-` is no flag. Anything longer is one, and here the value was forgotten.
+            if args.get(i + 1).is_none_or(|v| v.len() > 1 && v.starts_with('-')) {
                 return Err(format!("missing value for flag {flag}"));
             }
             if vals.contains_key(flag) {
@@ -72,8 +73,13 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 && !desk::is_for_a_person() {
-        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|version>, see README.md", ask::USAGE);
+        eprintln!("{}", ask::USAGE);
         std::process::exit(2);
+    }
+    // Before anything else looks at them: asking for help never sends, starts or changes anything.
+    if args[1..].iter().take_while(|a| *a != "--").any(|a| a == "-h" || a == "--help") {
+        let said = voice::say(&format!("{}\n", ask::USAGE));
+        std::process::exit(i32::from(said.is_err()));
     }
     let word = args.get(1).map_or("", String::as_str);
     let plain = |done: Result<(), String>| done.map(|()| 0).map_err(|e| ask::Fail { code: 1, ..e.into() });

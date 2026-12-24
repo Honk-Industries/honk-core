@@ -38,6 +38,7 @@ Usage: skein ask [options] \"question\"
   --resend          allow repeating a request that may already have been paid for
   --accept-unknown-cost   go on although an earlier cost is unknown and cannot be estimated
   Piped text goes along with the question. `skein ask -` reads the question itself from the pipe.
+  What starts with a dash is a flag; after `--` it can be the question.
   In a terminal the work goes on if the window closes. Ctrl-C asks it to stop.
   Exit codes: 0 answered, 1 failed, 2 not started, 4 a limit was reached, 130 stopped by you.
 
@@ -52,6 +53,8 @@ Usage: skein ask [options] \"question\"
 
   skein fork --thread <name> [--role <name>]     continue a copy of a thread as a new one
   skein fork --thread <folder> --to <new folder>   the same, for threads of `skein run`
+
+  Also: skein run | inspect | export | recover | version, see README.md
 
 Roles and routes are files in ~/.config/skein. Threads are kept in ~/.local/state/skein.";
 
@@ -467,11 +470,14 @@ fn piped(wanted: bool) -> Result<Option<String>, Fail> {
     Ok(Some(text).filter(|t| !t.trim().is_empty()))
 }
 
-/// Flags as in `parse_flags`, and at most one question.
+/// Flags as in `parse_flags`, and at most one question. What starts with a dash is never the
+/// question, except a lone `-` or what follows `--`: a typo must not be sent and paid for.
 fn split_question(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
-    let (mut flags, mut question, mut args) = (Vec::new(), None, args.iter());
+    let (mut flags, mut question, mut args, mut ended) = (Vec::new(), None, args.iter(), false);
     while let Some(a) = args.next() {
-        if a.starts_with("--") {
+        if !ended && a == "--" {
+            ended = true;
+        } else if !ended && a.len() > 1 && a.starts_with('-') {
             flags.push(a.clone());
             if !SWITCHES.contains(&a.as_str()) {
                 flags.extend(args.next().cloned());
