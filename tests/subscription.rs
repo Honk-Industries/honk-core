@@ -160,7 +160,7 @@ fn ask(cfg: &Value, op: &str, thread: &Path) -> Result<RunOutcome, String> {
 
 fn last_reply(thread: &Path) -> ModelReply {
     match journal::read(thread).unwrap().0.records.last() {
-        Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => m.clone(),
+        Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => *m.clone(),
         other => panic!("not a model receipt: {other:?}"),
     }
 }

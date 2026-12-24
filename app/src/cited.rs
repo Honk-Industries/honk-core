@@ -507,7 +507,7 @@ fn hit<'a>(l: &'a str, place: Option<&str>) -> Option<(String, usize, &'a str)> 
     let path = plain(name);
     let inside = place.is_none_or(|p| path == p || path.strip_prefix(p).is_some_and(|r| r.starts_with('/')));
     let named = !name.contains(char::is_whitespace) && name.contains(|c: char| c.is_ascii_alphabetic());
-    Some((path, number(n)?, t)).filter(|_| inside && named)
+    (inside && named).then_some((path, number(n)?, t))
 }
 
 /// A file that was read as it is: `src/a.rs`, or `src/a.rs:20-40`.

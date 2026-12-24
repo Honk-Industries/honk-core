@@ -298,10 +298,10 @@ pub fn scene(t: Ms, awake: Option<Ms>, w: usize, yarn: u8, day: u64) -> Look {
         };
         return Look { rows: stage.rows(yarn), next };
     }
-    let legs = |every: Ms| (t / every) % 2 == 0;
+    let legs = |every: Ms| (t / every).is_multiple_of(2);
     let (door, far) = (w as isize, w as isize - 19);
     let (wp, fp) = (WAYNES_PLACE, FRANKS_PLACE);
-    let bothers = day % 3 != 0;
+    let bothers = !day.is_multiple_of(3);
     if t >= SETTLED && day % 3 != 2 {
         stage.put(TOGETHER, wp, false);
         return Look { rows: stage.rows(yarn), next: None };

@@ -558,7 +558,7 @@ fn call(id: &str, api: Api, billing: Option<BillingOutcome>) -> Vec<Record> {
     let mut out = vec![Record::Intent { id: id.into(), effect: Effect::Model(request) }];
     if let Some(b) = billing {
         let m = ModelReply::without_reply(ReplyStatus::Failed, b, "x".into());
-        out.push(Record::Receipt { id: id.into(), duration_ms: 1, outcome: Outcome::Model(m) });
+        out.push(Record::Receipt { id: id.into(), duration_ms: 1, outcome: Outcome::Model(Box::new(m)) });
     }
     out
 }

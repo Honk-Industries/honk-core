@@ -73,10 +73,12 @@ fn resolve(path: &str) -> Option<PathBuf> {
 }
 
 type Lines = Arc<Vec<String>>;
+/// By path: when each file was last changed, its size, and its lines.
+type Seen = HashMap<PathBuf, (SystemTime, u64, Lines)>;
 
 /// A file as it is now. Read again only if it has changed since.
 pub fn read(path: &str) -> Option<Lines> {
-    static SEEN: Mutex<Option<HashMap<PathBuf, (SystemTime, u64, Lines)>>> = Mutex::new(None);
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
     let full = resolve(path)?;
     let meta = full.metadata().ok()?;
     let stamp = (meta.modified().ok()?, meta.len());

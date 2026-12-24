@@ -146,8 +146,11 @@ pub enum Effect {
     },
 }
 
+/// Whether an outcome is of the kind an effect can have.
+type Fits = fn(&Outcome) -> bool;
+
 impl Effect {
-    fn fitting_outcome(&self) -> fn(&Outcome) -> bool {
+    fn fitting_outcome(&self) -> Fits {
         match self {
             Self::Model(_) => |o| matches!(o, Outcome::Model(_)),
             Self::Tool(_) => |o| matches!(o, Outcome::Tool(_)),
@@ -185,7 +188,7 @@ impl ModelRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
-    Model(ModelReply),
+    Model(Box<ModelReply>),
     Tool(ToolResult),
     /// `sent` is false if nothing left this machine.
     Renewal {
@@ -230,7 +233,7 @@ pub struct Thread {
     /// When each record was written, where that is known.
     pub times: Vec<Option<u64>>,
     /// Effect id to (the only outcome that fits it, has a receipt).
-    effects: HashMap<String, (fn(&Outcome) -> bool, bool)>,
+    effects: HashMap<String, (Fits, bool)>,
 }
 
 impl Thread {

@@ -198,7 +198,7 @@ pub fn greeting(now: Ms, opened: Ms, key: Ms, honk: Ms, letter: bool, yarn: u8) 
     let t = now.saturating_sub(opened);
     if t < WALK_IN {
         let step = t / 120;
-        let art = if step % 2 == 0 { STEP_1 } else { STEP_2 };
+        let art = if step.is_multiple_of(2) { STEP_1 } else { STEP_2 };
         return Look { rows: shifted(draw(art, yarn), step as isize - 8), next: Some(opened + (step + 1) * 120) };
     }
     if now < honk {
@@ -274,7 +274,7 @@ pub fn at_work(now: Ms, last: Ms, pulse: u32, flows: bool, honk: Ms, yarn: u8) -
 /// The end of something long: she spreads her wings, once.
 pub fn flourish(now: Ms, until: Ms, yarn: u8) -> Look {
     let left = until.saturating_sub(now);
-    let art = if (left / 180) % 2 == 0 { MINI_1 } else { MINI_FLAP };
+    let art = if (left / 180).is_multiple_of(2) { MINI_1 } else { MINI_FLAP };
     Look { rows: draw(art, yarn), next: Some(now + left % 180 + 1) }
 }
 

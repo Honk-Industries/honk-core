@@ -33,7 +33,7 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
     code::stand_in(world.fact(&name).and_then(|f| f.folder.as_deref()));
     let w = columns();
     // Entries printed, and rows of the reply that is being written.
-    let (mut told, mut written, mut first, mut end) = (0, 0, true, Some(0).filter(|_| !on));
+    let (mut told, mut written, mut first, mut end) = (0, 0, true, (!on).then_some(0));
     loop {
         let m = Model::build(&world, &world.events(), now());
         let a = m.get(&name).ok_or("it is gone")?;
@@ -71,6 +71,6 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
                 written = new;
             }
         }
-        end = world.next()?;
+        end = world.wait_for_more()?;
     }
 }

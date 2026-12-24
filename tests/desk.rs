@@ -134,7 +134,7 @@ fn reply(id: &str, status: ReplyStatus, text: &str, tool_calls: Vec<ToolCall>, e
         String::new(),
     );
     (m.text, m.tool_calls, m.error) = (text.into(), tool_calls, error.map(str::to_string));
-    Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
+    Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(Box::new(m)) }
 }
 
 fn answer(id: &str, text: &str) -> Record {
@@ -203,7 +203,7 @@ fn every_state_is_told_from_the_record() {
     // Whether something works on it cannot be told: not free, and nothing is proposed.
     use std::os::unix::fs::PermissionsExt;
     let lock = h.dir("look", "working").join("writer.lock");
-    fs::set_permissions(&lock, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o0)).unwrap();
     let unknown = h.list()["working"].clone();
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(unknown["state"] == "unknown" && unknown["detail"].as_str().unwrap().contains("cannot be told"));
@@ -247,7 +247,7 @@ fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
     let priced = |id: &str, billing| {
         let mut m = ModelReply::without_reply(ReplyStatus::Completed, billing, String::new());
         (m.text, m.error, m.prompt_tokens) = ("ok".into(), None, Some(7));
-        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
+        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(Box::new(m)) }
     };
     let tool = |id: &str| Record::Intent { id: id.into(), effect: Effect::Tool(command("c")) };
     let ran = Record::Receipt {
@@ -512,7 +512,7 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
             String::new(),
         );
         m.http_status = Some(503);
-        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
+        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(Box::new(m)) }
     };
     let on = |billing: Billing, url: &str| {
         let t = terms();
@@ -521,7 +521,7 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
     let paid = Record::Receipt {
         id: "p".into(),
         duration_ms: 5,
-        outcome: Outcome::Model({
+        outcome: Outcome::Model(Box::new({
             let mut m = ModelReply::without_reply(
                 ReplyStatus::Completed,
                 BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() },
@@ -529,7 +529,7 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
             );
             (m.text, m.error) = ("ok".into(), None);
             m
-        }),
+        })),
     };
     let host = "https://provider.example/v1";
     drop(h.thread(

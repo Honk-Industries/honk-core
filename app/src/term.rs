@@ -399,7 +399,7 @@ impl Term {
 
     // ---- under the scrollback ----
 
-    fn to_live_top(&mut self) {
+    fn go_to_live_top(&mut self) {
         if self.live_at > 0 {
             self.out += &format!("\x1b[{}A", self.live_at);
         }
@@ -408,7 +408,7 @@ impl Term {
 
     pub fn erase_live(&mut self) {
         if !self.live.is_empty() {
-            self.to_live_top();
+            self.go_to_live_top();
             self.out += "\x1b[J";
             self.live.clear();
             self.live_text.clear();
@@ -428,7 +428,7 @@ impl Term {
         self.out += "\x1b[?2026h\x1b[?25l";
         if lines.is_empty() && self.live_text.len() == text.len() {
             // Same shape: touch only the rows that changed.
-            self.to_live_top();
+            self.go_to_live_top();
             for (i, t) in text.iter().enumerate() {
                 if i > 0 {
                     self.out += "\r\n";

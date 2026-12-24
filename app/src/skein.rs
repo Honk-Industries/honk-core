@@ -47,13 +47,15 @@ impl Drop for Follower {
     }
 }
 
+/// A thread's name, what was known when it was asked for, and what came.
+type Coming = (String, Fact, Result<Assignment, String>);
+
 pub struct Skein {
     program: PathBuf,
     asked_at: Ms,
     all: Vec<Assignment>,
     follower: Option<Follower>,
-    /// What was known when it was asked for, and what came.
-    coming: Option<Receiver<(String, Fact, Result<Assignment, String>)>>,
+    coming: Option<Receiver<Coming>>,
     /// Those that could not be read for a search, with the reason.
     unread: HashMap<String, String>,
 }
@@ -116,7 +118,7 @@ impl Skein {
 
     /// Waits for more about the one that is followed. At the end, the exit code that says how it
     /// went.
-    pub fn next(&mut self) -> Result<Option<i32>, String> {
+    pub fn wait_for_more(&mut self) -> Result<Option<i32>, String> {
         let Some(f) = &self.follower else { return Ok(Some(0)) };
         let (name, first) = (f.name.clone(), f.heard.recv());
         let Ok(first) = first else {
@@ -183,7 +185,7 @@ impl Skein {
         self.leave();
         let (a, f) = self.listen_to(who)?;
         self.unread.remove(who);
-        self.follower = Some(f).filter(|_| a.fact.live);
+        self.follower = a.fact.live.then_some(f);
         self.put(a);
         Ok(())
     }

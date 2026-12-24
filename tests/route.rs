@@ -135,7 +135,7 @@ fn ask(cfg: &Value, op: &str, thread: &Path) -> Result<RunOutcome, String> {
 fn last_reply(thread: &Path) -> skein::http_client::ModelReply {
     let (t, _) = journal::read(thread).unwrap();
     match t.records.last() {
-        Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => m.clone(),
+        Some(Record::Receipt { outcome: Outcome::Model(m), .. }) => *m.clone(),
         other => panic!("not a model receipt: {other:?}"),
     }
 }

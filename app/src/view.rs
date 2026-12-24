@@ -1346,7 +1346,7 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
         format!(
             "${}.{}",
             n / 1_000_000_000_000,
-            if n % 1000 == 0 {
+            if n.is_multiple_of(1000) {
                 format!("{:09}", n / 1000 % 1_000_000_000)
             } else {
                 format!("{:012}", n % 1_000_000_000_000)

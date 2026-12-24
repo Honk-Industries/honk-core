@@ -202,7 +202,7 @@ impl<'a> Tape<'a> {
 
     fn look(&mut self, found: &talk::Found) {
         if !found.command.is_empty() {
-            self.tool("ran", &found.command, 900, &found.result, true, &found.output, 0);
+            self.tool("ran", &found.command, 900, (&found.result, true), &found.output, 0);
         }
         for (place, text) in &found.reads {
             let result = if found.command.is_empty() {
@@ -210,11 +210,12 @@ impl<'a> Tape<'a> {
             } else {
                 view::plural(text.lines().count(), "line")
             };
-            self.tool("read", place, if found.command.is_empty() { 300 } else { 40 }, &result, true, text, 0);
+            self.tool("read", place, if found.command.is_empty() { 300 } else { 40 }, (&result, true), text, 0);
         }
     }
 
-    fn tool(&mut self, verb: &str, arg: &str, ms: Ms, end: &str, ok: bool, out: &str, cut: u64) {
+    /// `end`: how it ended, and whether that is good.
+    fn tool(&mut self, verb: &str, arg: &str, ms: Ms, (end, ok): (&str, bool), out: &str, cut: u64) {
         self.n += 1;
         let id = format!("{}#{}", self.who, self.n);
         self.put(Ev::Tool { id: id.clone(), verb: verb.into(), arg: arg.into() });
@@ -423,12 +424,12 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
                         t.step_cost();
                     }
                     held = true;
-                    t.tool("read", path, 40, result, true, &as_written(path), 0);
+                    t.tool("read", path, 40, (result, true), &as_written(path), 0);
                 }
                 Step::Ran(cmd, result, ms, out) => {
                     t.step_cost();
                     held = false;
-                    t.tool("ran", cmd, *ms, result, true, out, 0);
+                    t.tool("ran", cmd, *ms, (result, true), out, 0);
                 }
                 Step::Steer(words) => {
                     t.step_cost();
@@ -480,20 +481,17 @@ fn mock_flake(w: &Pretend) -> Vec<Event> {
     ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 3_100, 0, 88);
-    t.tool("ran", "cargo test --test b3_b5_invariants", 48_200, "exit 101", false,
-        "running 22 tests\ntest test_b3_concurrent_cap ... FAILED\n\nfailures:\n    mock server: read: Resource temporarily unavailable (os error 35)\n\ntest result: FAILED. 21 passed; 1 failed", 0);
+    t.tool("ran", "cargo test --test b3_b5_invariants", 48_200, ("exit 101", false), "running 22 tests\ntest test_b3_concurrent_cap ... FAILED\n\nfailures:\n    mock server: read: Resource temporarily unavailable (os error 35)\n\ntest result: FAILED. 21 passed; 1 failed", 0);
     t.think(Cost::NotMetered, 5_900, 3_000, 140);
-    t.tool("read", "tests/b3_b5_invariants.rs", 20, "ok, 2,628 lines", true, "", 61_300);
+    t.tool("read", "tests/b3_b5_invariants.rs", 20, ("ok, 2,628 lines", true), "", 61_300);
     t.say("Accepted sockets **inherit** the listener's non-blocking mode on macOS, so a read that arrives before the request fails with error 35. The Phase 2A copy of this mock already sets it back; this one never did.");
-    t.tool("edited", "tests/b3_b5_invariants.rs", 15, "+1 \u{2212}0", true,
-        "@@ fn serve(listener: TcpListener)\n     let (mut s, _) = listener.accept()?;\n+    s.set_nonblocking(false)?;\n     let mut buf = [0u8; 4096];", 0);
+    t.tool("edited", "tests/b3_b5_invariants.rs", 15, ("+1 \u{2212}0", true), "@@ fn serve(listener: TcpListener)\n     let (mut s, _) = listener.accept()?;\n+    s.set_nonblocking(false)?;\n     let mut buf = [0u8; 4096];", 0);
     t.think(Cost::NotMetered, 7_300, 5_800, 61);
     t.tool(
         "ran",
         "for i in $(seq 120); do cargo test --test b3_b5_invariants; done",
         14 * M,
-        "exit 0",
-        true,
+        ("exit 0", true),
         "120 of 120 runs passed",
         214_000,
     );
@@ -514,7 +512,7 @@ fn nas_scrub(w: &Pretend) -> Vec<Event> {
     ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_200, 0, 54);
-    t.tool("ran", "zpool status -v zroot", 900, "exit 0", true, "  scan: scrub in progress since Sun Dec 20 03:00:01 2026\n        1.92T scanned at 31.4M/s, 1.71T issued at 28.0M/s, 3.60T total\nerrors: No known data errors", 0);
+    t.tool("ran", "zpool status -v zroot", 900, ("exit 0", true), "  scan: scrub in progress since Sun Dec 20 03:00:01 2026\n        1.92T scanned at 31.4M/s, 1.71T issued at 28.0M/s, 3.60T total\nerrors: No known data errors", 0);
     t.think(Cost::NotMetered, 2_900, 2_100, 92);
     t.put(Ev::Refused {
         what: "ssh lando2 sudo smartctl -a /dev/ada1".into(),
@@ -529,8 +527,7 @@ fn nas_scrub(w: &Pretend) -> Vec<Event> {
         "ran",
         "iostat -x -w 10 -c 30",
         5 * M,
-        "exit 0",
-        true,
+        ("exit 0", true),
         "ada0  r/s 212  ms/r 4.1\nada1  r/s 209  ms/r 61.7\nada2  r/s 215  ms/r 4.0",
         9_100,
     );
@@ -553,8 +550,7 @@ fn photo_copy(w: &Pretend) -> Vec<Event> {
         "ran",
         "rsync -an --itemize-changes ~/Pictures/2026/ lando2:/tank/photos/2026/",
         21_000,
-        "exit 0",
-        true,
+        ("exit 0", true),
         "1,204 files to copy, 8,911 already there",
         0,
     );
@@ -595,8 +591,7 @@ fn photo_copy(w: &Pretend) -> Vec<Event> {
                 "ran",
                 "rsync -a ~/Pictures/2026/ lando2:/tank/photos/2026/",
                 9_000,
-                "exit 0",
-                true,
+                ("exit 0", true),
                 "61 files copied, 10,054 already there",
                 0,
             );
@@ -622,9 +617,9 @@ fn index_notes(w: &Pretend) -> Vec<Event> {
     ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_000, 0, 60);
-    t.tool("ran", "fd -e md . raw", 130, "exit 0", true, "212 files", 0);
+    t.tool("ran", "fd -e md . raw", 130, ("exit 0", true), "212 files", 0);
     for i in 0..9 {
-        t.tool("read", &format!("raw/notes-{:03}.md and 11 more", i * 12 + 1), 300, "ok", true, "", 0);
+        t.tool("read", &format!("raw/notes-{:03}.md and 11 more", i * 12 + 1), 300, ("ok", true), "", 0);
         t.think(Cost::NotMetered, 9_000 + i * 6_000, 8_000 + i * 6_000, 410);
         t.wait(65 * S);
     }
@@ -646,14 +641,13 @@ fn release_notes(w: &Pretend) -> Vec<Event> {
     ));
     t.put(Ev::Turn);
     t.think(Cost::NotMetered, 2_700, 0, 45);
-    t.tool("ran", "git log --oneline v0.1..HEAD", 60, "exit 0", true, "41 commits", 0);
+    t.tool("ran", "git log --oneline v0.1..HEAD", 60, ("exit 0", true), "41 commits", 0);
     t.think(Cost::NotMetered, 6_100, 2_600, 940);
     t.tool(
         "edited",
         "notes/0.2.md",
         12,
-        "+38 \u{2212}0",
-        true,
+        ("+38 \u{2212}0", true),
         "+# Skein 0.2\n+\n+Skein can now answer questions about a folder ...\n+(38 lines)",
         0,
     );
@@ -681,13 +675,12 @@ fn release_notes(w: &Pretend) -> Vec<Event> {
     });
     match picked {
         Some(0) => {
-            t.tool("ran", "git push origin v0.2", 1_900, "exit 0", true, " * [new tag]  v0.2 -> v0.2", 0);
+            t.tool("ran", "git push origin v0.2", 1_900, ("exit 0", true), " * [new tag]  v0.2 -> v0.2", 0);
             t.tool(
                 "ran",
                 "gh release create v0.2 --notes-file notes/0.2.md dist/*",
                 4_200,
-                "exit 0",
-                true,
+                ("exit 0", true),
                 "https://github.com/honk-industries/skein/releases/tag/v0.2",
                 0,
             );
@@ -787,8 +780,7 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
                 "fetched",
                 &format!("{} (page 1)", j.back.sources[0]),
                 3_000,
-                "refused, 403",
-                false,
+                ("refused, 403", false),
                 "This page is only for members.",
                 0,
             );
@@ -828,8 +820,7 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
                     "sent",
                     "street address to rebates.utility.example",
                     2_100,
-                    "ok",
-                    true,
+                    ("ok", true),
                     "Can be combined: yes",
                     0,
                 ),
@@ -842,7 +833,7 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
         }
         let src = j.back.sources[(i as usize) % j.back.sources.len()].clone();
         let (wait, cut) = (t.rand(4, 38) * S, if i % 3 == 2 { t.rand(2, 60) * 1000 } else { 0 });
-        t.tool("fetched", &src, wait, "ok", true, "", cut);
+        t.tool("fetched", &src, wait, ("ok", true), "", cut);
         let gap = t.rand(1, 14) * S;
         t.wait(gap);
     }

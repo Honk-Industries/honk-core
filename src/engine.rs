@@ -4,7 +4,7 @@
 //! Nothing is ever sent or run twice by Skein itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread.
 
-use crate::config::{validate_no_duplicate_json_keys, Billing, RunLimitsConfig, SkeinConfig};
+use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig};
 use crate::credential::read_key;
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::exec::{End, View};
@@ -178,7 +178,7 @@ fn call_model(call: &Call, id: &str, j: &mut Journal, timeout: Duration) -> Resu
     let receipt = |reply: &ModelReply| Record::Receipt {
         id: id.to_string(),
         duration_ms: started.elapsed().as_millis() as u64,
-        outcome: Outcome::Model(reply.clone()),
+        outcome: Outcome::Model(Box::new(reply.clone())),
     };
 
     // A higher price for one request is a mistake in the reply, so its cost is unknown.
@@ -355,7 +355,7 @@ pub fn execute(
     let view = cfg.view.as_ref().map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
     let tools: Vec<Value> = view.iter().map(View::tool_schema).collect();
     let with_tools = !tools.is_empty();
-    let limits = cfg.limits.clone().unwrap_or_else(RunLimitsConfig::default);
+    let limits = cfg.limits.clone().unwrap_or_default();
     let (max_requests, max_wall) = if with_tools {
         (limits.max_requests, Duration::from_secs(limits.max_wall_seconds))
     } else {
