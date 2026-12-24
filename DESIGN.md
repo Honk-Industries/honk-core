@@ -121,8 +121,8 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 Nothing enforces these yet.
 
-- Work comes in five steps: Open, Steer, Change, Delegate, Further. Skein is in Open. A step is done when the owner has used it for something real; passing the gate means it is ready for him to try.
-- A week of his use decides what comes after Open: Change if he left only to edit, Steer if he could not redirect the work, a better model if the answers were wrong, a rethink if he hardly used it. At the end of Change he decides whether to go on at all.
+- The order of work: first a clean install (defaults, OpenRouter, `login`, `config`, `rm`), then choosing models and seeing the cost, then Claude, then roles, then a week of the owner's use. That week decides between editing (Change) and delegation (Delegate).
+- A step is done when he has used it for something real; passing the gate means it is ready for him to try. At the end of Change he decides whether to go on at all.
 - **Steer:** speak while it works, and be asked without being stopped.
 - **Change:** edit within a given reach, with undo. Asking happens only to widen the view, and permission can be given in advance. An unknown outcome outside the computer blocks other such actions until he answers.
 - **Delegate:** a helper never has more reach than whoever sent it, all share one budget, and copies of one source count as one.
@@ -130,4 +130,6 @@ Nothing enforces these yet.
 - Dollars, joules and seconds are reported separately and never merged into one score. A wrong answer is not made good by being cheap.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, only when it needs him, and never invents activity.
+- Nothing moves under his hand: not the selection, the order or the scroll position.
+- Leaving loses none of his words, unsent drafts included.
 - `login`, `config` and `rm` are reserved as command names.
