@@ -5,7 +5,15 @@ Model-agnostic rules. Verify live files first, cite authoritative docs instead o
 ## 1. Vision, Boundaries & Precedence
 
 - **Vision (`PRD.md`, `ADR/README.md`):** Minimal, native agent harness (`skein`) for macOS and Linux; FreeBSD is parked (`ADR-0016`). Optimize **correctly completed work** across three **independent** metrics: **USD**, **energy (J)**, and **elapsed time (s)**. Correctness is a hard constraint; never collapse metrics into one score.
-- **Posture (owner, 2026-12-24):** Skein is a personal, single-user Unix application, not a bank, a distributed service or a safety-critical system. Design for ordinary failures: crashes, interrupted requests, network loss, accidental double submission, normal file errors. Keep real security boundaries and honest cost accounting. Otherwise prefer understandable code, conventional Unix behavior and a documented limitation; a simple manual way out is often enough. No exhaustive fault injection, no machinery for unlikely cases. Once it is reliable enough for daily use, stop and ship; actual use justifies further complexity. Where another rule asks for more testing, review or process, this one decides; it loosens nothing about spending, secrets or what needs the owner's authorization.
+- **Principles (owner, 2026-12-24):** Skein is a personal Unix application, not a bank, a distributed service or a safety-critical system.
+  1. Assume one user, one machine and a functioning operating system.
+  2. Prefer operating system primitives over application-level infrastructure.
+  3. Treat the filesystem as a legitimate interface, not an implementation detail to hide.
+  4. Require a demonstrated problem before introducing an abstraction.
+  5. Accept recoverable failures without elaborate prevention. Design for the ordinary ones: crashes, interrupted requests, network loss, accidental double submission, file errors. A documented limitation or a simple manual way out is often enough.
+  6. Complexity justifies itself, not simplicity. Once it is reliable enough for daily use, stop and ship; actual use justifies more.
+
+  Real security boundaries and honest cost accounting stay. Where another rule asks for more machinery, testing, review or process, these decide; they loosen nothing about spending, secrets or what needs the owner's authorization.
 - **Boundary (`ARCHITECTURE.md`, `ADR/README.md`):** Minimal core built from a journal, a view, a loop and a route (`ADR-0008`). The engine runs one turn and exits. The terminal front end is a separate program in this repository; other UIs, adapters, deterministic utilities, and isolated integrations stay external.
 - **Precedence:** All accepted ADRs in `ADR/` (`ADR/README.md`; supersede, never silently rewrite; owner holds final authority over product direction) and `INVARIANTS.md` > `PRD.md` > `ARCHITECTURE.md` > `BENCHMARK.md` > `RESEARCH.md` > `HANDOFF.md` (volatile state and stop gates live here only).
 
