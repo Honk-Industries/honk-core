@@ -1,31 +1,39 @@
 # AGENTS.md
 
-[`DESIGN.md`](DESIGN.md) has the rules and the decisions in force.
+Read [`DESIGN.md`](DESIGN.md) before you change how Skein behaves: rules, decisions, order of work.
 
-## Build and test
+## Commands
 
 ```sh
 cargo build --release --locked
-cargo test --offline --locked --test view
-python3 scripts/check.py   # the gate: everything. Needs tmux
+cargo test --offline --locked --test ask [NAME]   # one file of tests/, or one test
+python3 login/test_login.py
+python3 app/tests/real.py    # application and skein.1 examples; needs tmux and the build above
+python3 app/tests/check.py   # the screen; needs tmux and this build:
+cargo build --release --locked -p skein-app --features pretend --target-dir target/pretend
+python3 scripts/check.py     # the gate: all of it, three minutes
 ```
+
+## Testing
 
 - While working, run only the tests that cover the change.
 - Run the gate once, before pushing code to `main`, not after each edit or commit. If it fails, fix it, rerun the part that failed, then the whole gate once.
-- `DESIGN.md`, `AGENTS.md` and `README.md` need no gate. `skein.1` needs only `mandoc -T lint skein.1` and its examples test, in `app/tests/real.py`.
+- `DESIGN.md`, `AGENTS.md` and `README.md` need no gate. `skein.1` needs only `mandoc -T lint skein.1`, which must print nothing, and `app/tests/real.py`.
 - Test what a user would notice. A bug fix comes with a test that fails without it.
+- Don't run `cargo fmt`: it would rewrite nearly every file. Clippy has old warnings; add none.
 
 ## Commit
 
-- Commit and push your own work without asking, `main` included. Then run `git pull --ff-only` in the main checkout if it is clean and on `main`; otherwise say so.
-- The repository is public. No secrets, private addresses, machine paths or personal data.
-- A decision changes a sentence in `DESIGN.md`, and the commit message says why. To add a paragraph, remove one.
+- Commit and push your own work without asking, `main` included. After pushing from another worktree, run `git pull --ff-only` in the main checkout if it is clean and on `main`; otherwise say so.
+- The repository is public. Never commit secrets, private addresses, machine paths or personal data.
+- A decision changes a sentence in `DESIGN.md`, and the commit message says why.
+- Firm targets, not walls: `DESIGN.md` 2,000 words, `README.md` 600, this file 400. To add a paragraph, remove one.
 - No ADRs, review files, audits or handoffs.
 - Changes to the view, credentials, spending or stored data get one independent review. Findings go in the chat: fix them, or list them in one line.
 
 ## Principles
 
-Real security boundaries and honest cost accounting stay.
+Skein is a personal Unix application. Real security boundaries and honest cost accounting stay.
 
 1. Assume one user, one machine and a functioning operating system.
 2. Prefer operating system primitives over application-level infrastructure.
@@ -39,7 +47,7 @@ Real security boundaries and honest cost accounting stay.
 - Any request to a live model, paid or on his plan. Tests use a mock.
 - Reading or using his keys and sign-ins.
 - A new dependency, or a change to a rule in `DESIGN.md`.
-- Starting the next step of the plan.
+- Starting the next step in the order of work.
 - Deleting anything you didn't make, `git reset`, force-pushing, or amending what was pushed.
 - Publishing another session's work.
 - Changing other computers or system settings.
