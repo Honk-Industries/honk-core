@@ -146,6 +146,16 @@ pub struct Fact {
     pub changed: Ms,
     /// When Skein was asked.
     pub asked: Ms,
+    /// What it is about, if that is on record.
+    pub folder: Option<String>,
+    /// It can go on from here, without the shell.
+    pub here: bool,
+    /// Going on without new words sends the last request once more.
+    pub resend: bool,
+    /// News of it comes by itself.
+    pub live: bool,
+    /// How often some of a reply has come.
+    pub beats: u32,
 }
 
 /// Where assignments come from and where what the owner does goes to.
@@ -164,9 +174,10 @@ pub trait World {
     fn log(&self) -> Option<PathBuf> {
         None
     }
-    /// It has grown, or something that was asked for has come.
-    fn wake(&mut self) -> Result<(), String> {
-        Ok(())
+    /// It has grown, or something that was asked for has come. `true`: what was told before may
+    /// have been replaced, and not only added to.
+    fn wake(&mut self) -> Result<bool, String> {
+        Ok(false)
     }
     /// Ask how everything stands now. For a world that does not say it by itself.
     fn look(&mut self) -> Result<(), String> {
@@ -180,6 +191,8 @@ pub trait World {
     fn need(&mut self, _who: &str, _anew: bool) -> Result<(), String> {
         Ok(())
     }
+    /// No conversation is open any more.
+    fn leave(&mut self) {}
     /// All of all conversations is about to be searched. Wakes the interface when it is there.
     fn need_all(&mut self) {}
     fn is_reading(&self) -> bool {
@@ -197,9 +210,9 @@ pub trait World {
     fn knows(&self, _verb: &str) -> bool {
         true
     }
-    /// Whether words can be sent from here.
-    fn listens(&self) -> bool {
-        true
+    /// The folder a new assignment will be about.
+    fn folder(&self) -> Option<String> {
+        None
     }
     /// The models a role allows.
     fn routes(&self) -> Vec<String> {

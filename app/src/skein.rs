@@ -1,17 +1,24 @@
-//! The real world: what `skein` prints when it is asked. Nothing here opens a thread's files, and
-//! nothing here can change one.
+//! The real world: what `skein` prints when it is asked, and what it does when it is told. Nothing
+//! here opens a thread's files.
+//!
+//! The desk is as it was when it was looked at. Only the open conversation is followed, by one
+//! `skein watch` that ends with the work, with the conversation or with this program.
 
 use crate::event::{now, Act, Did, Ev, Event, Fact, Ms, World};
 use crate::real::{self, Story};
 use crate::term;
+use crate::text::one_line;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
-const KNOWN: &[&str] = &["desk", "open", "turns", "cost", "all", "refs", "find", "copy", "goose", "help", "leave"];
+const KNOWN: &[&str] = &["desk", "new", "open", "stop", "again", "turns", "cost", "all", "refs", "find", "copy", "goose", "help", "leave"];
+const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
 struct Assignment {
     name: String,
@@ -21,13 +28,29 @@ struct Assignment {
     began: Ms,
     fact: Fact,
     /// The whole of it, once it was needed.
-    all: Option<Vec<Event>>,
+    all: Option<Story>,
+}
+
+/// One `skein watch`.
+struct Follower {
+    name: String,
+    child: Child,
+    heard: Receiver<Result<Value, String>>,
+}
+
+impl Drop for Follower {
+    /// That ends the following, not the work.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 pub struct Skein {
     program: PathBuf,
     asked_at: Ms,
     all: Vec<Assignment>,
+    follower: Option<Follower>,
     /// What was known when it was asked for, and what came.
     coming: Option<Receiver<(String, Fact, Result<Assignment, String>)>>,
     /// Those that could not be read for a search, with the reason.
@@ -38,7 +61,7 @@ impl Skein {
     /// `skein` stands beside this program. Another one from the PATH could be another version.
     pub fn open() -> Result<Self, String> {
         let me = std::env::current_exe().and_then(std::fs::canonicalize).map_err(|e| format!("where am I: {e}"))?;
-        let mut s = Self { program: me.with_file_name("skein"), asked_at: 0, all: Vec::new(), coming: None, unread: HashMap::new() };
+        let mut s = Self { program: me.with_file_name("skein"), asked_at: 0, all: Vec::new(), follower: None, coming: None, unread: HashMap::new() };
         s.look()?;
         Ok(s)
     }
@@ -53,48 +76,171 @@ impl Skein {
         self.all.iter().filter(|a| a.all.is_none() && !self.unread.contains_key(&a.name)).map(|a| a.name.clone()).collect()
     }
 
+    fn get(&self, who: &str) -> Option<&Assignment> {
+        self.all.iter().find(|a| a.name == who)
+    }
+
     fn put(&mut self, new: Assignment) {
         match self.all.iter_mut().find(|a| a.name == new.name) {
             Some(old) => *old = new,
             None => self.all.push(new),
         }
     }
+
+    /// Everything of a conversation, and what follows as long as something works on it.
+    fn follow(&mut self, who: &str) -> Result<(), String> {
+        self.leave();
+        let mut child = Command::new(&self.program)
+            .args(["watch", who, "--json"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", self.program.display()))?;
+        let (tx, heard) = channel();
+        if let (Some(out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) {
+            std::thread::spawn(move || {
+                for line in BufReader::new(out).split(b'\n') {
+                    let line = line.map_err(|e| e.to_string()).and_then(|l| serde_json::from_slice(&l).map_err(|e| format!("`skein watch` did not print what this program understands: {e}")));
+                    if tx.send(line).is_err() {
+                        return;
+                    }
+                    term::nudge();
+                }
+                let mut why = String::new();
+                if err.read_to_string(&mut why).is_ok() && !why.trim().is_empty() {
+                    let _ = tx.send(Err(reason(&why)));
+                }
+                drop(tx);
+                term::nudge();
+            });
+        }
+        let f = Follower { name: who.into(), child, heard };
+        // Up to where it says how things stand, there is nothing worth showing.
+        let mut story = Story::new(who, self.get(who).map_or_else(now, |a| a.began));
+        loop {
+            let v = f.heard.recv().map_err(|_| format!("`skein watch {who}` ended before it said how things stand"))??;
+            if v["event"] == "state" {
+                let mut a = assignment(&v)?;
+                a.fact.live = a.fact.state == "working";
+                if a.asked.is_empty() {
+                    story.events = a.known();
+                }
+                remark(&mut story, &a.fact);
+                let live = a.fact.live;
+                a.all = Some(story);
+                self.unread.remove(who);
+                self.put(a);
+                self.follower = Some(f).filter(|_| live);
+                return Ok(());
+            }
+            story.hear(&v)?;
+        }
+    }
+
+    /// One line of the conversation that is followed.
+    fn hear(&mut self, who: &str, v: &Value) -> Result<(), String> {
+        let Some(old) = self.all.iter_mut().find(|a| a.name == who) else { return Ok(()) };
+        if v["event"] != "state" {
+            old.fact.beats += u32::from(v["event"] == "partial");
+            return old.all.as_mut().map_or(Ok(()), |s| s.hear(v));
+        }
+        let mut new = assignment(v)?;
+        new.all = old.all.take();
+        if let Some(story) = &mut new.all {
+            remark(story, &new.fact);
+        }
+        *old = new;
+        Ok(())
+    }
+
+    /// `patience`: wait that long for each line. Without it, only what is there already.
+    fn listen(&mut self, patience: Option<Duration>) -> Result<(), String> {
+        while let Some(f) = &self.follower {
+            let name = f.name.clone();
+            let line = match patience {
+                Some(p) => f.heard.recv_timeout(p).ok(),
+                None => match f.heard.try_recv() {
+                    Err(TryRecvError::Empty) => return Ok(()),
+                    other => other.ok(),
+                },
+            };
+            let done = match line {
+                Some(line) => line.and_then(|v| self.hear(&name, &v)).map(|()| false),
+                None => Ok(true),
+            };
+            if done != Ok(false) {
+                self.leave();
+                return done.map(|_| ());
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of the thread that has it now. The words go through a pipe, so they are in no list
+    /// of processes.
+    fn tell(&self, args: &[&str], words: &str) -> Result<String, String> {
+        let mut child = Command::new(&self.program)
+            .args(["ask", "--detach"])
+            .args(args)
+            .stdin(if words.is_empty() { Stdio::null() } else { Stdio::piped() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", self.program.display()))?;
+        if let Some(mut to) = child.stdin.take() {
+            // If it did not want them, it says why.
+            let _ = to.write_all(words.as_bytes());
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(reason(&String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+}
+
+/// What an error of `skein` says first. What it suggests after that is for the shell.
+fn reason(said: &str) -> String {
+    one_line(said.trim().trim_start_matches("ERROR: ").lines().next().unwrap_or("`skein` failed and did not say why"))
 }
 
 fn ask(program: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
     let out = Command::new(program).args(args).stdin(Stdio::null()).output().map_err(|e| format!("{}: {e}", program.display()))?;
     if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(crate::text::one_line(why.trim().trim_start_matches("ERROR: ")));
+        return Err(reason(&String::from_utf8_lossy(&out.stderr)));
     }
     let lines = serde_json::Deserializer::from_slice(&out.stdout).into_iter::<Value>();
     lines.collect::<Result<_, _>>().map_err(|e| format!("skein {} did not print what this program understands: {e}", args.join(" ")))
 }
 
-fn open(program: &Path, name: &str) -> Result<Assignment, String> {
+/// All of a conversation as it is now, for a search.
+fn read(program: &Path, name: &str) -> Result<Assignment, String> {
     let mut lines = ask(program, &["open", name, "--json"])?;
     // The last one says how it stands.
-    let state = lines.pop().filter(|v| v["v"] == real::VERSION && v["event"] == "state").ok_or("this `skein` is another version than its application")?;
+    let state = lines.pop().filter(|v| v["v"] == real::VERSION && v["event"] == "state").ok_or(OTHER_VERSION)?;
     let mut a = assignment(&state)?;
     let mut story = Story::new(name, a.began);
-    // Text that is still being written is not on record, and this page does not follow it.
-    for v in lines.iter().filter(|v| v["event"] != "partial") {
+    for v in &lines {
         story.hear(v)?;
     }
-    // Before anything was said there is nothing to tell.
-    let mut events = if a.asked.is_empty() { a.known() } else { story.events };
-    let last = match a.fact.state.as_str() {
-        "damaged" => Some((format!("The record is damaged: {}", a.fact.detail), "What stands above could still be read.")),
-        // It may be going on, so nothing here says that it ended.
-        "unknown" => Some((format!("Unknown: {}", a.fact.detail), "What stands above is recorded so far. It may still be going on.")),
-        _ => None,
-    };
-    if let Some((why, way)) = last {
-        let at = events.last().map_or(a.began, |e| e.at);
-        events.push(Event { at, who: a.name.clone(), ev: Ev::Failed { why, way: way.into() } });
+    if a.asked.is_empty() {
+        story.events = a.known();
     }
-    a.all = Some(events);
+    remark(&mut story, &a.fact);
+    a.all = Some(story);
     Ok(a)
+}
+
+/// What the state says that no event does.
+fn remark(story: &mut Story, fact: &Fact) {
+    let (why, way) = match fact.state.as_str() {
+        "damaged" => (format!("The record is damaged: {}", fact.detail), "What stands above could still be read."),
+        // It may be going on, so nothing here says that it ended.
+        "unknown" => (format!("Unknown: {}", fact.detail), "What stands above is recorded so far. It may still be going on."),
+        _ => return,
+    };
+    story.put(Ev::Failed { why, way: way.into() });
 }
 
 const STATES: &[&str] = &["working", "finished", "failed", "stopped", "damaged", "unknown"];
@@ -114,8 +260,13 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         other => other.and_then(Value::as_u64).ok_or_else(|| bad("began_unix_ms"))?,
     };
     let way = |w: &Value| Some((w["command"].as_str()?.to_string(), w["note"].as_str()?.to_string()));
-    let go_on = v["go_on"].as_array().and_then(|l| l.iter().map(way).collect()).ok_or_else(|| bad("go_on"))?;
-    let fact = Fact { state, detail: or_null("detail")?, go_on, changed, asked: now() };
+    let go_on: Vec<(String, String)> = v["go_on"].as_array().and_then(|l| l.iter().map(way).collect()).ok_or_else(|| bad("go_on"))?;
+    let folder = Some(or_null("folder")?).filter(|f| !f.is_empty());
+    // What needs a decision about a folder or about money is said in the shell, where it is explained.
+    let plain = !go_on.iter().any(|(c, _)| c.contains(" --here") || c.contains(" --accept-unknown-cost"));
+    let here = folder.is_some() && plain && ["finished", "failed", "stopped"].contains(&state.as_str());
+    let resend = v["resend"].as_bool().ok_or_else(|| bad("resend"))?;
+    let fact = Fact { state, detail: or_null("detail")?, go_on, changed, asked: now(), folder, here, resend, live: false, beats: 0 };
     Ok(Assignment { name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?, role: text("role")?, asked: or_null("asked")?, answer: or_null("answer")?, began: began.min(now()), fact, all: None })
 }
 
@@ -138,18 +289,49 @@ impl Assignment {
 
 impl World for Skein {
     fn events(&self) -> Vec<Event> {
-        self.all.iter().flat_map(|a| a.all.clone().unwrap_or_else(|| a.known())).collect()
+        self.all.iter().flat_map(|a| a.all.as_ref().map_or_else(|| a.known(), Story::told)).collect()
     }
 
     fn act(&mut self, act: Act) -> Result<Did, String> {
-        Err(self.refuses(&act).unwrap_or_else(|| "Nothing can be done from here yet.".into()))
+        if let Some(why) = self.refuses(&act) {
+            return Err(why);
+        }
+        let seen = |s: &Self, who: &str| s.get(who).and_then(|a| a.all.as_ref()).map_or(0, |s| s.seq).to_string();
+        let (done, who) = match &act {
+            Act::Start { name, text } => (self.tell(&["--typed", "--name", name, "-"], text), name),
+            Act::Tell { who, text, .. } => (self.tell(&["--typed", "--thread", who, "--after", &seen(self, who), "-"], text), who),
+            Act::Again { who } => {
+                let resend = self.fact(who).is_some_and(|f| f.resend);
+                let after = seen(self, who);
+                let args = ["--thread", who, "--after", &after, "--resend"];
+                (self.tell(&args[..if resend { 5 } else { 4 }], ""), who)
+            }
+            Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
+            _ => return Ok(Did { at: now(), id: String::new(), act }),
+        };
+        let who = who.clone();
+        let name = done.inspect_err(|_| {
+            // Something is not as it stands on the screen.
+            let _ = self.look();
+            let _ = self.need(&who, true);
+        })?;
+        if matches!(act, Act::Stop { .. }) && self.follower.as_ref().is_some_and(|f| f.name == who) {
+            // The last words of the work are on their way.
+            self.listen(Some(Duration::from_secs(1)))?;
+        } else {
+            // It is on record. If it cannot be shown just now, looking again will say why.
+            let _ = self.follow(&name);
+        }
+        let act = if let Act::Start { text, .. } = act { Act::Start { name, text } } else { act };
+        Ok(Did { at: now(), id: String::new(), act })
     }
 
     fn fact(&self, who: &str) -> Option<&Fact> {
-        self.all.iter().find(|a| a.name == who).map(|a| &a.fact)
+        self.get(who).map(|a| &a.fact)
     }
 
-    fn wake(&mut self) -> Result<(), String> {
+    fn wake(&mut self) -> Result<bool, String> {
+        let mut other = false;
         while let Some(coming) = &self.coming {
             match coming.try_recv() {
                 // It was asked for a while ago. What is known by now may be newer.
@@ -163,19 +345,21 @@ impl World for Skein {
                             self.unread.insert(name, e);
                         }
                     }
+                    other = true;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => self.coming = None,
             }
         }
-        Ok(())
+        self.listen(None).map(|()| other)
     }
 
     fn look(&mut self) -> Result<(), String> {
         let all = ask(&self.program, &["desk", "--json"])?;
         let v = all.first().unwrap_or(&Value::Null);
-        let list = v["assignments"].as_array().filter(|_| v["skein_desk"] == 1).ok_or("this `skein` is another version than its application")?;
+        let list = v["assignments"].as_array().filter(|_| v["skein_desk"] == 1).ok_or(OTHER_VERSION)?;
         let mut all = list.iter().map(assignment).collect::<Result<Vec<_>, _>>()?;
+        self.leave();
         for a in &mut all {
             // What was read stays, if nothing has changed since.
             if let Some(old) = self.all.iter_mut().find(|o| o.name == a.name && same(&o.fact, &a.fact)) {
@@ -192,12 +376,17 @@ impl World for Skein {
     }
 
     fn need(&mut self, who: &str, anew: bool) -> Result<(), String> {
-        if anew || self.all.iter().any(|a| a.name == who && a.all.is_none()) {
-            let a = open(&self.program, who)?;
-            self.unread.remove(who);
-            self.put(a);
+        self.listen(None)?;
+        let followed = self.follower.as_ref().is_some_and(|f| f.name == who);
+        let known = self.get(who).is_none_or(|a| a.all.is_some());
+        if followed || (known && !anew) { Ok(()) } else { self.follow(who) }
+    }
+
+    fn leave(&mut self) {
+        let Some(f) = self.follower.take() else { return };
+        if let Some(a) = self.all.iter_mut().find(|a| a.name == f.name) {
+            (a.fact.live, a.fact.asked) = (false, now());
         }
-        Ok(())
     }
 
     fn need_all(&mut self) {
@@ -211,7 +400,7 @@ impl World for Skein {
         self.coming = Some(rx);
         std::thread::spawn(move || {
             for (name, fact) in known {
-                let got = open(&program, &name);
+                let got = read(&program, &name);
                 if tx.send((name, fact, got)).is_err() {
                     return;
                 }
@@ -230,23 +419,26 @@ impl World for Skein {
     }
 
     fn refuses(&self, act: &Act) -> Option<String> {
-        // The last way is the one that takes his words.
-        let shell = |who: &str| match self.fact(who).and_then(|f| f.go_on.last()) {
-            Some((command, _)) => format!("In the shell: {command}"),
-            None => "Something may be working on it now.".to_string(),
+        let who = match act {
+            Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
+            Act::Tell { who, .. } | Act::Again { who } => who,
+            _ => return Some("That cannot be done from here yet.".into()),
         };
-        Some(match act {
-            Act::Tell { who, .. } => format!("Nothing can be sent from here yet. {}", shell(who)),
-            Act::Start { .. } => "Nothing can be started from here yet. In the shell: skein ask \"...\"".into(),
-            _ => "That cannot be done from here yet.".into(),
-        })
+        let fact = self.fact(who)?;
+        // The last way is the one that takes his words.
+        match (fact.state.as_str(), fact.go_on.last()) {
+            ("working", _) => Some(format!("{who} is at work. Your words stay here, not sent, until it is done.")),
+            _ if fact.here => None,
+            (_, Some((command, _))) => Some(format!("Not from here. In the shell: {command}")),
+            (_, None) => Some("Something may be working on it now.".into()),
+        }
     }
 
     fn knows(&self, verb: &str) -> bool {
         KNOWN.contains(&verb)
     }
 
-    fn listens(&self) -> bool {
-        false
+    fn folder(&self) -> Option<String> {
+        std::env::current_dir().ok()?.to_str().map(real::short)
     }
 }

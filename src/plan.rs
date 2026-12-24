@@ -111,7 +111,7 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
         ("refresh_token", &refresh_token),
         ("resource", RESOURCE),
     ];
-    let answer = agent(TIMEOUT).post(url).set("User-Agent", "skein/0.1.0").send_form(&form);
+    let answer = agent(TIMEOUT).post(url).set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION"))).send_form(&form);
     let (status, body) = match answer {
         Ok(r) | Err(ureq::Error::Status(_, r)) => {
             (r.status(), r.into_string().map_err(|_| unknown(path))?)

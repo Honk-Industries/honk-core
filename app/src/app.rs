@@ -255,9 +255,7 @@ impl App {
         app.go(match start {
             Some(who) if who.contains('/') => Place::Worker(who),
             Some(who) => Place::Talk(who),
-            // Where nothing can be begun, the desk is where one arrives.
-            None if app.world.listens() => Place::Start,
-            None => Place::Desk,
+            None => Place::Start,
         });
         Ok(app)
     }
@@ -298,13 +296,17 @@ impl App {
                     self.read.clear();
                 }
                 Wake::World => {
-                    self.world.wake()?;
                     self.by_key = false;
-                    if self.world.looked().is_some() {
-                        self.changed();
-                    } else {
-                        self.events = self.world.events();
-                        self.refresh();
+                    match self.world.wake() {
+                        Ok(false) => {
+                            self.events = self.world.events();
+                            self.refresh();
+                        }
+                        Ok(true) => self.changed(),
+                        Err(e) => {
+                            self.note = Some(e);
+                            self.changed();
+                        }
                     }
                 }
                 Wake::Time => {}
@@ -315,10 +317,8 @@ impl App {
                 self.refresh();
             }
         }
-        if self.world.listens() {
-            let _ = self.world.act(Act::Seen { who: String::new() });
-            self.refresh();
-        }
+        let _ = self.world.act(Act::Seen { who: String::new() });
+        self.refresh();
         let mut out = view::goodbye(&self.m);
         if self.goose.here && self.term.h >= 16 && self.term.w >= 50 {
             let yarn = view::last_talk(&self.m).map_or(0, |a| a.yarn);
@@ -366,16 +366,21 @@ impl App {
         }
     }
 
-    fn act(&mut self, act: Act) -> Result<String, String> {
+    /// `None`, with a note, if it was not done. Then nothing he typed may be lost.
+    fn act(&mut self, act: Act) -> Option<Act> {
         self.goose.dogs = None;
-        if let Some(why) = self.world.refuses(&act) {
-            self.note = Some(why);
-            return Ok(String::new());
+        let done = match self.world.refuses(&act) {
+            Some(why) => Err(why),
+            None => self.world.act(act),
+        };
+        self.changed();
+        match done {
+            Ok(did) => Some(did.act),
+            Err(e) => {
+                self.note = Some(e);
+                None
+            }
         }
-        let did = self.world.act(act)?;
-        self.events = self.world.events();
-        self.refresh();
-        Ok(did.id)
     }
 
     // ---- places ----
@@ -412,6 +417,9 @@ impl App {
         if self.world.looked().is_none() {
             return true;
         }
+        if matches!(place, Place::Desk | Place::Start) {
+            self.world.leave();
+        }
         match place {
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
@@ -431,6 +439,13 @@ impl App {
         place.who().is_none_or(|w| self.m.get(w).is_some())
     }
 
+    /// Paths mean files in the folder of the conversation he is in.
+    fn stand(&self) {
+        let folder = self.place().who().and_then(|w| self.m.get(w)).and_then(|a| a.folder.as_deref());
+        code::stand_in(folder);
+        code::begin();
+    }
+
     fn go(&mut self, place: Place) {
         self.goose.dogs = None;
         if !self.has(&place) {
@@ -448,6 +463,7 @@ impl App {
             }
             self.stack.push(Screen { place: place.clone(), sel: None, scroll: 0, mark: None, cited: None, stood: None });
         }
+        self.stand();
         // In the middle of the screen, where the eye is.
         if let (Place::Code(..), Some(page)) = (&place, self.page()) {
             let h = self.body_height();
@@ -503,9 +519,12 @@ impl App {
                 }
             }
             Target::Code(path, line, end, by) => {
-                // A file opened from nowhere is looked at with the last conversation.
-                let who = self.place().who().map(str::to_string).or_else(|| view::last_talk(&self.m).map(|a| a.who.clone()));
-                let Some(w) = who else { return };
+                // A file opened from nowhere is looked at with the last conversation about it.
+                let last = || view::last_talk_of(&self.m, |a| a.folder.as_deref().is_none_or(code::starts_in));
+                let Some(w) = self.place().who().map(str::to_string).or_else(|| last().map(|a| a.who.clone())) else {
+                    self.note = Some("No conversation is about this folder yet.".into());
+                    return;
+                };
                 let cited = by.map(|by| (line, end, by));
                 let known = cited.and_then(|c| self.cite(&w, &path, c));
                 match (&known, known.as_ref().and_then(|c| c.now())) {
@@ -581,7 +600,7 @@ impl App {
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w).0,
             Place::Report => view::report(&self.m, self.since, w),
-            Place::Help => view::help(&self.verbs(), self.world.listens(), w),
+            Place::Help => view::help(&self.verbs(), self.world.knows("later"), w),
         })
     }
 
@@ -677,8 +696,7 @@ impl App {
             return (Do::Show(Place::Help), "Enter shows the keys and commands".into());
         }
         let Some(a) = agent else {
-            let name = self.new_name(line);
-            return (Do::Act(Act::Start { name: name.clone(), text: line.into() }), format!("Enter starts this as a new assignment: {name}"));
+            return self.start(line);
         };
         if let Some(q) = &a.ask {
             if line.bytes().all(|b| b.is_ascii_digit()) {
@@ -716,6 +734,12 @@ impl App {
         } else {
             (tell(false), format!("Enter sends this to {}, which goes on from there", a.short()))
         }
+    }
+
+    fn start(&self, words: &str) -> (Do, String) {
+        let name = self.new_name(words);
+        let about = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
+        (Do::Act(Act::Start { name: name.clone(), text: words.into() }), format!("Enter starts this as a new assignment{about}: {name}"))
     }
 
     /// The keys worth knowing right here, and no others.
@@ -769,9 +793,6 @@ impl App {
     /// What stands in the empty line, before the first letter.
     fn invitation(&self) -> String {
         let agent = self.place().who().and_then(|w| self.m.get(w));
-        if !self.world.listens() {
-            return "To look at. /find looks for something".into();
-        }
         if let Some(r) = self.about() {
             return format!("Ask about {}", r.rsplit('/').next().unwrap_or(&r));
         }
@@ -844,7 +865,7 @@ impl App {
         }
         let fits: Vec<&Verb> = self.verbs().into_iter().filter(|v| v.name.starts_with(word)).collect();
         if fits.is_empty() && VERBS.iter().any(|v| v.name.starts_with(word)) {
-            return no("That word comes later. For now this is to look at.");
+            return no("That word comes later.");
         }
         let verb = match (fits.iter().find(|v| v.name == word), fits.as_slice()) {
             (Some(v), _) => v.name,
@@ -879,10 +900,7 @@ impl App {
         }
         match verb {
             "new" if args.is_empty() => no("Say what you want done: /new ..."),
-            "new" => {
-                let name = self.new_name(args);
-                (Do::Act(Act::Start { name: name.clone(), text: args.into() }), format!("Enter starts this as a new assignment: {name}"))
-            }
+            "new" => self.start(args),
             "open" => {
                 let a = which!();
                 let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
@@ -921,7 +939,11 @@ impl App {
                 if a.busy() || a.ask.is_some() {
                     return (Do::Nothing, format!("{} is still running.", a.name));
                 }
-                (Do::Act(Act::Again { who: a.who.clone() }), format!("Enter lets {} go on from where it ended", a.name))
+                if a.here && a.state == State::Finished {
+                    return (Do::Nothing, format!("{} is finished. Say something to go on.", a.name));
+                }
+                let twice = if a.resend { ". It sends the last request once more, which may already count" } else { "" };
+                (Do::Act(Act::Again { who: a.who.clone() }), format!("Enter lets {} go on from where it ended{twice}", a.name))
             }
             "model" => match self.model_of() {
                 None => no("Open a conversation first."),
@@ -1119,7 +1141,7 @@ impl App {
                     }
                 } else {
                     let who = self.place().who().map(str::to_string);
-                    match who.filter(|_| self.world.listens()).filter(|w| self.m.is_busy(w) || !self.m.asks_of(w).is_empty()) {
+                    match who.filter(|w| self.m.is_busy(w) || !self.m.asks_of(w).is_empty()) {
                         Some(_) => self.editor().set("/stop"),
                         None => self.note = Some("Nothing to stop here. Ctrl-D leaves.".into()),
                     }
@@ -1339,10 +1361,6 @@ impl App {
                 self.go(p);
             }
             Do::Act(act) => {
-                let open = match &act {
-                    Act::Start { name, .. } => Some(name.clone()),
-                    _ => None,
-                };
                 let answered_in = match &act {
                     Act::Tell { who, .. } if !matches!(self.place(), Place::Talk(_) | Place::Worker(_)) => Some(who.clone()),
                     _ => None,
@@ -1353,8 +1371,9 @@ impl App {
                 };
                 let away = matches!(act, Act::PutAway { .. });
                 let act_kind = matches!(act, Act::Answer { pick: Some(_), .. }).then_some(true);
+                let Some(did) = self.act(act) else { return Ok(false) };
                 done(self);
-                self.act(act)?;
+                let open = if let Act::Start { name, .. } = did { Some(name) } else { None };
                 if matches!(act_kind, Some(true)) && !stale {
                     let left = self.m.asks().len();
                     self.note = (left == 0).then(|| "That was the last one. Nothing needs you now.".to_string());
@@ -1372,10 +1391,11 @@ impl App {
             }
             Do::Unsend => {
                 let last = self.place().who().and_then(|w| self.m.get(w)).and_then(|a| a.pending.last().cloned());
-                done(self);
                 if let Some((id, text, _)) = last {
-                    self.act(Act::Untell { id })?;
-                    self.editor().set(&text);
+                    if self.act(Act::Untell { id }).is_some() {
+                        done(self);
+                        self.editor().set(&text);
+                    }
                 }
             }
             Do::Copy(text) => {
@@ -1544,12 +1564,17 @@ impl App {
     fn settle_hint(&mut self) {
         let hint = self.intent(false).1;
         if hint != self.hint {
+            // Said on Enter, and no longer true.
+            if self.note.as_ref() == Some(&self.hint) {
+                self.note = None;
+            }
             self.hint = hint;
             self.hint_moved = if self.by_key { 0 } else { now() };
         }
     }
 
     fn paint(&mut self) {
+        self.stand();
         self.keep_up();
         self.settle_selection();
         // What is marked at first is as much a choice as what he marks himself.
@@ -1747,7 +1772,7 @@ impl App {
         let look = match a.state {
             _ if !self.goose.here || w < 40 => None,
             // Where nothing arrives by itself she has nothing to go by.
-            State::Working if self.m.looked.is_none() => Some(goose::at_work(t, a.last, a.pulse, a.partial.is_some(), self.goose.honk, a.yarn)),
+            State::Working if a.looked.is_none() => Some(goose::at_work(t, a.last, a.pulse, a.partial.is_some(), self.goose.honk, a.yarn)),
             _ if t < self.goose.honk => Some(goose::at_work(t, t, 0, false, self.goose.honk, a.yarn)),
             _ if t < self.goose.flourish => Some(goose::flourish(t, self.goose.flourish, a.yarn)),
             _ => None,

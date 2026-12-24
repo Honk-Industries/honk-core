@@ -121,8 +121,8 @@ impl World for Pretend {
         Some(self.dir.join(LOG))
     }
 
-    fn wake(&mut self) -> Result<(), String> {
-        self.reload()
+    fn wake(&mut self) -> Result<bool, String> {
+        self.reload().map(|()| false)
     }
 
     fn refuses(&self, act: &Act) -> Option<String> {

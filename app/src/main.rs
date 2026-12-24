@@ -6,7 +6,7 @@ use skein_app::model::{Agent, Model};
 use skein_app::shell::{columns, page};
 use skein_app::skein::Skein;
 use skein_app::view::{self, Page};
-use skein_app::{goose, text, VERBS};
+use skein_app::{code, goose, text, VERBS};
 use std::io::IsTerminal;
 
 fn main() {
@@ -44,7 +44,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     let mut world = Skein::open()?;
     if word == "help" {
         let verbs: Vec<_> = VERBS.iter().filter(|v| world.knows(v.name) && v.name != "leave").collect();
-        page(view::help(&verbs, world.listens(), w));
+        page(view::help(&verbs, world.knows("later"), w));
         return Ok(0);
     }
     let person = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
@@ -74,6 +74,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         return App::new(Box::new(world), Some(who))?.run().map(|()| 0);
     }
     world.need(&who, false)?;
+    code::stand_in(world.fact(&who).and_then(|f| f.folder.as_deref()));
     let m = model(&world);
     let a: &Agent = m.get(&who).ok_or("it is gone")?;
     let p: Page = match word {

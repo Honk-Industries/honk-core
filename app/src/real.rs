@@ -3,7 +3,7 @@
 //! Older threads have no time for single records. Times shown for those are the sum of what each
 //! step took and leave out any pauses.
 
-use crate::event::{Cost, Ev, Event, Ms, UNKNOWN_END};
+use crate::event::{now, Cost, Ev, Event, Ms, UNKNOWN_END};
 use serde_json::Value;
 
 pub const VERSION: u64 = 1;
@@ -13,6 +13,10 @@ pub struct Story {
     name: String,
     at: Ms,
     pub events: Vec<Event>,
+    /// The last record it was told of.
+    pub seq: u64,
+    /// The reply being written, and when the last of it came. Not on record.
+    partial: Option<(Ms, String)>,
     /// Where its `Open` stands, once something was said.
     open: Option<usize>,
     role: String,
@@ -55,11 +59,17 @@ fn cost(v: &Value) -> Result<Cost, String> {
 impl Story {
     /// `began`: when, for threads that do not say it themselves.
     pub fn new(name: &str, began: Ms) -> Self {
-        Self { name: name.into(), at: began, events: Vec::new(), open: None, role: String::new(), folder: String::new(), reach: String::new(), route: None, answers: None, said: 0 }
+        Self { name: name.into(), at: began, events: Vec::new(), seq: 0, partial: None, open: None, role: String::new(), folder: String::new(), reach: String::new(), route: None, answers: None, said: 0 }
     }
 
     pub fn put(&mut self, ev: Ev) {
         self.events.push(Event { at: self.at, who: self.name.clone(), ev });
+    }
+
+    /// Everything so far, with what is being written at the end.
+    pub fn told(&self) -> Vec<Event> {
+        let writes = self.partial.as_ref().map(|(at, t)| Event { at: *at, who: self.name.clone(), ev: Ev::Partial(t.clone()) });
+        self.events.iter().cloned().chain(writes).collect()
     }
 
     /// One line, except those that say how things stand.
@@ -67,6 +77,15 @@ impl Story {
         if v["v"] != VERSION {
             return Err("this `skein` is another version than its application".into());
         }
+        if v["event"] == "partial" {
+            let (at, all) = self.partial.get_or_insert_default();
+            *at = now();
+            all.push_str(text(v, "text")?);
+            return Ok(());
+        }
+        // Whatever is told next takes its place, or says that it broke off.
+        self.partial = None;
+        self.seq = v["seq"].as_u64().unwrap_or(self.seq);
         let ms = v["ms"].as_u64().unwrap_or(0);
         // A clock that was set back does not turn the conversation round.
         self.at = v["at"].as_u64().map_or(self.at.saturating_add(ms), |at| at.max(self.at));

@@ -313,7 +313,7 @@ def refusing():
     t.key("Escape")
     t.type("hello")
     t.key("Enter", wait=0.5)
-    ok("an error ends it with the terminal in order", "EXIT 2" in t.screen(), t.screen())
+    ok("an error is said, and what he typed stays", "Permission denied" in t.screen() and "hello" in t.screen() and "EXIT" not in t.screen(), t.screen())
     os.chmod(log, 0o600)
     with open(log, "a") as f:
         f.write('{"do":"stop","who":"heat-pumps"}\n')

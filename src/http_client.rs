@@ -386,7 +386,7 @@ pub fn dispatch(
         .post(&format!("{}/{path}", route.base_url.trim_end_matches('/')))
         .set("Content-Type", "application/json")
         .set("Accept", accept)
-        .set("User-Agent", "skein/0.1.0");
+        .set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION")));
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         req = req.set("Authorization", &format!("Bearer {key}"));
     }

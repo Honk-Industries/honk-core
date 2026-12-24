@@ -411,7 +411,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             out.extend(goes_on(a, idx, w));
         }
         Entry::Stopped(by) => {
-            let say = if a.timed { " Say something to go on." } else { "" };
+            let say = if a.timed && !a.here && a.go_on.is_empty() { " Say something to go on." } else { "" };
             out.extend(marked("–", S::Bad, &format!("Stopped: {by}. Everything up to here is kept.{say}"), w));
             out.extend(goes_on(a, idx, w));
         }
@@ -435,6 +435,10 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
 fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
     if idx + 1 < a.entries.len() {
         return Vec::new();
+    }
+    if a.here {
+        let again = if a.resend { "Say something to go on. /again sends the last request once more, which may already count." } else { "Say something to go on, or /again." };
+        return prose(again, S::Dim, 2, w);
     }
     let say = |(way, note): &(String, String)| prose(&format!("In the shell: {way}{}", if note.is_empty() { String::new() } else { format!("   ({note})") }), S::Dim, 2, w);
     a.go_on.iter().flat_map(say).collect()
@@ -1147,32 +1151,32 @@ pub fn found(m: &Model, query: &str, w: usize) -> Page {
     page
 }
 
-/// `listens`: whether words can be sent from here.
-pub fn help(verbs: &[&crate::Verb], listens: bool, w: usize) -> Page {
+/// `steers`: whether words reach work that is under way, and whether work can ask back.
+pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     let w = w.min(PROSE);
     let mut page = Page::new();
-    let first = if listens { "Typing is always talking. The line under it says what Enter will do." } else { "To look at, for now: nothing can be sent from here yet. The last line says what Enter will do." };
+    let first = "Typing is always talking. The line under it says what Enter will do.";
     let mut rows = wrap_row(&vec![p(S::Bold, first)], w);
     rows.push(Row::new());
-    // What is said of a key, and what is left of it where nothing can be sent.
-    for (k, t, looking) in [
+    // What is said of a key, and what is left of it where work under way cannot be steered.
+    for (k, t, without) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
-        ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines", "completes a /command. In a file, marks lines, and again unmarks them"),
+        ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines", "completes a /command or @file. In a file, marks lines, and again unmarks them"),
         ("│ ┊", "beside a line of source: it came up in this conversation. Broken: only its number did, and nothing shows that it is the same line", "="),
         ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the desk", "out and in. → steps into the last answer: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the desk"),
-        ("↑ ↓", "choose, or scroll; in a conversation, what you typed before", "choose, or scroll"),
+        ("↑ ↓", "choose, or scroll; in a conversation, what you typed before", "="),
         ("Ctrl-F", "find anything while you type: what was said, workers, files, lines of the open file", "find anything while you type: what was said, files, lines of the open file"),
         ("Ctrl-T", "the turns of a long conversation, in your own words", "="),
-        ("Ctrl-L", "", "look again: what works elsewhere is shown as it was when you came"),
+        ("Ctrl-L", "", "look again: the desk is as it was when you came. The open conversation follows by itself"),
         ("Ctrl-N", "the next question that needs you, wherever it is", ""),
         ("/goose", "sends Gossamer away, or calls her back", "="),
         ("Ctrl-O", "the whole output of the last command", "="),
-        ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter confirms", "clears the line"),
-        ("Ctrl-D", "leave. Work goes on", "leave"),
-        ("Ctrl-J", "a new line in your text", ""),
+        ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter confirms", "="),
+        ("Ctrl-D", "leave. Work goes on", "="),
+        ("Ctrl-J", "a new line in your text", "="),
         ("Space", "a page down, where there is something to read", "="),
     ] {
-        let t = if listens || looking == "=" { t } else { looking };
+        let t = if steers || without == "=" { t } else { without };
         if !t.is_empty() {
             rows.extend(labelled(k, t, S::Plain, w));
         }
@@ -1602,8 +1606,12 @@ pub fn about_line(a: &Agent, path: &str, line: usize) -> Vec<Came> {
 
 /// The conversation he was last in, for going on with.
 pub fn last_talk(m: &Model) -> Option<&Agent> {
+    last_talk_of(m, |_| true)
+}
+
+pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> {
     let said = |a: &Agent| a.entries.iter().rev().find(|(_, e)| matches!(e, Entry::You { .. })).map_or(0, |e| e.0);
-    m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty()).max_by_key(|a| said(a))
+    m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
 }
 
 pub fn welcome(m: &Model, w: usize) -> Vec<Row> {

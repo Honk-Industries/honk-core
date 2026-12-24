@@ -15,16 +15,49 @@ pub struct Ref {
     pub file: bool,
 }
 
-/// The repository this was started in, and whether it is one. Otherwise the folder itself, whose
-/// files are read when they are named but never listed: it could be a whole home folder.
-fn root() -> &'static (PathBuf, bool) {
-    static ROOT: OnceLock<(PathBuf, bool)> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        let here = std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default();
-        let own = here.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
-        let found = own.is_some();
-        (own.unwrap_or(here), found)
-    })
+/// Where paths begin. There are few, and their file names are worth keeping.
+struct Root {
+    /// The folder it was asked for. `None`: the one this was started in.
+    of: Option<String>,
+    path: PathBuf,
+    /// Whether it is inside a repository. Other folders are read when a file is named but never
+    /// listed: it could be a whole home folder.
+    listed: bool,
+    files: OnceLock<Folder>,
+}
+
+static ROOTS: Mutex<Vec<Arc<Root>>> = Mutex::new(Vec::new());
+
+/// From now on paths mean files in this folder: the one a conversation is about. If that is not
+/// known, the repository this was started in, or else the folder itself.
+pub fn stand_in(folder: Option<&str>) {
+    let mut roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    // The last one is where we stand.
+    if let Some(i) = roots.iter().position(|r| r.of.as_deref() == folder) {
+        let r = roots.remove(i);
+        roots.push(r);
+        return;
+    }
+    let here = folder.map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
+    let here = here.canonicalize().unwrap_or(here);
+    let own = here.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
+    let listed = own.is_some();
+    let path = own.filter(|_| folder.is_none()).unwrap_or(here);
+    roots.push(Arc::new(Root { of: folder.map(str::to_string), path, listed, files: OnceLock::new() }));
+}
+
+fn root() -> Arc<Root> {
+    if let Some(r) = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).last() {
+        return Arc::clone(r);
+    }
+    stand_in(None);
+    root()
+}
+
+/// Whether this is the folder new assignments are about, so that a file listed there is this one's.
+pub fn starts_in(folder: &str) -> bool {
+    let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    roots.iter().any(|r| r.of.is_none() && r.path == Path::new(folder))
 }
 
 /// Only ordinary files inside that folder, by a relative path that does not climb.
@@ -33,9 +66,9 @@ fn resolve(path: &str) -> Option<PathBuf> {
     if !plain || path.split('/').any(|p| p.starts_with('.')) {
         return None;
     }
-    let r = &root().0;
-    let full = r.join(path).canonicalize().ok()?;
-    (full.starts_with(r) && full.is_file()).then_some(full)
+    let r = root();
+    let full = r.path.join(path).canonicalize().ok()?;
+    (full.starts_with(&r.path) && full.is_file()).then_some(full)
 }
 
 type Lines = Arc<Vec<String>>;
@@ -138,42 +171,43 @@ pub fn refs_at(text: &str, known: impl Fn(&str) -> bool) -> Vec<(Ref, std::ops::
 const MOST_FILES: usize = 4_000;
 
 struct Folder {
-    names: Vec<String>,
+    names: Arc<Vec<String>>,
     /// Every file has its name here.
     named: bool,
 }
 
-static FOLDER: OnceLock<Folder> = OnceLock::new();
-
-/// Reads the folder beside the interface, which never waits for it.
+/// Reads the names beside the interface, which never waits for them.
 pub fn begin() {
-    std::thread::spawn(|| {
-        FOLDER.get_or_init(load);
-        crate::term::nudge();
-    });
+    let r = root();
+    if r.files.get().is_none() {
+        std::thread::spawn(move || {
+            r.files.get_or_init(|| load(&r));
+            crate::term::nudge();
+        });
+    }
 }
 
 /// For commands, which have nothing else to do.
 pub fn wait() {
-    FOLDER.get_or_init(load);
+    let r = root();
+    r.files.get_or_init(|| load(&r));
 }
 
 pub fn ready() -> bool {
-    FOLDER.get().is_some()
+    root().files.get().is_some()
 }
 
 /// Whether every file name is known.
 pub fn named() -> bool {
-    FOLDER.get().is_some_and(|f| f.named)
+    root().files.get().is_some_and(|f| f.named)
 }
 
-fn load() -> Folder {
-    let mut f = Folder { names: Vec::new(), named: true };
-    let (root, true) = root() else { return f };
-    let mut todo = vec![root.clone()];
+fn load(root: &Root) -> Folder {
+    let (mut names, mut named) = (Vec::new(), true);
+    let mut todo = if root.listed { vec![root.path.clone()] } else { Vec::new() };
     while let Some(dir) = todo.pop() {
         let Ok(entries) = std::fs::read_dir(dir) else {
-            f.named = false;
+            named = false;
             continue;
         };
         for e in entries.flatten() {
@@ -185,27 +219,23 @@ fn load() -> Folder {
             if kind.as_ref().is_ok_and(|k| k.is_dir()) {
                 todo.push(path);
             } else if kind.is_ok_and(|k| k.is_file()) {
-                if f.names.len() == MOST_FILES {
-                    f.named = false;
-                } else if let Some(p) = path.strip_prefix(root).ok().and_then(Path::to_str) {
-                    f.names.push(p.to_string());
+                if names.len() == MOST_FILES {
+                    named = false;
+                } else if let Some(p) = path.strip_prefix(&root.path).ok().and_then(Path::to_str) {
+                    names.push(p.to_string());
                 }
             }
         }
     }
-    f.names.sort();
-    f
+    names.sort();
+    Folder { names: Arc::new(names), named }
 }
 
-fn files() -> &'static [String] {
-    FOLDER.get().map_or(&[], |f| &f.names)
-}
-
-pub fn all() -> &'static [String] {
-    files()
+pub fn all() -> Arc<Vec<String>> {
+    root().files.get().map_or_else(Arc::default, |f| Arc::clone(&f.names))
 }
 
 /// For `@src/ex` and Tab.
-pub fn complete(start: &str) -> Vec<&'static str> {
-    files().iter().filter(|f| f.starts_with(start) || (!start.is_empty() && f.rsplit('/').next().is_some_and(|n| n.starts_with(start)))).map(String::as_str).take(200).collect()
+pub fn complete(start: &str) -> Vec<String> {
+    all().iter().filter(|f| f.starts_with(start) || (!start.is_empty() && f.rsplit('/').next().is_some_and(|n| n.starts_with(start)))).take(200).cloned().collect()
 }

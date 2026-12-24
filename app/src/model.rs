@@ -181,6 +181,11 @@ pub struct Agent {
     pub go_on: Vec<(String, String)>,
     /// Grows with every event of the assignment. Turns the spindle, which nothing else does.
     pub pulse: u32,
+    /// What it is about, if that is on record.
+    pub folder: Option<String>,
+    /// See `Fact`.
+    pub here: bool,
+    pub resend: bool,
     /// What its outputs showed of which file. Read only when a reference is looked at.
     evidence: std::cell::OnceCell<Evidence>,
 }
@@ -294,11 +299,15 @@ impl Model {
                     "unknown" => State::Unknown,
                     _ => State::Stopped,
                 };
-                (a.last, a.since, a.seen) = (f.changed, f.changed, f.changed);
-                a.looked = Some(f.asked);
-                (a.detail, a.go_on) = (f.detail.clone(), f.go_on.clone());
-                // Nothing is known of the time since.
-                continue;
+                (a.detail, a.go_on, a.folder) = (f.detail.clone(), f.go_on.clone(), f.folder.clone());
+                (a.here, a.resend) = (f.here, f.resend);
+                a.pulse += f.beats;
+                if !f.live {
+                    (a.last, a.since, a.seen) = (f.changed, f.changed, f.changed);
+                    a.looked = Some(f.asked);
+                    // Nothing is known of the time since.
+                    continue;
+                }
             }
             if a.ask.is_some() {
                 a.state = State::NeedsYou;
@@ -360,6 +369,9 @@ impl Model {
                 timed: *timed,
                 looked: None,
                 detail: String::new(),
+                folder: None,
+                here: false,
+                resend: false,
                 go_on: Vec::new(),
                 pulse: 0,
                 evidence: Default::default(),

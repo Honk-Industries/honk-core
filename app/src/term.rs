@@ -25,10 +25,12 @@ extern "C" fn on_signal(sig: libc::c_int) {
     unsafe { libc::write(PIPE.load(Ordering::SeqCst), b"!".as_ptr().cast(), 1) };
 }
 
-/// From another thread: there is something new to show.
+/// From another thread: there is something new to show. Once is enough until it was noticed, or the
+/// pipe could fill up while nobody reads it.
 pub fn nudge() {
-    NUDGED.store(true, Ordering::SeqCst);
-    unsafe { libc::write(PIPE.load(Ordering::SeqCst), b"!".as_ptr().cast(), 1) };
+    if !NUDGED.swap(true, Ordering::SeqCst) {
+        unsafe { libc::write(PIPE.load(Ordering::SeqCst), b"!".as_ptr().cast(), 1) };
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
