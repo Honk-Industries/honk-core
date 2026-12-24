@@ -89,9 +89,11 @@ List the threads, one per line: name, state, time and question.
 Continue a thread in the folder it began in.
 Standard input is treated as by
 .Cm ask .
+A record cut short by a crash is removed.
 .It Cm retry
 Finish a thread that failed or was stopped.
 The last request is sent again if it has no answer.
+A record cut short by a crash is removed.
 .It Cm search
 Print the lines of all threads that contain
 .Ar string ,

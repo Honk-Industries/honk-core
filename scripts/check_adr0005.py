@@ -514,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
             "active_host_external_crates": deps["active_host_external_count"],
             "cargo_lock_external_crates": deps["cargo_lock_external_count"],
             "release_binary_bytes": bin_bytes,
-            "cli_subcommand_contracts": ["desk --json", "open --json", "watch --json", "ask --typed --name --after", "stop", "run", "inspect", "export", "recover"],
+            "cli_subcommand_contracts": ["list -j", "show -j", "show -fj", "ask -d -n --typed --after", "reply -d --typed --after", "retry -d --after", "stop"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
             "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],

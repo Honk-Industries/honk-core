@@ -389,6 +389,41 @@ fn a_damaged_thread_is_never_quietly_half_read() {
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("skein: only a part of torn could be searched: "), "{o:?}");
 }
 
+/// What a refused request may still cost is said in the error, with the command that goes on.
+#[test]
+fn an_error_says_whether_the_request_may_be_paid_for() {
+    let h = Home::new();
+    let refused = |id: &str| {
+        let mut m = ModelReply::without_reply(ReplyStatus::Refused, BillingOutcome::Unknown { reason: "http_error_503".into(), reported_cost_picos: None }, String::new());
+        m.http_status = Some(503);
+        Record::Receipt { id: id.into(), duration_ms: 5, outcome: Outcome::Model(m) }
+    };
+    let on = |billing: Billing, url: &str| {
+        let t = terms();
+        Record::Terms(Terms { route: Route { base_url: url.into(), billing, ..t.route }, ..t })
+    };
+    let paid = Record::Receipt { id: "p".into(), duration_ms: 5, outcome: Outcome::Model({
+        let mut m = ModelReply::without_reply(ReplyStatus::Completed, BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(12).unwrap() }, String::new());
+        (m.text, m.error) = ("ok".into(), None);
+        m
+    }) };
+    let host = "https://provider.example/v1";
+    drop(h.thread("look", "paid", vec![on(Billing::Metered, host), say("q"), request("p"), paid, say("r"), request("a"), refused("a")]));
+    drop(h.thread("look", "first", vec![on(Billing::Metered, host), say("q"), request("a"), refused("a")]));
+    drop(h.thread("look", "plan", vec![on(Billing::Subscription, host), say("q"), request("a"), refused("a")]));
+    drop(h.thread("look", "local", vec![say("q"), request("a"), refused("a")]));
+    for (name, says) in [
+        ("paid", "HTTP 503, may be billed; try: skein retry paid"),
+        // Nothing to estimate its cost by, so `retry` alone would be refused.
+        ("first", "HTTP 503, may be billed; try: skein retry --accept-unknown-cost first"),
+        ("plan", "HTTP 503, may count on your plan; try: skein retry plan"),
+        ("local", "HTTP 503; try: skein retry local"),
+    ] {
+        let o = h.skein(&["show", "-l", name]);
+        assert_eq!((o.status.code(), String::from_utf8_lossy(&o.stderr).as_ref()), (Some(1), format!("skein: {says}\n").as_str()));
+    }
+}
+
 /// Threads of `skein run`, which is gone, and those in the first format can still be read (`I-15`).
 #[test]
 fn a_thread_that_lies_elsewhere_can_be_read() {
