@@ -38,8 +38,8 @@ pub fn stand_in(folder: Option<&str>) {
         roots.push(r);
         return;
     }
-    let here = folder.map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
-    let here = here.canonicalize().unwrap_or(here);
+    // A recorded folder was resolved then. If it leads elsewhere now, nothing in it is found here.
+    let here = folder.map_or_else(|| std::env::current_dir().and_then(|d| d.canonicalize()).unwrap_or_default(), PathBuf::from);
     let own = here.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf);
     let listed = own.is_some();
     let path = own.filter(|_| folder.is_none()).unwrap_or(here);

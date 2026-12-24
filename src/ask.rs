@@ -15,7 +15,7 @@ use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Journal, Next, Outcome, Record, Speaker, Thread, Watch};
 use skein::role::check_name;
 use skein::spend::Spend;
-use skein::terms::{Settled, Terms, Wish};
+use skein::terms::{Settled, Terms, Way, Wish};
 use std::cell::RefCell;
 use std::fs::DirBuilder;
 use std::fs::File;
@@ -62,16 +62,16 @@ pub struct Fail {
     pub error: String,
 }
 
-/// Usage or settings: nothing was begun.
+/// Usage or settings: nothing was begun. It may quote a file or a thread, so it stays on its line.
 impl From<String> for Fail {
     fn from(error: String) -> Self {
-        Self { code: 2, error }
+        Self { code: 2, error: one_line(&error) }
     }
 }
 
-impl From<&str> for Fail {
-    fn from(error: &str) -> Self {
-        error.to_string().into()
+impl From<&'static str> for Fail {
+    fn from(error: &'static str) -> Self {
+        Self { code: 2, error: error.to_string() }
     }
 }
 
@@ -140,6 +140,7 @@ struct Plan {
 fn plan(order: &Order) -> Result<Plan, Fail> {
     let wish = Wish { route: order.route.as_deref(), here: order.here };
     let config = config()?;
+    let say = order.say.as_deref().map(|text| (text, order.piped.as_deref()));
     let Some(name) = &order.thread else {
         let role = order.role.clone().unwrap_or_else(|| "look".to_string());
         let settled = Terms::first(&config, &role, wish, &order.folder)?;
@@ -147,11 +148,12 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         // Where the folder was there before, this is either the same request again or another
         // thread. Whatever is decided here is decided once more by whoever holds the lock.
         let (t, _) = journal::read(&place.dir).unwrap_or((Thread::default(), Tail::Clean));
-        let taken = t.has_taken(0, order.say.as_deref()).map_err(|_| format!("there is another thread by the name of {}; nothing was sent", place.name))?;
+        let taken = t.has_taken(0, say).map_err(|_| format!("there is another thread by the name of {}; nothing was sent", place.name))?;
         return Ok(Plan { place, settled, seen: None, after: 0, taken });
     };
     let place = desk::find(name, order.role.as_deref())?;
-    let kept = |error: String| kept(&place.name, &place.dir, &place.role, Fail::from(error), None);
+    let stays = |f: Fail, why: Why| kept(&place.name, &place.dir, &place.role, f, why);
+    let kept = |error: String| stays(error.into(), Why::Quoted);
     let (t, tail) = journal::read(&place.dir).map_err(&kept)?;
     match tail {
         Tail::Clean => {}
@@ -159,13 +161,13 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         Tail::Corrupt { detail, .. } => return Err(kept(format!("refused_corruption: {detail}"))),
     }
     if t.role() != Some(&place.role) {
-        return Err(kept(format!("this thread belongs to role {:?}", t.role().unwrap_or("none"))));
+        return Err(stays(format!("this thread belongs to role {:?}", t.role().unwrap_or("none")).into(), Why::Role));
     }
     let taken = match order.after {
-        Some(after) => t.has_taken(after, order.say.as_deref()).map_err(&kept)?,
+        Some(after) => t.has_taken(after, say).map_err(&kept)?,
         None => false,
     };
-    let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(&kept)?;
+    let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(|r| stays(r.error.into(), Why::Terms(r.way)))?;
     Ok(Plan { settled, seen: t.terms().cloned(), after: t.records.len() as u64, place, taken })
 }
 
@@ -236,7 +238,7 @@ fn work(p: Plan, order: &Order, mut hear: impl FnMut(&Record) + 'static, ready: 
             let _ = std::fs::remove_dir(dir);
             Err(Fail { code: 2, error: one_line(&error) })
         }
-        Err(error) => Err(kept(name, dir, role, Fail { code: if begun { 1 } else { 2 }, error }, Some(p.after))),
+        Err(error) => Err(kept(name, dir, role, Fail { code: if begun { 1 } else { 2 }, error }, Why::Run { after: p.after })),
     }
 }
 
@@ -298,6 +300,14 @@ fn leave(p: Plan, order: &Order) -> Result<(), Fail> {
 /// A session of its own, so that no terminal can end the work by going away, and nothing of the
 /// caller's held open: a program that reads what this command prints must see it end.
 fn settle_down(tells: &File) -> Result<(), Fail> {
+    // Skein has nothing open here except `tells`. The rest came from whoever started it.
+    let open: Vec<i32> = std::fs::read_dir("/dev/fd")
+        .map_err(|e| format!("/dev/fd: {e}"))?
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    for fd in open.into_iter().filter(|&fd| fd > 2 && fd != tells.as_raw_fd()) {
+        unsafe { libc::close(fd) };
+    }
     let null = File::options().read(true).write(true).open("/dev/null").map_err(|e| format!("/dev/null: {e}"))?;
     let done = unsafe {
         libc::fcntl(tells.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
@@ -350,14 +360,34 @@ fn is_foreign(t: &Thread, after: u64) -> bool {
     })
 }
 
-/// What the operator can do after a failure, from what the thread and the error say. A provider's
-/// words are not searched: they would choose what Skein recommends.
-fn way_on(name: &str, dir: &Path, error: &str, role: &str, after: Option<u64>) -> String {
+/// What went wrong, as far as it decides what to do next.
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    /// The run after this record. Skein's own errors say what they are.
+    Run { after: u64 },
+    /// It quotes the thread, so what it says decides nothing.
+    Quoted,
+    Role,
+    Terms(Way),
+}
+
+/// What the operator can do after a failure. Words of a provider or a thread are not searched: they
+/// would choose what Skein recommends.
+fn way_on(name: &str, dir: &Path, error: &str, role: &str, why: Why) -> String {
     let flag = role_flag(role);
     let ask = format!("skein ask{flag} --thread {name}");
     let read = journal::read(dir);
-    let foreign = after.is_some_and(|n| read.as_ref().map_or(true, |(t, _)| is_foreign(t, n)));
-    let error = if foreign { "" } else { error };
+    let error = match why {
+        Why::Role => return "use the role named above".to_string(),
+        Why::Terms(Way::Here) => return format!("{ask} --here \"...\"   (in the folder it is to go on in)"),
+        Why::Terms(Way::Route) => {
+            // It is among the role's routes, or it would have failed before.
+            let route = read.as_ref().ok().and_then(|(t, _)| t.terms()).map_or("NAME", |t| &t.route.name);
+            return format!("{ask} --route {route} \"...\"");
+        }
+        Why::Run { after } if read.as_ref().is_ok_and(|(t, _)| !is_foreign(t, after)) => error,
+        Why::Run { .. } | Why::Quoted | Why::Terms(Way::Settings) => "",
+    };
     if error.contains("skein fork") {
         return format!("skein fork{flag} --thread {name}");
     }
@@ -366,17 +396,8 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str, after: Option<u64>) -
         let resend = if unanswered { " --resend" } else { "" };
         return format!("{ask}{resend} --accept-unknown-cost   (after checking the provider's record)");
     }
-    if error.contains("belongs to ") {
-        return "use the role named above".to_string();
-    }
     if error.contains("stop line") {
         return "ask in a new thread, or raise stop.stop_usd in the role".to_string();
-    }
-    if let Some((_, route)) = error.split_once("To accept that: --route ") {
-        return format!("{ask} --route {route} \"...\"");
-    }
-    if error.contains("--here") {
-        return format!("{ask} --here \"...\"   (in the folder it is to go on in)");
     }
     if error.contains("writer_locked") {
         return format!("skein watch {name}   (it is being worked on)\n   or: skein stop {name}");
@@ -390,10 +411,9 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str, after: Option<u64>) -
     lines.collect::<Vec<_>>().join("\n   or: ")
 }
 
-/// The same error with the way on. `after`: how many records there were before the run that
-/// failed, if there was one.
-fn kept(name: &str, dir: &Path, role: &str, f: Fail, after: Option<u64>) -> Fail {
-    let next = clean(&way_on(name, dir, &f.error, role, after));
+/// The same error with the way on.
+fn kept(name: &str, dir: &Path, role: &str, f: Fail, why: Why) -> Fail {
+    let next = clean(&way_on(name, dir, &f.error, role, why));
     Fail { error: format!("{}\nThe thread is kept. Next: {next}", one_line(&f.error)), ..f }
 }
 
@@ -539,7 +559,7 @@ pub fn ask(args: &[String]) -> Result<i32, Fail> {
         let followed = follow::follow(&dir, after, true, &mut window);
         let failed = match (followed, &window.voice.ending) {
             (Err(e), _) => Some(Fail { code: 1, error: format!("{e}. The work may still be going on: skein watch {name}") }),
-            (Ok(()), Some(Ending::Failed(why) | Ending::Stopped(_, why))) => Some(kept(&name, &dir, &role, Fail { code: 1, error: why.clone() }, Some(after))),
+            (Ok(()), Some(Ending::Failed(why) | Ending::Stopped(_, why))) => Some(kept(&name, &dir, &role, Fail { code: 1, error: why.clone() }, Why::Run { after })),
             (Ok(()), _) => None,
         };
         (window.voice, failed)

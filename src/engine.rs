@@ -259,6 +259,9 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
             return refuse(false, format!("invalid_tool_arguments: expected {{\"command\":\"...\"}}: {e}"))
         }
     };
+    if is_cancelled() {
+        return refuse(false, "you stopped it before this ran".to_string());
+    }
     let done = match view.run(&args, wall, is_cancelled) {
         Ok(done) => done,
         Err(e) => return refuse(true, format!("exec_failed: {e}")),
@@ -382,6 +385,9 @@ pub fn execute(
     };
 
     let Extras { watch, terms, by, piped, after, attended, accept_unknown_cost, .. } = extras;
+    // Whoever follows this run finds it by this, and so does a stop. Declared before the journal,
+    // it is also given back after it.
+    let live = place.filter(|_| attended).map(|(dir, _)| attend(dir)).transpose()?;
     let mut j = match place {
         None => Journal::in_memory()?,
         Some((dir, anchors)) => {
@@ -395,7 +401,7 @@ pub fn execute(
     };
     // Now that nobody else can write: what was worked out before must still be true.
     if let Some(after) = after {
-        let words = if let Go::Say(text) = go { Some(text) } else { None };
+        let words = if let Go::Say(text) = go { Some((text, piped.as_deref())) } else { None };
         if j.thread().has_taken(after, words)? {
             return Err(TAKEN_ALREADY.to_string());
         }
@@ -405,8 +411,6 @@ pub fn execute(
             return Err("the thread was changed by somebody else just now; try again".to_string());
         }
     }
-    // From here on others can follow this run and stop it.
-    let live = place.filter(|_| attended).map(|(dir, _)| attend(dir)).transpose()?;
     if let Some(watch) = watch {
         j.watch(watch);
     }

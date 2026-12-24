@@ -234,6 +234,7 @@ fn read(program: &Path, name: &str) -> Result<Assignment, String> {
 
 /// What the state says that no event does.
 fn remark(story: &mut Story, fact: &Fact) {
+    story.seq = fact.records;
     let (why, way) = match fact.state.as_str() {
         "damaged" => (format!("The record is damaged: {}", fact.detail), "What stands above could still be read."),
         // It may be going on, so nothing here says that it ended.
@@ -266,7 +267,8 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
     let plain = !go_on.iter().any(|(c, _)| c.contains(" --here") || c.contains(" --accept-unknown-cost"));
     let here = folder.is_some() && plain && ["finished", "failed", "stopped"].contains(&state.as_str());
     let resend = v["resend"].as_bool().ok_or_else(|| bad("resend"))?;
-    let fact = Fact { state, detail: or_null("detail")?, go_on, changed, asked: now(), folder, here, resend, live: false, beats: 0 };
+    let records = v["records"].as_u64().ok_or_else(|| bad("records"))?;
+    let fact = Fact { state, detail: or_null("detail")?, go_on, changed, asked: now(), folder, here, resend, records, live: false, beats: 0 };
     Ok(Assignment { name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?, role: text("role")?, asked: or_null("asked")?, answer: or_null("answer")?, began: began.min(now()), fact, all: None })
 }
 

@@ -76,7 +76,7 @@ fn main() {
         std::process::exit(2);
     }
     let word = args.get(1).map_or("", String::as_str);
-    let plain = |done: Result<(), String>| done.map(|()| 0).map_err(|error| ask::Fail { code: 1, error });
+    let plain = |done: Result<(), String>| done.map(|()| 0).map_err(|e| ask::Fail { code: 1, ..e.into() });
     let res = match word {
         "" | "desk" | "open" | "all" | "turns" | "cost" | "refs" | "find" | "copy" | "goose" | "help" => {
             desk::data(&args[1..]).unwrap_or_else(|| desk::app(&args[1..]))
@@ -88,7 +88,7 @@ fn main() {
         "stop" => desk::stop(&args[2..]),
         "fork" => ask::fork(&args[2..]),
         "version" | "--version" => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
-        "run" => plain(cmd_run(&args[2..])),
+        "run" => cmd_run(&args[2..]).map(|()| 0).map_err(|f| ask::Fail { code: 1, ..f }),
         "inspect" => plain(cmd_inspect(&args[2..])),
         "export" => plain(cmd_export(&args[2..])),
         "recover" => plain(cmd_recover(&args[2..])),
@@ -97,13 +97,13 @@ fn main() {
     match res {
         Ok(code) => std::process::exit(code),
         Err(f) => {
-            eprintln!("ERROR: {}", f.error);
+            eprintln!("ERROR: {}", voice::clean(&f.error));
             std::process::exit(f.code);
         }
     }
 }
 
-fn cmd_run(args: &[String]) -> Result<(), String> {
+fn cmd_run(args: &[String]) -> Result<(), ask::Fail> {
     let (vals, bools) = parse_flags(
         args,
         &[
@@ -117,13 +117,13 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         &["--no-store", "--resend"],
     )?;
     if bools.contains("--no-store") && vals.contains_key("--thread") {
-        return Err("conflicting flags: --no-store cannot be combined with --thread".to_string());
+        return Err("conflicting flags: --no-store cannot be combined with --thread".into());
     }
     let cfg_path = vals
         .get("--config")
         .ok_or_else(|| "missing required --config <path>".to_string())?;
     let go = match (vals.get("--prompt"), bools.contains("--resend")) {
-        (Some(_), true) => return Err("conflicting flags: --prompt and --resend".to_string()),
+        (Some(_), true) => return Err("conflicting flags: --prompt and --resend".into()),
         (Some(text), false) => Go::Say(text),
         (None, true) => Go::Resend,
         (None, false) => Go::Continue,
@@ -139,23 +139,24 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
     };
     let thread_dir = vals.get("--thread").map(Path::new);
     if !matches!(go, Go::Say(_)) && thread_dir.is_none() {
-        return Err("missing required --prompt <text>".to_string());
+        return Err("missing required --prompt <text>".into());
     }
 
     let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
     if cfg.tools_enabled() {
         install_signal_handlers();
     } else if cancel_boundary != CancelBoundary::None {
-        return Err("invalid_flag: --cancel-at is only valid when tools are enabled".to_string());
+        return Err("invalid_flag: --cancel-at is only valid when tools are enabled".into());
     }
     let anchors = thread_dir.map(|_| ask::anchors()).transpose()?;
     let extras = Extras { anchors: anchors.as_deref(), ..Extras::default() };
     let outcome = execute(&cfg, &op_id, go, thread_dir, crash_step, cancel_boundary, extras)
         .map_err(|e| match vals.get("--thread") {
             Some(dir) if e.contains("skein fork") => {
-                format!("{e}\nNext: skein fork --thread {dir} --to <new folder>")
+                let error = format!("{}\nNext: skein fork --thread {dir} --to <new folder>", voice::one_line(&e));
+                ask::Fail { code: 1, error }
             }
-            _ => e,
+            _ => e.into(),
         })?;
     println!(
         "{}",

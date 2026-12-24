@@ -317,7 +317,7 @@ def main():
         os.chmod(alone + "/skein", 0o755)
         r = subprocess.run([alone + "/skein-app", "desk"], env=h.env, capture_output=True, text=True)
         ok(f"{what} is refused, not guessed at", r.returncode == 2 and not r.stdout, r)
-    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": [], "folder": None, "resend": False}
+    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": [], "folder": None, "resend": False, "records": 1}
     for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on"):
         part = {k: v for k, v in row.items() if k != gone}
         open(alone + "/skein", "w").write("#!/bin/sh\necho '" + json.dumps({"skein_desk": 1, "assignments": [part]}) + "'\n")
@@ -475,6 +475,18 @@ def acting(h):
     t.key("Right", "Enter", wait=0.3)
     ok("and its references lead there", re.search(r"(?m)^› +7 .*step_7", t.screen()), t.screen())
     t.close()
+    # The folder is another one by now, behind the same path.
+    os.makedirs(h.dir + "/swapped/lib")
+    open(h.dir + "/swapped/lib/a.rs", "w").write("swapped\n" * 20)
+    os.rename(h.work, h.work + ".was")
+    os.symlink(h.dir + "/swapped", h.work)
+    t = Window(h, args="open five", folder="/usr")
+    there = "Of course" in t.screen()
+    t.key("Right", "Enter", wait=0.3)
+    ok("nor elsewhere, if the folder was replaced", there and "swapped" not in t.screen() and "step_7" not in t.screen(), t.screen())
+    t.close()
+    os.unlink(h.work)
+    os.rename(h.work + ".was", h.work)
 
     # What cannot be sent is not lost, and the reason is given.
     role = h.dir + "/.config/skein/roles/look.json"

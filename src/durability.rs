@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -64,6 +64,27 @@ pub fn durable_sync_dir(dir: &Path) -> io::Result<DirSyncOutcome> {
     }
 }
 
+/// Open a file that Skein keeps, if it is an ordinary one. A link leads to another file, and a pipe
+/// would never answer.
+pub fn plain_file(path: &Path, how: &mut OpenOptions) -> io::Result<File> {
+    let file = how.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    match file.metadata()?.is_file() {
+        true => Ok(file),
+        false => Err(io::Error::other("it is not an ordinary file")),
+    }
+}
+
+/// The same for a file that is written or whose lock means something: by a second name it would be
+/// another file too, and whoever holds that one has nothing to do with this thread.
+pub fn own_file(path: &Path, how: &mut OpenOptions) -> io::Result<File> {
+    let file = plain_file(path, how)?;
+    let m = file.metadata()?;
+    match m.nlink() <= 1 && m.uid() == unsafe { libc::geteuid() } {
+        true => Ok(file),
+        false => Err(io::Error::other("it is not a file of its own")),
+    }
+}
+
 /// Whether some process holds the `flock` of a file, without taking it or creating the file. A file
 /// that is not there is free. An error means that it cannot be told, which is not the same.
 ///
@@ -83,7 +104,7 @@ fn whole() -> libc::flock {
 
 /// The lock that keeps this process from locking a file, if there is one.
 fn in_the_way(path: &Path) -> io::Result<Option<libc::flock>> {
-    let file = match File::open(path) {
+    let file = match own_file(path, OpenOptions::new().read(true)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
@@ -111,7 +132,6 @@ pub fn holder(path: &Path) -> io::Result<Option<libc::pid_t>> {
 /// Linux keeps the two kinds of locks apart, but lists both.
 #[cfg(target_os = "linux")]
 pub fn is_locked(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
     let m = match fs::metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         other => other?,
@@ -162,12 +182,7 @@ impl ExclusiveLock {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(lock_path)?;
+        let file = own_file(lock_path, OpenOptions::new().create(true).truncate(false).read(true).write(true))?;
         match unsafe { libc::flock(file.as_raw_fd(), how) } {
             0 => Ok(Self { _file: file }),
             _ => Err(io::Error::last_os_error()),
@@ -213,11 +228,15 @@ pub fn random_hex() -> Result<String, String> {
 pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> {
     let blobs_dir = base_dir.join("blobs");
     fs::create_dir_all(&blobs_dir)?;
+    if !fs::symlink_metadata(&blobs_dir)?.is_dir() {
+        return Err(io::Error::other("blobs is not a folder of its own"));
+    }
     let digest = sha256_hex(bytes);
     let final_path = blobs_dir.join(&digest);
 
     if final_path.exists() {
-        let existing = fs::read(&final_path)?;
+        let mut existing = Vec::new();
+        plain_file(&final_path, OpenOptions::new().read(true))?.read_to_end(&mut existing)?;
         if sha256_hex(&existing) != digest {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -230,12 +249,7 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
     let tmp_name = format!(".tmp.{}.{}", std::process::id(), &digest[..16]);
     let tmp_path = blobs_dir.join(tmp_name);
     {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp_path)?;
+        let mut f = plain_file(&tmp_path, OpenOptions::new().create(true).truncate(true).write(true).mode(0o600))?;
         f.write_all(bytes)?;
         durable_sync_file(&f)?;
     }
@@ -261,17 +275,18 @@ pub fn verify_blob_readonly(
     expected_len: u64,
 ) -> Result<Vec<u8>, String> {
     if expected_sha.len() != 64 || !expected_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("invalid blob sha256: {expected_sha}"));
+        return Err(format!("invalid blob sha256: {expected_sha:?}"));
     }
     let p = base_dir.join("blobs").join(expected_sha);
-    let mut f = File::open(&p).map_err(|e| format!("dangling blob {expected_sha}: {e}"))?;
+    let f = plain_file(&p, OpenOptions::new().read(true)).map_err(|e| format!("dangling blob {expected_sha}: {e}"))?;
     let mut buf = Vec::new();
-    f.read_to_end(&mut buf)
+    f.take(expected_len.saturating_add(1)).read_to_end(&mut buf)
         .map_err(|e| format!("read blob {expected_sha}: {e}"))?;
     if buf.len() as u64 != expected_len {
         return Err(format!(
-            "blob length mismatch for {expected_sha}: expected {expected_len}, got {}",
-            buf.len()
+            "blob length mismatch for {expected_sha}: expected {expected_len}, got {}{}",
+            buf.len(),
+            if buf.len() as u64 > expected_len { " or more" } else { "" }
         ));
     }
     let actual = sha256_hex(&buf);

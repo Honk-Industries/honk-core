@@ -152,6 +152,8 @@ pub struct Fact {
     pub here: bool,
     /// Going on without new words sends the last request once more.
     pub resend: bool,
+    /// How many records it has. Whoever goes on from here has seen this many.
+    pub records: u64,
     /// News of it comes by itself.
     pub live: bool,
     /// How often some of a reply has come.

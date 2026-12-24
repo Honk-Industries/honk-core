@@ -64,6 +64,34 @@ pub struct Settled {
     pub kept_words: bool,
 }
 
+/// Why a thread does not go on as it is.
+#[derive(Debug)]
+pub struct Refusal {
+    pub error: String,
+    pub way: Way,
+}
+
+/// What would make it go on. Known here, and never read out of the error, which quotes the thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    /// Name the route, to accept what it is now.
+    Route,
+    /// Take the folder he stands in and the role as it is now.
+    Here,
+    /// Neither; the settings have to be put right.
+    Settings,
+}
+
+impl From<String> for Refusal {
+    fn from(error: String) -> Self {
+        Self { error, way: Way::Settings }
+    }
+}
+
+fn here(error: String) -> Refusal {
+    Refusal { error, way: Way::Here }
+}
+
 fn resolved(folder: &Path) -> Result<String, String> {
     let real = folder.canonicalize().map_err(|e| format!("folder {}: {e}", folder.display()))?;
     if !real.is_dir() {
@@ -114,35 +142,43 @@ impl Terms {
     }
 
     /// For a thread that has gone by `old` until now. `None`: it is from before this was recorded.
-    pub fn next(old: Option<&Self>, config: &Path, role: &str, wish: Wish, here: &Path) -> Result<Settled, String> {
+    pub fn next(old: Option<&Self>, config: &Path, role: &str, wish: Wish, stands: &Path) -> Result<Settled, Refusal> {
+        // Whoever takes another folder has not said anything about who receives the thread.
+        let same_route = |new: &Self| match old {
+            Some(old) if wish.route.is_none() && new.route != old.route => Err(Refusal {
+                error: format!(
+                    "route {:?} has changed since this thread last used it, from {} to {}. To accept that, name it: --route {}",
+                    old.route.name, old.route.describe(), new.route.describe(), old.route.name
+                ),
+                way: Way::Route,
+            }),
+            _ => Ok(()),
+        };
         if wish.here {
             let route = wish.route.or(old.map(|t| t.route.name.as_str()));
-            return Self::first(config, role, Wish { route, ..wish }, here);
+            let settled = Self::first(config, role, Wish { route, ..wish }, stands)?;
+            same_route(&settled.terms)?;
+            return Ok(settled);
         }
         let Some(old) = old else {
-            return Err("this thread is from before Skein recorded folders, so it is not known what its \
-                        questions were about. Go to that folder and add --here"
-                .to_string());
+            return Err(here("this thread is from before Skein recorded folders, so it is not known what its \
+                             questions were about. Go to that folder and add --here"
+                .to_string()));
         };
         let now = resolved(Path::new(&old.folder))
-            .map_err(|e| format!("this thread is about a folder that cannot be used now: {e}. With --here it goes on in another"))?;
+            .map_err(|e| here(format!("this thread is about a folder that cannot be used now: {e}. With --here it goes on in another")))?;
         if now != old.folder {
-            return Err(format!("this thread is about {}, which now leads to {now}. With --here it goes on where you are", old.folder));
+            return Err(here(format!("this thread is about {}, which now leads to {now}. With --here it goes on where you are", old.folder)));
         }
         let route = wish.route.unwrap_or(&old.route.name);
         let (mut cfg, route) = settled(config, role, Some(route), &old.folder)?;
         let mut new = Self::of(&cfg, now, route);
-        if wish.route.is_none() && new.route != old.route {
-            return Err(format!(
-                "route {:?} has changed since this thread last used it, from {} to {}. To accept that: --route {}",
-                old.route.name, old.route.describe(), new.route.describe(), old.route.name
-            ));
-        }
+        same_route(&new)?;
         if new.reads != old.reads {
-            return Err(format!(
+            return Err(here(format!(
                 "role {role:?} now lets commands read {}, and this thread began with {}. To accept that, in {}: --here",
                 list(&new.reads), list(&old.reads), old.folder
-            ));
+            )));
         }
         let kept_words = new.system != old.system;
         cfg.system_prompt.clone_from(&old.system);

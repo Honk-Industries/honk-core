@@ -27,6 +27,8 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct View {
     folders: Vec<String>,
+    /// Skein's own, which no command can read.
+    own: Vec<String>,
     /// No command can read a path that starts with this.
     credential: Option<String>,
     timeout: Duration,
@@ -86,6 +88,8 @@ impl View {
             return Err("unsupported_confinement_backend: exec needs macOS for now".to_string());
         }
         let homes = homes(std::env::var_os("HOME").as_deref())?;
+        let own = homes.iter().flat_map(|h| OWN.map(|o| h.join(o))).map(|o| plain_path(&o.canonicalize().unwrap_or(o)));
+        let own = own.collect::<Result<Vec<_>, _>>()?;
         let mut folders = Vec::new();
         for folder in &cfg.read {
             let real = real_path("view folder", folder)?;
@@ -98,6 +102,9 @@ impl View {
             if homes.iter().any(|h| h.starts_with(&real)) {
                 return Err(format!("view folder {folder:?} would expose the whole home folder"));
             }
+            if own.iter().any(|o| real.starts_with(o)) {
+                return Err(format!("view folder {folder:?} is where Skein keeps keys and other threads"));
+            }
             folders.push(plain_path(&real)?);
         }
         let credential = match credential_file {
@@ -106,6 +113,7 @@ impl View {
         };
         Ok(Self {
             folders,
+            own,
             credential,
             timeout: Duration::from_secs(cfg.timeout_seconds),
             max_output: cfg.max_output_bytes,
@@ -139,6 +147,7 @@ impl View {
         let params = |f: &dyn Fn(usize) -> String| -> String { (0..self.folders.len()).map(f).collect() };
         let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
         let parents = params(&|i| format!(" (path-ancestors (param \"FOLDER{i}\"))"));
+        let own: String = (0..self.own.len()).map(|i| format!(" (subpath (param \"OWN{i}\"))")).collect();
         let credential = match self.credential {
             Some(_) => "(deny file-read* file-test-existence file-write* (prefix (param \"CREDENTIAL\")))",
             None => "",
@@ -150,6 +159,7 @@ impl View {
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
 (deny file-write-flags)
 {SECRETS}
+(deny file-read* file-test-existence file-write*{own})
 {credential}
 "#
         )
@@ -242,6 +252,9 @@ const BASE: &str = r#"(version 1)
   (literal "/opt/homebrew") (literal "/Applications") (literal "/Library") (literal "/private/var/db"))
 "#;
 
+/// Skein's own folders in a home: settings and keys of every route, and all threads.
+const OWN: [&str; 2] = [".config/skein", ".local/state/skein"];
+
 /// Names that hold secrets by convention, wherever they are.
 const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (subpath "/Library/Keychains")
@@ -311,6 +324,9 @@ impl View {
         let mut define = |name: String, value: &str| argv.extend(["-D".into(), format!("{name}={value}")]);
         for (i, folder) in self.folders.iter().enumerate() {
             define(format!("FOLDER{i}"), folder);
+        }
+        for (i, folder) in self.own.iter().enumerate() {
+            define(format!("OWN{i}"), folder);
         }
         define("TMP".into(), &tmp_path);
         if let Some(credential) = &self.credential {

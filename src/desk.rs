@@ -186,6 +186,8 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "answer": answer,
         "began_unix_ms": began,
         "changed_unix_ms": changed(&p.dir),
+        // What has been seen with this. Not every record is an event.
+        "records": t.records.len(),
         // Going on without new words would send a request again that may already count.
         "resend": t.last_call_unanswered(),
         "go_on": ways,
@@ -294,7 +296,7 @@ pub fn stop(args: &[String]) -> Result<i32, Fail> {
     let [name] = args else { return Err("usage: skein stop NAME".to_string().into()) };
     let place = find(name, None)?;
     let name = name_of(&place)?;
-    let failed = |error: String| Fail { code: 1, error };
+    let failed = |error: String| Fail { code: 1, ..error.into() };
     let Some(end) = follow::ask_to_stop(&place.dir).map_err(failed)? else {
         eprintln!("Nothing was working on {name}.");
         return Ok(0);

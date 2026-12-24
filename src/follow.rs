@@ -8,7 +8,7 @@
 //! again and again: the system wakes whoever follows (`I-18`).
 
 use crate::credential::begun;
-use crate::durability::{hold, holder};
+use crate::durability::{hold, holder, own_file, plain_file};
 use crate::events::{Event, Teller};
 use crate::frame::Tail;
 use crate::http_client::Api;
@@ -17,7 +17,7 @@ use crate::journal::{self, Reader, Thread};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,21 +28,21 @@ const GAP: Duration = Duration::from_millis(40);
 
 // ---- the reply being written ----
 
-/// For whoever works on a thread, once he is its writer. The lock is given back when *any*
-/// descriptor of this file is closed in the same process, so it is opened here once, shared, and
-/// never opened or duplicated again.
+/// For whoever is going to work on a thread: taken before he becomes its writer, and given back
+/// after, so that a writer who can be asked to stop always has a name. The lock is given back when
+/// *any* descriptor of this file is closed in the same process, so it is opened here once, shared,
+/// and never opened or duplicated again.
 pub fn attend(dir: &Path) -> Result<Arc<File>, String> {
     let open = || {
-        let f = OpenOptions::new().read(true).append(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join(LIVE))?;
-        // It is emptied below, so it must not be some other file by a second name.
-        if !f.metadata()?.is_file() || f.metadata()?.nlink() != 1 {
-            return Err(std::io::Error::other("it is not a file of its own"));
-        }
+        let f = own_file(&dir.join(LIVE), OpenOptions::new().read(true).append(true).create(true).mode(0o600))?;
         hold(&f)?;
         f.set_len(0)?;
         Ok(f)
     };
-    open().map(Arc::new).map_err(|e: std::io::Error| format!("{LIVE}: {e}"))
+    open().map(Arc::new).map_err(|e: std::io::Error| match e.raw_os_error() {
+        Some(libc::EAGAIN | libc::EACCES) => journal::OTHER_WRITER.to_string(),
+        _ => format!("{LIVE}: {e}"),
+    })
 }
 
 /// The process that works on a thread and can be asked to stop.
@@ -243,32 +243,26 @@ impl Ending {
     }
 }
 
-/// Ask whoever works on a thread to stop. `None`: nobody did.
+/// Ask whoever works on a thread to stop. `None`: nobody did. Only whoever is there at the first
+/// look is meant, never somebody who comes later.
 pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
-    let began = Instant::now();
-    loop {
-        if let Some(pid) = worker(dir)? {
-            // First watched, then asked for once more: from here on the number means this process
-            // until it ends, and a later run by the same number is not the one that is meant.
-            let queue = Queue::new()?;
-            let there = queue.add(pid as usize, EXIT, NOTE_EXIT).is_ok();
-            if there && worker(dir)? == Some(pid) {
-                return match unsafe { libc::kill(pid, libc::SIGTERM) } {
-                    0 => Ok(Some(Ending(queue))),
-                    _ => Err(format!("ask it to stop: {}", std::io::Error::last_os_error())),
-                };
-            }
-            // It ended by itself just now. What begins after that was not meant.
-            return Ok(None);
-        }
-        if !journal::in_use(dir)? {
-            return Ok(None);
-        }
-        // Whoever has just become the writer opens `live` next.
-        if began.elapsed() > Duration::from_secs(1) {
-            return Err("something works on it that cannot be asked to stop from here".to_string());
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    let Some(pid) = worker(dir)? else {
+        // A writer without a name, unless he has just begun.
+        return match journal::in_use(dir)? && worker(dir)?.is_none() {
+            true => Err("something works on it that cannot be asked to stop from here".to_string()),
+            false => Ok(None),
+        };
+    };
+    // First watched, then asked for once more: from here on the number means this process until it
+    // ends, and a later run by the same number is not the one that is meant.
+    let queue = Queue::new()?;
+    let there = queue.add(pid as usize, EXIT, NOTE_EXIT).is_ok();
+    if !there || worker(dir)? != Some(pid) || !journal::in_use(dir)? {
+        return Ok(None);
+    }
+    match unsafe { libc::kill(pid, libc::SIGTERM) } {
+        0 => Ok(Some(Ending(queue))),
+        _ => Err(format!("ask it to stop: {}", std::io::Error::last_os_error())),
     }
 }
 
@@ -342,7 +336,7 @@ struct Waiter {
 impl Waiter {
     fn new(dir: &Path) -> Result<Self, String> {
         let queue = Queue::new()?;
-        let journal = File::open(dir.join(journal::FILE)).map_err(|e| format!("follow the thread: {e}"))?;
+        let journal = plain_file(&dir.join(journal::FILE), OpenOptions::new().read(true)).map_err(|e| format!("follow the thread: {e}"))?;
         watch(&queue, &journal)?;
         for signal in [libc::SIGINT, libc::SIGTERM] {
             queue.add(signal as usize, libc::EVFILT_SIGNAL, 0)?;
@@ -360,7 +354,7 @@ impl Waiter {
     /// Watch what has come since the last time.
     fn arm(&mut self, dir: &Path) -> Result<(), String> {
         if self.live.is_none() {
-            self.live = File::open(dir.join(LIVE)).ok();
+            self.live = own_file(&dir.join(LIVE), OpenOptions::new().read(true)).ok();
             if let Some(f) = &self.live {
                 watch(&self.queue, f)?;
             }

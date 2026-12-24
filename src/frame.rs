@@ -9,7 +9,7 @@
 //! `sha` covers `MAGIC|seq|[meta|...]prev_sha|payload`, so frames form a hash chain.
 //! A tail that could be an interrupted append is `Torn`. Anything else is `Corrupt`.
 
-use crate::durability::{durable_sync_dir, durable_sync_file, hex_encode};
+use crate::durability::{durable_sync_dir, durable_sync_file, hex_encode, own_file};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -186,11 +186,7 @@ impl Log {
         last: Option<(u64, String)>,
     ) -> Result<Self, String> {
         let fresh = !path.exists();
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(path)
+        let file = own_file(path, OpenOptions::new().create(true).append(true).mode(0o600))
             .map_err(|e| format!("open {}: {e}", path.display()))?;
         if fresh {
             durable_sync_file(&file).map_err(|e| format!("sync new log: {e}"))?;
@@ -238,10 +234,7 @@ pub fn repair_torn_tail(path: &Path, layout: &Layout) -> Result<u64, String> {
         Tail::Clean => Ok(0),
         Tail::Corrupt { detail, .. } => Err(format!("refused_corruption: {detail}")),
         Tail::Torn { offset, .. } => {
-            let f = OpenOptions::new()
-                .write(true)
-                .open(path)
-                .map_err(|e| format!("open for repair: {e}"))?;
+            let f = own_file(path, OpenOptions::new().write(true)).map_err(|e| format!("open for repair: {e}"))?;
             f.set_len(offset).map_err(|e| format!("truncate: {e}"))?;
             durable_sync_file(&f).map_err(|e| format!("sync repaired log: {e}"))?;
             Ok(raw.len() as u64 - offset)

@@ -8,7 +8,7 @@
 //! here makes one up.
 
 use crate::config::Billing;
-use crate::durability::{is_locked, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
+use crate::durability::{is_locked, plain_file, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock};
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -273,15 +273,17 @@ impl Thread {
     }
 
     /// Whether a request that was made with the first `after` records in view has been taken
-    /// already: these very words came next or, for one without words, the work went on. An error
-    /// if something else happened. So a request counts once, however often it arrives
-    /// (`ADR-0008` section 7).
-    pub fn has_taken(&self, after: u64, say: Option<&str>) -> Result<bool, String> {
-        let after = usize::try_from(after).unwrap_or(usize::MAX);
-        let next = |r: &&Record| !matches!(r, Record::Open { .. } | Record::Terms(_));
-        match (self.records.get(after..).map(|new| new.iter().find(next)), say) {
-            (Some(None), _) => Ok(false),
-            (Some(Some(Record::Say { text, .. })), Some(words)) if text == words => Ok(true),
+    /// already: these very words, and what was piped along, came next or, for one without words,
+    /// the work went on. An error if something else happened. So a request counts once, however
+    /// often it arrives (`ADR-0017`).
+    pub fn has_taken(&self, after: u64, say: Option<(&str, Option<&str>)>) -> Result<bool, String> {
+        let new = usize::try_from(after).ok().and_then(|n| self.records.get(n..));
+        let next = new.map(|new| new.iter().find(|r| !matches!(r, Record::Open { .. } | Record::Terms(_))));
+        match (next, say) {
+            // A thread that has only been opened. Later, terms on their own are news too: whoever
+            // asks has not seen them.
+            (Some(None), _) if after == 0 || new.is_some_and(<[Record]>::is_empty) => Ok(false),
+            (Some(Some(Record::Say { text, piped, .. })), Some(words)) if (text.as_str(), piped.as_deref()) == words => Ok(true),
             (Some(Some(Record::Intent { .. })), None) => Ok(true),
             _ => Err("something else has happened in this thread since you looked; nothing was sent".to_string()),
         }
@@ -492,7 +494,7 @@ impl Reader {
     /// Take what is there now. While something writes, a torn tail is only a record on its way.
     pub fn more(&mut self) -> Result<Tail, String> {
         let bad = |e: std::io::Error| format!("read {FILE}: {e}");
-        let mut file = File::open(self.dir.join(FILE)).map_err(bad)?;
+        let mut file = plain_file(&self.dir.join(FILE), OpenOptions::new().read(true)).map_err(bad)?;
         if file.metadata().map_err(bad)?.len() < self.at {
             return Err(format!("refused_corruption: {FILE} became shorter while it was read"));
         }
@@ -536,10 +538,12 @@ pub fn in_use(dir: &Path) -> Result<bool, String> {
     is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
 }
 
+pub(crate) const OTHER_WRITER: &str = "writer_locked: another process is using this thread";
+
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
     ExclusiveLock::try_acquire(&dir.join(LOCK))
         .map_err(|e| format!("flock error: {e}"))?
-        .ok_or_else(|| "writer_locked: another process is using this thread".to_string())
+        .ok_or_else(|| OTHER_WRITER.to_string())
 }
 
 /// The single writer of a thread, or a thread kept only in memory.

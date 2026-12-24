@@ -142,7 +142,8 @@ impl Voice {
                 if !self.shown.is_empty() {
                     self.settle();
                 } else if !self.words.trim().is_empty() {
-                    note(&format!("  {}", line(&self.words)));
+                    // Not a line of Skein's own, so it is marked and not dim.
+                    eprintln!("  model: {}", line(&self.words));
                 }
                 self.words.clear();
                 let what = argument.as_deref().map(line).unwrap_or_default();
