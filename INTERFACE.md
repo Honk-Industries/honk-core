@@ -11,14 +11,14 @@ These refusals are the owner's (2026-12-23). They hold for every front end. A go
 5. **It never silently relocates the user's selection.** Nothing moves under his hand: not the choice, the order or the scroll position. When something had to move, such as a line in an edited file, it says from where.
 6. **It never requires decoration to understand operational state.** Without colour, animation, symbols or animals, every state can still be read in words.
 7. **It never makes a dismissed companion return uninvited.** Not at the next start, not after a reset, not after an update. The same holds for anything else he has sent away, except a problem that still exists: that goes quiet and stays visible. Remembering this takes one stored setting, read at the start like any other. It is how Skein knows that the companion is off; nothing else of it runs (`I-2`).
-8. **It remains useful through ordinary Unix interfaces.** Whatever can be seen or decided on the screen can be read as text, piped and answered from a shell, with exit codes that mean something. Decisions ask for the same care there as on the screen.
+8. **It remains useful through ordinary Unix interfaces.** Whatever can be seen or decided on the screen can be read as text, piped and answered from a shell, with exit codes that mean something. The same word means the same after a slash and in the shell, and both arrive together (`ADR-0016`). Decisions ask for the same care there as on the screen.
 9. **It allows the user to leave and return without losing his place.** Closing it stops no work and loses no words. On his return it shows what happened, from the record and not from a model's memory of it.
 
 ## Using this page
 
 - **Before adding something,** ask which of these it strains. "None" is a common answer. "It is only small" is not an answer.
-- **A refusal counts once something can catch it being broken.** In the prototype (branch `proto/tui`) the seventh has a test that sends the goose away, restarts, resets, empties the temporary folder and calls her back. The others should get theirs when the part they concern is built.
+- **A refusal counts once something can catch it being broken.** The seventh has a test that sends the goose away, restarts, resets, empties the temporary folder and calls her back (`app/tests`). The others should get theirs when the part they concern is built.
 - **It does not forbid delight.** Craft, warmth and three animals are welcome, as long as they ask for nothing and claim nothing.
 - **It costs something.** No sorting by urgency, no summary written on his return, sometimes "cannot tell" where another program would guess. That is the price, and it is accepted.
 
-The prototype does not keep all of these yet. Where it falls short is in section 4 of the [craft study](reviews/2026-12-23-craft-study.md).
+The application does not keep all of these yet. Where the prototype it grew from fell short is in section 4 of the [craft study](reviews/2026-12-23-craft-study.md).

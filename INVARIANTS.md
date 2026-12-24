@@ -2,7 +2,7 @@
 
 Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant requires an owner-approved superseding ADR (`ADR/`).
 
-`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. `ADR-0010` narrowed `I-10` the same day. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
+`I-7`, `I-8`, `I-9`, `I-10` and `I-13` were amended, and `I-19` added, by `ADR-0008` on 2026-12-23. `ADR-0010` narrowed `I-10` the same day. `ADR-0016` amended `I-5`, `I-6` and `I-7` and added `I-20` on 2026-12-23. The code does not yet meet all of them; the gaps are listed in `HANDOFF.md`.
 
 ## EXECUTION
 
@@ -14,13 +14,13 @@ Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant
 
 **I-4 Fail closed:** Invalid configuration, unknown keys, invalid policy, failed route pins, unsupported confinement, missing required cost bounds or unavailable approval must cause refusal, never silent degradation.
 
-**I-5 Pinned routing:** Every request uses its explicitly pinned model and provider with fallbacks disabled. A mismatch is refused, never rerouted; retries require explicit authorization.
+**I-5 Pinned routing:** Every request uses its explicitly pinned model and provider with fallbacks disabled, and the service tier, reasoning effort and data policy the route names. A tier or effort the provider is known not to support is refused before sending. A data policy is refused before sending unless the provider's support for it is established. A mismatch is refused, never rerouted; retries require explicit authorization. What was requested, transmitted, reported and verified are kept apart. A term the provider did not report is never shown as met, and a report by the provider about itself is never shown as verification.
 
 ## MONEY
 
-**I-6 Honest billing:** Recorded cost is provider-settled, verified zero with a reason, not metered (subscription routes only), or unknown. Estimates are never actual expenditure; missing cost is never zero. Subscription quota is never expressed as money, and quota the provider does not report is unknown.
+**I-6 Honest billing:** Recorded cost is provider-settled, computed from reported tokens and a dated price list (metered routes that report no cost), verified zero with a reason, not metered (subscription routes only), or unknown. The states are never merged or passed off for one another, and never added up as spending; only the stop line of `I-7` adds them, as an exposure that is called an estimate. What was actually spent, what tokens would cost at API prices and what a plan was used for are three measures, and each is named wherever it appears. Computed costs and estimates are never actual expenditure; missing cost is never zero. Subscription quota is never expressed as money, and quota the provider does not report is unknown.
 
-**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Skein says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
+**I-7 Enforceable limits:** A strict cap reserves a reliable worst-case bound before dispatch or refuses, and exists only where such a bound exists. Metered live routes use a stop line on estimated exposure: settled cost, plus computed cost, plus a placeholder for each unknown cost. Estimated API pricing never limits a subscription route. The stop line is never called a cap, and it does not guarantee a bounded overshoot; Skein says so whenever a cost is unknown. Estimated exposure is never recorded as cost and never closes a liability. Unknown cost stays an open liability until provider evidence closes it, and is never zero; an audited write-off never frees spending. Unresolved reservations remain held; overrides explicitly raise a limit, never erase liability; the actual reported cost is always kept.
 
 ## STATE AND RECOVERY
 
@@ -39,6 +39,8 @@ Binding zero-tolerance engineering contracts for `skein`. Relaxing any invariant
 **I-13 Where versus what:** Confinement determines where execution can operate; permissions determine what it may do. Neither silently changes the other, and neither substitutes for the other, with one exception: for shell commands the confinement is the permission, because command text cannot be judged reliably. Widening it requires explicit approval. Unsupported confinement fails closed.
 
 **I-14 Delegation cannot amplify authority:** Children inherit the intersection of their parent's effective permissions and their own, within bounded depth and budget. Approval requests reach the root; parent cancellation propagates through the tree.
+
+**I-20 Whose words:** Every text given to a model is recorded with its origin: the owner, a role, a lead, a worker, a reviewer, a tool, a file, piped input or Skein. Nothing is recorded or shown as the owner's that he did not say. Words of a model, a tool or a document never grant anything.
 
 ## LONG-TERM
 

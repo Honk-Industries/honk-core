@@ -9,6 +9,7 @@ Supersede rather than silently rewriting accepted decisions.
 <!-- adr-index:start -->
 | ID | Status | Date | Decision |
 |---|---|---|---|
+| 0016 | accepted | 2026-12-23 | [The Application Comes First, in Five Steps](0016-the-application-comes-first.md) |
 | 0010 | accepted | 2026-12-23 | [One Ownership Registry Is the Scope of I-10](0010-one-ownership-registry-is-the-scope-of-i-10.md) |
 | 0009 | accepted | 2026-12-23 | [A Subscription Route for M1, and Money, Quota and Estimates Kept Apart](0009-subscription-route-and-three-separate-usage-measures.md) |
 | 0008 | accepted | 2026-12-23 | [Journal, View, Loop and Route; Recovery by Effect; and Spending Limits That Can Be Enforced](0008-journal-view-loop-route-and-effect-recovery.md) |
