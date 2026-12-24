@@ -20,7 +20,6 @@ python3 scripts/check.py     # the gate: all of it, three minutes
 - Run the gate once, before pushing code to `main`, not after each edit or commit. If it fails, fix it, rerun the part that failed, then the whole gate once.
 - `DESIGN.md`, `AGENTS.md` and `README.md` need no gate. `skein.1` needs only `mandoc -T lint skein.1`, which must print nothing, and `app/tests/real.py`.
 - Test what a user would notice. A bug fix comes with a test that fails without it.
-- Before a commit, run `cargo fmt --all` and `cargo clippy --workspace --all-targets --all-features`. Leave no warnings.
 
 ## Commit
 

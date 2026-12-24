@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The skein gate: every test, plus size, dependencies and licences (Python 3 stdlib only).
 
+First, so that they fail within seconds: `cargo fmt --check` and Clippy, warnings as errors. If a Rust
+update brings new lints, fix them in a commit of their own.
+
 Checks:
 1. Handwritten core runtime LOC. Above 10,000 in all, or 1,000 in a file, it asks for a review and
    an explanation; it does not fail (owner, 2026-12-24). Plus whole-system maintenance metrics.
@@ -89,6 +92,18 @@ REQUIRED_SUITE_TESTS = {
     "4_policy_enforcement_fail_closed": "test_zero_tolerance_policy_enforcement_fail_closed",
     "5_interrupted_mutation_recovery": "test_real_sigkill_crash_matrix",
 }
+
+
+def check_style(repo_root: Path) -> str | None:
+    """Formatting, then lints in every target, the pretend world included. What is wrong, if anything."""
+    for cmd in (
+        ["cargo", "fmt", "--all", "--check"],
+        ["cargo", "clippy", "--offline", "--locked", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"],
+    ):
+        proc = subprocess.run(cmd, cwd=repo_root, capture_output=True, text=True, check=False, timeout=600)
+        if proc.returncode:
+            return f"{(proc.stdout + proc.stderr)[-6000:]}\ngate: FAIL: {' '.join(cmd)} (exit {proc.returncode}); nothing else was run"
+    return None
 
 
 def check_core_loc(src_dir: Path) -> dict[str, Any]:
@@ -492,6 +507,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report path")
     args = ap.parse_args(argv)
 
+    if wrong := check_style(REPO_ROOT):
+        print(wrong, file=sys.stderr)
+        return 1
     loc = check_core_loc(REPO_ROOT / "src")
     deps = check_dependencies_and_spdx(REPO_ROOT)
     invs = run_all_tests(REPO_ROOT)
