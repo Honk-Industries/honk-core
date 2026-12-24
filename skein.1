@@ -1,0 +1,239 @@
+.Dd December 24, 2026
+.Dt SKEIN 1
+.Os
+.Sh NAME
+.Nm skein
+.Nd ask a language model about a folder
+.Sh SYNOPSIS
+.Nm
+.Op Fl hV
+.Nm
+.Cm ask
+.Op Fl d
+.Op Fl m Ar route
+.Op Fl n Ar name
+.Op Fl r Ar role
+.Ar question
+.Nm
+.Cm fork
+.Ar thread
+.Nm
+.Cm list
+.Op Fl j
+.Nm
+.Cm reply
+.Op Fl d
+.Op Fl C Ar dir
+.Op Fl m Ar route
+.Op Fl -accept-unknown-cost
+.Ar thread
+.Ar question
+.Nm
+.Cm retry
+.Op Fl d
+.Op Fl C Ar dir
+.Op Fl m Ar route
+.Op Fl -accept-unknown-cost
+.Ar thread
+.Nm
+.Cm search
+.Ar string
+.Nm
+.Cm show
+.Op Fl fjl
+.Ar thread
+.Nm
+.Cm stop
+.Ar thread
+.Sh DESCRIPTION
+The
+.Nm
+utility sends a question to a language model and prints the answer.
+The model can run commands that read the current folder.
+They cannot change files or use the network.
+.Pp
+Each question begins a
+.Ar thread ,
+which is kept.
+A thread is given by its name, by a beginning of the name that fits no other,
+or by a path that contains a slash.
+.Pp
+Closing the terminal does not stop the work.
+Interrupting
+.Cm ask ,
+.Cm reply
+or
+.Cm retry
+does; interrupting
+.Cm show
+does not.
+.Pp
+Without a command,
+.Nm
+opens an application that shows the same threads.
+.Pp
+The commands are as follows:
+.Bl -tag -width search
+.It Cm ask
+Begin a thread.
+Standard input is sent along with the
+.Ar question ,
+or is the question if that is
+.Sq - .
+.It Cm fork
+Copy a thread and print the name of the copy.
+A thread that was moved or restored continues only as a copy.
+.It Cm list
+List the threads, one per line: name, state, time and question.
+.It Cm reply
+Continue a thread in the folder it began in.
+Standard input is treated as by
+.Cm ask .
+.It Cm retry
+Finish a thread that failed or was stopped.
+The last request is sent again if it has no answer.
+.It Cm search
+Print the lines of all threads that contain
+.Ar string ,
+in upper or lower case.
+.It Cm show
+Print a thread and what the provider charged, or
+.Sq unknown .
+Lines of files that an answer names are listed if they are not there any more.
+.It Cm stop
+Stop the work on a thread.
+.El
+.Pp
+The options are as follows:
+.Bl -tag -width "-m route"
+.It Fl -accept-unknown-cost
+Continue although an earlier cost is unknown and cannot be estimated.
+The default is to refuse.
+.It Fl C Ar dir
+Continue in
+.Ar dir ,
+with the role as it is now.
+The default is the folder and the role the thread began with.
+.It Fl d
+Print the name of the thread and leave the work running.
+.It Fl f
+Keep printing until the work on the thread ends.
+.It Fl h
+Print the usage.
+Each command has this option.
+.It Fl j
+Print JSON.
+.Cm show
+prints one event per line.
+.It Fl l
+Print only the last answer.
+If the work failed, print nothing on standard output and exit 1.
+With
+.Fl f ,
+wait for the answer.
+.It Fl m Ar route
+Use
+.Ar route
+from now on.
+The default is the first one the role names, or the one the thread used last.
+.It Fl n Ar name
+Name the thread.
+The default is made of words of the question, and of a number if that name is
+taken.
+.It Fl r Ar role
+Use
+.Ar role .
+The default is
+.Sq look .
+.It Fl V
+Print the version.
+.El
+.Pp
+An argument that begins with a dash is an option unless it follows
+.Sq -- .
+An unknown option is refused and nothing is sent.
+.Sh ENVIRONMENT
+.Bl -tag -width "NO_COLOR" -compact
+.It Ev NO_COLOR
+If set, do not use colour.
+.El
+.Sh FILES
+.Bl -tag -width "~/.local/state/skein/threads" -compact
+.It Pa ~/.config/skein/roles
+What the model is told, what it may read and when to stop spending.
+.It Pa ~/.config/skein/routes
+How to reach each model.
+.It Pa ~/.local/state/skein/threads
+The threads.
+.El
+.Sh EXIT STATUS
+.Ex -std
+In particular:
+.Pp
+.Bl -tag -width 130 -compact
+.It 1
+The work failed or reached a limit, or nothing was found or running.
+.It 2
+The command was refused and nothing was sent.
+.It 130
+The work was stopped.
+.El
+.Sh EXAMPLES
+Ask a question and a second one:
+.Pp
+.Dl $ skein ask -n timeouts \(dqWhere are timeouts handled?\(dq
+.Dl $ skein reply timeouts \(dqAnd who calls that?\(dq
+.Pp
+Ask about a change and save the answer:
+.Pp
+.Dl $ git diff | skein ask \(dqWhat could break?\(dq > answer.md
+.Pp
+Leave the work running, stop it, finish it and save the answer:
+.Pp
+.Dl $ skein ask -d -n review \(dqReview the error handling.\(dq
+.Dl $ skein stop review
+.Dl $ skein retry -d review
+.Dl $ skein show -fl review > review.md
+.Pp
+Find a thread again and read all of it:
+.Pp
+.Dl $ skein search timeout
+.Dl $ skein show timeouts
+.Pp
+Ask about something that looks like an option:
+.Pp
+.Dl $ skein ask \-\- \(dq-h\(dq
+.Sh CAVEATS
+The provider receives the whole thread and everything the commands read.
+With
+.Fl m ,
+another provider may receive all of it.
+.Pp
+Files that usually hold secrets, such as
+.Pa .env
+and
+.Pa id_rsa ,
+are closed to the commands by name only.
+The list is partial: a secret in any other file is sent.
+.Pp
+A request that failed or was stopped may still be billed, and
+.Cm retry
+may be billed again.
+A cost is what the provider reported, or
+.Sq unknown .
+.Pp
+If the reader of a pipe exits before there is an answer,
+.Cm ask ,
+.Cm reply
+and
+.Cm retry
+exit 1 and the work goes on.
+.Cm show
+prints the answer later.
+.Pp
+In a shell loop that reads standard input,
+.Cm ask
+and
+.Cm reply
+consume the rest of it unless they are given
+.Pa /dev/null .

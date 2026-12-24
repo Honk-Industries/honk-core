@@ -26,7 +26,7 @@ Early. The foundation works, and the first agent on top of it, `skein ask`, has 
 - Single requests and multi-turn threads, with attributable cost.
 - A journal of each thread that survives being killed mid-write. Interrupted work continues, and what is unknown stays marked unknown.
 - Questions about a folder, with `skein ask`. Follow-ups and interruptions are handled, and a copied thread is refused within the same home folder.
-- An application for all of that: `skein`. It asks, goes on and stops, shows the answer while it is written, opens the outputs and the files an answer rests on, and says when a line is no longer the line that was meant.
+- An application for all of that: `skein` without a word. It asks, goes on and stops, shows the answer while it is written, opens the outputs and the files an answer rests on, and says when a line is no longer the line that was meant.
 - Work that goes on when its window closes. Come back to it from any window, with its folder, prompt and route as they were.
 - A stop line by estimate for each thread on paid routes.
 - A model on your ChatGPT plan, signed in through your browser.
@@ -67,22 +67,12 @@ cargo build --release --locked     # two programs, skein and skein-app; keep the
 python3 scripts/check_adr0005.py   # the gate: every test, size and dependency limits. Needs tmux
 ```
 
-Settings live in one JSON file. The key is read only from the file you name, which must be yours alone (`chmod 600`). `~/.config/skein` is a good place, because no command can read anything there:
+To install it for yourself, with its manual:
 
-```json
-{
-  "route": {
-    "base_url": "https://openrouter.ai/api/v1",
-    "model": "deepseek/deepseek-v4.1-flash-1214",
-    "provider_only": ["fireworks/spot/flex"],
-    "expected_response_provider": "Fireworks",
-    "billing": "metered",
-    "credential_file": "/absolute/path/to/key"
-  }
-}
+```sh
+install -m 755 target/release/skein target/release/skein-app ~/.local/bin/
+install -d ~/.local/share/man/man1 && install -m 644 skein.1 ~/.local/share/man/man1/
 ```
-
-### Ask a question
 
 `skein ask` needs two small files in `~/.config/skein`. A **route** is one way to reach one model, and a **role** says what the model is told, what it may read and which routes may see it:
 
@@ -114,7 +104,9 @@ Claude over OpenRouter caches nothing unless it is asked to, and each step sends
 }
 ```
 
-What is new in a request then costs a quarter more than plain input, and what was sent within the last five minutes a twentieth of it (Sonnet's prices on 2026-12-24). So it pays in conversations of several steps and costs more for a single request. How much it saves in real use has not been measured.
+A key is read only from the file the route names, which must be yours alone (`chmod 600`). `~/.config/skein` is a good place, because no command can read anything there. Requests on your plan are recorded as "not metered", never as free.
+
+With `prompt_cache`, what is new in a request costs a quarter more than plain input, and what was sent within the last five minutes a twentieth of it (Sonnet's prices on 2026-12-24). So it pays in conversations of several steps and costs more for a single request. How much it saves in real use has not been measured.
 
 `roles/look.json`:
 
@@ -127,22 +119,13 @@ What is new in a request then costs a quarter more than plain input, and what wa
 }
 ```
 
-```sh
-cd some/project
-skein ask "Where are timeouts handled?"
-skein ask --thread 1f2e3d4c "And who calls that?"   # go on with a thread
-skein ask --thread 1f2e3d4c                         # finish one that was interrupted
-skein fork --thread 1f2e3d4c                        # continue a copy as a new thread
-git diff | skein ask "What could break?"            # piped text goes along, marked as piped
+Then, in the folder you want to ask about:
 
-skein new "..."                                     # the same as ask, without staying to watch
-skein watch 1f2e                                    # follow it; leaving does not stop it
-skein stop 1f2e                                     # ends it. What is done is kept
+```sh
+skein ask "Where are timeouts handled?"
 ```
 
-In a terminal the work goes on if the window closes; Ctrl-C stops it. A thread stays with the folder, the prompt and the route it began with. If one of them cannot be used any more, Skein refuses and names the flag that says what you mean: `--here` or `--route`.
-
-If a request was sent and its answer never arrived, Skein does not repeat it by itself, because it may already count. After any failure it prints the command that goes on, with `--resend` where that is needed, and with `--accept-unknown-cost` if nobody can say what the thread has cost so far.
+The rest is in the manual, `man skein`, and `skein -h` lists the commands. `skein` alone opens the application: ← and → go out and in, `?` helps.
 
 The model may run shell commands that read `.`, the folder you are in, and nothing else of yours. Whatever it reads, the route sees.
 
@@ -150,50 +133,9 @@ Some files stay closed even there, because their names usually mean secrets: `.e
 
 On a paid route a thread warns at $1 and stops at $5 by estimate; only a limit on the provider's own key is a real cap.
 
-### Or in the application
-
-```sh
-skein                            # opens the application: ← and → go out and in, ? helps
-skein desk                       # the same assignments as text
-skein open 1f2e                  # one conversation; the beginning of a name is enough
-skein open 1f2e | less           # as text. all, turns, cost, refs and copy work alike
-skein find "journal lock"
-skein desk --json                # what the application itself is given
-```
-
-What you type begins an assignment about the folder you started it in. Files that an answer names open from the folder the conversation is about, wherever you are. The open conversation follows by itself; the desk is as it was when you came, and Ctrl-L looks again. It does nothing while you do nothing.
+What you type in the application begins a thread about the folder you started it in. Files that an answer names open from the folder the thread is about, wherever you are. The open thread follows by itself; the list is as it was when you came, and Ctrl-L looks again. It does nothing while you do nothing.
 
 A goose may be asleep on your desk. `/goose` sends her away, and she stays away.
-
-### Settings in one file
-
-To use your ChatGPT plan instead of a paid key, sign in once with `login/skein-login`. It opens your browser, saves the sign-in in a file only you can read, and prints the route settings to use. Skein records those requests as "not metered", never as free.
-
-```sh
-# one request, nothing saved
-skein run --config route.json --prompt "Summarize RFC 9110 in one line" --no-store
-
-# a thread that remembers
-skein run --config route.json --prompt "..." --thread ./threads/demo
-skein inspect --thread ./threads/demo
-
-# after an interruption: go on from where it stopped
-skein run --config route.json --thread ./threads/demo
-
-# if the last request may already have been billed, Skein stops; this sends it again
-skein run --config route.json --thread ./threads/demo --resend
-
-# a copied, restored or moved thread is refused (same home folder); this continues it as a new one
-skein fork --thread ./threads/demo --to ./threads/demo-2
-
-# if the crash cut a record in half, remove that half first
-skein recover --thread ./threads/demo
-
-# everything in a thread, as JSON
-skein export --thread ./threads/demo
-```
-
-`skein run` prints JSON, including whether the cost was settled, verified as zero, or unknown.
 
 ## Numbers
 

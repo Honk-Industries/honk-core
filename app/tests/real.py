@@ -327,6 +327,7 @@ def main():
         t.close()
 
     acting(h)
+    manual(f"http://127.0.0.1:{server.server_port}/v1")
 
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
@@ -415,6 +416,38 @@ def main():
     ok("a failure that is out of date is forgotten", t.until("Enter opens", 3) and "not every thread" not in t.flat(), t.screen())
     t.close()
     shutil.rmtree(alone)
+    shutil.rmtree(h.dir)
+
+
+def manual(url):
+    """Every example in skein.1, as it stands there and in that order, in a folder with a change in it."""
+    page = open(os.path.join(check.ROOT, "skein.1")).read()
+    lines = [l.replace(r"\(dq", '"').replace(r"\-", "-") for l in re.findall(r"(?m)^\.Dl \$ (.*)$", page)]
+    h = Home(url)
+    os.rmdir(h.work + "/.git")
+    env = {**h.env, "PATH": BIN + ":/usr/bin:/bin"}
+    sh = lambda c: subprocess.run(["/bin/sh", "-c", c], env=env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf")
+    for line in lines:
+        cut = " ask -d " in line
+        # What is left running is still being written when it is stopped.
+        Model.replies[:] = [("Half ", "of it.")] if cut else ["A timeout is set at `a.conf:1`."]
+        if cut:
+            Model.hold.clear()
+        elif " stop " not in line:
+            Model.hold.set()
+        asked, before = Model.asked, Model.wrote
+        r = sh(line)
+        ok(f"$ {line}", r.returncode == 0, r)
+        while (cut and Model.wrote == before) or (" -d " in line and Model.asked == asked):
+            time.sleep(0.01)
+        sends = " ask " in f" {line}" or " reply " in line or " retry " in line
+        ok("  asks once, or not at all", Model.asked == asked + sends, (asked, Model.asked))
+        if "git diff" in line:
+            ok("  the change went along", "+timeout = 3" in json.dumps(Model.bodies[-1]["messages"]), Model.bodies[-1])
+    for f in ("answer.md", "review.md"):
+        ok(f"{f} holds the answer and nothing else", open(f"{h.work}/{f}").read() == "A timeout is set at `a.conf:1`.\n", open(f"{h.work}/{f}").read())
+    ok("there were examples", len(lines) >= 10, lines)
     shutil.rmtree(h.dir)
 
 

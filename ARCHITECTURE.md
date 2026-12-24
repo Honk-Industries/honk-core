@@ -50,7 +50,7 @@ One engine process runs one turn and exits. It reads the thread's **journal**, u
 | Lifecycle | Work is a forked child that outlives its window; the system names it, a signal stops it, a kqueue wakes whoever follows (`ADR-0017`, `src/follow.rs`) | The same on Linux |
 | Stale copies | Anchor outside the thread, for every stored thread, in the operator's home folder. The engine will not run one without it. `skein fork` is the way on | Done. That folder is the one ownership registry `I-10` covers (`ADR-0010`) |
 | Recovery | Nothing blocks a thread. An unknown outcome stays on record, is never repeated, and the model is told | Only external effects block, and the operator can always answer (`I-9`, `I-19`) |
-| Front end | `skein ask` in the terminal; `skein run` prints JSON. `skein` alone opens the application in `app/`: it asks, goes on, stops, and follows the open conversation. It is a client of versioned events (`src/events.rs`) and knows only what the shell can know | The rest of the words of `INTERFACE.md`: steer, name, put away, models |
+| Front end | The commands of `skein.1`; `skein list -j` and `skein show -j` print JSON. `skein` alone opens the application in `app/`: it asks, goes on, stops, and follows the open conversation. It is a client of versioned events (`src/events.rs`) and knows only what the shell can know | The rest of the words of `INTERFACE.md`: steer, name, put away, models |
 | Remote hosts | None | `skein hand` over ssh |
 
 ### Recovery
