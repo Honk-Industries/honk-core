@@ -1,0 +1,60 @@
+{
+ "stdin_beside_a_question": {
+  "exit": 0,
+  "reached_the_model": false,
+  "said_so": false
+ },
+ "question_on_stdin": {
+  "exit": 1,
+  "first_line": "ERROR: Usage: skein ask [options] \"question\""
+ },
+ "dash_as_question": {
+  "exit": 0,
+  "sent": "{\"content\": \"-\", \"role\": \"user\"}"
+ },
+ "closed_pipe": {
+  "skein_exit": "101",
+  "panicked": true
+ },
+ "exit_codes": {
+  "answered": 0,
+  "unknown_flag": 1,
+  "unknown_role": 1,
+  "provider_error": 1,
+  "no_question": 1
+ },
+ "ask_json": {
+  "exit": 1
+ },
+ "list_threads": {
+  "exit": 1,
+  "message": "ERROR: unknown subcommand: threads"
+ },
+ "hangup_during_a_request": {
+  "ended_by_signal": 1,
+  "question_visible_in_ps": true,
+  "going_on_exit": 1,
+  "going_on_says": "   or: skein ask --thread ebdd605b \"...\""
+ },
+ "message_while_running": {
+  "exit": 1,
+  "says": "ERROR: writer_locked: another process is using this thread"
+ },
+ "two_hour_run": {
+  "exit": 1,
+  "says": "ERROR: limits.max_wall_seconds out of bounds (1..=1800): 7200"
+ },
+ "journal_facts": {
+  "kinds": [
+   "open",
+   "say",
+   "intent",
+   "receipt"
+  ],
+  "records_with_a_time": 1,
+  "folder_recorded": true,
+  "route_name_recorded": false,
+  "program_version_recorded": false,
+  "who_spoke_recorded": false
+ }
+}

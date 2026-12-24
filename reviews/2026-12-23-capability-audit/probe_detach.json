@@ -1,0 +1,11 @@
+{
+ "survives_closed_window_same_session": false,
+ "survives_closed_window_own_session": true,
+ "message_recorded_once": true,
+ "message_to_record_ms": 3.1,
+ "watcher_delay_ms_median": 0.05,
+ "watcher_idle_5s_cpu_ms": 0.05,
+ "running_seen_as_running": true,
+ "killed_seen_as_dead": true,
+ "word_said_while_nobody_ran_is_heard_later": true
+}

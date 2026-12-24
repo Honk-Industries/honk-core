@@ -1,0 +1,40 @@
+{
+ "threads": 59,
+ "requests": 3453,
+ "rules": {
+  "largest cost so far in the thread (ADR-0008 placeholder)": {
+   "requests_that_cost_more_than_was_set_aside": 0.0796,
+   "set_aside_per_dollar_spent": 3.7,
+   "16_drawn_at_random_together_cost_more": 0.0032,
+   "16_first_requests_together_cost_more": 1.0,
+   "largest_shortfall_usd": 0.712
+  },
+  "twice the last cost": {
+   "requests_that_cost_more_than_was_set_aside": 0.1051,
+   "set_aside_per_dollar_spent": 2.0,
+   "16_drawn_at_random_together_cost_more": 0.0352,
+   "16_first_requests_together_cost_more": 1.0,
+   "largest_shortfall_usd": 1.03
+  },
+  "whole prompt as new, output limit": {
+   "requests_that_cost_more_than_was_set_aside": 0.0003,
+   "set_aside_per_dollar_spent": 18.4,
+   "16_drawn_at_random_together_cost_more": 0.0,
+   "16_first_requests_together_cost_more": 0.0,
+   "largest_shortfall_usd": 0.086
+  },
+  "only what was added as new, output limit": {
+   "requests_that_cost_more_than_was_set_aside": 0.0055,
+   "set_aside_per_dollar_spent": 4.7,
+   "16_drawn_at_random_together_cost_more": 0.0002,
+   "16_first_requests_together_cost_more": 0.0,
+   "largest_shortfall_usd": 0.476
+  }
+ },
+ "preferred_rule_with_prices_from_earlier_requests": {
+  "requests": 1729,
+  "cost_more_than_was_set_aside": 0.0052,
+  "of_these_less_than_half_the_expected_cache_reads": 9,
+  "set_aside_per_dollar_spent": 4.9
+ }
+}

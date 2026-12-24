@@ -1,0 +1,36 @@
+{
+ "models_of_three_questions_after_switching_at_the_second": [
+  "one",
+  "two",
+  "one"
+ ],
+ "the_third_request_carried_the_whole_conversation": true,
+ "an_edited_role_changes_the_prompt_of_a_running_thread": true,
+ "another_folder_changes_its_tool_description": true,
+ "provider_sent": {
+  "allow_fallbacks": false,
+  "only": [
+   "google-ai-studio/flex"
+  ]
+ },
+ "a_reply_from_another_tier": {
+  "exit": 0,
+  "mentioned": false
+ },
+ "reasoning_effort_on_a_metered_route": {
+  "exit": 1,
+  "refused": true
+ },
+ "data_collection_on_a_metered_route": {
+  "exit": 1,
+  "refused": true
+ },
+ "service_tier_on_a_metered_route": {
+  "exit": 1,
+  "refused": true
+ },
+ "temperature_on_a_metered_route": {
+  "exit": 1,
+  "refused": true
+ }
+}

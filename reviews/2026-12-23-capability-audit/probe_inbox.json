@@ -1,0 +1,16 @@
+{
+ "worker_killed_message_unread_then_heard_once": true,
+ "ms_until_taken_over": 5.3,
+ "killed_between_record_and_removal_heard_once": true,
+ "stopped_work_stays_stopped": true,
+ "and_goes_on_when_told_something_new": true,
+ "stopped_between_look_and_lock_stays_stopped": true,
+ "looking_creates_nothing": true,
+ "starts_refused_while_somebody_looks": 0,
+ "rounds_with_three_clients": 300,
+ "messages_lost": 0,
+ "messages_heard_twice": 0,
+ "files_left_behind": 0,
+ "vanished_senders_waiting_for_the_next_start": 810,
+ "vanished_senders_lost_or_doubled": 0
+}

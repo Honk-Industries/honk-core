@@ -1,0 +1,32 @@
+{
+ "what": "throwaway build outside the repository, from d9f36e4; offline, macOS; never sent to a real provider",
+ "anthropic_format": {
+  "core_lines_net": 417,
+  "new_file_lines": 276,
+  "test_lines_net": 277,
+  "new_dependencies": 0
+ },
+ "routing_choices": {
+  "core_lines_net": 175,
+  "test_lines_net": 110
+ },
+ "tests": {
+  "messages": [
+   7,
+   7
+  ],
+  "ask": [
+   25,
+   25
+  ],
+  "view_failures_also_on_the_unchanged_code": 3
+ },
+ "sabotaged_versions_that_fail": [
+  "thinking from before a changed prompt is sent",
+  "thinking is sent to another address with the same format",
+  "foreign call ids are sent unchanged",
+  "an open last tool call is refused",
+  "a lead may change the words of an entry"
+ ],
+ "patch_sha256": "0ecc900e479ba167d893ec928db1009d2cabec9ee45f411974c4f65b35844db6"
+}
