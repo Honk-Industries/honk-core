@@ -4,7 +4,7 @@ computer that says what it is told to. Everything lives in a home folder of its 
 
 usage: real.py [FOLDER]     where both programs are; default: target/release
 """
-import http.server, json, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check
@@ -227,7 +227,8 @@ def main():
     p = h.run("ask", "What was lost?", wait=False)
     while Model.asked == n:
         time.sleep(0.05)
-    p.send_signal(signal.SIGKILL)
+    # The work and whoever follows it.
+    subprocess.run(["pkill", "-9", "-f", "What was lost"])
     p.wait()
     fifth = json.loads(run("list", "-j")[1])["threads"][-1]
     ok("killed: stopped, and what is unknown is named", fifth["state"] == "stopped" and "nothing is recorded about how it ended" in fifth["detail"], fifth)
@@ -253,7 +254,7 @@ def main():
     events = lambda name: [json.loads(l) for l in run("show", "-j", name)[1].splitlines()]
     while not any(e["event"] == "tool" for e in events(name)):
         time.sleep(0.05)
-    p.send_signal(signal.SIGKILL)
+    subprocess.run(["pkill", "-9", "-f", "What about the command"])
     p.wait()
     Model.replies[:] = ["Went on without it."]
     code, _, err = run("retry", name)

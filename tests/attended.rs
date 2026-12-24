@@ -650,6 +650,54 @@ fn stopping_is_prompt_is_on_record_and_keeps_what_was_there() {
     assert_eq!(o.status.code(), Some(130), "{o:?}");
 }
 
+/// The same in a script as in a terminal: a signal that asks ends the work, and going away does not.
+#[test]
+fn a_script_can_end_the_work_and_cannot_lose_it() {
+    let m = Model::new(10, Duration::from_millis(100));
+    let h = Home::new(&m);
+    let sh = |script: &str| {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", script]).env("HOME", &h.0).env("SKEIN", env!("CARGO_BIN_EXE_skein")).current_dir(h.0.join("one"));
+        c.stdin(Stdio::null()).output().unwrap()
+    };
+    let begun = |name: &str| {
+        while !h.thread(name).join(journal::FILE).is_file() {
+            thread::sleep(Duration::from_millis(2));
+        }
+        h.until(name, "working");
+    };
+    // SIGTERM, from whoever watches the time.
+    let o = sh("timeout 1 \"$SKEIN\" ask -n late HANG; echo $?");
+    assert_eq!(text(&o.stdout), "124\n", "{o:?}");
+    assert!(text(&o.stderr).ends_with("skein: stopped; try: skein retry late\n"), "{o:?}");
+    assert_eq!((h.state("late")["state"].as_str(), h.state("late")["detail"].as_str()), (Some("stopped"), Some("you stopped it")));
+    let mut c = h.command("one", &["ask", "-n", "asked", "HANG"]).spawn().unwrap();
+    begun("asked");
+    unsafe { libc::kill(c.id() as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(c.wait().unwrap().code(), Some(130));
+    assert_eq!(h.state("asked")["state"], "stopped");
+
+    // Its reader goes: it says so at once, and the work ends as it would have.
+    let began = Instant::now();
+    let o = sh("\"$SKEIN\" ask -n unread hello | true");
+    assert!(began.elapsed() < Duration::from_millis(900), "{:?}", began.elapsed());
+    assert!(text(&o.stderr).ends_with("skein: nobody reads the answer, and the work goes on; try: skein show -f unread\n"), "{o:?}");
+    // One that takes a line and leaves has what it wanted.
+    let o = sh("\"$SKEIN\" ask -n first hello | head -1");
+    assert_eq!(text(&o.stdout).trim_end(), whole(10).trim_end(), "{o:?}");
+    // Killed, or hung up on.
+    for (name, signal) in [("killed", libc::SIGKILL), ("hung-up", libc::SIGHUP)] {
+        let mut c = h.command("one", &["ask", "-n", name, "hello"]).spawn().unwrap();
+        begun(name);
+        unsafe { libc::kill(c.id() as libc::pid_t, signal) };
+        c.wait().unwrap();
+    }
+    for name in ["unread", "first", "killed", "hung-up"] {
+        assert_eq!(h.until(name, "finished")["answer"], whole(10).as_str(), "{name}");
+        assert_eq!(h.records(name).iter().filter(|r| matches!(r, Record::Intent { .. })).count(), 1, "{name}");
+    }
+}
+
 /// A worker is frozen while it is asked to stop, then killed, and other work begins in the thread.
 #[test]
 fn a_stop_never_reaches_work_that_began_later() {

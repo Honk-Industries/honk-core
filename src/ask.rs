@@ -556,9 +556,12 @@ fn begin(order: &Order) -> Result<i32, Fail> {
             }
         }
     };
-    let alone = follow::POSSIBLE && (order.detach || std::io::IsTerminal::is_terminal(&std::io::stderr()));
     let settled = p.settled.clone();
-    let (voice, done) = if alone {
+    if !order.detach {
+        // From here on a Ctrl-C is meant for the work, also if it comes before there is any.
+        install_signal_handlers();
+    }
+    let (voice, done) = if follow::POSSIBLE {
         let after = p.after;
         // Otherwise the name comes once there is a thread by it.
         if warned {
@@ -571,7 +574,6 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         if !warned {
             say_header();
         }
-        install_signal_handlers();
         let mut window = Window { voice: Voice::new(), dir: place.dir.clone(), asked: false };
         let followed = follow::follow(&place.dir, after, true, &mut window);
         let watch = format!("skein show -f {}", place.typed());
@@ -582,7 +584,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         };
         (window.voice, done)
     } else {
-        install_signal_handlers();
+        // Not on Linux yet: there the work ends with this process.
         let voice = Rc::new(RefCell::new(Voice::new()));
         let (speaking, mut teller) = (Rc::clone(&voice), Teller::default());
         let hear = move |r: &Record| teller.tell(r).iter().for_each(|e| speaking.borrow_mut().event(e));
