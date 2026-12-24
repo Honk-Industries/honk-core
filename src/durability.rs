@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
@@ -137,6 +137,9 @@ impl ExclusiveLock {
 
     /// Write into the file who holds it. The system does not tell.
     pub fn sign(&self) -> io::Result<()> {
+        if self.file.metadata()?.nlink() != 1 {
+            return Err(io::Error::other("this lock file has a second name, so it could be some other file"));
+        }
         let me = format!("{}\n", std::process::id());
         self.file.write_all_at(me.as_bytes(), 0)?;
         self.file.set_len(me.len() as u64)
@@ -151,6 +154,7 @@ impl ExclusiveLock {
             .truncate(false)
             .read(true)
             .write(true)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(lock_path)?;
         match unsafe { libc::flock(file.as_raw_fd(), how) } {
             0 => Ok(Self { file }),

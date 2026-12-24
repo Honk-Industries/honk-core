@@ -6,7 +6,7 @@
 //! `skein-app`, a program of its own beside this one (`ADR-0016`).
 
 use crate::ask::{next_step, state_folder, Fail};
-use crate::voice::{header, say, Ending, Voice};
+use crate::voice::{header, note, say, Ending, Voice};
 use serde_json::{json, Value};
 use skein::events::{self, Line};
 use skein::follow::{self, Listener, News};
@@ -259,7 +259,7 @@ pub fn watch(args: &[String]) -> Result<i32, Fail> {
             // From his last words on.
             let after = t.records.iter().rposition(|r| matches!(r, Record::Say { .. })).unwrap_or(0) as u64;
             if let Some(terms) = t.terms() {
-                eprintln!("{}", header(&place.role, terms, &name_of(&place)?));
+                note(&header(&place.role, terms, &name_of(&place)?));
             }
             struct Ear(Voice);
             impl Listener for Ear {

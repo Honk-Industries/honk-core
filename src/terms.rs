@@ -6,6 +6,7 @@
 //! does not go on until he has said what he means (`I-4`).
 
 use crate::config::{Billing, SkeinConfig};
+use crate::exec::plain_path;
 use crate::role::settings;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -18,7 +19,7 @@ pub struct Terms {
     /// The words of the role, as they were.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
-    /// The folders commands may read. Empty: there are no commands.
+    /// The folders commands may read, resolved as well. Empty: there are no commands.
     #[serde(default)]
     pub reads: Vec<String>,
     pub route: Route,
@@ -36,6 +37,14 @@ pub struct Route {
     pub providers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Whose account pays: the file with the key, never the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_file: Option<String>,
+    /// Whose replies are accepted, where the route says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_as: Option<String>,
 }
 
 /// What the operator asks for this time.
@@ -57,11 +66,23 @@ pub struct Settled {
 
 fn resolved(folder: &Path) -> Result<String, String> {
     let real = folder.canonicalize().map_err(|e| format!("folder {}: {e}", folder.display()))?;
-    match real.to_str() {
-        Some(p) if real.is_dir() => Ok(p.to_string()),
-        Some(p) => Err(format!("{p} is not a folder")),
-        None => Err("the folder's path is not plain text".to_string()),
+    if !real.is_dir() {
+        return Err(format!("{} is not a folder", real.display()));
     }
+    plain_path(&real)
+}
+
+/// The settings of a role, with the folders commands may read as they really are now. The view
+/// refuses to open if one of them leads elsewhere by then.
+fn settled(config: &Path, role: &str, route: Option<&str>, here: &str) -> Result<(SkeinConfig, String), String> {
+    let (mut cfg, route) = settings(config, role, route, Path::new(here))?;
+    if let Some(view) = &mut cfg.view {
+        for folder in &mut view.read {
+            *folder = resolved(Path::new(folder))?;
+        }
+        view.resolved = true;
+    }
+    Ok((cfg, route))
 }
 
 impl Terms {
@@ -78,6 +99,9 @@ impl Terms {
                 billing: r.billing,
                 providers: r.provider_only.clone(),
                 effort: r.reasoning_effort.clone(),
+                key_file: r.credential_file.clone(),
+                only_from: r.expected_response_provider.clone(),
+                only_as: r.expected_response_model.clone(),
             },
         }
     }
@@ -85,7 +109,7 @@ impl Terms {
     /// For a thread that begins in `here`.
     pub fn first(config: &Path, role: &str, wish: Wish, here: &Path) -> Result<Settled, String> {
         let folder = resolved(here)?;
-        let (cfg, route) = settings(config, role, wish.route, Path::new(&folder))?;
+        let (cfg, route) = settled(config, role, wish.route, &folder)?;
         Ok(Settled { terms: Self::of(&cfg, folder, route), cfg, kept_words: false })
     }
 
@@ -106,7 +130,7 @@ impl Terms {
             return Err(format!("this thread is about {}, which now leads to {now}. With --here it goes on where you are", old.folder));
         }
         let route = wish.route.unwrap_or(&old.route.name);
-        let (mut cfg, route) = settings(config, role, Some(route), Path::new(&old.folder))?;
+        let (mut cfg, route) = settled(config, role, Some(route), &old.folder)?;
         let mut new = Self::of(&cfg, now, route);
         if wish.route.is_none() && new.route != old.route {
             return Err(format!(
@@ -145,6 +169,11 @@ impl Route {
         }
         if let Some(e) = &self.effort {
             out += &format!(", effort {e}");
+        }
+        for (what, value) in [("key in", &self.key_file), ("answers from", &self.only_from), ("answers as", &self.only_as)] {
+            if let Some(v) = value {
+                out += &format!(", {what} {v}");
+            }
         }
         out + ")"
     }

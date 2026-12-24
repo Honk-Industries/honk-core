@@ -140,6 +140,9 @@ pub struct ViewConfig {
     /// Output kept from one command, in bytes (default 16_384; 256..=262_144).
     #[serde(default = "default_max_output_bytes")]
     pub max_output_bytes: usize,
+    /// `read` holds paths as they really are. If one leads elsewhere by now, nothing is run.
+    #[serde(skip)]
+    pub resolved: bool,
 }
 
 fn default_command_timeout_s() -> u64 {

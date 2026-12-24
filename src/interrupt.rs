@@ -1,6 +1,7 @@
 //! Being asked to stop: signals, and a request that is not waited for any longer once somebody has.
 
 use crate::config::SkeinConfig;
+use crate::credential::begun;
 use crate::follow::Live;
 use crate::http_client::{dispatch, unknown_cost, Api, ModelReply, ReplyStatus};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -91,8 +92,10 @@ pub(crate) fn send_and_heed(cfg: &SkeinConfig, api_key: Option<&str>, session: &
             let error = "you stopped it while the reply was on its way".to_string();
             let mut reply = ModelReply::without_reply(ReplyStatus::Incomplete, unknown_cost(Api::of(&cfg.route), &error), error);
             reply.text = so_far.lock().map(|t| t.clone()).unwrap_or_default();
-            if api_key.is_some_and(|k| !k.is_empty() && reply.text.contains(k)) {
-                reply.text.clear();
+            if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+                // It may have been stopped in the middle of the key.
+                let sound = if reply.text.contains(key) { 0 } else { reply.text.len() - begun(&reply.text, key) };
+                reply.text.truncate(sound);
             }
             return reply;
         }

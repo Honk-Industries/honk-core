@@ -5,7 +5,7 @@
 //! together, as scripts expect. Either way the work goes through `work`, from the same order.
 
 use crate::desk;
-use crate::voice::{clean, header, one_line, say, Ending, Voice};
+use crate::voice::{clean, header, note, one_line, say, Ending, Voice};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use skein::durability::random_hex;
@@ -14,7 +14,7 @@ use skein::events::{Reason, Teller};
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
-use skein::journal::{self, Journal, Next, Record, Speaker, Thread, Watch};
+use skein::journal::{self, Journal, Next, Outcome, Record, Speaker, Thread, Watch};
 use skein::role::check_name;
 use skein::spend::Spend;
 use skein::terms::{Settled, Terms, Wish};
@@ -167,7 +167,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         return Ok(Plan { role, place: None, settled, seen: None, after: 0 });
     };
     let place = desk::find(name, order.role.as_deref())?;
-    let kept = |error: String| kept(&place.name, &place.dir, &place.role, Fail::from(error));
+    let kept = |error: String| kept(&place.name, &place.dir, &place.role, Fail::from(error), None);
     let (t, tail) = journal::read(&place.dir).map_err(&kept)?;
     match tail {
         Tail::Clean => {}
@@ -278,7 +278,7 @@ fn work(order: Order, mut hear: impl FnMut(&Record) + 'static, ready: impl FnOnc
             let _ = std::fs::remove_dir(&dir);
             Err(Fail { code: 2, error: one_line(&error) })
         }
-        Err(error) => Err(kept(&name, &dir, &p.role, Fail { code: if begun { 1 } else { 2 }, error })),
+        Err(error) => Err(kept(&name, &dir, &p.role, Fail { code: if begun { 1 } else { 2 }, error }, Some(p.after))),
     }
 }
 
@@ -359,11 +359,23 @@ impl Listener for Window {
 
 // ---- the command ----
 
-/// What the operator can do after a failure, from what the thread and the error say.
-fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
+/// Whether somebody else had a word in how the run after record `after` ended.
+fn is_foreign(t: &Thread, after: u64) -> bool {
+    t.records.iter().skip(after as usize).any(|r| match r {
+        Record::Receipt { outcome: Outcome::Model(m), .. } => m.error.is_some(),
+        Record::Receipt { outcome: Outcome::Renewal { error, .. }, .. } => error.is_some(),
+        _ => false,
+    })
+}
+
+/// What the operator can do after a failure, from what the thread and the error say. A provider's
+/// words are not searched: they would choose what Skein recommends.
+fn way_on(name: &str, dir: &Path, error: &str, role: &str, after: Option<u64>) -> String {
     let flag = role_flag(role);
     let ask = format!("skein ask{flag} --thread {name}");
     let read = journal::read(dir);
+    let foreign = after.is_some_and(|n| read.as_ref().map_or(true, |(t, _)| is_foreign(t, n)));
+    let error = if foreign { "" } else { error };
     if error.contains("skein fork") {
         return format!("skein fork{flag} --thread {name}");
     }
@@ -396,9 +408,10 @@ fn way_on(name: &str, dir: &Path, error: &str, role: &str) -> String {
     lines.collect::<Vec<_>>().join("\n   or: ")
 }
 
-/// The same error with the way on.
-fn kept(name: &str, dir: &Path, role: &str, f: Fail) -> Fail {
-    let next = clean(&way_on(name, dir, &f.error, role));
+/// The same error with the way on. `after`: how many records there were before the run that
+/// failed, if there was one.
+fn kept(name: &str, dir: &Path, role: &str, f: Fail, after: Option<u64>) -> Fail {
+    let next = clean(&way_on(name, dir, &f.error, role, after));
     Fail { error: format!("{}\nThe thread is kept. Next: {next}", one_line(&f.error)), ..f }
 }
 
@@ -512,9 +525,9 @@ pub fn ask(args: &[String]) -> Result<i32, Fail> {
     let say_header = {
         let (settled, role) = (p.settled.clone(), role.clone());
         move |name: &str| {
-            eprintln!("{}", header(&role, &settled.terms, name));
+            note(&header(&role, &settled.terms, name));
             if settled.kept_words {
-                eprintln!("  the prompt of role {role} has changed since; this thread keeps the one it began with");
+                note(&format!("  the prompt of role {role} has changed since; this thread keeps the one it began with"));
             }
         }
     };
@@ -532,7 +545,7 @@ pub fn ask(args: &[String]) -> Result<i32, Fail> {
         let followed = follow::follow(&dir, ready.after, true, &mut window);
         let failed = match (followed, &window.voice.ending) {
             (Err(e), _) => Some(Fail { code: 1, error: format!("{e}. The work may still be going on: skein watch {}", ready.thread) }),
-            (Ok(()), Some(Ending::Failed(why) | Ending::Stopped(_, why))) => Some(kept(&ready.thread, &dir, &role, Fail { code: 1, error: why.clone() })),
+            (Ok(()), Some(Ending::Failed(why) | Ending::Stopped(_, why))) => Some(kept(&ready.thread, &dir, &role, Fail { code: 1, error: why.clone() }, Some(ready.after))),
             (Ok(()), _) => None,
         };
         (window.voice, Some(ready.thread), failed)
@@ -557,7 +570,7 @@ pub fn ask(args: &[String]) -> Result<i32, Fail> {
         let read = journal::read(&state_folder()?.join("threads").join(&role).join(name)).ok();
         let spend = read.as_ref().and_then(|(t, _)| Spend::of(t).ok());
         if let Some(line) = voice.footer(Some(&p.settled.terms), spend, began.elapsed().as_secs_f32()) {
-            eprintln!("{line}");
+            note(&line);
         }
         if let (Some(s), true) = (spend, p.settled.cfg.spends_money()) {
             let (warn, _) = p.settled.cfg.stop.clone().unwrap_or_default().amounts()?;
@@ -592,6 +605,9 @@ fn request() -> Result<i32, Fail> {
     let say_ = r.say.filter(|s| !s.trim().is_empty());
     if (r.thread.is_none() && (say_.is_none() || r.folder.is_none())) || (say_.is_some() && r.resend) {
         return Err("the request begins nothing: a new thread needs `say` and `folder`, and `resend` goes without words".into());
+    }
+    if r.folder.as_ref().is_some_and(|f| !f.is_absolute()) {
+        return Err("the request needs the whole path of its folder".into());
     }
     let order = Order {
         thread: r.thread,

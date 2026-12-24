@@ -91,6 +91,9 @@ impl View {
             if !real.is_dir() {
                 return Err(format!("view folder {folder:?} is not a folder"));
             }
+            if cfg.resolved && plain_path(&real)? != *folder {
+                return Err(format!("view folder {folder:?} leads to {} since a moment ago; nothing was run", real.display()));
+            }
             let holds = |inner: &str| Path::new(inner).starts_with(&real);
             if holds(&home.pw_canon_home) || holds(&home.env_canon_home) {
                 return Err(format!("view folder {folder:?} would expose the whole home folder"));
@@ -163,7 +166,7 @@ fn real_path(what: &str, path: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-fn plain_path(path: &Path) -> Result<String, String> {
+pub(crate) fn plain_path(path: &Path) -> Result<String, String> {
     match path.to_str() {
         Some(p) if !p.bytes().any(|b| b.is_ascii_control()) => Ok(p.to_string()),
         _ => Err(format!("path {path:?} is not plain text")),

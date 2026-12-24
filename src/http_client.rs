@@ -8,6 +8,7 @@
 //!   `usage.cost`, and nullable `Unknown` (never substitutes `0.0` for missing/malformed cost).
 
 use crate::config::{Billing, RouteConfig};
+use crate::credential::begun;
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::responses;
 use serde::{Deserialize, Serialize};
@@ -498,7 +499,24 @@ pub fn dispatch(
 /// Looks at the parsed parts, where chunks are joined, and at the body or each event of a stream
 /// with escapes decoded.
 /// A key has no characters that JSON escapes, so plain searches are enough.
+/// A reply that was cut short may have been cut in the middle of the key.
 fn repeats_key(reply: &ModelReply, key: &str) -> bool {
+    let cut = |s: &str| begun(s.trim_end(), key) > 0;
+    fn any(v: &Value, f: &dyn Fn(&str) -> bool) -> bool {
+        match v {
+            Value::String(s) => f(s),
+            Value::Array(l) => l.iter().any(|v| any(v, f)),
+            Value::Object(m) => m.values().any(|v| any(v, f)),
+            _ => false,
+        }
+    }
+    let ends_in_it = || {
+        let mut events = reply.raw.lines().filter_map(|l| l.trim().strip_prefix("data:"));
+        cut(&reply.text) || cut(&reply.raw) || events.any(|e| serde_json::from_str(e).is_ok_and(|v| any(&v, &cut)))
+    };
+    if reply.status != ReplyStatus::Completed && ends_in_it() {
+        return true;
+    }
     let holds = |v: serde_json::Result<String>| v.map_or(true, |s| s.contains(key));
     let decoded_holds =
         |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| holds(serde_json::to_string(&v)));

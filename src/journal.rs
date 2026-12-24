@@ -389,7 +389,8 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
         match r {
             Record::Say { text, piped, .. } => out.push(Turn::User(match piped {
                 None => Cow::Borrowed(text),
-                Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{p}\n</stdin>")),
+                // It cannot end itself and go on in the owner's name.
+                Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/"))),
             })),
             Record::Receipt { outcome: Outcome::Model(m), .. }
                 if m.status == ReplyStatus::Completed =>

@@ -1,6 +1,7 @@
 //! What `skein ask` and `skein watch` say in the terminal. The answer goes to standard output,
 //! everything else to standard error. Text from the model or from a program is cleaned of control
-//! characters first, so that it cannot imitate Skein.
+//! characters first. In a terminal Skein's own lines are dim, which cleaned text cannot be, so
+//! that nothing can imitate them.
 
 use skein::config::Billing;
 use skein::events::{Event, Reason};
@@ -14,7 +15,7 @@ pub fn clean(text: &str) -> String {
         .map(|c| match c {
             '\n' | '\t' => c,
             // Also the characters that silently reorder a line.
-            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => '\u{fffd}',
+            c if c.is_control() || matches!(c, '\u{61c}' | '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => '\u{fffd}',
             c => c,
         })
         .collect()
@@ -32,6 +33,15 @@ fn line(text: &str) -> String {
     let short: String = one_line(first).chars().take(100).collect();
     let cut = short.len() < one_line(text).len();
     short + if cut { " …" } else { "" }
+}
+
+/// A line of Skein's own.
+pub fn note(text: &str) {
+    if std::io::stderr().is_terminal() {
+        eprintln!("\x1b[2m{text}\x1b[0m");
+    } else {
+        eprintln!("{text}");
+    }
 }
 
 /// Write an answer. A reader that has seen enough is no error: the answer is in the thread.
@@ -132,7 +142,7 @@ impl Voice {
                 if !self.shown.is_empty() {
                     self.settle();
                 } else if !self.words.trim().is_empty() {
-                    eprintln!("  {}", line(&self.words));
+                    note(&format!("  {}", line(&self.words)));
                 }
                 self.words.clear();
                 let what = argument.as_deref().map(line).unwrap_or_default();
@@ -143,7 +153,7 @@ impl Voice {
                     0 => String::new(),
                     n => format!(", output cut for the model: {n} bytes left out"),
                 };
-                eprintln!("{}\n    {}{cut}  {ms} ms", self.command, line(end));
+                note(&format!("{}\n    {}{cut}  {ms} ms", self.command, line(end)));
             }
             Event::Reply { text, tokens_in, tokens_cached, tokens_out, .. } => {
                 self.requests += 1;
@@ -152,7 +162,7 @@ impl Voice {
                 self.output.add(*tokens_out);
                 self.words = text.to_string();
             }
-            Event::Renewed => eprintln!("  ChatGPT sign-in renewed"),
+            Event::Renewed => note("  ChatGPT sign-in renewed"),
             Event::Finished => {
                 self.settle();
                 self.ending = Some(Ending::Finished);
@@ -166,7 +176,7 @@ impl Voice {
     fn broke(&mut self, ending: Ending) {
         if !std::mem::take(&mut self.shown).is_empty() {
             self.put("\n");
-            eprintln!("  … it broke off here. This is not an answer.");
+            note("  … it broke off here. This is not an answer.");
         }
         self.words.clear();
         self.ending = Some(ending);

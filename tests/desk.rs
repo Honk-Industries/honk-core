@@ -83,7 +83,7 @@ impl Drop for Home {
 }
 
 fn terms() -> Terms {
-    let route = Route { name: "mock".into(), base_url: "http://127.0.0.1:1".into(), model: "mock".into(), billing: Billing::Local, providers: vec![], effort: None };
+    let route = Route { name: "mock".into(), base_url: "http://127.0.0.1:1".into(), model: "mock".into(), billing: Billing::Local, providers: vec![], effort: None, key_file: None, only_from: None, only_as: None };
     Terms { folder: "/".into(), system: None, reads: vec![], route }
 }
 

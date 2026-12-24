@@ -75,7 +75,7 @@ impl Live {
                 self.file = None;
                 return;
             }
-            Some(key) => text.len() - (4..key.len()).rev().find(|&n| text.ends_with(&key[..n])).unwrap_or(0),
+            Some(key) => text.len() - crate::credential::begun(&text, key),
             None => text.len(),
         };
         if let Some(f) = self.file.as_mut().filter(|_| end > self.written) {
@@ -212,7 +212,7 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
 
 /// Ask whoever works on a thread to stop. Says nothing about whether he has.
 pub fn ask_to_stop(dir: &Path) -> Result<(), String> {
-    match OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(dir.join(STOP)) {
+    match OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join(STOP)) {
         Ok(_) => Ok(()),
         Err(e) => Err(format!("ask it to stop: {e}")),
     }
