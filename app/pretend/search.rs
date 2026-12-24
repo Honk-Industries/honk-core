@@ -49,7 +49,7 @@ pub fn words(question: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in question.split(|c: char| !c.is_alphanumeric() && c != '_') {
         let w = w.to_lowercase();
-        if w.len() > 3 && !skein_app::app::SKIP.contains(&w.as_str()) && !out.contains(&w) {
+        if w.len() > 3 && !skein_app::name::SKIP.contains(&w.as_str()) && !out.contains(&w) {
             out.push(w);
         }
     }

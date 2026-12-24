@@ -13,7 +13,7 @@ use skein_app::event::{self, now, Act, Ev, World};
 use skein_app::model::{self, Agent, Entry, Model, State};
 use skein_app::shell::{columns, page, show};
 use skein_app::text::{self, S};
-use skein_app::{app, code, term, view};
+use skein_app::{app, code, name, term, view};
 use std::io::{IsTerminal, Read};
 
 const SHELL: &str = "\
@@ -95,7 +95,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             let mut last = String::new();
             for f in files {
                 let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-                last = std::path::Path::new(f).file_stem().map_or("thread".into(), |s| app::slug(&s.to_string_lossy(), 24));
+                last = std::path::Path::new(f).file_stem().map_or("thread".into(), |s| name::slug(&s.to_string_lossy(), 24));
                 all.extend(file::events(&text, &last, speed.map(|s| (now(), s))).map_err(|e| format!("{f}: {e}"))?.0);
             }
             // Its own small world, so that the pretend morning is left alone.
@@ -153,7 +153,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         "ask" | "new" => {
             let text = words(0)?;
-            let base = app::slug(&text, 24);
+            let base = name::slug(&text, 24);
             let taken = |n: &str| m.agents.iter().any(|a| a.name == n || a.who == n);
             let name = std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}-{i}"))).find(|n| !taken(n)).unwrap_or(base);
             world.act(Act::Start { name: name.clone(), text })?;
@@ -206,7 +206,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "find" => page(view::found(&m, &words(0)?, w)),
         "refs" => {
             alone(1)?;
-            let (p, sound) = view::refs_page(name()?, m.now, w);
+            let (p, sound) = view::refs_page(name()?, m.now, w, true);
             page(p);
             return Ok(i32::from(!sound));
         }
@@ -293,7 +293,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         "name" => {
             let a = name()?;
-            let new = app::slug(&words(1)?, 40);
+            let new = name::slug(&words(1)?, 40);
             if a.is_worker() {
                 return Err("workers keep the name their lead gave them".into());
             }

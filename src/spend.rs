@@ -70,12 +70,12 @@ impl Spend {
         match self.estimate()? {
             None if consent => Ok(()),
             None => Err(format!(
-                "stopped: {} earlier call(s) have an unknown cost, and no known cost to estimate \
-                 it by. Check the provider's record, then use --accept-unknown-cost to go on",
+                "the cost of {} earlier request(s) is unknown and cannot be estimated: check the \
+                 provider's record, then accept it with --accept-unknown-cost",
                 self.unknown
             )),
             Some(e) if e >= line => Err(format!(
-                "stopped: this thread's estimated spending {e} has reached the stop line {line}. \
+                "this thread's estimated spending {e} has reached the stop line {line} of its role. \
                  Settled: {}. Unknown costs: {}",
                 self.settled, self.unknown
             )),

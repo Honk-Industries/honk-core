@@ -69,7 +69,7 @@ fn model(text: &str) -> Result<(Model, Option<String>), String> {
 /// Its references, and whether each was found again.
 pub fn refs(text: &str, w: usize) -> Result<(Vec<Row>, bool), String> {
     let (m, _) = model(text)?;
-    let (page, sound) = view::refs_page(m.get("thread").ok_or("nothing to show")?, m.now, w);
+    let (page, sound) = view::refs_page(m.get("thread").ok_or("nothing to show")?, m.now, w, true);
     Ok((page.into_iter().map(|l| l.row).collect(), sound))
 }
 

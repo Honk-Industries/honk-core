@@ -75,10 +75,10 @@ class Home:
         out, err = p.communicate(timeout=60)
         return p.returncode, out, err
 
-    def ask(self, *a, replies):
+    def ask(self, *a, replies, word="ask"):
         Model.replies[:] = replies
-        code, out, err = self.run("ask", *a)
-        found = re.search(r"thread (\w+)", err)
+        code, out, err = self.run(word, *a)
+        found = re.search(r"thread ([\w-]+)", err)
         return found and found[1], code, out, err
 
     def everything(self):
@@ -163,25 +163,29 @@ def main():
     ok("looking around wrote nothing and asked no model", h.everything() == before and Model.asked == asked, set(h.everything().items()) ^ set(before.items()))
 
     run = h.run
-    code, desk, _ = run("desk")
-    ok("desk in the shell", code == 0 and all(x in desk for x in (first, second, third, "Step 5 is at")) and "\x1b" not in desk, desk)
-    data = json.loads(run("desk", "--json")[1])["assignments"]
-    ok("and as data", [a["name"] for a in data] == [first, second, third] and data[0]["answer"] == said.strip() or data[0]["answer"] == said, data)
-    ok("open without a terminal is the text of it", run("open", first)[1] == run("all", first)[1] and "Step 5 is at" in run("all", first)[1])
-    ok("a beginning is enough for a name", run("open", first[:5])[1] == run("open", first)[1])
-    ok("a hostile text is harmless there too", not re.search(r"[\x00-\x09\x0b-\x1f\x7f]", run("all", second)[1]), repr(run("all", second)[1]))
-    ok("copy gives the answer as it was written", run("copy", first)[1].strip() == said.strip(), run("copy", first))
-    ok("and its code", run("copy", first, "code")[1] == "fn step_5() {}\n", run("copy", first, "code"))
-    ok("and an output", "step_30" in run("copy", first, "1")[1], run("copy", first, "1"))
-    ok("refs: the line still says the same", run("refs", first)[0] == 0 and "The same text stands there" in run("refs", first)[1], run("refs", first))
-    ok("find in the shell", second in run("find", "zebracrossing")[1] and first not in run("find", "zebracrossing")[1], run("find", "zebracrossing"))
-    ok("cost: a number nobody reported is not zero", "of them an unknown number from the cache" in " ".join(run("cost", first)[1].split()), run("cost", first)[1])
-    ok("cost: what this computer did costs nothing, and says so", "$0.000000000 for 2 requests" in " ".join(run("cost", first)[1].split()), run("cost", first)[1])
-    for args in (["open", "nobody"], ["open"], ["desk", "x"], ["find"], ["cost", first, "x"], ["copy", first, "9"], ["open", "--jsn", first]):
+    code, desk, _ = run("list")
+    ok("the threads in the shell, one line each", code == 0 and [l.split()[0] for l in desk.splitlines()] == [first, second, third] and "\x1b" not in desk, desk)
+    data = json.loads(run("list", "-j")[1])["threads"]
+    ok("and as data", [a["name"] for a in data] == [first, second, third] and data[0]["answer"].strip() == said.strip(), data)
+    code, text, err = run("show", first)
+    ok("a thread as text: what was asked, done and said", code == 0 and not err and "% Where is step five?" in text and "nl -ba lib/a.rs" in text and "Step 5 is at" in text, text + err)
+    ok("and what it cost, and nothing about lines that still say the same", text.rstrip().endswith("Cost: $0") and "Not as it was" not in text, text)
+    ok("a beginning is enough for a name", run("show", first[:6])[1] == text)
+    ok("on a screen it says the same", "Step 5 is at" in (t := Window(h, args="show " + first, desk=False)).screen() and "EXIT 0" in t.screen(), t.screen())
+    t.close()
+    ok("following what is over ends at once", run("show", "-f", first)[:2] == (0, text), run("show", "-f", first))
+    ok("a hostile text is harmless there too", not re.search(r"[\x00-\x09\x0b-\x1f\x7f]", run("show", second)[1]), repr(run("show", second)[1]))
+    ok("the last answer, as it was written", run("show", "-l", first)[1].strip() == said.strip(), run("show", "-l", first))
+    code, text, _ = run("show", "-f", third)
+    ok("a failure says what goes on, and following it says so in its exit code", code == 1 and "try: skein retry " + third in text, text)
+    code, text, _ = run("search", "zebracrossing")
+    ok("search in the shell", code == 0 and text == second + ": zebracrossing\n", text)
+    for args in (["show", "nobody"], ["show"], ["show", "-x", first]):
         code, out, err = run(*args)
         ok(f"{' '.join(args)}: refused", code == 2 and not out and err.startswith("skein: "), (code, out, err))
     os.rename(h.work + "/lib/a.rs", h.work + "/lib/b.rs")
-    ok("refs: a file that is gone gives exit code 1", run("refs", first)[0] == 1, run("refs", first))
+    text = run("show", first)[1]
+    ok("a line that is not there any more is named", "Not as it was when the answer named it:\nlib/a.rs:5" in text, text)
     os.rename(h.work + "/lib/b.rs", h.work + "/lib/a.rs")
 
     # Work that goes on elsewhere while he looks.
@@ -190,19 +194,24 @@ def main():
     p = h.run("ask", "What takes long?", wait=False)
     while Model.asked < asked + 2:
         time.sleep(0.05)
-    fourth = json.loads(run("desk", "--json")[1])["assignments"][-1]["name"]
+    fourth = json.loads(run("list", "-j")[1])["threads"][-1]["name"]
     t = Window(h)
     ok("work in another window is seen", re.search(fourth + r"\s+working", t.screen()) and re.search(r"1 at work. As of \d\d:\d\d. Ctrl-L looks again.", t.screen()), t.screen())
     t.key("Enter", wait=0.3)
     ok("and what it has done so far, and is writing", "ls lib" in t.screen() and "Late," in t.screen() and re.search(r"writing .*since \d\d:\d\d", t.screen()) and "nothing is recorded" not in t.screen(), t.screen())
     lock = f"{h.state}/threads/look/{fourth}/writer.lock"
     os.chmod(lock, 0)
-    text = " ".join(run("open", fourth)[1].split())
-    ok("if it cannot be told whether it goes on, nothing says that it ended", "may still be going on" in text and "Stopped" not in text and "--resend" not in text, text)
-    ok("nor that nothing is running", "1 unknown: " + fourth in run("desk")[1] and "Nothing is running" not in run("desk")[1], run("desk")[1])
+    text = " ".join(run("show", fourth)[1].split())
+    ok("if it cannot be told whether it goes on, nothing says that it ended", "may still be going on" in text and "Stopped" not in text and "try:" not in text, text)
+    ok("nor does the list", re.search(fourth + r" +unknown ", run("list")[1]), run("list")[1])
     os.chmod(lock, 0o600)
+    f, g = h.run("show", "-f", fourth, wait=False), h.run("show", "-fl", fourth, wait=False)
+    time.sleep(0.5)
     Model.hold.set()
     p.wait(30)
+    out = f.communicate(timeout=10)[0]
+    ok("show -f in the shell goes on until the work ends", f.returncode == 0 and out == run("show", fourth)[1] and out.count("Late, but here.") == 1, out)
+    ok("show -fl waits, and prints the answer once", g.communicate(timeout=10)[0] == "Late, but here.\n" and g.returncode == 0)
     ok("the open conversation goes on by itself", t.until("Late, but here."), t.screen())
     t.key("C-l", wait=0.4)
     s = t.history()
@@ -220,11 +229,12 @@ def main():
         time.sleep(0.05)
     p.send_signal(signal.SIGKILL)
     p.wait()
-    fifth = json.loads(run("desk", "--json")[1])["assignments"][-1]
+    fifth = json.loads(run("list", "-j")[1])["threads"][-1]
     ok("killed: stopped, and what is unknown is named", fifth["state"] == "stopped" and "nothing is recorded about how it ended" in fifth["detail"], fifth)
-    t = Window(h, args="open " + fifth["name"])
-    ok("skein open in a terminal opens it there", "/again sends the last request once more, which may already count" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
-    go_on = fifth["go_on"][0]["command"].split()
+    t = Window(h)
+    t.key("Enter", wait=0.4)
+    ok("the application shows it, and says what helps", "/again sends the last request once more, which may already count" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
+    go_on = fifth["go_on"].split()
     Model.replies[:] = ["Found again."]
     Model.hold.set()
     ok("the command it names goes on with it", go_on[0] == "skein" and run(*go_on[1:])[0] == 0, go_on)
@@ -239,15 +249,16 @@ def main():
     p = h.run("ask", "What about the command?", wait=False)
     while Model.asked == n:
         time.sleep(0.05)
-    name = json.loads(run("desk", "--json")[1])["assignments"][-1]["name"]
-    records = lambda: json.loads(run("export", "--thread", f"{h.state}/threads/look/{name}")[1])["records"]
-    while not any(r.get("effect", {}).get("effect") == "tool" for r in records()):
+    name = json.loads(run("list", "-j")[1])["threads"][-1]["name"]
+    events = lambda name: [json.loads(l) for l in run("show", "-j", name)[1].splitlines()]
+    while not any(e["event"] == "tool" for e in events(name)):
         time.sleep(0.05)
     p.send_signal(signal.SIGKILL)
     p.wait()
     Model.replies[:] = ["Went on without it."]
-    code, _, err = run("ask", "--thread", name)
-    t = Window(h, args="open " + name)
+    code, _, err = run("retry", name)
+    t = Window(h)
+    t.key("Enter", wait=0.4)
     s = t.screen()
     ok("after a lost command the conversation goes on to its end", code == 0 and "outcome unknown" in s and "Went on without it." in s, err + s)
 
@@ -257,7 +268,7 @@ def main():
     t.key("Escape", wait=0.3)
 
     # Another window goes on with it meanwhile.
-    h.ask("--thread", name, "And then?", replies=["Newer words."])
+    h.ask(name, "And then?", replies=["Newer words."], word="reply")
     t.type("/all")
     t.key("Enter", wait=0.4)
     ok("every page of a conversation is asked for anew, and says when", "Newer words." in t.screen() and re.search(r"as of \d\d:\d\d", t.screen()), t.screen())
@@ -270,7 +281,7 @@ def main():
     ok("a damaged record is named on the desk", re.search(second + r"\s+damaged", t.screen()) and "1 damaged: " + second in t.screen(), t.screen())
     t.type("/open " + second)
     t.key("Enter", wait=0.3)
-    ok("and shown as far as it can be read", "The record is damaged" in t.flat() and "skein recover" in t.flat(), t.screen())
+    ok("and shown as far as it can be read", "The record is damaged" in t.flat() and "What stands above could still be read" in t.flat(), t.screen())
     t.close()
     open(journal, "wb").write(whole)
 
@@ -285,9 +296,10 @@ def main():
     t = Window(h, h=40)
     ok("and is not here at the next start", not pixels(t), t.screen())
     t.close()
-    ok("called in the shell, she comes back", run("goose")[1] == "Gossamer is back.\n")
     t = Window(h, h=40)
-    ok("to the screen as well", pixels(t), t.screen())
+    t.type("/goose")
+    t.key("Enter", wait=0.3)
+    ok("called, she comes back", pixels(t), t.screen())
     if sys.platform == "darwin":
         time.sleep(1)
         pid = int(t.tmux("display", "-p", "-t", "t", "#{pane_pid}"))
@@ -310,25 +322,25 @@ def main():
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
     shutil.copy(BIN + "/skein-app", alone)
-    r = subprocess.run([alone + "/skein-app", "desk"], env=h.env, capture_output=True, text=True)
+    r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
     ok("the application without skein says what is missing", r.returncode == 2 and "/skein:" in r.stderr, r)
-    for what, prints in (("another version", '{"skein_desk": 2, "assignments": []}'), ("no data", "hello")):
+    for what, prints in (("another version", '{"v": 2, "event": "state"}'), ("no data", "hello")):
         open(alone + "/skein", "w").write(f"#!/bin/sh\necho '{prints}'\n")
         os.chmod(alone + "/skein", 0o755)
-        r = subprocess.run([alone + "/skein-app", "desk"], env=h.env, capture_output=True, text=True)
+        r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
         ok(f"{what} is refused, not guessed at", r.returncode == 2 and not r.stdout, r)
-    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": [], "folder": None, "resend": False, "records": 1}
+    stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
+    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1}
     for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on"):
         part = {k: v for k, v in row.items() if k != gone}
-        open(alone + "/skein", "w").write("#!/bin/sh\necho '" + json.dumps({"skein_desk": 1, "assignments": [part]}) + "'\n")
-        r = subprocess.run([alone + "/skein-app", "desk"], env=h.env, capture_output=True, text=True)
+        open(alone + "/skein", "w").write("#!/bin/sh\necho '" + stands(part).strip() + "'\n")
+        r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
         ok(f"an assignment without {gone} is refused", r.returncode == 2 and gone in r.stderr and not r.stdout, r)
-    json.dump({"skein_desk": 1, "assignments": [row]}, open(alone + "/desk", "w"))
-    stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
+    json.dump({"skein_list": 1, "threads": [row]}, open(alone + "/desk", "w"))
     open(alone + "/x", "w").write(check.told([{"kind": "open"}, {"kind": "say", "text": "q"}]))
-    open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = desk ] && exec cat {alone}/desk\nexec cat {alone}/$2\n")
-    r = subprocess.run([alone + "/skein-app", "open", "x"], env=h.env, capture_output=True, text=True)
-    ok("a conversation that does not say how it stands is refused", r.returncode == 2 and "how things stand" in r.stderr and not r.stdout, r)
+    open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = list ] && exec cat {alone}/desk\nexec cat {alone}/$3\n")
+    r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
+    ok("a conversation that does not say how it stands is refused", r.returncode == 2 and "another version" in r.stderr and not r.stdout, r)
 
     # Records as odd as a journal can hold: a plan and a paid route, a time far ahead, sums too large.
     model = lambda i, api: {"kind": "intent", "id": i, "effect": {"effect": "model", "api": api, "base_url": "http://x", "params": {"model": "m"}}}
@@ -342,33 +354,34 @@ def main():
         "later": [say("laterword"), model("a", "chat"), done("a", {"status": "unknown", "reason": "x"})],
     }
     rows = [{**row, "name": n, "began_unix_ms": i + 1} for i, n in enumerate(odd)]
-    json.dump({"skein_desk": 1, "assignments": rows}, open(alone + "/desk", "w"))
+    json.dump({"skein_list": 1, "threads": rows}, open(alone + "/desk", "w"))
     for r, (n, records) in zip(rows, odd.items()):
         open(f"{alone}/{n}", "w").write(check.told([{"kind": "open"}] + records) + stands(r))
-    open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = desk ] && exec cat {alone}/desk\nexec cat {alone}/$2\n")
+    open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = list ] && exec cat {alone}/desk\nexec cat {alone}/$3\n")
     app = lambda *a: subprocess.run([alone + "/skein-app", *a], env=h.env, capture_output=True, text=True)
-    cost = " ".join(app("cost", "mixed").stdout.split())
-    ok("a lost request on a paid route is unknown, whatever a plan did before", "Unknown 1 request" in cost and "On your plan 1 request," in cost, cost)
-    ok("a time far ahead hides nothing, neither there nor elsewhere", "answer b" in app("all", "ahead").stdout and "later" in app("find", "laterword").stdout, app("find", "laterword"))
-    ok("nor does it invent how long something took", app("all", "ahead").stdout.count("2562047788015 h") == 2, app("all", "ahead").stdout)
-    ok("an estimate too large does not come out as nothing", "~$18446744.07" in app("cost", "guess").stdout, app("cost", "guess").stdout)
+    cost = lambda n: app("show", n).stdout.rstrip().splitlines()[-1]
+    ok("a lost request on a paid route is unknown, whatever a plan did before", cost("mixed") == "Cost: 1 request at unknown cost + 1 request on your plan", cost("mixed"))
+    ok("a time far ahead hides nothing, there or elsewhere", "answer b" in app("show", "ahead").stdout and "laterword" in app("show", "later").stdout, app("show", "later"))
+    ok("nor does it invent how long something took", app("show", "ahead").stdout.count("2562047788015 h") == 2, app("show", "ahead").stdout)
+    ok("sums too large do not wrap round to small ones", "$18446744.07" in cost("ahead"), cost("ahead"))
     t = Window(h, shell=True)
-    t.type(f"{alone}/skein-app open quick")
+    t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.6)
+    t.type("/open quick")
+    t.key("Enter", wait=0.4)
     t.type("/1")
     t.key("Enter", wait=0.4)
     ok("a recorded zero is shown as one", "exit 0 · 0 ms" in t.screen(), t.screen())
     t.close()
-    ok("sums too large do not wrap round to small ones", "$18446744.07" in app("cost", "ahead").stdout, app("cost", "ahead").stdout)
 
     # A slow reading for a search ends after a newer one of the same conversation.
     old, new = {**row, "name": "x"}, {**row, "name": "x", "answer": "NEWER", "changed_unix_ms": 2}
     talk = lambda *r: check.told([{"kind": "open"}, say("q"), model("a", "chat"), done("a", {"status": "unknown", "reason": "x"}), *r])
     more = [say("r"), model("b", "chat"), {**done("b", {"status": "unknown", "reason": "x"}), "outcome": {"outcome": "model", "status": "completed", "text": "NEWER", "tool_calls": [], "billing": {"status": "unknown", "reason": "x"}}}]
-    json.dump({"skein_desk": 1, "assignments": [old]}, open(alone + "/desk", "w"))
+    json.dump({"skein_list": 1, "threads": [old]}, open(alone + "/desk", "w"))
     open(alone + "/old", "w").write(talk() + stands(old))
     open(alone + "/new", "w").write(talk(*more) + stands(new))
-    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = desk ] && exec cat desk\nmkdir once 2>/dev/null && {{ sleep 1.5; exec cat old; }}\nexec cat new\n")
+    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\nmkdir once 2>/dev/null && {{ sleep 1.5; exec cat old; }}\nexec cat new\n")
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
@@ -381,7 +394,7 @@ def main():
     t.close()
     # The same, but the older reading failed.
     os.rmdir(alone + "/once")
-    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = desk ] && exec cat desk\nmkdir once 2>/dev/null && {{ sleep 1.5; exit 1; }}\nexec cat new\n")
+    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\nmkdir once 2>/dev/null && {{ sleep 1.5; exit 1; }}\nexec cat new\n")
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
@@ -398,7 +411,7 @@ def main():
 
 def acting(h):
     """Asking, going on, stopping and leaving, all from the application."""
-    row = lambda name: next(a for a in json.loads(h.run("desk", "--json")[1])["assignments"] if a["name"] == name)
+    row = lambda name: next(a for a in json.loads(h.run("list", "-j")[1])["threads"] if a["name"] == name)
     said = lambda: [m["content"] for m in Model.bodies[-1]["messages"] if m["role"] == "user"]
     t = Window(h, desk=False)
     n = Model.asked
@@ -420,8 +433,8 @@ def acting(h):
     ok("still there, still his to send", re.search(r"(?m)^% Thanks!", t.screen()) and Model.asked == n + 1, t.screen())
     t.key("Enter", wait=0)
     ok("sent, once, and answered", t.until("You are welcome.") and Model.asked == n + 2 and said() == ["Where is five?", "Thanks!"], t.screen())
-    export = json.loads(h.run("export", "--thread", f"{h.state}/threads/look/five")[1])["records"]
-    ok("on record as the owner's words", [r["by"] for r in export if r["kind"] == "say"] == ["owner", "owner"], export)
+    said_by = [e["by"] for e in map(json.loads, h.run("show", "-j", "five")[1].splitlines()) if e["event"] == "said"]
+    ok("on record as the owner's words", said_by == ["owner", "owner"], said_by)
 
     Model.hold.clear()
     Model.replies[:] = [("Going ", "nowhere."), "Here again."]
@@ -456,7 +469,7 @@ def acting(h):
             time.sleep(0.2)
         t.close()
         time.sleep(0.3)
-        ok(f"{how}: nobody follows any more", not subprocess.run(["pgrep", "-f", "skein watch five"], capture_output=True).stdout)
+        ok(f"{how}: nobody follows any more", not subprocess.run(["pgrep", "-f", "skein show -fj five"], capture_output=True).stdout)
         ok(f"{how}: the work goes on", row("five")["state"] == "working", row("five"))
         Model.hold.set()
         end = time.time() + 5
@@ -464,7 +477,9 @@ def acting(h):
             time.sleep(0.02)
         ok(f"{how}: and ends, having asked once", row("five")["answer"] == f"Part and whole {i}." and Model.asked == n + 1, row("five"))
         # From another folder: it is still about the first one, and so are its references.
-        t = Window(h, args="open five", folder="/usr")
+        t = Window(h, folder="/usr", desk=False)
+        t.type("/open five")
+        t.key("Enter", wait=0.4)
         ok(f"{how}: it is there afterwards", f"and whole {i}." in t.screen(), t.screen())
     Model.replies[:] = ["Of course `lib/a.rs:7`."]
     t.type("From elsewhere")
@@ -480,7 +495,9 @@ def acting(h):
     open(h.dir + "/swapped/lib/a.rs", "w").write("swapped\n" * 20)
     os.rename(h.work, h.work + ".was")
     os.symlink(h.dir + "/swapped", h.work)
-    t = Window(h, args="open five", folder="/usr")
+    t = Window(h, folder="/usr", desk=False)
+    t.type("/open five")
+    t.key("Enter", wait=0.4)
     there = "Of course" in t.screen()
     t.key("Right", "Enter", wait=0.3)
     ok("nor elsewhere, if the folder was replaced", there and "swapped" not in t.screen() and "step_7" not in t.screen(), t.screen())
@@ -502,7 +519,7 @@ def acting(h):
     t.key("C-u")
     t.type("/open five")
     t.key("Enter", wait=0.4)
-    h.ask("--thread", "five", "Meanwhile", replies=["Elsewhere."])
+    h.ask("five", "Meanwhile", replies=["Elsewhere."], word="reply")
     n = Model.asked
     t.type("Not knowing that")
     t.key("Enter", wait=0.6)
@@ -522,8 +539,8 @@ def acting(h):
         t.key("Enter", wait=0)
         t.until("Quiet")
         time.sleep(1)
-        name = json.loads(h.run("desk", "--json")[1])["assignments"][-1]["name"]
-        pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"{BIN}/skein-app$|skein watch {name}"], capture_output=True, text=True).stdout.split()]
+        name = json.loads(h.run("list", "-j")[1])["threads"][-1]["name"]
+        pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"{BIN}/skein-app$|skein show -fj {name}"], capture_output=True, text=True).stdout.split()]
         a = [measure.usage(p) for p in pids]
         time.sleep(8)
         b = [measure.usage(p) for p in pids]

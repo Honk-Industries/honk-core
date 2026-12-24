@@ -1,97 +1,76 @@
-//! `skein-app`: what `skein` without a word opens, and what prints its pages as text.
+//! `skein-app`: what `skein` without a word opens, and what prints a thread as text for it.
 
 use skein_app::app::App;
-use skein_app::event::{now, World};
-use skein_app::model::{Agent, Model};
-use skein_app::shell::{columns, page};
+use skein_app::event::now;
+use skein_app::model::{Entry, Model};
+use skein_app::shell::{columns, page, show};
 use skein_app::skein::Skein;
-use skein_app::view::{self, Page};
-use skein_app::{code, goose, text, VERBS};
-use std::io::IsTerminal;
+use skein_app::text::{settled, S};
+use skein_app::{code, text, view};
 
 fn main() {
     // A reader that stops reading, like head, is no error.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
-        Ok(code) => std::process::exit(code),
-        Err(e) => {
-            eprintln!("skein: {}", text::clean(&e));
-            std::process::exit(2);
-        }
-    }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match words.as_slice() {
+        [] => Skein::open().and_then(|world| App::new(Box::new(world), None)?.run()).map(|()| 0),
+        ["show", name] => thread(name, false),
+        ["follow", name] => thread(name, true),
+        _ => Err("this program is started by `skein`".into()),
+    };
+    std::process::exit(done.unwrap_or_else(|e| {
+        eprintln!("skein: {}", text::clean(&e));
+        2
+    }));
 }
 
-fn run(args: &[String]) -> Result<i32, String> {
-    let word = args.first().map_or("", String::as_str);
-    let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
-    let most = match word {
-        "" | "desk" | "goose" | "help" => 0,
-        "find" => usize::MAX,
-        "copy" => 2,
-        _ => 1,
-    };
-    if rest.len() > most {
-        return Err(format!("{word}: too much was given. See: skein help"));
-    }
+/// A whole thread, what it cost, and which of the lines it names are not there any more. With `on`,
+/// what follows is printed as it comes, until the work on it ends.
+fn thread(name: &str, on: bool) -> Result<i32, String> {
+    use skein_app::event::World;
+    let (mut world, name) = Skein::one(name, on)?;
+    code::stand_in(world.fact(&name).and_then(|f| f.folder.as_deref()));
     let w = columns();
-    if word == "goose" {
-        let here = goose::is_away();
-        goose::keep(here)?;
-        println!("{}", if here { "Gossamer is back." } else { "Gossamer stays away until you call her." });
-        return Ok(0);
-    }
-    let mut world = Skein::open()?;
-    if word == "help" {
-        let verbs: Vec<_> = VERBS.iter().filter(|v| world.knows(v.name) && v.name != "leave").collect();
-        page(view::help(&verbs, world.knows("later"), w));
-        return Ok(0);
-    }
-    let person = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let model = |w: &Skein| Model::build(w, &w.events(), now());
-    let m = model(&world);
-    match word {
-        "" => return App::new(Box::new(world), None)?.run().map(|()| 0),
-        "desk" => {
-            page(view::desk(&m, w, 0, false));
-            return Ok(0);
+    // Entries printed, and rows of the reply that is being written.
+    let (mut told, mut written, mut first, mut end) = (0, 0, true, Some(0).filter(|_| !on));
+    loop {
+        let m = Model::build(&world, &world.events(), now());
+        let a = m.get(&name).ok_or("it is gone")?;
+        if std::mem::take(&mut first) {
+            show(view::head(&m, a, &a.first_route, w));
         }
-        "find" => {
-            let words = rest.join(" ");
-            if words.trim().is_empty() {
-                return Err("find needs some words".into());
+        while told < a.entries.len() {
+            let entry = &a.entries[told].1;
+            if end.is_none() && matches!(entry, Entry::Tool { end: None, .. }) {
+                break;
             }
-            for (name, why) in world.read_all() {
-                eprintln!("skein: {name} could not be searched: {why}");
+            let rows = view::entry_rows(a, told, w);
+            let skip = if matches!(entry, Entry::Prose(_)) { std::mem::take(&mut written).min(rows.len()) } else { 0 };
+            if std::mem::take(&mut written) > 0 {
+                show([vec![(S::Bad, "  … it broke off here. This text is not in the record.".into())]]);
             }
-            page(view::found(&model(&world), &words, w));
-            return Ok(0);
+            show(rows.into_iter().skip(skip));
+            told += view::span(a, told);
         }
-        _ => {}
+        if let Some(code) = end {
+            let (stale, sound) = view::refs_page(a, m.now, w, false);
+            show([vec![], vec![(S::Dim, format!("Cost: {}", view::cost(&m.total(&name))))]]);
+            if !sound {
+                show([vec![], vec![(S::Bold, "Not as it was when the answer named it:".into())]]);
+                page(stale);
+            }
+            return Ok(code);
+        }
+        if let Some(t) = a.partial.as_deref().map(settled).filter(|t| !t.is_empty()) {
+            // Whole lines as they come.
+            let rows = view::written(t, w);
+            if rows.len() > written {
+                let new = rows.len();
+                show(rows.into_iter().skip(written));
+                written = new;
+            }
+        }
+        end = world.next()?;
     }
-    let who = m.find(rest.first().copied().unwrap_or(""))?.who.clone();
-    if word == "open" && person {
-        return App::new(Box::new(world), Some(who))?.run().map(|()| 0);
-    }
-    world.need(&who, false)?;
-    code::stand_in(world.fact(&who).and_then(|f| f.folder.as_deref()));
-    let m = model(&world);
-    let a: &Agent = m.get(&who).ok_or("it is gone")?;
-    let p: Page = match word {
-        "open" | "all" => view::all(&m, a, w),
-        "turns" => view::turns(a, m.now, w, None),
-        "cost" => view::cost_page(&m, a, w),
-        "refs" => {
-            let (p, sound) = view::refs_page(a, m.now, w);
-            page(p);
-            return Ok(i32::from(!sound));
-        }
-        "copy" => {
-            println!("{}", text::clean(&view::copied(a, rest.get(1).copied().unwrap_or(""))?.0));
-            return Ok(0);
-        }
-        other => return Err(format!("there is no command {other:?}. See: skein help")),
-    };
-    page(p);
-    Ok(0)
 }

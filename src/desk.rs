@@ -1,19 +1,22 @@
-//! `skein desk`, `open`, `watch` and `stop`: the stored threads and the work on them. Looking never
-//! touches anything (`I-11`).
+//! `skein list`, `show`, `search` and `stop`: the stored threads and the work on them. Looking
+//! never touches anything (`I-11`).
 //!
-//! With `--json` they print what every front end is given: how things stand, and the events of a
-//! thread (`skein::events`). Without it, the application prints the same as text, or opens it:
-//! `skein-app`, a program of its own beside this one (`ADR-0016`).
+//! With `-j` they print what every front end is given: how things stand, and the events of a thread
+//! (`skein::events`). A thread as text is printed by the application, `skein-app`, a program of its
+//! own beside this one (`ADR-0016`).
 
-use crate::ask::{next_step, state_folder, Fail};
-use crate::voice::{header, note, say, Ending, Voice};
+use crate::ask::{ended, kept, state_folder, way_on, Fail};
+use crate::voice::{clean, one_line, say, Ending};
+use crate::Given;
 use serde_json::{json, Value};
-use skein::events::{self, Line};
+use skein::events::{self, Event, Line, Teller};
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
 use skein::role::check_name;
+use skein::spend::Spend;
+use skein::v1;
 use std::fs;
 use std::io::{BufWriter, IsTerminal, StdoutLock, Write};
 use std::os::unix::process::CommandExt;
@@ -22,45 +25,53 @@ use std::time::{Duration, UNIX_EPOCH};
 
 const APP: &str = "skein-app";
 
-/// Replace this process by the application, with the words it was given.
-pub fn app(args: &[String]) -> Result<i32, Fail> {
+/// Replace this process by the application.
+pub fn app(args: &[&str]) -> Result<i32, Fail> {
     let me = std::env::current_exe().and_then(fs::canonicalize).map_err(|e| format!("where am I: {e}"))?;
     let app = me.with_file_name(APP);
     let e = std::process::Command::new(&app).args(args).exec();
-    Err(format!("{}: {e}. `skein desk --json` works without it", app.display()).into())
+    Err(format!("{}: {e}", app.display()).into())
 }
 
-/// Without a word: the application in a terminal, otherwise nothing that a script could mean.
 pub fn is_for_a_person() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
-/// `None` if the application is meant to answer.
-pub fn data(args: &[String]) -> Option<Result<i32, Fail>> {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    let found = match words.as_slice() {
-        ["desk", "--json"] => all().and_then(|rows| say(&format!("{}\n", json!({"skein_desk": events::VERSION, "assignments": rows})))),
-        ["open", name, "--json"] | ["open", "--json", name] => tell(name, 0, false),
-        ["open", name, "--json", "--after", n] => number(n).and_then(|n| tell(name, n, false)),
-        _ if words.contains(&"--json") => Err("--json goes with `desk`, `open NAME` or `watch NAME`".to_string()),
-        _ => return None,
-    };
-    Some(found.map(|()| 0).map_err(Fail::from))
-}
-
-fn number(n: &str) -> Result<u64, String> {
-    n.parse().map_err(|_| format!("--after takes the number of a record, not {n:?}"))
-}
+// ---- threads ----
 
 #[derive(Clone)]
 pub struct Place {
+    /// Empty for a thread without one.
     pub role: String,
     pub name: String,
     pub dir: PathBuf,
+    /// Where it lies, if it is not among the others.
+    pub path: Option<String>,
 }
 
-/// Every thread `skein ask` has stored. A folder without a journal holds none.
-fn places() -> Result<Vec<Place>, String> {
+impl Place {
+    /// What to call it. Names can be alike in two roles.
+    fn called_among(&self, all: &[Place]) -> String {
+        match all.iter().filter(|o| o.name == self.name).count() {
+            0 | 1 => self.name.clone(),
+            _ => format!("{}:{}", self.role, self.name),
+        }
+    }
+
+    pub fn called(&self) -> Result<String, String> {
+        Ok(self.called_among(&places()?))
+    }
+
+    /// The same as a word of a command, as he would type it.
+    pub fn typed(&self) -> String {
+        let word = self.path.clone().unwrap_or_else(|| self.called().unwrap_or_else(|_| self.name.clone()));
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/._:-".contains(c);
+        if word.chars().all(plain) { word } else { format!("'{}'", word.replace('\'', "'\\''")) }
+    }
+}
+
+/// Every thread Skein has stored. A folder without a journal holds none.
+pub fn places() -> Result<Vec<Place>, String> {
     let root = state_folder()?.join("threads");
     let inside = |dir: &Path| -> Result<Vec<String>, String> {
         let list = match fs::read_dir(dir) {
@@ -76,53 +87,49 @@ fn places() -> Result<Vec<Place>, String> {
         for name in inside(&root.join(&role))? {
             let dir = root.join(&role).join(&name);
             if dir.join(journal::FILE).is_file() {
-                out.push(Place { role: role.clone(), name, dir });
+                out.push(Place { role: role.clone(), name, dir, path: None });
             }
         }
     }
     Ok(out)
 }
 
-/// What to call it. Names can be alike in two roles.
-fn called(p: &Place, all: &[Place]) -> String {
-    match all.iter().filter(|o| o.name == p.name).count() {
-        0 | 1 => p.name.clone(),
-        _ => format!("{}:{}", p.role, p.name),
+/// The thread of that name, or with that beginning if no other has it, or in that folder. It never
+/// chooses.
+pub fn find(name: &str) -> Result<Place, Fail> {
+    let none = || Fail::from(format!("there is no thread {name:?}")).hint("skein list");
+    let mut fits = places()?;
+    if name.contains('/') {
+        let dir = fs::canonicalize(name).map_err(|_| none())?;
+        if let Some(i) = fits.iter().position(|p| fs::canonicalize(&p.dir).is_ok_and(|d| d == dir)) {
+            return Ok(fits.swap_remove(i));
+        }
+        if !dir.join(journal::FILE).is_file() && !v1::exists(&dir) {
+            return Err(none());
+        }
+        let role = journal::read(&dir).ok().and_then(|(t, _)| t.role().map(str::to_string));
+        let path = dir.to_str().ok_or("the path of that thread is not plain text")?.to_string();
+        let name = dir.file_name().map_or_else(|| "thread".to_string(), |n| n.to_string_lossy().into_owned());
+        return Ok(Place { role: role.unwrap_or_default(), name, dir, path: Some(path) });
     }
-}
-
-/// The thread of that name, or with that beginning if no other has it. It never chooses.
-pub fn find(name: &str, role: Option<&str>) -> Result<Place, String> {
-    let (of, bare) = match name.split_once(':') {
-        Some((r, n)) if role.is_none_or(|own| own == r) => (Some(r), n),
-        _ => (role, name),
-    };
-    check_name("thread", bare)?;
-    let mut fits: Vec<Place> = places()?.into_iter().filter(|p| of.is_none_or(|r| p.role == r) && p.name.starts_with(bare)).collect();
+    let (role, bare) = name.split_once(':').map_or((None, name), |(r, n)| (Some(r), n));
+    if bare.is_empty() {
+        return Err(none());
+    }
+    fits.retain(|p| role.is_none_or(|r| p.role == r) && p.name.starts_with(bare));
     if fits.iter().any(|p| p.name == bare) {
         fits.retain(|p| p.name == bare);
     }
     match fits.len() {
         1 => Ok(fits.remove(0)),
-        0 => Err(format!("there is no thread {bare:?}{}", role.map(|r| format!(" for role {r:?}")).unwrap_or_default())),
+        0 => Err(none()),
         _ => {
-            let some: Vec<String> = fits.iter().take(6).map(|p| format!("{}:{}", p.role, p.name)).collect();
-            Err(format!("there is no thread {bare:?}, but it could be {}", some.join(", ")))
+            let mut some: Vec<String> = fits.iter().map(|p| p.called_among(&fits)).collect();
+            some.sort();
+            some.truncate(6);
+            Err(Fail::from(format!("{name:?} could be {}", some.join(", "))).hint("skein list"))
         }
     }
-}
-
-/// The name front ends know it by.
-pub fn name_of(p: &Place) -> Result<String, String> {
-    Ok(called(p, &places()?))
-}
-
-/// In the order they were begun, which never changes.
-fn all() -> Result<Vec<Value>, String> {
-    let places = places()?;
-    let mut rows: Vec<Value> = places.iter().map(|p| look(p, &called(p, &places))).collect();
-    rows.sort_by_cached_key(|r| (r["began_unix_ms"].as_u64(), r["name"].to_string()));
-    Ok(rows)
 }
 
 fn changed(dir: &Path) -> u64 {
@@ -151,7 +158,7 @@ fn look(p: &Place, name: &str) -> Value {
     }
 }
 
-/// One thread as the desk shows it. Every word here is from the record; nothing is guessed.
+/// One thread as front ends get it. Every word here is from the record; nothing is guessed.
 fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: &Result<bool, String>) -> Value {
     let (state, detail) = match tail {
         _ if *working == Ok(true) => ("working", None),
@@ -174,8 +181,13 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         _ => None,
     });
     // Nothing that sends again is proposed while something may still be waiting for the reply.
-    let ways = if *working != Ok(false) { Vec::new() } else { next_step(&p.name, &p.dir, &p.role, t, tail) };
-    let ways: Vec<Value> = ways.into_iter().map(|(command, note)| json!({"command": command, "note": note})).collect();
+    let idle = *working == Ok(false);
+    let needs = match t.terms() {
+        _ if !idle => None,
+        None => Some("folder"),
+        Some(terms) if terms.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) => Some("cost"),
+        Some(_) => None,
+    };
     json!({
         "name": name,
         "role": p.role,
@@ -190,17 +202,92 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "records": t.records.len(),
         // Going on without new words would send a request again that may already count.
         "resend": t.last_call_unanswered(),
-        "go_on": ways,
+        // What he has to say before it goes on at all: `-C` or `--accept-unknown-cost`.
+        "needs": needs,
+        "go_on": if idle { way_on(p, t, tail) } else { None },
     })
 }
 
-// ---- events ----
+// ---- skein list ----
+
+/// In the order they were begun, which never changes.
+fn all() -> Result<Vec<Value>, String> {
+    let places = places()?;
+    let mut rows: Vec<Value> = places.iter().map(|p| look(p, &p.called_among(&places))).collect();
+    rows.sort_by_cached_key(|r| (r["began_unix_ms"].as_u64(), r["name"].to_string()));
+    Ok(rows)
+}
+
+/// A time here, to the minute.
+fn when(unix_ms: u64) -> String {
+    let t = unsafe {
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&((unix_ms / 1000) as libc::time_t), &mut t);
+        t
+    };
+    format!("{}-{:02}-{:02} {:02}:{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min)
+}
+
+pub fn list(g: &Given) -> Result<i32, Fail> {
+    let rows = all()?;
+    if g.has("-j") {
+        return say(&format!("{}\n", json!({"skein_list": events::VERSION, "threads": rows}))).map(|()| 0).map_err(Into::into);
+    }
+    let text = |r: &Value, k: &str| one_line(r[k].as_str().unwrap_or(""));
+    let wide = rows.iter().map(|r| text(r, "name").len()).max().unwrap_or(0);
+    let lines = rows.iter().map(|r| {
+        let line = format!("{:wide$}  {:8}  {}  {}", text(r, "name"), text(r, "state"), when(r["changed_unix_ms"].as_u64().unwrap_or(0)), text(r, "asked"));
+        line.trim_end().to_string() + "\n"
+    });
+    say(&lines.collect::<String>())?;
+    Ok(0)
+}
+
+// ---- skein search ----
+
+pub fn search(g: &Given) -> Result<i32, Fail> {
+    let wanted = g.operands[0].to_lowercase();
+    if wanted.trim().is_empty() {
+        return Err("the string is empty".into());
+    }
+    let (places, mut found) = (places()?, false);
+    for p in &places {
+        let name = p.called_among(&places);
+        let t = match journal::read(&p.dir) {
+            Ok((t, _)) => t,
+            Err(e) => {
+                eprintln!("{}", Fail::from(format!("cannot read {name}: {e}")));
+                continue;
+            }
+        };
+        let (mut teller, mut hits) = (Teller::default(), String::new());
+        for event in t.records.iter().flat_map(|r| teller.tell(r)) {
+            let texts = match &event {
+                Event::Said { text, piped, .. } => [*text, piped.unwrap_or("")],
+                Event::Reply { text, .. } => [*text, ""],
+                Event::Tool { argument, .. } => [argument.as_deref().unwrap_or(""), ""],
+                Event::ToolEnd { output, .. } => [output.as_str(), ""],
+                Event::Failed { why } => [&**why, ""],
+                _ => continue,
+            };
+            for line in texts.iter().flat_map(|t| t.lines()).filter(|l| l.to_lowercase().contains(&wanted)) {
+                hits += &format!("{name}: {}\n", clean(line.trim()));
+            }
+        }
+        found |= !hits.is_empty();
+        say(&hits)?;
+    }
+    Ok(i32::from(!found))
+}
+
+// ---- skein show ----
 
 /// Prints what it hears, one line for each event.
 struct Printer<'a> {
     place: &'a Place,
     name: String,
     out: BufWriter<StdoutLock<'static>>,
+    ending: Option<Ending>,
 }
 
 /// Nobody reads any more. That ends it without a word.
@@ -221,6 +308,7 @@ impl Listener for Printer<'_> {
         let line = |seq, at| (events::VERSION, t.id(), seq, at);
         let ((v, thread, seq, at), event) = match news {
             News::Event { seq, at, event } => {
+                Ending::hear(&mut self.ending, &event);
                 return self.line(Line { v: events::VERSION, thread: t.id(), seq, at, event });
             }
             News::Partial { id, text } => (line(None, None), json!({"event": "partial", "id": id, "text": text})),
@@ -235,75 +323,90 @@ impl Listener for Printer<'_> {
     }
 }
 
-/// The events of a thread after record `after`, then how it stands. With `on`, everything that
-/// follows as long as something works on it, and how it stands then.
-fn tell(name: &str, after: u64, on: bool) -> Result<(), String> {
-    let place = find(name, None)?;
-    let name = name_of(&place)?;
-    let mut p = Printer { place: &place, name, out: BufWriter::new(std::io::stdout().lock()) };
-    match follow::follow(&place.dir, after, on, &mut p) {
+/// The events of a thread, then how it stands. With `on`, everything that follows as long as
+/// something works on it, and how it stands then.
+fn tell(place: &Place, on: bool) -> Result<i32, Fail> {
+    let name = if place.path.is_some() { place.name.clone() } else { place.called()? };
+    let mut p = Printer { place, name, out: BufWriter::new(std::io::stdout().lock()), ending: None };
+    match follow::follow(&place.dir, 0, on, &mut p) {
         Err(e) if e == GONE => {
             // What is left in the buffer has nobody to go to.
             std::process::exit(0)
         }
-        other => other,
+        other => other?,
     }
+    // A front end has been told why. The code is for whoever waits for the end.
+    Ok(p.ending.filter(|_| on).map_or(0, |e| e.code()))
 }
 
-/// `skein watch`: follow work in another process. Leaving does not stop it.
-pub fn watch(args: &[String]) -> Result<i32, Fail> {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    match words.as_slice() {
-        [name, "--json"] | ["--json", name] => tell(name, 0, true).map(|()| 0).map_err(Fail::from),
-        [name, "--json", "--after", n] => Ok(tell(name, number(n)?, true).map(|()| 0)?),
-        [name] if !name.starts_with('-') => {
-            let place = find(name, None)?;
-            let (t, _) = journal::read(&place.dir)?;
-            // From his last words on.
-            let after = t.records.iter().rposition(|r| matches!(r, Record::Say { .. })).unwrap_or(0) as u64;
-            if let Some(terms) = t.terms() {
-                note(&header(&place.role, terms, &name_of(&place)?));
-            }
-            struct Ear(Voice);
-            impl Listener for Ear {
-                fn hear(&mut self, _: &Thread, news: News) -> Result<(), String> {
-                    match news {
-                        News::Event { event, .. } => self.0.event(&event),
-                        News::Partial { text, .. } => self.0.partial(text),
-                        News::State { working: Err(e), .. } | News::State { tail: Err(e), .. } => return Err(e),
-                        News::State { .. } => {}
+/// The answer to the last question, and nothing at all if there is none.
+fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
+    #[derive(Default)]
+    struct Ear {
+        words: String,
+        ending: Option<Ending>,
+        working: bool,
+    }
+    impl Listener for Ear {
+        fn hear(&mut self, _: &Thread, news: News) -> Result<(), String> {
+            match news {
+                News::Event { event, .. } => {
+                    Ending::hear(&mut self.ending, &event);
+                    if let Event::Reply { text, .. } = event {
+                        self.words = text.to_string();
                     }
-                    Ok(())
                 }
+                News::State { working, tail } => {
+                    self.working = working?;
+                    tail?;
+                }
+                News::Partial { .. } => {}
             }
-            let mut ear = Ear(Voice::new());
-            follow::follow(&place.dir, after, true, &mut ear)?;
-            Ok(match ear.0.ending {
-                Some(Ending::Finished) => 0,
-                Some(Ending::Failed(why) | Ending::Stopped(_, why)) => {
-                    eprintln!("{}", crate::voice::one_line(&why));
-                    1
-                }
-                None => 1,
-            })
+            Ok(())
         }
-        _ => Err("usage: skein watch NAME [--json [--after RECORD]]".to_string().into()),
     }
+    let mut ear = Ear::default();
+    follow::follow(&place.dir, 0, wait, &mut ear).map_err(|e| kept(place, Fail::failed(e), false))?;
+    if ear.working {
+        return Err(Fail::failed("there is no answer yet").hint(format!("skein show -fl {}", place.typed())));
+    }
+    ended(place, &ear.ending.ok_or(Fail::failed("nothing was asked in this thread"))?)?;
+    say(&format!("{}\n", clean(ear.words.trim_end())))?;
+    Ok(0)
 }
 
-/// `skein stop`: ask the work to end, and wait until it has.
-pub fn stop(args: &[String]) -> Result<i32, Fail> {
-    let [name] = args else { return Err("usage: skein stop NAME".to_string().into()) };
-    let place = find(name, None)?;
-    let name = name_of(&place)?;
-    let failed = |error: String| Fail { code: 1, ..error.into() };
-    let Some(end) = follow::ask_to_stop(&place.dir).map_err(failed)? else {
-        eprintln!("Nothing was working on {name}.");
-        return Ok(0);
-    };
-    if !end.wait(Duration::from_secs(10)).map_err(failed)? {
-        return Err(failed(format!("{name} was asked to stop and has not ended yet")));
+pub fn show(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    let (on, data) = (g.has("-f"), g.has("-j"));
+    if data && g.has("-l") {
+        return Err("-j and -l do not go together".into());
     }
-    eprintln!("{name} has stopped. What is done is kept.");
+    if v1::exists(&place.dir) {
+        if !data {
+            return Err(Fail::from("this thread is in an old format").hint(format!("skein show -j {}", place.typed())));
+        }
+        return say(&format!("{}\n", journal::export(&place.dir)?)).map(|()| 0).map_err(Into::into);
+    }
+    if data {
+        return tell(&place, on);
+    }
+    if g.has("-l") {
+        return answer(&place, on);
+    }
+    let name = place.path.clone().map_or_else(|| place.called(), Ok)?;
+    app(&[if on { "follow" } else { "show" }, &name])
+}
+
+// ---- skein stop ----
+
+/// Ask the work to end, and wait until it has.
+pub fn stop(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    let Some(end) = follow::ask_to_stop(&place.dir).map_err(Fail::failed)? else {
+        return Err(Fail::failed("nothing was running"));
+    };
+    if !end.wait(Duration::from_secs(10)).map_err(Fail::failed)? {
+        return Err(Fail::failed("it was asked to stop and has not ended yet"));
+    }
     Ok(0)
 }

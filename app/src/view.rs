@@ -336,6 +336,11 @@ pub fn rows_between(a: &Agent, from: usize, to: usize, w: usize) -> Vec<Row> {
     out
 }
 
+/// A reply that is still being written, as it will stand there when it is an entry.
+pub fn written(t: &str, w: usize) -> Vec<Row> {
+    [vec![Row::new()], prose_and_code(t, S::Plain, 2, w.min(PROSE), w.min(CODE))].concat()
+}
+
 /// One entry as it goes into the scrollback, with the empty line that belongs before it.
 pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
     let full = w.min(CODE);
@@ -411,7 +416,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             out.extend(goes_on(a, idx, w));
         }
         Entry::Stopped(by) => {
-            let say = if a.timed && !a.here && a.go_on.is_empty() { " Say something to go on." } else { "" };
+            let say = if a.timed && !a.here && a.go_on.is_none() { " Say something to go on." } else { "" };
             out.extend(marked("–", S::Bad, &format!("Stopped: {by}. Everything up to here is kept.{say}"), w));
             out.extend(goes_on(a, idx, w));
         }
@@ -440,8 +445,7 @@ fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         let again = if a.resend { "Say something to go on. /again sends the last request once more, which may already count." } else { "Say something to go on, or /again." };
         return prose(again, S::Dim, 2, w);
     }
-    let say = |(way, note): &(String, String)| prose(&format!("In the shell: {way}{}", if note.is_empty() { String::new() } else { format!("   ({note})") }), S::Dim, 2, w);
-    a.go_on.iter().flat_map(say).collect()
+    a.go_on.iter().flat_map(|way| prose(&format!("try: {way}"), S::Dim, 2, w)).collect()
 }
 
 fn cut_line(l: &str, w: usize) -> String {
@@ -1337,22 +1341,27 @@ fn named(a: &Agent, path: &str) -> Vec<(usize, Ref, Cite)> {
     out
 }
 
-/// All references of a conversation as text, and whether each was found again.
-pub fn refs_page(a: &Agent, now: Ms, w: usize) -> (Page, bool) {
+/// The references of a conversation as text, all or only those that do not hold any more, and
+/// whether each was found again.
+pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
     let (mut page, mut sound, mut n) = (Page::new(), true, 0);
     for (i, (_, e)) in a.entries.iter().enumerate() {
         let Entry::Prose(t) = e else { continue };
         for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
             let c = cite(a, &r.path, r.line, r.end, i);
-            sound &= matches!(c.stands, Stands::Here(_)) && c.unseen + c.vague == 0;
+            let holds = matches!(c.stands, Stands::Here(_)) && c.unseen + c.vague == 0;
+            sound &= holds;
             n += 1;
+            if holds && !all {
+                continue;
+            }
             let words = cite_words(&c, now);
             let lines = if r.end > r.line { format!("{}-{}", r.line, r.end) } else { r.line.to_string() };
             put(&mut page, vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]]);
             put(&mut page, prose(&if words.is_empty() { "The same text stands there.".into() } else { words.join(" ") }, S::Plain, 2, w));
         }
     }
-    if n == 0 {
+    if n == 0 && all {
         put(&mut page, vec![vec![p(S::Plain, "No answer here names a line of a file that is here or was read.")]]);
     } else if !sound && !a.timed {
         gap(&mut page);

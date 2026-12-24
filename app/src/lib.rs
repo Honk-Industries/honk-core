@@ -8,6 +8,9 @@ pub mod dogs;
 pub mod event;
 pub mod goose;
 pub mod model;
+/// The same file as in Skein, so that both give a thread the same name.
+#[path = "../../src/name.rs"]
+pub mod name;
 pub mod real;
 pub mod shell;
 pub mod skein;

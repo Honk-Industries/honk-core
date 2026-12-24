@@ -10,6 +10,7 @@ pub mod http_client;
 pub mod interrupt;
 pub mod journal;
 pub mod money;
+pub mod name;
 pub mod plan;
 pub mod responses;
 pub mod role;

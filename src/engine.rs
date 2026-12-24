@@ -428,12 +428,11 @@ pub fn execute(
             j.append(Record::Say { text: text.to_string(), by, piped })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
-            return Err("the last model call gave no usable reply and may have been paid for: \
-                        use --resend to send it again, or --prompt to say something else"
+            return Err("the last request brought no usable reply and may have been paid for; it is sent again only on request"
                 .to_string())
         }
         Go::Continue | Go::Resend if j.thread().next() == Next::Wait => {
-            return Err("nothing to continue: this thread is waiting for a message".to_string())
+            return Err("nothing to retry: this thread waits for a question".to_string())
         }
         Go::Continue | Go::Resend => {
             if let Some(t) = new_terms {
@@ -456,7 +455,7 @@ pub fn execute(
         loop {
             match j.thread().next() {
                 Next::Wait => {
-                    let step = last.ok_or("nothing to continue: this thread is waiting for a message")?;
+                    let step = last.ok_or("nothing to retry: this thread waits for a question")?;
                     let r = step.reply;
                     return Ok(RunOutcome {
                         op_id: op_id.to_string(),

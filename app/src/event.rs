@@ -141,8 +141,10 @@ pub struct Did {
 pub struct Fact {
     pub state: String,
     pub detail: String,
-    /// The commands that go on with it, and what to know about each. None while something works on it.
-    pub go_on: Vec<(String, String)>,
+    /// The command that goes on with it as it stands.
+    pub go_on: Option<String>,
+    /// What he has to say first: which folder, or that an unknown cost is accepted.
+    pub needs: Option<String>,
     pub changed: Ms,
     /// When Skein was asked.
     pub asked: Ms,

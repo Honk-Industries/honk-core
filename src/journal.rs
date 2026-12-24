@@ -538,6 +538,9 @@ pub fn in_use(dir: &Path) -> Result<bool, String> {
     is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
 }
 
+/// A thread that went on elsewhere. Only a fork of it goes on.
+pub const COPY: &str = "this is a copy of the thread, or an old state of it";
+
 pub(crate) const OTHER_WRITER: &str = "writer_locked: another process is using this thread";
 
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
@@ -578,9 +581,7 @@ impl Journal {
 
     fn open_or_begin(dir: &Path, role: Option<&str>, forked_from: Option<Origin>) -> Result<Self, String> {
         if v1::exists(dir) {
-            return Err("this thread uses the old read-only format: `skein export` still reads it; \
-                        start a new thread to continue"
-                .to_string());
+            return Err("this thread is in an old format, which can only be read".to_string());
         }
         DirBuilder::new()
             .recursive(true)
@@ -594,7 +595,7 @@ impl Journal {
             match tail {
                 Tail::Clean => t,
                 Tail::Torn { detail, .. } => {
-                    return Err(format!("unfinished last record (run `skein recover`): {detail}"))
+                    return Err(format!("the last record is unfinished: {detail}"))
                 }
                 Tail::Corrupt { detail, .. } => return Err(format!("refused_corruption: {detail}")),
             }
@@ -667,9 +668,7 @@ impl Journal {
                 let last = fs::read_to_string(&file).map_err(|e| format!("read anchor: {e}"))?;
                 let (sha, folder) = last.split_once('\n').unwrap_or((&last, ""));
                 if folder != own || !self.thread.shas.iter().any(|s| s == sha) {
-                    return Err("this is a copy of the thread, or an old state of it: something was \
-                                already started elsewhere. `skein fork` continues it as a new thread"
-                        .to_string());
+                    return Err(COPY.to_string());
                 }
             }
             Err(e) => return Err(format!("write anchor: {e}")),
@@ -681,8 +680,9 @@ impl Journal {
     /// Copy a thread's records into a new thread with an identity of its own.
     pub fn fork(from: &Path, to: &Path) -> Result<(), String> {
         let (t, tail) = read(from)?;
-        if tail != Tail::Clean {
-            return Err(format!("the thread is damaged; run `skein recover` first: {tail:?}"));
+        // A last record that was cut short is not taken over.
+        if let Tail::Corrupt { detail, .. } = tail {
+            return Err(format!("the thread is damaged: {detail}"));
         }
         if to.join(FILE).exists() {
             return Err("the new thread already exists".to_string());
@@ -736,7 +736,7 @@ impl Journal {
 /// Remove an unfinished last record. Returns the number of bytes removed.
 pub fn recover(dir: &Path) -> Result<u64, String> {
     if v1::exists(dir) {
-        return Err("old-format threads are read-only: `skein export` reads up to the damage".into());
+        return Err("this thread is in an old format, which can only be read".into());
     }
     if !dir.join(FILE).is_file() {
         return Err(format!("no {FILE} in {}", dir.display()));

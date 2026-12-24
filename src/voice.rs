@@ -1,4 +1,4 @@
-//! What `skein ask` and `skein watch` say in the terminal. The answer goes to standard output,
+//! What `skein ask` and its kind say in the terminal. The answer goes to standard output,
 //! everything else to standard error. Text from the model or from a program is cleaned of control
 //! characters first. In a terminal Skein's own lines are dim, which cleaned text cannot be, so
 //! that nothing can imitate them.
@@ -85,6 +85,27 @@ pub enum Ending {
     Stopped(Reason, String),
 }
 
+impl Ending {
+    /// Keeps the last one, until something else is asked.
+    pub fn hear(last: &mut Option<Self>, e: &Event) {
+        *last = match e {
+            Event::Said { .. } => None,
+            Event::Finished => Some(Self::Finished),
+            Event::Failed { why } => Some(Self::Failed(why.to_string())),
+            Event::Stopped { reason, why } => Some(Self::Stopped(*reason, why.to_string())),
+            _ => return,
+        };
+    }
+
+    pub fn code(&self) -> i32 {
+        match self {
+            Self::Finished => 0,
+            Self::Stopped(Reason::Owner, _) => 130,
+            _ => 1,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Voice {
     /// Whether the answer is shown while it is written.
@@ -135,8 +156,8 @@ impl Voice {
     }
 
     pub fn event(&mut self, e: &Event) {
+        Ending::hear(&mut self.ending, e);
         match e {
-            Event::Said { .. } => self.ending = None,
             Event::Tool { name, argument, .. } => {
                 // What the model says before it uses a tool.
                 if !self.shown.is_empty() {
@@ -164,23 +185,18 @@ impl Voice {
                 self.words = text.to_string();
             }
             Event::Renewed => note("  ChatGPT sign-in renewed"),
-            Event::Finished => {
-                self.settle();
-                self.ending = Some(Ending::Finished);
-            }
-            Event::Failed { why } => self.broke(Ending::Failed(why.to_string())),
-            Event::Stopped { reason, why } => self.broke(Ending::Stopped(*reason, why.to_string())),
-            Event::Began { .. } | Event::Terms { .. } | Event::Model { .. } | Event::Request { .. } | Event::Lost { .. } => {}
+            Event::Finished => self.settle(),
+            Event::Failed { .. } | Event::Stopped { .. } => self.broke(),
+            Event::Said { .. } | Event::Began { .. } | Event::Terms { .. } | Event::Model { .. } | Event::Request { .. } | Event::Lost { .. } => {}
         }
     }
 
-    fn broke(&mut self, ending: Ending) {
+    fn broke(&mut self) {
         if !std::mem::take(&mut self.shown).is_empty() {
             self.put("\n");
             note("  … it broke off here. This is not an answer.");
         }
         self.words.clear();
-        self.ending = Some(ending);
     }
 
     /// What this run took, and what the thread has cost.

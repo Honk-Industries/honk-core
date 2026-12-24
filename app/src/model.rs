@@ -178,7 +178,7 @@ pub struct Agent {
     pub looked: Option<Ms>,
     /// What Skein says besides its state, and the commands that go on with it.
     pub detail: String,
-    pub go_on: Vec<(String, String)>,
+    pub go_on: Option<String>,
     /// Grows with every event of the assignment. Turns the spindle, which nothing else does.
     pub pulse: u32,
     /// What it is about, if that is on record.
@@ -372,7 +372,7 @@ impl Model {
                 folder: None,
                 here: false,
                 resend: false,
-                go_on: Vec::new(),
+                go_on: None,
                 pulse: 0,
                 evidence: Default::default(),
             });

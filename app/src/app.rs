@@ -7,8 +7,9 @@ use crate::goose;
 use crate::event::{now, Act, Event, Ms, World};
 use crate::model::{words_settle, Agent, Entry, Model, State};
 use crate::term::{Key, Term, Wake};
-use crate::text::{clean, clusters, cut, prose_and_code, width, wrap_row, Row, S};
-use crate::view::{self, Board, Page, Target, CODE, PROSE};
+use crate::text::{clean, clusters, cut, width, wrap_row, Row, S};
+use crate::name::slug;
+use crate::view::{self, Board, Page, Target, PROSE};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
 
@@ -598,7 +599,7 @@ impl App {
             Place::All(a) => view::all(&self.m, agent(a)?, w),
             Place::Detail(a, i) => view::detail_page(agent(a)?, *i, w),
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
-            Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w).0,
+            Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Report => view::report(&self.m, self.since, w),
             Place::Help => view::help(&self.verbs(), self.world.knows("later"), w),
         })
@@ -1750,19 +1751,15 @@ impl App {
         }
         if let Some(t) = &a.partial {
             // Whole lines go to the scrollback as they come; the line being written stays here.
-            let pw = w.min(PROSE);
             let whole = crate::text::settled(t);
             if !whole.is_empty() {
-                let mut rows = vec![Row::new()];
-                rows.extend(prose_and_code(whole, S::Plain, 2, pw, w.min(CODE)));
+                let rows = view::written(whole, w);
                 if rows.len() > self.streamed {
                     lines.extend(rows[self.streamed..].iter().cloned());
                     self.streamed = rows.len();
                 }
             }
-            let mut rows = vec![Row::new()];
-            rows.extend(prose_and_code(t, S::Plain, 2, pw, w.min(CODE)));
-            let rest: Vec<Row> = rows.into_iter().skip(self.streamed).collect();
+            let rest: Vec<Row> = view::written(t, w).into_iter().skip(self.streamed).collect();
             self.unfinished = rest.clone();
             let most = (self.term.h / 2).max(2);
             let skip = rest.len().saturating_sub(most);
@@ -1862,31 +1859,6 @@ fn selected(mut row: Row, source: bool) -> Row {
         }
     }
     out
-}
-
-/// Words that say nothing about the matter.
-pub const SKIP: &[&str] = &["the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "me", "my", "please", "can", "you", "is", "are", "it", "this", "that", "with", "what", "how", "why", "find", "out", "where", "when", "who", "which", "do", "does", "did", "we", "i", "us", "our", "be", "was", "were", "should", "would", "could", "there", "then", "them", "they", "have", "has", "if", "so", "at", "by", "from", "into", "about", "look", "does", "else", "just", "show", "tell", "write", "some", "these", "those", "what", "will", "been", "here"];
-
-pub fn slug(text: &str, max: usize) -> String {
-    let words: Vec<String> = text
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_string)
-        .collect();
-    let good: Vec<&String> = words.iter().filter(|w| !SKIP.contains(&w.as_str())).collect();
-    let pick = if good.is_empty() { words.iter().collect() } else { good };
-    let mut out = String::new();
-    for w in pick.into_iter().take(3) {
-        if width(&out) + 1 + width(w) > max && !out.is_empty() {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('-');
-        }
-        out += &w.chars().take(max).collect::<String>();
-    }
-    if out.is_empty() { "untitled".into() } else { out }
 }
 
 fn copy(text: &str) -> String {

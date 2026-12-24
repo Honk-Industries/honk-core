@@ -1,124 +1,127 @@
-//! The `skein` command.
-//!
-//! Strict manual argument parser (zero clap/proc-macro bloat): fails closed on unknown,
-//! duplicate, or conflicting flags.
-//!
-//! Subcommands:
-//!   skein ask, skein fork: see `ask.rs`
-//!   skein, skein desk, open, watch, stop: see `desk.rs`
-//!   skein export --thread <dir>
-//!   skein recover --thread <dir>
+//! The `skein` command. What it does is in `skein.1`; here is only how it is read.
 
 mod ask;
 mod desk;
 mod voice;
 
-use skein::journal;
-use serde_json::json;
+use ask::Fail;
 use std::collections::{BTreeMap, HashSet};
-use std::env;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-fn parse_flags(
-    args: &[String],
-    value_flags: &[&str],
-    bool_flags: &[&str],
-) -> Result<(BTreeMap<String, String>, HashSet<String>), String> {
-    let mut vals: BTreeMap<String, String> = BTreeMap::new();
-    let mut bools: HashSet<String> = HashSet::new();
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        if value_flags.contains(&flag) {
-            // A lone `-` is no flag. Anything longer is one, and here the value was forgotten.
-            if args.get(i + 1).is_none_or(|v| v.len() > 1 && v.starts_with('-')) {
-                return Err(format!("missing value for flag {flag}"));
-            }
-            if vals.contains_key(flag) {
-                return Err(format!("duplicate flag rejected: {flag}"));
-            }
-            vals.insert(flag.to_string(), args[i + 1].clone());
-            i += 2;
-        } else if bool_flags.contains(&flag) {
-            if !bools.insert(flag.to_string()) {
-                return Err(format!("duplicate flag rejected: {flag}"));
-            }
-            i += 1;
-        } else {
-            return Err(format!("unknown or unexpected argument: {flag}"));
-        }
-    }
-    Ok((vals, bools))
+struct Command {
+    name: &'static str,
+    /// As in the manual.
+    usage: &'static str,
+    /// With a colon, an option takes a value. `--after` and `--typed` are the application's: they
+    /// keep the same request from counting twice, and say whose words come through the pipe.
+    options: &'static [&'static str],
+    takes: &'static [&'static str],
+    run: fn(&Given) -> Result<i32, Fail>,
 }
 
-fn default_op_id() -> String {
-    let ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("op-{}-{}", std::process::id(), ns)
+const COMMANDS: &[Command] = &[
+    Command { name: "ask", usage: "[-d] [-m route] [-n name] [-r role] question", options: &["-d", "-m:", "-n:", "-r:", "--after:", "--typed"], takes: &["a question"], run: ask::ask },
+    Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], run: ask::fork },
+    Command { name: "list", usage: "[-j]", options: &["-j"], takes: &[], run: desk::list },
+    Command { name: "reply", usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread question", options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:", "--typed"], takes: &["a thread", "a question"], run: ask::reply },
+    Command { name: "retry", usage: "[-d] [-C dir] [-m route] [--accept-unknown-cost] thread", options: &["-d", "-C:", "-m:", "--accept-unknown-cost", "--after:"], takes: &["a thread"], run: ask::retry },
+    Command { name: "search", usage: "string", options: &[], takes: &["a string"], run: desk::search },
+    Command { name: "show", usage: "[-fjl] thread", options: &["-f", "-j", "-l"], takes: &["a thread"], run: desk::show },
+    Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], run: desk::stop },
+];
+
+/// The options and operands of a command.
+#[derive(Default)]
+pub struct Given {
+    on: HashSet<String>,
+    values: BTreeMap<String, String>,
+    pub operands: Vec<String>,
+}
+
+impl Given {
+    pub fn has(&self, option: &str) -> bool {
+        self.on.contains(option)
+    }
+
+    pub fn value(&self, option: &str) -> Option<&str> {
+        self.values.get(option).map(String::as_str)
+    }
+
+    /// As getopt(3) reads them, wherever they stand. What begins with a dash is an option, except a
+    /// lone `-` and what follows `--`: a typo must never be sent to a model and paid for.
+    fn read(args: &[String], known: &[&str]) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                out.operands.extend(args.by_ref().cloned());
+            } else if arg.len() < 2 || !arg.starts_with('-') {
+                out.operands.push(arg.clone());
+            } else {
+                // One long option, or some short ones of which the last may have its value attached.
+                let mut rest = if arg.starts_with("--") { "" } else { &arg[1..] };
+                loop {
+                    let letter = rest.chars().next();
+                    let name = letter.map_or_else(|| arg.clone(), |c| format!("-{c}"));
+                    rest = &rest[letter.map_or(0, char::len_utf8)..];
+                    if known.contains(&format!("{name}:").as_str()) {
+                        let value = match rest {
+                            "" => args.next().filter(|v| v.len() < 2 || !v.starts_with('-')).cloned(),
+                            _ => Some(rest.to_string()),
+                        };
+                        let value = value.ok_or_else(|| format!("option {name} needs a value"))?;
+                        if out.values.insert(name.clone(), value).is_some() {
+                            return Err(format!("option {name} was given twice"));
+                        }
+                        break;
+                    }
+                    if !known.contains(&name.as_str()) && !["-h", "--help"].contains(&name.as_str()) {
+                        return Err(format!("unknown option {arg}"));
+                    }
+                    out.on.insert(name);
+                    if rest.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn usage() -> String {
+    let all: String = COMMANDS.iter().map(|c| format!("       skein {} {}\n", c.name, c.usage)).collect();
+    format!("usage: skein [-hV]\n{all}See skein(1).\n")
+}
+
+fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
+    let help = |error: String| Fail::from(error).hint(format!("skein {} -h", c.name));
+    let given = Given::read(args, c.options).map_err(help)?;
+    if given.has("-h") || given.has("--help") {
+        return voice::say(&format!("usage: skein {} {}\n", c.name, c.usage)).map(|()| 0).map_err(Into::into);
+    }
+    if given.operands.len() != c.takes.len() {
+        let takes = if c.takes.is_empty() { "nothing".to_string() } else { c.takes.join(" and ") };
+        let quotes = if given.operands.len() > c.takes.len() && c.takes.contains(&"a question") { ", in quotes" } else { "" };
+        return Err(help(format!("{} takes {takes}{quotes}", c.name)));
+    }
+    (c.run)(&given)
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 && !desk::is_for_a_person() {
-        eprintln!("{}", ask::USAGE);
-        std::process::exit(2);
-    }
-    // Before anything else looks at them: asking for help never sends, starts or changes anything.
-    if args[1..].iter().take_while(|a| *a != "--").any(|a| a == "-h" || a == "--help") {
-        let said = voice::say(&format!("{}\n", ask::USAGE));
-        std::process::exit(i32::from(said.is_err()));
-    }
-    let word = args.get(1).map_or("", String::as_str);
-    let plain = |done: Result<(), String>| done.map(|()| 0).map_err(|e| ask::Fail { code: 1, ..e.into() });
-    let res = match word {
-        "" | "desk" | "open" | "all" | "turns" | "cost" | "refs" | "find" | "copy" | "goose" | "help" => {
-            desk::data(&args[1..]).unwrap_or_else(|| desk::app(&args[1..]))
-        }
-        "ask" => ask::ask(&args[2..]),
-        "new" => ask::ask(&[&["--detach".to_string()], &args[2..]].concat()),
-        "again" => ask::again(&args[2..]),
-        "watch" => desk::watch(&args[2..]),
-        "stop" => desk::stop(&args[2..]),
-        "fork" => ask::fork(&args[2..]),
-        "version" | "--version" => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
-        "export" => plain(cmd_export(&args[2..])),
-        "recover" => plain(cmd_recover(&args[2..])),
-        other => Err(format!("unknown subcommand: {other}").into()),
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match args.first().map(String::as_str) {
+        None if desk::is_for_a_person() => desk::app(&[]),
+        None => Err(Fail::from("the application needs a terminal").hint("skein -h")),
+        Some("-h" | "--help") => voice::say(&usage()).map(|()| 0).map_err(Into::into),
+        Some("-V") => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
+        Some(word) => match COMMANDS.iter().find(|c| c.name == word) {
+            Some(c) => command(c, &args[1..]),
+            None if word.starts_with('-') => Err(Fail::from(format!("unknown option {word}")).hint("skein -h")),
+            None => Err(Fail::from(format!("unknown command {word:?}")).hint("skein -h")),
+        },
     };
-    match res {
-        Ok(code) => std::process::exit(code),
-        Err(f) => {
-            eprintln!("ERROR: {}", voice::clean(&f.error));
-            std::process::exit(f.code);
-        }
-    }
-}
-
-fn thread_arg(args: &[String]) -> Result<String, String> {
-    let (mut vals, _) = parse_flags(args, &["--thread"], &[])?;
-    vals.remove("--thread").ok_or_else(|| "missing required --thread <dir>".to_string())
-}
-
-fn print_json(v: &serde_json::Value) -> Result<(), String> {
-    println!("{}", serde_json::to_string_pretty(v).map_err(|e| e.to_string())?);
-    Ok(())
-}
-
-fn cmd_export(args: &[String]) -> Result<(), String> {
-    print_json(&journal::export(Path::new(&thread_arg(args)?))?)
-}
-
-fn cmd_recover(args: &[String]) -> Result<(), String> {
-    let dir = thread_arg(args)?;
-    let removed = journal::recover(Path::new(&dir))?;
-    let (t, _) = journal::read(Path::new(&dir))?;
-    print_json(&json!({"thread": {
-        "status": if removed > 0 { "repaired_trailing_truncate" } else { "clean" },
-        "event_count": t.records.len(),
-        "unresolved_intents": t.open_effects(),
-        "truncated_bytes": removed,
-    }}))
+    std::process::exit(done.unwrap_or_else(|f| {
+        eprintln!("{f}");
+        f.code
+    }));
 }

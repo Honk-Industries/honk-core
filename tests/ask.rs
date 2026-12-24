@@ -65,12 +65,10 @@ impl Home {
             "billing": "metered", "credential_file": key}));
         self.write("roles/look.json", &json!({"routes": ["paid"]}));
     }
-    /// The commands the desk offers for its only thread, as words after `skein`.
-    fn ways(&self) -> Vec<Vec<String>> {
-        let desk: Value = serde_json::from_slice(&self.skein(&["desk", "--json"]).stdout).unwrap();
-        let ways = desk["assignments"][0]["go_on"].as_array().unwrap().clone();
-        let words = |w: &Value| w["command"].as_str().unwrap().replace("\"...\"", "again").split(' ').skip(1).map(String::from).collect();
-        ways.iter().map(words).collect()
+    /// The command the list offers for its only thread, as words after `skein`.
+    fn way(&self) -> Vec<String> {
+        let list: Value = serde_json::from_slice(&self.skein(&["list", "-j"]).stdout).unwrap();
+        list["threads"][0]["go_on"].as_str().map_or_else(Vec::new, |w| w.split(' ').skip(1).map(String::from).collect())
     }
     fn go(&self, words: &[String]) -> Output {
         self.skein(&words.iter().map(String::as_str).collect::<Vec<_>>())
@@ -149,9 +147,10 @@ fn a_question_is_answered_and_the_thread_goes_on() {
     assert!(first.status.success(), "{notes}");
     assert_eq!(text(&first.stdout), "Vienna.\n", "only the answer");
     let name = home.threads().pop().unwrap();
+    assert_eq!(name, "capital-austria", "it is called by its question");
     assert!(notes.starts_with(&format!("look · mock · local · sees no files · thread {name}\n")), "{notes}");
     assert!(notes.contains("1 request(s) · tokens in: 200 (25% cached), out: 5"), "{notes}");
-    let second = home.skein(&["ask", "--thread", &name, "And the language?"]);
+    let second = home.skein(&["reply", &name, "And the language?"]);
     assert_eq!(text(&second.stdout), "German.\n");
     assert_eq!(home.threads().len(), 1);
     let seen = seen.lock().unwrap();
@@ -169,31 +168,24 @@ fn text_from_the_model_cannot_imitate_skein() {
     assert_eq!(text(&out.stdout), "a\u{fffd}[2Jb\u{fffd}c\u{fffd}d\n\ttab\u{fffd}\n");
 }
 
-/// The last line of the advice, run as written, without the shell's quotes.
+/// The command an error ends with, as words after `skein`: it is run as it stands.
 fn advice(o: &Output) -> Vec<String> {
     let err = text(&o.stderr);
-    let next = err.lines().find_map(|l| l.strip_prefix("The thread is kept. Next: ")).expect(&err);
-    let command = next.split("   ").next().unwrap().trim();
-    command.replace("\"...\"", "again").split(' ').skip(1).map(String::from).collect()
+    let last = err.lines().last().unwrap();
+    assert!(last.starts_with("skein: "), "{err}");
+    last.rsplit_once("; try: skein ").expect(&err).1.split(' ').map(String::from).collect()
 }
 
 #[test]
-fn what_looks_like_a_flag_is_never_a_question() {
+fn what_looks_like_an_option_is_never_a_question() {
     let (url, seen) = serve(vec![says("Fine.")]);
     let home = Home::new(&url);
     let sent = || seen.lock().unwrap().len();
-    for command in ["ask", "new"] {
-        for help in ["-h", "--help"] {
-            let o = home.skein(&[command, help]);
-            assert!(o.status.success() && text(&o.stdout).starts_with("Usage: ") && o.stderr.is_empty(), "{command} {help}: {o:?}");
-        }
-        for typo in ["-help", "-resend", "-?", "--resnd", "-v is what?"] {
-            let o = home.skein(&[command, typo]);
-            assert!(o.status.code() == Some(2) && o.stdout.is_empty(), "{command} {typo}: {o:?}");
-        }
+    for typo in ["-help", "-resend", "-?", "--resnd", "-v is what?", "-dx", "--"] {
+        let o = home.skein(&["ask", typo]);
+        assert!(o.status.code() == Some(2) && o.stdout.is_empty(), "{typo}: {o:?}");
     }
-    assert_eq!(sent(), 0);
-    assert!(home.threads().is_empty(), "no thread is left behind");
+    assert_eq!((sent(), home.threads().len()), (0, 0), "nothing is sent, and no thread is left behind");
 
     let asked = home.skein(&["ask", "--", "-h"]);
     assert_eq!((text(&asked.stdout).as_str(), sent()), ("Fine.\n", 1), "{asked:?}");
@@ -201,8 +193,8 @@ fn what_looks_like_a_flag_is_never_a_question() {
 
     let name = home.threads().pop().unwrap();
     let before = fs::read(home.thread(&name).join(journal::FILE)).unwrap();
-    for (typo, code) in [("-resend", 2), ("-help", 2), ("-h", 0), ("--help", 0)] {
-        assert_eq!(home.skein(&["ask", "--thread", &name, typo]).status.code(), Some(code), "{typo}");
+    for (args, code) in [(["reply", &name, "-resend"], 2), (["reply", &name, "-h"], 0), (["retry", &name, "-help"], 2), (["retry", &name, "--help"], 0)] {
+        assert_eq!(home.skein(&args).status.code(), Some(code), "{args:?}");
     }
     assert_eq!((sent(), home.threads().len()), (1, 1));
     assert_eq!(fs::read(home.thread(&name).join(journal::FILE)).unwrap(), before, "nor is anything written");
@@ -211,18 +203,54 @@ fn what_looks_like_a_flag_is_never_a_question() {
 #[test]
 fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
-    let words = "ask new again watch stop desk open all turns cost refs find copy goose help fork export recover version";
-    for word in words.split(' ') {
+    let all = text(&home.skein(&["-h"]).stdout);
+    for word in ["ask", "fork", "list", "reply", "retry", "search", "show", "stop"] {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
-            assert!(o.status.success() && text(&o.stdout).starts_with("Usage: ") && o.stderr.is_empty(), "{word} {help}: {o:?}");
+            let said = text(&o.stdout);
+            assert!(o.status.success() && o.stderr.is_empty() && said.lines().count() == 1, "{word} {help}: {o:?}");
+            assert!(all.contains(said.trim_start_matches("usage: ")), "{said}");
         }
     }
-    assert!(home.skein(&["-h"]).status.success() && home.skein(&["--help"]).status.success());
-    // A flag where a value belongs is a value that was forgotten.
-    let o = home.skein(&["ask", "--name", "-resend", "q"]);
-    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("missing value"), "{o:?}");
+    assert_eq!(home.skein(&["--help"]).stdout, home.skein(&["-h"]).stdout);
+    // Options as getopt reads them: together, with the value attached, forgotten, or twice.
+    for (args, why) in [
+        (&["ask", "-n", "-resend", "q"][..], "option -n needs a value"),
+        (&["ask", "-dn"], "option -n needs a value"),
+        (&["ask", "-nx", "-n", "y", "q"], "given twice"),
+        (&["show", "-fx", "y"], "unknown option -fx"),
+        (&["ask", "two", "words"], "ask takes a question, in quotes; try: skein ask -h"),
+        (&["reply", "x"], "reply takes a thread and a question; try: skein reply -h"),
+        (&["list", "x"], "list takes nothing"),
+        (&["lst"], "unknown command \"lst\"; try: skein -h"),
+        (&["-x"], "unknown option -x"),
+        (&[], "the application needs a terminal; try: skein -h"),
+    ] {
+        let o = home.skein(args);
+        let err = text(&o.stderr);
+        assert!(o.status.code() == Some(2) && o.stdout.is_empty() && err.lines().count() == 1, "{args:?}: {o:?}");
+        assert!(err.starts_with("skein: ") && err.contains(why), "{args:?}: {err}");
+    }
     assert!(!home.0.join(".local").exists(), "nothing was written");
+}
+
+#[test]
+fn a_thread_is_named_by_its_question_or_by_him() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let ask = |args: &[&str]| text(&home.skein(&[&["ask", "-d"], args].concat()).stdout).trim().to_string();
+    assert_eq!(ask(&["Where are timeouts handled?"]), "timeouts-handled");
+    assert_eq!(ask(&["Where are the timeouts handled?"]), "timeouts-handled-2");
+    assert_eq!(ask(&["Warum ist der Himmel blau?"]), "warum-ist-der");
+    assert_eq!(ask(&["Größe?"]), "untitled");
+    assert_eq!(ask(&["-dn", "mine", "q"]), "mine");
+    let o = home.skein(&["ask", "-dnmine", "q"]);
+    assert_eq!(o.status.code(), Some(2), "there it is already: {o:?}");
+    assert_eq!(text(&o.stderr), "skein: there is already a thread called mine; try: skein show mine\n");
+    let sent = seen.lock().unwrap().len();
+    // The same question by the same name is his mistake, and not the application asking again.
+    assert_eq!(home.skein(&["ask", "-n", "mine", "q"]).status.code(), Some(2));
+    assert_eq!(seen.lock().unwrap().len(), sent);
 }
 
 #[test]
@@ -231,47 +259,47 @@ fn the_advice_after_a_failure_works() {
     let (url, seen) = serve(vec![json!({"error": "busy"}), says("fine")]);
     let home = Home::new(&url);
     let failed = home.skein(&["ask", "hello"]);
-    assert!(!failed.status.success() && failed.stdout.is_empty());
-    let name = home.threads().pop().unwrap();
-    let silent = home.skein(&["ask", "--thread", &name]);
-    assert!(text(&silent.stderr).contains("--resend"));
-    assert_eq!(seen.lock().unwrap().len(), 1, "nothing is repeated without it");
+    assert!(failed.status.code() == Some(1) && failed.stdout.is_empty());
+    assert_eq!(seen.lock().unwrap().len(), 1, "nothing is repeated by itself");
     let next = advice(&failed);
-    assert!(next.contains(&"--resend".to_string()), "{next:?}");
-    let next: Vec<&str> = next.iter().map(String::as_str).collect();
-    assert_eq!(text(&home.skein(&next).stdout), "fine\n");
+    assert_eq!(next, ["retry", "hello"]);
+    assert_eq!(home.way(), next, "the list says the same");
+    assert_eq!(text(&home.go(&next).stdout), "fine\n");
     assert_eq!(seen.lock().unwrap()[1]["messages"][1]["content"], "hello");
 
-    // Nothing to finish: ask something.
-    let idle = home.skein(&["ask", "--thread", &name]);
-    let next = advice(&idle);
-    let next: Vec<&str> = next.iter().map(String::as_str).collect();
-    assert!(home.skein(&next).status.success(), "{next:?}");
+    // Nothing to finish.
+    let idle = home.skein(&["retry", "hello"]);
+    assert_eq!((idle.status.code(), text(&idle.stderr).as_str()), (Some(2), "skein: nothing to retry: this thread waits for a question\n"));
+    assert!(home.way().is_empty());
 
-    // A torn record: recover, then go on.
-    let file = home.thread(&name).join(journal::FILE);
+    // A record that a crash cut short goes when the thread goes on.
+    let file = home.thread("hello").join(journal::FILE);
     let whole = fs::read(&file).unwrap();
     fs::write(&file, [&whole[..], b"HJNL2 "].concat()).unwrap();
-    let torn = home.skein(&["ask", "--thread", &name, "more"]);
-    let next = advice(&torn);
-    assert_eq!(next[0], "recover");
-    let next: Vec<&str> = next.iter().map(String::as_str).collect();
-    assert!(home.skein(&next).status.success());
-    assert!(home.skein(&["ask", "--thread", &name, "more"]).status.success());
+    assert!(home.skein(&["reply", "hello", "more"]).status.success());
+    // Cut in the middle of the last reply: that request is sent again, and only by `retry`.
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, &whole[..whole.len() - 9]).unwrap();
+    assert_eq!(home.way(), ["retry", "hello"]);
+    let sent = seen.lock().unwrap().len();
+    assert_eq!(text(&home.go(&home.way()).stdout), "fine\n");
+    assert_eq!(seen.lock().unwrap().len(), sent + 1);
 
     // Damage in the middle cannot be repaired, only read.
     let whole = fs::read_to_string(&file).unwrap();
     fs::write(&file, whole.replacen("fine", "fake", 1)).unwrap();
-    let next = advice(&home.skein(&["ask", "--thread", &name, "more"]));
-    assert!(next.contains(&"export".to_string()), "{next:?}");
+    for args in [&["reply", "hello", "more"][..], &["retry", "hello"]] {
+        let o = home.skein(args);
+        assert!(o.status.code() == Some(2) && advice(&o) == ["show", "hello"], "{o:?}");
+    }
     fs::write(&file, whole).unwrap();
 
-    // Refused before anything was recorded: no empty thread is left behind.
+    // Refused before anything was recorded: no empty thread is left behind, and nothing is advised.
     let before = home.threads().len();
     home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "local",
         "credential_file": "/nonexistent/key"}));
     let refused = home.skein(&["ask", "x"]);
-    assert!(!refused.status.success() && !text(&refused.stderr).contains("Next:"), "{refused:?}");
+    assert!(refused.status.code() == Some(2) && !text(&refused.stderr).contains("try:"), "{refused:?}");
     assert_eq!(home.threads().len(), before);
 }
 
@@ -330,7 +358,7 @@ fn the_first_folder_owns_a_thread() {
     drop(Journal::open(&one).unwrap());
     fs::copy(one.join(journal::FILE), two.join(journal::FILE)).unwrap();
     assert_eq!(unlocked(|| Journal::open(&one)).unwrap().anchor(&anchors), Ok(()));
-    assert!(unlocked(|| Journal::open(&two)).unwrap().anchor(&anchors).unwrap_err().contains("skein fork"));
+    assert!(unlocked(|| Journal::open(&two)).unwrap().anchor(&anchors).unwrap_err().contains("copy of the thread"));
     assert_eq!(unlocked(|| Journal::open(&one)).unwrap().anchor(&anchors), Ok(()));
 }
 
@@ -363,7 +391,7 @@ fn two_copies_at_once_cannot_both_go_on() {
             runs.map(|r| r.join().unwrap())
         });
         assert_eq!(done.iter().filter(|r| r.is_ok()).count(), 1, "{done:?}");
-        assert!(done.iter().any(|r| matches!(r, Err(e) if e.contains("skein fork"))), "{done:?}");
+        assert!(done.iter().any(|r| matches!(r, Err(e) if e.contains("copy of the thread"))), "{done:?}");
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(fs::read_dir(&anchors).unwrap().count(), 1, "nothing is left beside the anchor");
     }
@@ -381,7 +409,7 @@ fn a_provider_error_stays_on_its_line_and_missing_counts_are_unknown() {
     assert!(err.contains("forged") && !err.contains('\u{1b}'), "{err}");
     assert!(!err.lines().any(|l| l.starts_with("ERROR: forged") || l.trim().starts_with("warning")), "{err}");
     let name = home.threads().pop().unwrap();
-    let err = text(&home.skein(&["ask", "--thread", &name, "?"]).stderr);
+    let err = text(&home.skein(&["reply", &name, "?"]).stderr);
     assert!(err.contains("tokens in: 7, out: unknown"), "{err}");
 }
 
@@ -395,7 +423,7 @@ fn a_thread_shows_what_it_cost_on_any_route() {
     home.write("roles/look.json", &json!({"routes": ["paid", "mock"]}));
     home.skein(&["ask", "?"]);
     let name = home.threads().pop().unwrap();
-    let err = text(&home.skein(&["ask", "--route", "mock", "--thread", &name, "?"]).stderr);
+    let err = text(&home.skein(&["reply", "-m", "mock", &name, "?"]).stderr);
     assert!(err.contains("· local ·") && err.contains("this thread cost $2"), "{err}");
 }
 
@@ -412,25 +440,23 @@ fn mistakes_are_refused_before_anything_is_sent() {
     fs::create_dir_all(threads.join("other/copy")).unwrap();
     fs::copy(home.thread(&name).join(journal::FILE), threads.join("other/copy").join(journal::FILE)).unwrap();
     for (args, why) in [
-        (vec!["ask"], "Usage"),
-        (vec!["ask", " "], "Usage"),
-        (vec!["ask", "two", "words"], "more than one question"),
-        (vec!["ask", "--verbose", "x", "y"], "unknown or unexpected"),
-        (vec!["ask", "--resend", "x"], "--resend"),
-        (vec!["ask", "--role", "../look", "x"], "lower-case"),
-        (vec!["ask", "--role", "none", "x"], "none.json"),
-        (vec!["ask", "--route", "else", "x"], "may not use route"),
-        (vec!["ask", "--thread", "nope", "x"], "no thread"),
-        (vec!["ask", "--thread", "../x", "x"], "lower-case"),
-        (vec!["ask", "--role", "other", "--thread", &name, "x"], "no thread"),
-        (vec!["ask", "--role", "other", "--thread", "copy", "x"], "belongs to role \"look\""),
-        (vec!["fork", "--role", "other", "--thread", "copy"], "belongs to role \"look\""),
-        (vec!["ask", "--role", "odd", "x"], "must be positive"),
-        (vec!["fork"], "Usage"),
+        (vec!["ask"], "takes a question"),
+        (vec!["ask", " "], "the question is empty"),
+        (vec!["ask", "-r", "../look", "x"], "lower-case"),
+        (vec!["ask", "-r", "none", "x"], "none.json"),
+        (vec!["ask", "-n", "A b", "x"], "lower-case"),
+        (vec!["ask", "-m", "else", "x"], "may not use route"),
+        (vec!["reply", "nope", "x"], "there is no thread \"nope\"; try: skein list"),
+        (vec!["reply", "../x", "x"], "no thread"),
+        (vec!["reply", "other:one", "x"], "no thread"),
+        (vec!["reply", "copy", "x"], "belongs to role \"look\""),
+        (vec!["fork", "copy"], "belongs to role \"look\""),
+        (vec!["ask", "-r", "odd", "x"], "must be positive"),
     ] {
         let out = home.skein(&args);
         let err = text(&out.stderr);
-        assert!(!out.status.success() && err.contains(why), "{args:?}: {err}");
+        assert!(err.contains(why), "{args:?}: {err}");
+        assert!(out.status.code() == Some(2) && err.lines().count() == 1, "{args:?}: {err}");
     }
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
@@ -469,10 +495,10 @@ fn an_old_copy_of_a_thread_is_refused_and_can_be_forked() {
     let name = home.threads().pop().unwrap();
     let journal_file = home.thread(&name).join(journal::FILE);
     let backup = fs::read(&journal_file).unwrap();
-    assert!(home.skein(&["ask", "--thread", &name, "second"]).status.success());
+    assert!(home.skein(&["reply", &name, "second"]).status.success());
     fs::write(&journal_file, backup).unwrap();
 
-    let refused = home.skein(&["ask", "--thread", &name, "third"]);
+    let refused = home.skein(&["reply", &name, "third"]);
     assert!(text(&refused.stderr).contains("skein fork"), "{refused:?}");
     assert_eq!(seen.lock().unwrap().len(), 2);
 
@@ -482,12 +508,20 @@ fn an_old_copy_of_a_thread_is_refused_and_can_be_forked() {
     home.skein(&["ask", "another"]);
     let whole = home.threads().into_iter().find(|n| *n != name && n != "copy").unwrap();
     fs::copy(home.thread(&whole).join(journal::FILE), copy.join(journal::FILE)).unwrap();
-    assert!(text(&home.skein(&["ask", "--thread", "copy", "x"]).stderr).contains("skein fork"));
+    assert_eq!(advice(&home.skein(&["reply", "copy", "x"])), ["fork", "copy"]);
+    // Restored to somewhere else it can be read there, and goes on only as a copy among the others.
+    let elsewhere = home.0.join("re stored");
+    fs::rename(&copy, &elsewhere).unwrap();
+    let path = elsewhere.to_str().unwrap();
+    let o = home.skein(&["reply", path, "x"]);
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains(&format!("try: skein fork '{path}'")), "{o:?}");
+    assert_eq!(text(&home.skein(&["show", "-l", path]).stdout), "another\n");
+    assert_eq!(text(&home.skein(&["fork", path]).stdout), "re-stored\n");
 
-    let forked = home.skein(&["fork", "--thread", &name]);
+    let forked = home.skein(&["fork", &name]);
     let new = text(&forked.stdout).trim().to_string();
-    assert_ne!(new, name);
-    assert_eq!(text(&home.skein(&["ask", "--thread", &new, "third"]).stdout), "three\n");
+    assert_eq!(new, format!("{name}-2"));
+    assert_eq!(text(&home.skein(&["reply", &new, "third"]).stdout), "three\n");
     let last = seen.lock().unwrap().last().unwrap()["messages"].to_string();
     assert!(last.contains("first") && last.contains("third") && !last.contains("second"), "{last}");
     let id = |n: &str| journal::read(&home.thread(n)).unwrap().0.id().to_string();
@@ -560,13 +594,12 @@ fn a_request_that_never_left_costs_nothing_and_the_thread_goes_on() {
     let home = Home::new("http://127.0.0.1:9/v1");
     home.paid();
     let failed = home.skein(&["ask", "hello"]);
-    assert!(failed.status.code() == Some(1) && text(&failed.stderr).contains("nothing was sent"), "{failed:?}");
-    let ways = home.ways();
-    assert_eq!(ways.len(), 2);
-    for way in ways.iter().chain([&advice(&failed)]) {
-        assert!(!way.iter().any(|w| w == "--resend" || w == "--accept-unknown-cost"), "{way:?}");
-        let err = text(&home.go(way).stderr);
-        assert!(err.contains("nothing was sent") && !err.contains("stopped:"), "{way:?}: {err}");
+    let err = text(&failed.stderr);
+    assert!(failed.status.code() == Some(1) && err.contains("nothing was sent") && !err.contains("billed"), "{failed:?}");
+    assert_eq!((home.way(), advice(&failed)), (vec!["retry".into(), "hello".into()], vec!["retry".into(), "hello".into()]));
+    for args in [&["retry", "hello"][..], &["reply", "hello", "again"]] {
+        let err = text(&home.skein(args).stderr);
+        assert!(err.contains("nothing was sent") && !err.contains("cannot be estimated"), "{args:?}: {err}");
     }
 
     // Nobody listens, or whoever does cannot be spoken to in private.
@@ -595,25 +628,29 @@ fn an_unknown_cost_names_the_word_that_goes_on() {
         let mut j = unlocked(|| Journal::open_existing(&home.thread(&name), Some("look"))).unwrap();
         call(id, Api::Chat, Some(billing)).into_iter().for_each(|r| j.append(r).unwrap());
     };
-    let flag = "--accept-unknown-cost".to_string();
+    let flag = "--accept-unknown-cost";
     add("lost", BillingOutcome::Unknown { reason: "http_error_401".into(), reported_cost_picos: None });
 
-    // Without the word it is refused, and the refusal names it.
-    let refused = home.skein(&["ask", "--thread", &name, "more"]);
-    assert!(refused.status.code() == Some(4) && text(&refused.stderr).contains("unknown cost"), "{refused:?}");
-    assert!(advice(&refused).contains(&flag), "{refused:?}");
+    // Without the word it is refused, and the refusal names it. His words are kept.
+    let refused = home.skein(&["reply", &name, "more"]);
+    assert!(refused.status.code() == Some(1) && text(&refused.stderr).contains("is unknown and cannot be estimated"), "{refused:?}");
+    assert_eq!(advice(&refused), ["retry", flag, "hello"]);
     add("lost too", BillingOutcome::Unknown { reason: "http_error_401".into(), reported_cost_picos: None });
-    let ways = home.ways();
-    assert!(ways.len() == 2 && ways[0].contains(&"--resend".to_string()), "{ways:?}");
-    for way in &ways {
-        assert!(way.contains(&flag), "{way:?}");
-        let err = text(&home.go(way).stderr);
-        assert!(err.contains("nothing was sent") && !err.contains("stopped:"), "it was let through: {way:?}: {err}");
+    assert_eq!(home.way(), ["retry", flag, "hello"]);
+    for args in [&["retry", flag, "hello"][..], &["reply", flag, "hello", "again"]] {
+        let err = text(&home.skein(args).stderr);
+        assert!(err.contains("nothing was sent") && !err.contains("is unknown and cannot"), "it was let through: {args:?}: {err}");
     }
 
     // Once there is a cost to estimate by, nobody has to accept anything.
     add("paid", BillingOutcome::Settled { cost_picos: PicoUsd::parse_decimal_str("0.01", false).unwrap() });
-    assert!(!home.ways().concat().contains(&flag));
+    assert!(!home.way().contains(&flag.to_string()));
+
+    // At the stop line there is nothing to try: the line is the role's.
+    add("dear", BillingOutcome::Settled { cost_picos: PicoUsd::parse_decimal_str("5.00", false).unwrap() });
+    let refused = home.skein(&["reply", &name, "more"]);
+    let err = text(&refused.stderr);
+    assert!(refused.status.code() == Some(1) && err.contains("stop line $5") && !err.contains("try:"), "{err}");
 }
 
 /// The engine itself asks before every paid request, whoever calls it.
