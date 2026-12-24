@@ -1,4 +1,4 @@
-//! One framing format for every append-only log: the journal, the ledger and v1 threads.
+//! One framing format for every append-only log: the journal and v1 threads.
 //!
 //! ```text
 //! MAGIC seq [meta...] payload_len prev_sha sha\n

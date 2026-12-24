@@ -156,6 +156,8 @@ pub struct ModelRequest {
     /// The request body without its messages.
     pub params: Value,
     pub request_sha256: String,
+    /// What a strict cap had set aside for it. There are none any more, so this is zero in new
+    /// records and stays readable in old ones.
     pub reserved: PicoUsd,
 }
 

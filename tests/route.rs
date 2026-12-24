@@ -121,10 +121,8 @@ fn delta(delta: Value, finish: Value) -> Value {
     json!({"model": "mock", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
 }
 
-fn with_read(mut cfg: Value, allow: &Path) -> Value {
-    cfg["tools"] = json!({"read": {"enabled": true}});
-    cfg["policy"] = json!({"read_allow": [allow]});
-    cfg["execution"] = json!({"backend": "seatbelt"});
+fn with_view(mut cfg: Value, folder: &Path) -> Value {
+    cfg["view"] = json!({"read": [folder]});
     cfg["limits"] = json!({"max_requests": 4, "max_tool_calls": 4});
     cfg
 }
@@ -234,8 +232,8 @@ fn the_key_is_sent_and_kept_nowhere_else() {
     let dir = Dir::new();
     let key = dir.file("key.txt", 0o600, "sk-secret\n");
     let read_it = json!({"model": "mock", "choices": [{"message": {"content": null, "tool_calls": [
-        {"id": "a", "type": "function", "function": {"name": "read",
-            "arguments": json!({"path": key}).to_string()}}]}}],
+        {"id": "a", "type": "function", "function": {"name": "exec",
+            "arguments": json!({"command": format!("cat {}", key.display())}).to_string()}}]}}],
         "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": "0.0001"}});
     let (url, seen) =
         serve(vec![("application/json", read_it.to_string()), reply("mock", "done")]);
@@ -243,7 +241,7 @@ fn the_key_is_sent_and_kept_nowhere_else() {
         "credential_file": key}});
     let thread = dir.0.join("thread");
     // The model asks for the key file itself, inside a folder it may read.
-    let cfg = if cfg!(target_os = "macos") { with_read(route, &dir.0) } else { route };
+    let cfg = if cfg!(target_os = "macos") { with_view(route, &dir.0) } else { route };
     let result = ask(&cfg, "a", &thread);
 
     let seen = seen.lock().unwrap();
@@ -251,7 +249,7 @@ fn the_key_is_sent_and_kept_nowhere_else() {
     if cfg!(target_os = "macos") {
         assert_eq!(result.unwrap().assistant_text, "done");
         let second = body_of(&seen[1]).to_string();
-        assert!(second.contains("credential_file"), "{second}");
+        assert!(second.contains("Operation not permitted"), "{second}");
     }
     for request in seen.iter() {
         assert!(!body_of(request).to_string().contains("sk-secret"));
@@ -349,8 +347,10 @@ fn tool_calls_arrive_whole_over_a_stream() {
         return;
     }
     let dir = Dir::new();
-    let one = json!({"path": dir.file("one.txt", 0o600, "FIRST")}).to_string();
-    let two = json!({"path": dir.file("two.txt", 0o600, "SECOND")}).to_string();
+    dir.file("one.txt", 0o600, "FIRST");
+    dir.file("two.txt", 0o600, "SECOND");
+    let one = json!({"command": "cat one.txt"}).to_string();
+    let two = json!({"command": "cat two.txt"}).to_string();
     let piece = |i: u64, id: Value, name: Value, args: &str| {
         delta(
             json!({"tool_calls": [{"index": i, "id": id, "type": "function",
@@ -359,8 +359,8 @@ fn tool_calls_arrive_whole_over_a_stream() {
         )
     };
     let calls = stream(&[
-        piece(0, json!("a"), json!("read"), ""),
-        piece(1, json!("b"), json!("read"), &two[..5]),
+        piece(0, json!("a"), json!("exec"), ""),
+        piece(1, json!("b"), json!("exec"), &two[..5]),
         piece(0, Value::Null, Value::Null, &one[..9]),
         piece(1, Value::Null, Value::Null, &two[5..]),
         piece(0, Value::Null, Value::Null, &one[9..]),
@@ -371,11 +371,10 @@ fn tool_calls_arrive_whole_over_a_stream() {
         delta(json!({"content": "ne"}), json!("stop")),
     ]);
     let (url, seen) = serve(vec![calls, answer]);
-    let cfg = with_read(
+    let cfg = with_view(
         json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}}),
         &dir.0,
     );
-    // The confined reader is the skein program itself, so this has to run the real one.
     let file = dir.file("cfg.json", 0o600, &cfg.to_string());
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_skein"))
         .args(["run", "--no-store", "--prompt", "hi", "--config"])

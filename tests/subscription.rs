@@ -2,12 +2,10 @@
 
 use serde_json::{json, Value};
 use skein::config::SkeinConfig;
-use skein::credential::is_credential;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::http_client::{ModelReply, ReplyStatus};
 use skein::journal::{self, Effect, Outcome, Record};
-use skein::ledger;
-use skein::money::{BillingOutcome, PicoUsd};
+use skein::money::BillingOutcome;
 use skein::plan;
 use std::fs;
 use std::io::{Read, Write};
@@ -201,9 +199,6 @@ fn a_plan_route_refuses_what_it_cannot_honour() {
         let err = parse(cfg).expect_err(why);
         assert!(err.contains(why), "{key}: {err}");
     }
-    let mut capped = good;
-    capped["budget"] = json!({"cap_usd": "1.00", "ledger_dir": "/tmp/x"});
-    assert!(parse(capped).unwrap_err().contains("would protect nothing"));
 }
 
 #[test]
@@ -276,7 +271,7 @@ fn tool_calls_and_their_answers_go_back_and_another_model_gets_plain_text() {
     }
     let dir = Dir::new();
     let call = json!({"type": "function_call", "id": "fc_1", "call_id": "call_1",
-        "namespace": "skein", "name": "read", "arguments": "{\"path\":\"/etc/hosts\"}"});
+        "namespace": "skein", "name": "exec", "arguments": "{\"command\":\"cat /etc/master.passwd\"}"});
     let asks = sse(&[
         created("luna"),
         json!({"type": "response.output_item.done", "item": call}),
@@ -286,9 +281,7 @@ fn tool_calls_and_their_answers_go_back_and_another_model_gets_plain_text() {
     other.1 = other.1.replace("luna", "sol");
     let (url, seen) = serve(vec![asks, answer("two"), other]);
     let mut cfg = config(&url, &dir.sign_in());
-    cfg["tools"] = json!({"read": {"enabled": true}});
-    cfg["policy"] = json!({"read_allow": [dir.0]});
-    cfg["execution"] = json!({"backend": "seatbelt"});
+    cfg["view"] = json!({"read": [dir.0]});
     let thread = dir.0.join("thread");
     assert_eq!(ask(&cfg, "first", &thread).unwrap().assistant_text, "two");
     cfg["route"]["model"] = json!("sol");
@@ -297,9 +290,9 @@ fn tool_calls_and_their_answers_go_back_and_another_model_gets_plain_text() {
     let seen = seen.lock().unwrap();
     let tools = split(&seen[0]).1["tools"].clone();
     assert_eq!((&tools[0]["type"], &tools[0]["name"]), (&json!("namespace"), &json!("skein")));
-    let read = &tools[0]["tools"][0];
-    assert_eq!((&read["type"], &read["name"]), (&json!("function"), &json!("read")));
-    assert!(read["parameters"]["properties"]["path"].is_object());
+    let exec = &tools[0]["tools"][0];
+    assert_eq!((&exec["type"], &exec["name"]), (&json!("function"), &json!("exec")));
+    assert!(exec["parameters"]["properties"]["command"].is_object());
 
     let second = split(&seen[1]).1["input"].clone();
     assert_eq!(second[2], call);
@@ -308,7 +301,7 @@ fn tool_calls_and_their_answers_go_back_and_another_model_gets_plain_text() {
 
     let third = split(&seen[2]).1["input"].clone();
     assert_eq!(third[2]["id"], Value::Null, "another model's own items are not sent");
-    assert_eq!((&third[2]["call_id"], &third[2]["name"]), (&json!("call_1"), &json!("read")));
+    assert_eq!((&third[2]["call_id"], &third[2]["name"]), (&json!("call_1"), &json!("exec")));
     assert_eq!(third[4], json!({"type": "message", "role": "assistant", "content": "two"}));
     assert_rebuilt(&thread, &seen);
 }
@@ -386,7 +379,7 @@ fn a_failure_after_a_tool_call_runs_nothing() {
         return;
     }
     let dir = Dir::new();
-    let call = json!({"type": "function_call", "call_id": "c", "name": "read", "arguments": "{}"});
+    let call = json!({"type": "function_call", "call_id": "c", "name": "exec", "arguments": "{}"});
     // Not even an end marker hides it.
     let mut body = sse(&[created("luna"), completed(json!([call]))]);
     body.1 += "data: [DONE]\n\n";
@@ -397,9 +390,7 @@ fn a_failure_after_a_tool_call_runs_nothing() {
     .1;
     let (url, seen) = serve(vec![body]);
     let mut cfg = config(&url, &dir.sign_in());
-    cfg["tools"] = json!({"read": {"enabled": true}});
-    cfg["policy"] = json!({"read_allow": [dir.0]});
-    cfg["execution"] = json!({"backend": "seatbelt"});
+    cfg["view"] = json!({"read": [dir.0]});
     let thread = dir.0.join("thread");
     assert!(ask(&cfg, "a", &thread).unwrap_err().contains("late"));
     assert_eq!(seen.lock().unwrap().len(), 1);
@@ -446,16 +437,6 @@ fn refusals_say_what_to_do() {
         assert_eq!((kept.http_status, kept.request_id.as_deref()), (Some(status), Some("req_7")));
         assert_eq!(kept.billing, BillingOutcome::NotMetered);
     }
-}
-
-#[test]
-fn plan_requests_never_enter_a_ledger() {
-    let dir = Dir::new();
-    let one = PicoUsd::from_picos(1).unwrap();
-    ledger::reserve_atomic(&dir.0, "op", "stateless_no_store", one, one).unwrap();
-    let err = ledger::settle_idempotent_with_breach(&dir.0, "op", &BillingOutcome::NotMetered, None);
-    assert!(err.unwrap_err().contains("not metered"));
-    assert_eq!(ledger::inspect_readonly(&dir.0).unwrap().in_flight_reserved_picos, one);
 }
 
 /// An expired sign-in with its refresh token.
@@ -623,7 +604,11 @@ fn files_beside_the_sign_in_are_protected_too() {
     let file = dir.sign_in();
     let file = file.to_str().unwrap();
     for (name, protected) in [("chatgpt.json.new", true), ("chatgpt.json.lock", true), ("notes.txt", false)] {
-        assert_eq!(is_credential(file, &dir.private(name, "x")), protected, "{name}");
+        let other = dir.private(name, "x");
+        let view: skein::config::ViewConfig = serde_json::from_value(json!({"read": [dir.0]})).unwrap();
+        let view = skein::exec::View::open(&view, Some(file)).unwrap();
+        let done = view.run(&format!("cat {}", other.display()), Duration::from_secs(5), || false).unwrap();
+        assert_eq!(done.output.text().contains("not permitted"), protected, "{name}");
     }
     assert_eq!(plan::token_url("https://api.openai.com/v1"), "https://auth.openai.com/api/accounts/oauth/token");
 }

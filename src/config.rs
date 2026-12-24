@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,18 +20,10 @@ pub struct SkeinConfig {
     #[serde(default)]
     pub system_prompt: Option<String>,
     #[serde(default)]
-    pub budget: Option<BudgetConfig>,
-    #[serde(default)]
     pub authority: AuthorityConfig,
-    #[serde(default)]
-    pub tools: Option<ToolsConfig>,
-    #[serde(default)]
-    pub policy: Option<PolicyConfig>,
     /// What shell commands may touch. Without it there is no `exec` tool.
     #[serde(default)]
     pub view: Option<ViewConfig>,
-    #[serde(default)]
-    pub execution: Option<ExecutionConfig>,
     #[serde(default)]
     pub limits: Option<RunLimitsConfig>,
     /// When to stop spending on a remote metered route (default: warn at $1, stop at $5).
@@ -39,7 +31,8 @@ pub struct SkeinConfig {
     pub stop: Option<StopConfig>,
 }
 
-/// A heuristic brake per thread, not a cap (`I-7`). Only the provider's own key limit is one.
+/// A brake per thread that goes by an estimate, not a cap (`I-7`). Only the provider's own key limit
+/// is one.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StopConfig {
@@ -75,58 +68,8 @@ impl StopConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ToolsConfig {
-    #[serde(default)]
-    pub read: Option<ReadToolConfig>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReadToolConfig {
-    pub enabled: bool,
-    /// Hard maximum file size in bytes (default 65_536; hard ceiling 1_048_576).
-    #[serde(default = "default_max_file_bytes")]
-    pub max_file_bytes: u64,
-    /// Hard maximum UTF-8 output bytes returned to the model (default 16_384; <= max_file_bytes).
-    #[serde(default = "default_max_output_bytes")]
-    pub max_output_bytes: usize,
-}
-
-fn default_max_file_bytes() -> u64 {
-    65_536
-}
-
 fn default_max_output_bytes() -> usize {
     16_384
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PolicyAction {
-    Allow,
-    Ask,
-    Deny,
-}
-
-fn default_policy_deny() -> PolicyAction {
-    PolicyAction::Deny
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PolicyConfig {
-    #[serde(default = "default_policy_deny")]
-    pub default_action: PolicyAction,
-    #[serde(default)]
-    pub read_allow: Vec<String>,
-    #[serde(default)]
-    pub read_ask: Vec<String>,
-    #[serde(default)]
-    pub read_deny: Vec<String>,
-    #[serde(default)]
-    pub hard_deny: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -167,46 +110,13 @@ impl ViewConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExecutionBackendKind {
-    Seatbelt,
-    Capsicum,
-    Landlock,
-    Disabled,
-}
-
-impl ExecutionBackendKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Seatbelt => "seatbelt",
-            Self::Capsicum => "capsicum",
-            Self::Landlock => "landlock",
-            Self::Disabled => "disabled",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutionConfig {
-    pub backend: ExecutionBackendKind,
-    /// Per-tool wall timeout in seconds (default 10; 1..=120).
-    #[serde(default = "default_tool_timeout_s")]
-    pub tool_timeout_seconds: u64,
-}
-
-fn default_tool_timeout_s() -> u64 {
-    10
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunLimitsConfig {
     /// Max HTTP inference requests in one run (default 2; 1..=200).
     #[serde(default = "default_max_requests")]
     pub max_requests: u32,
-    /// Max confined tool executions in one run (default 1; 1..=500).
+    /// Max commands in one run (default 1; 1..=500).
     #[serde(default = "default_max_tool_calls")]
     pub max_tool_calls: u32,
     /// Max total wall-clock seconds for the run (default 30; 1..=1800).
@@ -278,7 +188,7 @@ pub struct RouteConfig {
     /// How much the model should reason. For a ChatGPT plan and for OpenRouter, which say how.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
-    /// Optional explicit max_tokens ceiling sent on the wire (required for bounded strict-cap routes).
+    /// Optional explicit max_tokens ceiling sent on the wire.
     #[serde(default)]
     pub max_tokens: Option<u64>,
     /// Streaming mode (`stream: true` SSE vs non-streaming JSON).
@@ -290,9 +200,6 @@ pub struct RouteConfig {
     /// Per-request HTTP timeout in seconds (default 90).
     #[serde(default = "default_timeout_s")]
     pub timeout_seconds: u64,
-    /// Conservative pricing bounds required whenever a strict budget cap is active.
-    #[serde(default)]
-    pub pricing_bound: Option<PricingBoundConfig>,
 }
 
 fn default_timeout_s() -> u64 {
@@ -301,65 +208,15 @@ fn default_timeout_s() -> u64 {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PricingBoundConfig {
-    /// Max input USD per 1M tokens as exact decimal string (e.g. `"0.0375"`).
-    pub input_usd_per_1m: String,
-    /// Max output/reasoning USD per 1M tokens as exact decimal string (e.g. `"0.30"`).
-    pub output_usd_per_1m: String,
-    /// Optional fixed per-request fee USD as exact decimal string (default `"0.00"`).
-    #[serde(default = "default_zero_usd")]
-    pub per_request_usd: String,
-    /// Safety buffer in basis points (default 1500 = +15%, rounded UP).
-    #[serde(default = "default_buffer_bps")]
-    pub safety_buffer_bps: u32,
-    /// Explicit upper bound on provider-side prompt-token expansion/transformation in basis points
-    /// (e.g. `0` for a loopback route with no prompt rewriting). Required fail-closed: omitted
-    /// values are not treated as zero.
-    pub prompt_transform_overhead_bps: u32,
-    /// Maximum prompt tokens permitted when estimating upper bound (fail closed if exceeded).
-    #[serde(default = "default_max_prompt_tokens")]
-    pub max_prompt_tokens: u64,
-}
-
-fn default_zero_usd() -> String {
-    "0.00".to_string()
-}
-
-fn default_buffer_bps() -> u32 {
-    1500
-}
-
-fn default_max_prompt_tokens() -> u64 {
-    131_072
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BudgetConfig {
-    /// Strict cumulative USD cap for the workspace ledger (exact decimal string, e.g. `"1.50"`).
-    pub cap_usd: String,
-    /// Directory holding the authoritative budget-domain ledger (`ledger.hlog` + `ledger.lock`).
-    pub ledger_dir: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AuthorityConfig {
-    /// Explicit dispatch authorization flag; setting false revokes spend/dispatch authority while
-    /// leaving read-only `inspect` and `ledger status` functional (B3).
+    /// Setting this to false forbids sending anything. Reading still works.
     #[serde(default = "default_true")]
     pub allow_dispatch: bool,
-    /// Explicit ledger reconciliation / write-off authorization flag.
-    #[serde(default = "default_true")]
-    pub allow_reconcile: bool,
 }
 
 impl Default for AuthorityConfig {
     fn default() -> Self {
-        Self {
-            allow_dispatch: true,
-            allow_reconcile: true,
-        }
+        Self { allow_dispatch: true }
     }
 }
 
@@ -367,19 +224,7 @@ fn default_true() -> bool {
     true
 }
 
-/// Validated pricing bounds parsed into exact `PicoUsd`.
-#[derive(Debug, Clone, Copy)]
-pub struct ValidatedPricingBound {
-    pub input_picos_per_1m: PicoUsd,
-    pub output_picos_per_1m: PicoUsd,
-    pub per_request_picos: PicoUsd,
-    pub safety_buffer_bps: u32,
-    pub prompt_transform_overhead_bps: u32,
-    pub max_prompt_tokens: u64,
-}
-
-/// Only loopback/local routes can use strict caps; live provider routes have no verified
-/// complete billing envelope and must dispatch without a strict cap.
+/// Whether requests stay on this computer.
 pub fn is_loopback_base_url(base_url: &str) -> bool {
     let Some(rest) = base_url
         .strip_prefix("http://")
@@ -513,7 +358,6 @@ impl RouteConfig {
         self.validate_effort()?;
         for (set, name) in [
             (self.max_tokens.is_some(), "max_tokens"),
-            (self.pricing_bound.is_some(), "pricing_bound"),
             (self.disable_provider_cache, "disable_provider_cache"),
             (!self.provider_only.is_empty(), "provider_only"),
             (self.expected_response_provider.is_some(), "expected_response_provider"),
@@ -566,49 +410,6 @@ impl SkeinConfig {
                 self.route.timeout_seconds
             ));
         }
-        if self.route.billing == Billing::Subscription && self.budget.is_some() {
-            return Err("a subscription route spends no money per request, so a budget would \
-                        protect nothing; use limits.max_requests"
-                .to_string());
-        }
-        if let Some(ref b) = self.budget {
-            if !is_loopback_base_url(&self.route.base_url) {
-                return Err(
-                    "strict_budget_unavailable_for_live_route: no verified complete provider billing envelope; live routes must dispatch without a strict cap"
-                        .to_string(),
-                );
-            }
-            let cap = PicoUsd::parse_decimal_str(&b.cap_usd, false)?;
-            if cap.is_zero() {
-                return Err("budget.cap_usd must be strictly positive".to_string());
-            }
-            if b.ledger_dir.trim().is_empty() {
-                return Err("budget.ledger_dir must be non-empty".to_string());
-            }
-            // Strict cap requires bounded pricing AND bounded max_tokens unless nobody is paid.
-            if self.route.billing != Billing::Local {
-                let pb = self.route.pricing_bound.as_ref().ok_or_else(|| {
-                    "strict budget cap requires route.pricing_bound (fail closed on unpriced route)"
-                        .to_string()
-                })?;
-                let bound = parse_pricing_bound(pb)?;
-                if bound.input_picos_per_1m.is_zero()
-                    && bound.output_picos_per_1m.is_zero()
-                    && bound.per_request_picos.is_zero()
-                {
-                    return Err("paid strict route cannot reserve zero".into());
-                }
-                let mt = self.route.max_tokens.ok_or_else(|| {
-                    "strict budget cap requires route.max_tokens (fail closed on unbounded completion)"
-                        .to_string()
-                })?;
-                if mt == 0 {
-                    return Err("route.max_tokens must be > 0".to_string());
-                }
-            }
-        } else if let Some(ref pb) = self.route.pricing_bound {
-            let _ = parse_pricing_bound(pb)?;
-        }
         self.route.validate_destination()?;
         if let Some(stop) = &self.stop {
             stop.amounts()?;
@@ -617,33 +418,6 @@ impl SkeinConfig {
             }
         }
 
-        if let Some(ref tools) = self.tools {
-            if let Some(ref r) = tools.read {
-                if r.max_file_bytes == 0 || r.max_file_bytes > 1_048_576 {
-                    return Err(format!(
-                        "tools.read.max_file_bytes out of bounds (1..=1048576): {}",
-                        r.max_file_bytes
-                    ));
-                }
-                if r.max_output_bytes == 0 || (r.max_output_bytes as u64) > r.max_file_bytes {
-                    return Err(format!(
-                        "tools.read.max_output_bytes must be 1..=max_file_bytes ({}): {}",
-                        r.max_file_bytes, r.max_output_bytes
-                    ));
-                }
-            }
-        }
-        if let Some(ref p) = self.policy {
-            validate_policy_config(p)?;
-        }
-        if let Some(ref ex) = self.execution {
-            if ex.tool_timeout_seconds == 0 || ex.tool_timeout_seconds > 120 {
-                return Err(format!(
-                    "execution.tool_timeout_seconds out of bounds (1..=120): {}",
-                    ex.tool_timeout_seconds
-                ));
-            }
-        }
         if let Some(ref lim) = self.limits {
             if lim.max_requests == 0 || lim.max_requests > 200 {
                 return Err(format!(
@@ -668,19 +442,6 @@ impl SkeinConfig {
         if let Some(view) = &self.view {
             view.validate()?;
         }
-        if self.read_tool_enabled() {
-            if self.policy.is_none() {
-                return Err(
-                    "tools_require_explicit_policy: policy block is mandatory when tools are enabled"
-                        .to_string(),
-                );
-            }
-            let ex = self.execution.as_ref().ok_or_else(|| {
-                "tools_require_explicit_execution_backend: execution block is mandatory when tools are enabled"
-                    .to_string()
-            })?;
-            crate::sandbox::ensure_backend_supported(ex.backend)?;
-        }
         Ok(())
     }
 
@@ -691,91 +452,8 @@ impl SkeinConfig {
 
     /// Whether the model may run anything on this computer.
     pub fn tools_enabled(&self) -> bool {
-        self.read_tool_enabled() || self.view.is_some()
+        self.view.is_some()
     }
-
-    pub fn read_tool_enabled(&self) -> bool {
-        self.tools
-            .as_ref()
-            .and_then(|t| t.read.as_ref())
-            .is_some_and(|r| r.enabled)
-    }
-
-    pub fn validated_pricing_bound(&self) -> Result<Option<ValidatedPricingBound>, String> {
-        match self.route.pricing_bound {
-            Some(ref pb) => Ok(Some(parse_pricing_bound(pb)?)),
-            None => Ok(None),
-        }
-    }
-
-    pub fn validated_cap_picos(&self) -> Result<Option<PicoUsd>, String> {
-        match self.budget {
-            Some(ref b) => Ok(Some(PicoUsd::parse_decimal_str(&b.cap_usd, false)?)),
-            None => Ok(None),
-        }
-    }
-}
-
-fn validate_policy_config(p: &PolicyConfig) -> Result<(), String> {
-    if p.default_action == PolicyAction::Allow {
-        return Err(
-            "invalid_policy: policy.default_action cannot be 'allow' (fail closed; use explicit read_allow)"
-                .to_string(),
-        );
-    }
-    let check_entry = |field: &str, entry: &str, require_abs: bool| -> Result<(), String> {
-        if entry.trim().is_empty()
-            || entry
-                .bytes()
-                .any(|b| b == 0 || b == b'\n' || b == b'\r' || b.is_ascii_control())
-        {
-            return Err(format!(
-                "invalid_policy: malformed pattern in policy.{field}: {entry:?}"
-            ));
-        }
-        let path = Path::new(entry);
-        if require_abs && !path.is_absolute() {
-            return Err(format!(
-                "invalid_policy: policy.{field} must contain absolute paths: {entry:?}"
-            ));
-        }
-        if path.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(format!(
-                "invalid_policy: traversal '..' forbidden in policy.{field}: {entry:?}"
-            ));
-        }
-        Ok(())
-    };
-    for e in &p.read_allow {
-        check_entry("read_allow", e, true)?;
-    }
-    for e in &p.read_ask {
-        check_entry("read_ask", e, false)?;
-    }
-    for e in &p.read_deny {
-        check_entry("read_deny", e, false)?;
-    }
-    for e in &p.hard_deny {
-        check_entry("hard_deny", e, false)?;
-    }
-    Ok(())
-}
-
-fn parse_pricing_bound(pb: &PricingBoundConfig) -> Result<ValidatedPricingBound, String> {
-    let input_picos_per_1m = PicoUsd::parse_decimal_str(&pb.input_usd_per_1m, true)?;
-    let output_picos_per_1m = PicoUsd::parse_decimal_str(&pb.output_usd_per_1m, true)?;
-    let per_request_picos = PicoUsd::parse_decimal_str(&pb.per_request_usd, true)?;
-    if pb.max_prompt_tokens == 0 {
-        return Err("pricing_bound.max_prompt_tokens must be > 0".to_string());
-    }
-    Ok(ValidatedPricingBound {
-        input_picos_per_1m,
-        output_picos_per_1m,
-        per_request_picos,
-        safety_buffer_bps: pb.safety_buffer_bps,
-        prompt_transform_overhead_bps: pb.prompt_transform_overhead_bps,
-        max_prompt_tokens: pb.max_prompt_tokens,
-    })
 }
 
 /// Zero-loss structural visitor verifying no JSON object anywhere in `raw` contains duplicate keys.

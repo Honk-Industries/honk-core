@@ -5,10 +5,9 @@
 //! inference, zero external crates beyond the crate's existing dependencies.
 
 use skein::config::SkeinConfig;
-use skein::durability::snapshot_dir_tree;
 use skein::http_client::parse_usage_and_billing;
-use skein::ledger::{self, OpLedgerState};
-use skein::money::{compute_candidate_max_picos, compute_token_cost_ceil, BillingOutcome, PicoUsd};
+use skein::money::{BillingOutcome, PicoUsd};
+use skein::spend::Spend;
 use skein::engine::{execute, CancelBoundary, Extras, Go, RunOutcome};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
@@ -258,40 +257,6 @@ fn write_config(path: &Path, value: &Value) -> PathBuf {
     path.to_path_buf()
 }
 
-fn capped_config(
-    base_url: &str,
-    ledger_dir: &Path,
-    cap_usd: &str,
-    allow_dispatch: bool,
-    allow_reconcile: bool,
-) -> Value {
-    json!({
-        "route": {
-            "base_url": base_url,
-            "model": "mock-model",
-            "billing": "metered",
-            "timeout_seconds": 10,
-            "max_tokens": 100,
-            "pricing_bound": {
-                "input_usd_per_1m": "1.00",
-                "output_usd_per_1m": "2.00",
-                "per_request_usd": "0.00",
-                "safety_buffer_bps": 1500,
-                "prompt_transform_overhead_bps": 0,
-                "max_prompt_tokens": 131072
-            }
-        },
-        "budget": {
-            "cap_usd": cap_usd,
-            "ledger_dir": ledger_dir.display().to_string()
-        },
-        "authority": {
-            "allow_dispatch": allow_dispatch,
-            "allow_reconcile": allow_reconcile
-        }
-    })
-}
-
 struct CmdResult {
     status: std::process::ExitStatus,
     stdout: String,
@@ -381,6 +346,27 @@ fn copy_dir_tree(src: &Path, dst: &Path) {
     }
 }
 
+fn metered(url: &str) -> Value {
+    json!({"route": {"base_url": url, "model": "mock-model", "billing": "metered", "timeout_seconds": 10}})
+}
+
+/// The same, with a folder commands may read.
+fn with_commands(url: &str, folder: &Path) -> Value {
+    let mut v = metered(url);
+    v["view"] = json!({"read": [folder.canonicalize().unwrap()]});
+    v
+}
+
+fn asks_for(command: &str) -> Value {
+    json!({"provider": "MockProv", "model": "mock-model", "choices": [{"message": {"content": null, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "exec", "arguments": json!({"command": command}).to_string()}}]}}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost": "0.0001"}})
+}
+
+fn spend(thread: &Path) -> Spend {
+    Spend::of(&journal::read(thread).unwrap().0).unwrap()
+}
+
 #[test]
 fn exit_paid_zero_needs_explicit_valid_counts() {
     for u in [
@@ -400,162 +386,50 @@ fn exit_paid_zero_needs_explicit_valid_counts() {
 }
 
 #[test]
-fn exit_unknown_replay_preserves_ledger_bytes() {
-    let dir = TestDir::new("unknown-replay");
-    let cap = PicoUsd::from_picos(100).unwrap();
-    ledger::reserve_atomic(&dir.path, "x", "thread", cap, cap).unwrap();
-    let unknown = BillingOutcome::Unknown {
-        reason: "missing".into(),
-        reported_cost_picos: None,
-    };
-    ledger::settle_idempotent(&dir.path, "x", &unknown).unwrap();
-    let before = fs::read(dir.join("ledger.hlog")).unwrap();
-    ledger::settle_idempotent(&dir.path, "x", &unknown).unwrap();
-    assert!(before == fs::read(dir.join("ledger.hlog")).unwrap());
-    assert_eq!(
-        ledger::inspect_readonly(&dir.path)
-            .unwrap()
-            .unsettled_liability_picos,
-        cap
-    );
-}
-
-#[test]
 fn exit_corrupt_length_cannot_erase_committed_frames() {
     let dir = TestDir::new("bad-length");
-    let cap = PicoUsd::from_picos(100).unwrap();
     let mut w = Journal::open(&dir.path).unwrap();
     for op in ["one", "two"] {
         w.append(Record::say(op.repeat(40))).unwrap();
-        ledger::reserve_atomic(
-            &dir.path,
-            op,
-            "thread",
-            PicoUsd::from_picos(1).unwrap(),
-            cap,
-        )
-        .unwrap();
     }
     drop(w);
-    for (name, field) in [("ledger.hlog", 2), ("journal.hlog", 2)] {
-        let path = dir.join(name);
-        let mut bytes = fs::read(&path).unwrap();
-        let pos = bytes
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| **b == b' ')
-            .nth(field - 1)
-            .unwrap()
-            .0
-            + 1;
-        bytes[pos] = if bytes[pos] == b'9' { b'8' } else { b'9' };
-        fs::write(&path, &bytes).unwrap();
-        let refused = if name == "ledger.hlog" {
-            ledger::recover_ledger(&dir.path).is_err()
-        } else {
-            journal::recover(&dir.path).is_err()
-        };
-        assert!(
-            refused && bytes == fs::read(&path).unwrap(),
-            "{name} must not truncate"
-        );
-    }
+    let path = dir.join("journal.hlog");
+    let mut bytes = fs::read(&path).unwrap();
+    let pos = bytes.iter().enumerate().filter(|(_, b)| **b == b' ').nth(1).unwrap().0 + 1;
+    bytes[pos] = if bytes[pos] == b'9' { b'8' } else { b'9' };
+    fs::write(&path, &bytes).unwrap();
+    assert!(journal::recover(&dir.path).is_err());
+    assert_eq!(bytes, fs::read(&path).unwrap(), "it must not truncate");
 }
 
+/// A cost that cannot be read exactly is unknown. A cost that can is kept, also of a useless reply.
 #[test]
-fn exit_foreign_receipt_cannot_settle_matching_op_id() {
-    use skein::engine::{reconcile_thread_to_ledger, CrashStep};
-    let dir = TestDir::new("foreign-receipt");
-    let mock =
-        MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
-    let ld = dir.join("ledger");
-    let cfg = SkeinConfig::parse_strict_json(
-        &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
-    )
-    .unwrap();
-    let mut foreign = cfg.clone();
-    foreign.budget.as_mut().unwrap().ledger_dir = dir.join("other").display().to_string();
-    let thread = dir.join("foreign");
-    execute_run(&foreign, "same", "hello", Some(&thread), CrashStep::None).unwrap();
-    let reserved = PicoUsd::from_picos(900_000_000).unwrap();
-    ledger::reserve_atomic(&ld, "same", "stateless_no_store", reserved, reserved).unwrap();
-    let before = fs::read(ld.join("ledger.hlog")).unwrap();
-    assert!(reconcile_thread_to_ledger(&cfg, &thread).is_err());
-    assert_eq!(
-        ledger::inspect_readonly(&ld)
-            .unwrap()
-            .in_flight_reserved_picos,
-        reserved
-    );
-    assert!(before == fs::read(ld.join("ledger.hlog")).unwrap());
-}
-
-#[test]
-fn exit_ambiguous_wire_cost_must_not_settle() {
-    let mock = MockServer::start(|_, _| {
-        MockResponse {
-        status: 200,
-        content_type: "application/json".into(),
-        body: br#"{"model":"mock-model","choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#.to_vec(),
-    }
-    });
-    let dir = TestDir::new("wire-cost");
-    let ld = dir.join("ledger");
-    let cfg = SkeinConfig::parse_strict_json(
-        &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
-    )
-    .unwrap();
-    let out =
-        execute_run(&cfg, "x", "hello", None, skein::engine::CrashStep::None).unwrap();
-    assert!(
-        matches!(out.billing, BillingOutcome::Unknown { .. }),
-        "{:?}",
-        out.billing
-    );
-    assert_eq!(
-        ledger::inspect_readonly(&ld)
-            .unwrap()
-            .unsettled_liability_picos,
-        out.candidate_max_picos
-    );
-}
-
-#[test]
-fn exit_incomplete_response_retains_full_reservation_and_known_cost() {
+fn exit_what_a_reply_cost_is_kept_or_unknown_and_never_guessed() {
     let chunk = r#"data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"cost":0.0001}}"#;
-    for raw in [
-        chunk.to_string(),
-        format!("{chunk}\n\ndata: invalid\n\ndata: [DONE]\n"),
-        format!("{chunk}\n\n{chunk}\n\ndata: [DONE]\n"),
-        "data: {\"usage\":{\"cost\":1,\"cost\":0}}\n\ndata: [DONE]\n".to_string(),
-        "data: [DONE]\n".to_string(),
-        String::new(),
+    let odd = r#"{"model":"mock-model","choices":[{"message":{"content":"ok"}}],"usage":{"cost":0.000100000000000000001}}"#;
+    for (stream, raw, known) in [
+        (false, odd.to_string(), false),
+        (true, chunk.to_string(), false),
+        (true, format!("{chunk}\n\ndata: invalid\n\ndata: [DONE]\n"), false),
+        (true, format!("{chunk}\n\n{chunk}\n\ndata: [DONE]\n"), false),
+        (true, "data: {\"usage\":{\"cost\":1,\"cost\":0}}\n\ndata: [DONE]\n".to_string(), false),
+        (true, "data: [DONE]\n".to_string(), false),
+        (false, r#"{"usage":{"cost":0.0001}}"#.to_string(), true),
     ] {
-        let complete = raw.is_empty();
-        let dir = TestDir::new("partial-response");
-        let ld = dir.join("ledger");
-        let mock = MockServer::start(move |_, _| {
-            if raw.is_empty() {
-                MockResponse::json(200, json!({"usage":{"cost":0.0001}}))
-            } else {
-                MockResponse::sse(raw.clone())
-            }
+        let dir = TestDir::new("wire-cost");
+        let body = raw.clone();
+        let mock = MockServer::start(move |_, _| MockResponse {
+            status: 200,
+            content_type: if stream { "text/event-stream" } else { "application/json" }.into(),
+            body: body.clone().into_bytes(),
         });
-        let mut cfg = SkeinConfig::parse_strict_json(
-            &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
-        )
-        .unwrap();
-        cfg.route.stream = true;
-        let result =
-            execute_run(&cfg, "x", "hello", None, skein::engine::CrashStep::None);
-        assert!(result.is_err(), "{result:?}");
-        let sum = ledger::inspect_readonly(&ld).unwrap();
-        if complete {
-            // The reply is useless, but its cost is real: keep it (`I-6`).
-            assert_eq!(sum.settled_picos.as_picos(), 100_000_000);
-        } else {
-            assert_eq!(sum.unsettled_liability_picos, sum.ops["x"].candidate_max_picos);
-        }
+        let mut cfg = SkeinConfig::parse_strict_json(&metered(&mock.base_url()).to_string()).unwrap();
+        cfg.route.stream = stream;
+        let thread = dir.join("thread");
+        let done = execute_run(&cfg, "x", "hello", Some(&thread), skein::engine::CrashStep::None);
+        assert_eq!(done.is_ok(), raw == odd, "{raw}: {done:?}");
+        let s = spend(&thread);
+        assert_eq!((s.settled.as_picos(), s.unknown), if known { (100_000_000, 0) } else { (0, 1) }, "{raw}");
         assert_eq!(mock.request_count(), 1);
     }
 }
@@ -567,7 +441,7 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
     let mock =
         MockServer::start(|_, _| MockResponse::json(200, chat_json("MockProv", "ok", "0.0001")));
     let cfg = SkeinConfig::parse_strict_json(
-        &capped_config(&mock.base_url(), &dir.join("ledger"), "1.00", true, true).to_string(),
+        &metered(&mock.base_url()).to_string(),
     )
     .unwrap();
     let thread = dir.join("thread");
@@ -600,98 +474,13 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
 }
 
 #[test]
-fn exit_reservation_summary_matches_replay() {
-    let dir = TestDir::new("summary");
-    let cap = PicoUsd::from_picos(100).unwrap();
-    let result = ledger::reserve_atomic(&dir.path, "op", "thread", cap, cap).unwrap();
-    let replay = ledger::inspect_readonly(&dir.path).unwrap();
-    assert_eq!(result.ops, replay.ops);
-}
-
-#[test]
-fn exit_unverified_receipt_is_not_reported_as_settled() {
-    use skein::engine::{reconcile_thread_to_ledger, CrashStep};
-    for escaped in [false, true] {
-        let dir = TestDir::new("unknown-receipt");
-        let mock = MockServer::start(move |_, _| {
-            let mut body = chat_json("Other", "ok", "0.0001");
-            if !escaped {
-                body["usage"]["cost"] = Value::Null;
-            }
-            MockResponse::json(200, body)
-        });
-        let ld = dir.join("ledger");
-        let mut cfg = SkeinConfig::parse_strict_json(
-            &capped_config(&mock.base_url(), &ld, "1.00", true, true).to_string(),
-        )
-        .unwrap();
-        if escaped {
-            cfg.route.expected_response_provider = Some("Pinned".into());
-        }
-        let thread = dir.join("thread");
-        let res = execute_run(&cfg, "x", "hello", Some(&thread), CrashStep::None);
-        assert_eq!(res.is_err(), escaped);
-        let report = reconcile_thread_to_ledger(&cfg, &thread).unwrap();
-        assert_eq!(report.unsettled_from_receipts, ["x"]);
-        assert!(
-            report.settled_from_receipts.is_empty() && report.already_settled_idempotent.is_empty()
-        );
-        let sum = ledger::inspect_readonly(&ld).unwrap();
-        assert_eq!(
-            sum.unsettled_liability_picos,
-            sum.ops["x"].candidate_max_picos
-        );
-    }
-}
-
-#[test]
-fn exit_paid_strict_zero_reservation_denied() {
-    let dir = TestDir::new("zero-bound");
-    let mut cfg = capped_config(
-        "http://127.0.0.1:1/v1",
-        &dir.join("ledger"),
-        "0.000000000001",
-        true,
-        true,
-    );
-    cfg["route"]["pricing_bound"]["input_usd_per_1m"] = json!("0");
-    cfg["route"]["pricing_bound"]["output_usd_per_1m"] = json!("0");
-    assert!(SkeinConfig::parse_strict_json(&cfg.to_string()).is_err());
-}
-
-#[test]
-fn exit_reconcile_refuses_active_writer() {
-    let dir = TestDir::new("active-writer");
-    let cfg = SkeinConfig::parse_strict_json(
-        &capped_config(
-            "http://127.0.0.1:1/v1",
-            &dir.join("ledger"),
-            "1.00",
-            true,
-            true,
-        )
-        .to_string(),
-    )
-    .unwrap();
-    let thread = dir.join("thread");
-    let _writer = Journal::open(&thread).unwrap();
-    let err = skein::engine::reconcile_thread_to_ledger(&cfg, &thread).unwrap_err();
-    assert!(err.contains("writer_locked"), "{err}");
-    assert!(!dir.join("ledger").exists());
-}
-
-#[test]
 fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     use std::os::unix::process::ExitStatusExt;
     let dir = TestDir::new("restored-uncertain");
     let mock = MockServer::start(|_, _| {
         MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
     });
-    let ledger = dir.join("ledger");
-    let cfg = write_config(
-        &dir.join("config.json"),
-        &capped_config(&mock.base_url(), &ledger, "1.00", true, true),
-    );
+    let cfg = write_config(&dir.join("config.json"), &metered(&mock.base_url()));
     let cfg_s = cfg.to_str().unwrap();
     let original = dir.join("thread");
     let backup = dir.join("backup");
@@ -727,13 +516,6 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
     assert_eq!(killed.status.signal(), Some(9));
     assert_eq!(mock.request_count(), 2, "original dispatched once before SIGKILL");
 
-    let sum = ledger::inspect_readonly(&ledger).unwrap();
-    assert_eq!(sum.ops.len(), 2);
-    assert_eq!(
-        sum.ops.get("op1").unwrap().state,
-        OpLedgerState::InFlightReserved
-    );
-
     let restored = dir.join("restored");
     copy_dir_tree(&backup, &restored);
     let stale = run_skein(&[
@@ -754,186 +536,15 @@ fn exit_restored_backup_cannot_dispatch_after_original_uncertain_effect() {
         stale.stderr
     );
     assert_eq!(mock.request_count(), 2, "restored copy must not create a third POST");
-    let sum_after = ledger::inspect_readonly(&ledger).unwrap();
-    assert_eq!(sum_after.ops.len(), 2);
-    assert_eq!(
-        sum_after.ops.get("op1").unwrap().state,
-        OpLedgerState::InFlightReserved
-    );
-}
-
-#[test]
-fn exit_overrun_is_durable_breach_preserves_exposure_and_blocks_spend() {
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("MockProv", "ok", "0.000100"))
-    });
-    let dir = TestDir::new("overrun");
-    let ld = dir.join("ledger");
-    let cfg_json = json!({
-        "route": {
-            "base_url": mock.base_url(),
-            "model": "mock-model",
-            "billing": "metered",
-            "timeout_seconds": 10,
-            "max_tokens": 10,
-            "pricing_bound": {
-                "input_usd_per_1m": "0.00",
-                "output_usd_per_1m": "2.00",
-                "per_request_usd": "0.00",
-                "safety_buffer_bps": 0,
-                "prompt_transform_overhead_bps": 0,
-                "max_prompt_tokens": 131072
-            }
-        },
-        "budget": {
-            "cap_usd": "0.000020",
-            "ledger_dir": ld.display().to_string()
-        },
-        "authority": {"allow_dispatch": true, "allow_reconcile": true}
-    });
-    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let out = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
-        .unwrap_err();
-    assert!(out.contains("accounting_breach"), "{out}");
-    let sum = ledger::inspect_readonly(&ld).unwrap();
-    let rec = sum.ops.get("x").unwrap();
-    assert_eq!(rec.state, OpLedgerState::AccountingBreach);
-    assert_eq!(rec.settled_picos.unwrap().as_picos(), 100_000_000);
-    assert_eq!(rec.reported_picos.unwrap().as_picos(), 100_000_000);
-    assert_eq!(sum.accounting_breach_picos.as_picos(), 100_000_000);
-    assert_eq!(sum.total_committed_picos.as_picos(), 100_000_000);
-    let next = execute_run(&cfg, "y", "hi", None, skein::engine::CrashStep::None)
-        .unwrap_err();
-    assert!(next.contains("budget_cap_exceeded"), "the breach counts against the cap: {next}");
-    assert_eq!(mock.request_count(), 1);
-}
-
-#[test]
-fn exit_excessive_reported_cost_preserves_actual_exposure() {
-    let mock = MockServer::start(|_, _| {
-        MockResponse::json(200, chat_json("MockProv", "ok", "0.010000"))
-    });
-    let dir = TestDir::new("excessive-exposure");
-    let ld = dir.join("ledger");
-    let cfg_json = json!({
-        "route": {
-            "base_url": mock.base_url(),
-            "model": "mock-model",
-            "billing": "metered",
-            "timeout_seconds": 10,
-            "max_tokens": 10,
-            "pricing_bound": {
-                "input_usd_per_1m": "0.00",
-                "output_usd_per_1m": "2.00",
-                "per_request_usd": "0.00",
-                "safety_buffer_bps": 0,
-                "prompt_transform_overhead_bps": 0,
-                "max_prompt_tokens": 131072
-            }
-        },
-        "budget": {
-            "cap_usd": "0.000020",
-            "ledger_dir": ld.display().to_string()
-        },
-        "authority": {"allow_dispatch": true, "allow_reconcile": true}
-    });
-    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
-        .unwrap_err();
-    assert!(err.contains("accounting_breach"), "{err}");
-    let sum = ledger::inspect_readonly(&ld).unwrap();
-    let rec = sum.ops.get("x").unwrap();
-    assert_eq!(rec.state, OpLedgerState::AccountingBreach);
-    assert_eq!(rec.reported_picos.unwrap().as_picos(), 10_000_000_000);
-    assert_eq!(sum.accounting_breach_picos.as_picos(), 10_000_000_000);
-    assert_eq!(mock.request_count(), 1);
-}
-
-#[test]
-fn exit_live_strict_cap_is_refused_and_prompt_bound_violation_is_breach() {
-    let mut live = json!({
-        "route": {
-            "base_url": "https://openrouter.ai/api/v1",
-            "model": "m", "billing": "metered",
-            "max_tokens": 10,
-            "pricing_bound": {
-                "input_usd_per_1m": "1.00",
-                "output_usd_per_1m": "2.00",
-                "per_request_usd": "0.00",
-                "safety_buffer_bps": 0,
-                "prompt_transform_overhead_bps": 0,
-                "max_prompt_tokens": 131072
-            }
-        },
-        "budget": {"cap_usd": "1.00", "ledger_dir": "/tmp/skein-live-unused"}
-    });
-    for url in [
-        "https://openrouter.ai/api/v1",
-        "https://127.0.0.1:443@openrouter.ai/api/v1",
-        "http://127.0.0.1:8080@evil.example/v1",
-        "https://localhost:9@evil.example/v1",
-        "http://127.0.0.1:notaport/v1",
-    ] {
-        live["route"]["base_url"] = json!(url);
-        let err = SkeinConfig::parse_strict_json(&live.to_string()).unwrap_err();
-        assert!(
-            err.contains("strict_budget_unavailable_for_live_route"),
-            "{url}: {err}"
-        );
-    }
-
-    let mock = MockServer::start(|_, _| {
-        let mut body = chat_json("MockProv", "ok", "0.000001");
-        body["usage"]["prompt_tokens"] = json!(120);
-        MockResponse::json(200, body)
-    });
-    let dir = TestDir::new("transform-bound");
-    let ld = dir.join("ledger");
-    let cfg_json = json!({
-        "route": {
-            "base_url": mock.base_url(),
-            "model": "mock-model",
-            "billing": "metered",
-            "timeout_seconds": 10,
-            "max_tokens": 10,
-            "pricing_bound": {
-                "input_usd_per_1m": "0.00",
-                "output_usd_per_1m": "2.00",
-                "per_request_usd": "0.00",
-                "safety_buffer_bps": 0,
-                "prompt_transform_overhead_bps": 0,
-                "max_prompt_tokens": 131072
-            }
-        },
-        "budget": {"cap_usd": "0.000020", "ledger_dir": ld.display().to_string()},
-        "authority": {"allow_dispatch": true, "allow_reconcile": true}
-    });
-    let cfg = SkeinConfig::parse_strict_json(&cfg_json.to_string()).unwrap();
-    let err = execute_run(&cfg, "x", "hi", None, skein::engine::CrashStep::None)
-        .unwrap_err();
-    assert!(err.contains("accounting_breach"), "{err}");
-    let sum = ledger::inspect_readonly(&ld).unwrap();
-    assert_eq!(
-        sum.ops.get("x").unwrap().state,
-        OpLedgerState::AccountingBreach
-    );
-    assert!(mock.request_count() == 1);
+    assert_eq!(spend(&original).unknown, 1, "the original keeps what is in doubt");
 }
 
 fn entries_in(dir: &Path) -> usize {
     fs::read_dir(dir).unwrap().count()
 }
 
-/// Candidate max reservation for the capped test config with prompt `"hi"`:
-/// role("user"=4) + content("hi"=2) + 16 = 22 bytes -> 22 + 64 = 86 prompt tokens (1 tok/byte BPE bound).
-/// 86 prompt tokens * $1.00/1M + 100 completion tokens * $2.00/1M = 286,000,000 picos,
-/// plus 1500 bps safety buffer = 328,900,000 picos (exact).
-const EXPECTED_CANDIDATE_PICOS: i128 = 328_900_000;
-const CAP_350M: i128 = 350_000_000;
-const SETTLED_COST_PICOS: i128 = 100_000_000;
-
 // ---------------------------------------------------------------------------
-// 1. B5 exact PicoUsd conservation, ceiling rounding, billing classification.
+// 1. B5 exact PicoUsd conservation, billing classification.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -964,70 +575,6 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     );
     assert!(PicoUsd::parse_decimal_str("-0.01", false).is_err());
     assert!(PicoUsd::parse_decimal_str("NaN", false).is_err());
-
-    // Conservative upward ceiling rounding on token cost and candidate max.
-    let one_pico = PicoUsd::from_picos(1).unwrap();
-    let zero = PicoUsd::ZERO;
-    assert_eq!(compute_token_cost_ceil(0, one_pico).unwrap().as_picos(), 0);
-    assert_eq!(compute_token_cost_ceil(1, one_pico).unwrap().as_picos(), 1);
-    assert_eq!(
-        compute_token_cost_ceil(1_000_000, one_pico)
-            .unwrap()
-            .as_picos(),
-        1
-    );
-    assert_eq!(
-        compute_token_cost_ceil(1_000_001, one_pico)
-            .unwrap()
-            .as_picos(),
-        2,
-        "must round upward whenever any fractional pico remains"
-    );
-    assert_eq!(compute_token_cost_ceil(3, one_pico).unwrap().as_picos(), 1);
-
-    assert_eq!(
-        compute_candidate_max_picos(0, 0, zero, zero, zero, 0)
-            .unwrap()
-            .as_picos(),
-        0
-    );
-    // 1 prompt token at 1 pico/1M + 1 completion token at 1 pico/1M = 1 + 1 = 2 picos.
-    assert_eq!(
-        compute_candidate_max_picos(1, 1, one_pico, one_pico, zero, 0)
-            .unwrap()
-            .as_picos(),
-        2
-    );
-    // 1 bps buffer over 2 picos: ceil(2 * 10001 / 10000) = 3.
-    assert_eq!(
-        compute_candidate_max_picos(1, 1, one_pico, one_pico, zero, 1)
-            .unwrap()
-            .as_picos(),
-        3
-    );
-    // Base 3 picos with 1 bps: ceil(3 * 10001 / 10000) = ceil(3.0003) = 4.
-    assert_eq!(
-        compute_candidate_max_picos(1, 1, one_pico, one_pico, one_pico, 1)
-            .unwrap()
-            .as_picos(),
-        4
-    );
-    // Exact multiples must not be spuriously rounded up.
-    let fee_10k = PicoUsd::from_picos(10_000).unwrap();
-    assert_eq!(
-        compute_candidate_max_picos(0, 0, zero, zero, fee_10k, 100)
-            .unwrap()
-            .as_picos(),
-        10_100
-    );
-    // Non-multiple with buffer must round up: ceil(10001 * 10100 / 10000) = 10102.
-    let fee_10001 = PicoUsd::from_picos(10_001).unwrap();
-    assert_eq!(
-        compute_candidate_max_picos(0, 0, zero, zero, fee_10001, 100)
-            .unwrap()
-            .as_picos(),
-        10_102
-    );
 
     // Billing classification matrix.
     // VerifiedZero: free/local route.
@@ -1218,810 +765,147 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
 }
 
 // ---------------------------------------------------------------------------
-// 2. B3 real SIGKILL crash matrix across every crash step.
+// 2. Real SIGKILL and SIGTERM at every step.
 // ---------------------------------------------------------------------------
 
+/// Killed between any two steps, the record says what is known, nothing is sent or run again by
+/// itself, and the thread goes on.
 #[test]
-fn test_b3_six_step_real_sigkill_crash_matrix() {
+fn test_real_sigkill_crash_matrix() {
     use std::os::unix::process::ExitStatusExt;
-
-    let assert_sigkill = |res: &CmdResult, step: &str| {
-        assert!(
-            res.status.code().is_none(),
-            "{step}: expected signal termination, code={:?} stderr={}",
-            res.status.code(),
-            res.stderr
-        );
-        assert_eq!(res.status.signal(), Some(9), "{step}: expected SIGKILL (9)");
+    let run = |cfg: &Path, thread: &Path, op: &str, more: &[&str]| {
+        let all = [&["run", "--config", cfg.to_str().unwrap(), "--prompt", "hi", "--op-id", op, "--thread", thread.to_str().unwrap()], more].concat();
+        run_skein(&all)
     };
-
-    // The follow-up goes through, the interrupted call stays unknown, and its money stays held.
-    let assert_continues = |res: &CmdResult, step: &str, thread: &Path, ledger: &Path, op: &str| {
-        assert!(res.status.success(), "{step}: follow-up must continue: {}", res.stderr);
-        let (_, open, _) = inspect_thread_clean(thread);
-        assert_eq!(open, [op], "{step}");
-        if let Some(rec) = ledger::inspect_readonly(ledger).unwrap().ops.get(op) {
-            assert_eq!(rec.state, OpLedgerState::InFlightReserved, "{step}");
+    // The step, whether commands are used, what had been sent, what is in doubt, and what is on record.
+    let one = ["open", "say", "model_intent"];
+    let two = [&one[..], &["model_receipt", "tool_intent"]].concat();
+    for (step, commands, sent, doubt, known) in [
+        ("after_intent_before_dispatch", false, 0, Some("op"), &one[..]),
+        ("after_dispatch_before_receipt", false, 1, Some("op"), &one[..]),
+        ("after_receipt", false, 1, None, &two[..4]),
+        ("after_tool_intent_before_exec", true, 1, Some("op-t1"), &two[..]),
+        ("after_tool_exec_before_receipt", true, 1, Some("op-t1"), &two[..]),
+    ] {
+        if commands && !cfg!(target_os = "macos") {
+            continue;
         }
-    };
-
-    let crash_run = |cfg: &Path, thread: &Path, op_id: &str, step: &str| -> CmdResult {
-        let cfg_s = cfg.to_str().unwrap();
-        let thread_s = thread.to_str().unwrap();
-        run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            op_id,
-            "--thread",
-            thread_s,
-            "--crash-step",
-            step,
-        ])
-    };
-
-    // --- Step pair 1->2: after_intent_before_reserve ---
-    {
-        let root = TestDir::new("crash-intent");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
+        let root = TestDir::new("crash");
+        let (thread, folder) = (root.join("thread"), root.join("folder"));
+        fs::create_dir(&folder).unwrap();
+        let mock = MockServer::start(move |_, n| {
+            MockResponse::json(200, if commands && n == 0 { asks_for("echo ran") } else { chat_json("MockProv", "ok", "0.0001") })
         });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
-        );
-        let res = crash_run(
-            &cfg,
-            &thread_dir,
-            "op-intent",
-            "after_intent_before_reserve",
-        );
-        assert_sigkill(&res, "after_intent_before_reserve");
-        assert_eq!(
-            mock.request_count(),
-            0,
-            "no request before reserve/dispatch"
-        );
+        let cfg = if commands { with_commands(&mock.base_url(), &folder) } else { metered(&mock.base_url()) };
+        let cfg = write_config(&root.join("config.json"), &cfg);
 
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(sum.total_committed_picos, PicoUsd::ZERO);
-        assert_eq!(sum.entry_count, 0);
-        assert!(sum.ops.is_empty());
+        let killed = run(&cfg, &thread, "op", &["--crash-step", step]);
+        assert_eq!((killed.status.code(), killed.status.signal()), (None, Some(9)), "{step}: {}", killed.stderr);
+        assert_eq!(mock.request_count(), sent, "{step}");
+        let (_, open, kinds) = inspect_thread_clean(&thread);
+        assert_eq!((open.first().map(String::as_str), kinds.as_slice()), (doubt, known), "{step}");
+        let s = spend(&thread);
+        assert_eq!(s.unknown > 0, doubt == Some("op"), "{step}: a request in doubt is never free");
 
-        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, ["open", "say", "model_intent"]);
-        assert_eq!(unresolved, vec!["op-intent".to_string()]);
-
-        let follow = run_skein(&[
-            "run",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-intent-follow",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert_continues(&follow, "after_intent_before_reserve", &thread_dir, &ledger_dir, "op-intent");
-        assert_eq!(mock.request_count(), 1, "only the follow-up is sent");
-    }
-
-    // --- Step pair 2->3: after_reserve_before_dispatch ---
-    {
-        let root = TestDir::new("crash-reserve");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
-        );
-        let res = crash_run(
-            &cfg,
-            &thread_dir,
-            "op-reserve",
-            "after_reserve_before_dispatch",
-        );
-        assert_sigkill(&res, "after_reserve_before_dispatch");
-        assert_eq!(mock.request_count(), 0, "mock must see 0 requests");
-
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec = sum.ops.get("op-reserve").expect("reserved op present");
-        assert_eq!(rec.state, OpLedgerState::InFlightReserved);
-        assert_eq!(rec.candidate_max_picos.as_picos(), EXPECTED_CANDIDATE_PICOS);
-        assert_eq!(
-            sum.in_flight_reserved_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-        assert_eq!(
-            sum.total_committed_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-
-        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, ["open", "say", "model_intent"]);
-        assert_eq!(unresolved, vec!["op-reserve".to_string()]);
-
-        let follow = run_skein(&[
-            "run",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-reserve-follow",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert_continues(&follow, "after_reserve_before_dispatch", &thread_dir, &ledger_dir, "op-reserve");
-        assert_eq!(mock.request_count(), 1, "only the follow-up is sent");
-    }
-
-    // --- Step pair 3->4: after_dispatch_before_receipt ---
-    {
-        let root = TestDir::new("crash-dispatch");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
-        );
-        let res = crash_run(
-            &cfg,
-            &thread_dir,
-            "op-dispatch",
-            "after_dispatch_before_receipt",
-        );
-        assert_sigkill(&res, "after_dispatch_before_receipt");
-        assert_eq!(mock.request_count(), 1, "mock must see exactly 1 request");
-
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec = sum.ops.get("op-dispatch").expect("reserved op present");
-        assert_eq!(rec.state, OpLedgerState::InFlightReserved);
-        assert_eq!(rec.candidate_max_picos.as_picos(), EXPECTED_CANDIDATE_PICOS);
-        assert_eq!(
-            sum.in_flight_reserved_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-
-        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert_eq!(kinds, ["open", "say", "model_intent"]);
-        assert_eq!(unresolved, vec!["op-dispatch".to_string()]);
-
-        let follow = run_skein(&[
-            "run",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-dispatch-follow",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert_continues(&follow, "after_dispatch_before_receipt", &thread_dir, &ledger_dir, "op-dispatch");
-        assert_eq!(mock.request_count(), 2, "one follow-up; the lost call is never resent");
-    }
-
-    // --- Step pair 4->5/5->6: after_receipt_before_settle + idempotent reconcile ---
-    {
-        let root = TestDir::new("crash-receipt");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "1.00", true, true),
-        );
-        let res = crash_run(
-            &cfg,
-            &thread_dir,
-            "op-receipt",
-            "after_receipt_before_settle",
-        );
-        assert_sigkill(&res, "after_receipt_before_settle");
-        assert_eq!(mock.request_count(), 1);
-
-        // Durable receipt exists in thread store while ledger is still InFlightReserved.
-        let (_, unresolved, kinds) = inspect_thread_clean(&thread_dir);
-        assert!(unresolved.is_empty());
-        assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
-
-        let sum_before = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec_before = sum_before.ops.get("op-receipt").unwrap();
-        assert_eq!(rec_before.state, OpLedgerState::InFlightReserved);
-        assert_eq!(
-            sum_before.in_flight_reserved_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-
-        // First reconcile settles WITHOUT redispatching and releases verified surplus.
-        let rec1 = run_skein(&[
-            "ledger",
-            "reconcile",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(rec1.status.success(), "reconcile failed: {}", rec1.stderr);
-        let v1: Value = serde_json::from_str(&rec1.stdout).unwrap();
-        assert_eq!(v1["settled_from_receipts"], json!(["op-receipt"]));
-        assert_eq!(v1["already_settled_idempotent"], json!([]));
-        assert_eq!(v1["uncertain_intents_without_receipt"], json!([]));
-        assert_eq!(mock.request_count(), 1, "reconcile must not redispatch");
-
-        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec_after = sum_after.ops.get("op-receipt").unwrap();
-        assert_eq!(rec_after.state, OpLedgerState::Settled);
-        assert_eq!(
-            rec_after.settled_picos,
-            Some(PicoUsd::from_picos(SETTLED_COST_PICOS).unwrap())
-        );
-        assert_eq!(sum_after.in_flight_reserved_picos, PicoUsd::ZERO);
-        assert_eq!(sum_after.unsettled_liability_picos, PicoUsd::ZERO);
-        assert_eq!(sum_after.settled_picos.as_picos(), SETTLED_COST_PICOS);
-        assert_eq!(
-            sum_after.total_committed_picos.as_picos(),
-            SETTLED_COST_PICOS,
-            "verified surplus (candidate_max - settled) must be released"
-        );
-        let entries_after_first = sum_after.entry_count;
-        assert_eq!(entries_after_first, 2, "reserve + settle frames");
-
-        let status = run_skein(&[
-            "ledger",
-            "status",
-            "--ledger",
-            ledger_dir.to_str().unwrap(),
-            "--cap-usd",
-            "1.00",
-        ]);
-        assert!(
-            status.status.success(),
-            "ledger status failed: {}",
-            status.stderr
-        );
-        let sv: Value = serde_json::from_str(&status.stdout).unwrap();
-        assert_eq!(sv["settled_usd"], json!("0.0001"));
-        assert_eq!(sv["in_flight_reserved_usd"], json!("0.00"));
-        assert_eq!(sv["unsettled_liability_usd"], json!("0.00"));
-        assert_eq!(sv["written_off_liability_usd"], json!("0.00"));
-        assert_eq!(sv["total_committed_usd"], json!("0.0001"));
-        assert_eq!(sv["remaining_under_cap_usd"], json!("0.9999"));
-
-        // Second reconcile is idempotent.
-        let rec2 = run_skein(&[
-            "ledger",
-            "reconcile",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(
-            rec2.status.success(),
-            "second reconcile failed: {}",
-            rec2.stderr
-        );
-        let v2: Value = serde_json::from_str(&rec2.stdout).unwrap();
-        assert_eq!(v2["settled_from_receipts"], json!([]));
-        assert_eq!(v2["already_settled_idempotent"], json!(["op-receipt"]));
-        assert_eq!(mock.request_count(), 1);
-
-        let sum_final = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(
-            sum_final.entry_count, entries_after_first,
-            "idempotent reconcile must not append ledger frames"
-        );
-        assert_eq!(sum_final.settled_picos.as_picos(), SETTLED_COST_PICOS);
+        let next = run(&cfg, &thread, "next", &[]);
+        assert!(next.status.success(), "{step}: {}", next.stderr);
+        assert_eq!(mock.request_count(), sent + 1, "{step}: only the new message is sent");
+        let (_, open, kinds) = inspect_thread_clean(&thread);
+        assert_eq!(open.first().map(String::as_str), doubt, "{step}: history keeps what is in doubt");
+        assert_eq!(kinds.iter().filter(|k| **k == "tool_intent").count(), usize::from(commands), "{step}: never run again");
+        if commands {
+            let told = String::from_utf8_lossy(&mock.requests()[1].body).into_owned();
+            assert!(told.contains("outcome_unknown"), "{told}");
+        }
     }
 }
 
-// ---------------------------------------------------------------------------
-// 3. B3 concurrency, backup authority, revocation, write-off, --no-store cap.
-// ---------------------------------------------------------------------------
-
+/// A SIGTERM during a request lets it end, and stops before the command it asks for.
+#[cfg(target_os = "macos")]
 #[test]
-fn test_b3_concurrent_cap_enforcement_backup_authority_and_writeoff() {
-    // --- Concurrent reservation under a cap that allows only 1 reservation ---
-    {
-        let root = TestDir::new("concurrent-cap");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
-        );
-        let td1 = root.join("thread1");
-        let td2 = root.join("thread2");
-        let cfg_s = cfg.to_str().unwrap().to_string();
-        let td1_s = td1.to_str().unwrap().to_string();
-        let td2_s = td2.to_str().unwrap().to_string();
-
-        let child1 = skein_cmd(&[
-            "run",
-            "--config",
-            &cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-conc-1",
-            "--thread",
-            &td1_s,
-        ])
-        .spawn()
-        .unwrap();
-        let child2 = skein_cmd(&[
-            "run",
-            "--config",
-            &cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-conc-2",
-            "--thread",
-            &td2_s,
-        ])
-        .spawn()
-        .unwrap();
-        let out1 = output_to_result(child1.wait_with_output().unwrap());
-        let out2 = output_to_result(child2.wait_with_output().unwrap());
-
-        let successes = [&out1, &out2].iter().filter(|r| r.status.success()).count();
-        assert_eq!(successes, 1, "exactly one concurrent run may succeed");
-        let failure = if out1.status.success() { &out2 } else { &out1 };
-        assert!(
-            failure.stderr.contains("budget_cap_exceeded"),
-            "loser stderr missing budget_cap_exceeded: {}",
-            failure.stderr
-        );
-        assert_eq!(mock.request_count(), 1, "only the winner dispatched");
-
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(sum.ops.len(), 1);
-        assert_eq!(sum.settled_picos.as_picos(), SETTLED_COST_PICOS);
-        assert_eq!(sum.in_flight_reserved_picos, PicoUsd::ZERO);
-        assert!(sum.total_committed_picos.as_picos() <= CAP_350M);
+fn a_stop_waits_for_a_boundary_and_leaves_nothing_in_doubt() {
+    let root = TestDir::new("boundary");
+    let (thread, folder) = (root.join("thread"), root.join("folder"));
+    fs::create_dir(&folder).unwrap();
+    let (go, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let mock = MockServer::start(move |_, _| {
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        MockResponse::json(200, asks_for("echo ran"))
+    });
+    let cfg = write_config(&root.join("config.json"), &with_commands(&mock.base_url(), &folder));
+    let args = |thread: &Path, more: &[&str]| -> Vec<String> {
+        let all = [&["run", "--config", cfg.to_str().unwrap(), "--prompt", "hi", "--thread", thread.to_str().unwrap()], more].concat();
+        all.into_iter().map(String::from).collect()
+    };
+    let words = args(&thread, &[]);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let child = skein_cmd(&words).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    while mock.request_count() == 0 {
+        thread::sleep(Duration::from_millis(5));
     }
+    assert_eq!(unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) }, 0);
+    thread::sleep(Duration::from_millis(50));
+    go.send(()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && said.contains("cancelled_at_safe_boundary:before_tool_exec"), "{said}");
+    let (_, open, kinds) = inspect_thread_clean(&thread);
+    assert!(open.is_empty());
+    assert_eq!(kinds, ["open", "say", "model_intent", "model_receipt"]);
+    assert_eq!((spend(&thread).settled.as_picos(), mock.request_count()), (100_000_000, 1));
 
-    // --- Restored older thread backup cannot exceed cap or reuse reserved op_id ---
-    {
-        let root = TestDir::new("backup-authority");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.0005", true, true),
-        );
-        let thread_a = root.join("thread_a");
-        let backup = root.join("backup");
-        // Under another home, so that only the shared ledger can notice the copy.
-        let thread_b = root.join("other-home/thread_b");
-        let cfg_s = cfg.to_str().unwrap();
+    // Before the first request nothing is left behind at all.
+    let never = root.join("never");
+    let words = args(&never, &["--cancel-at", "before_first_request"]);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert!(!run_skein(&words).status.success() && !never.exists());
+    assert_eq!(mock.request_count(), 1);
+}
 
-        // Turn op0 succeeds in thread A (settled $0.0001), then back up A.
-        let r0 = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-backup-0",
-            "--thread",
-            thread_a.to_str().unwrap(),
-        ]);
-        assert!(r0.status.success(), "op0 failed: {}", r0.stderr);
-        assert_eq!(mock.request_count(), 1);
-        copy_dir_tree(&thread_a, &backup);
-
-        // Turn op1 succeeds in thread A (settled $0.0002 total, remaining $0.00015).
-        let r1 = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-backup-1",
-            "--thread",
-            thread_a.to_str().unwrap(),
-        ]);
-        assert!(r1.status.success(), "op1 failed: {}", r1.stderr);
-        assert_eq!(mock.request_count(), 2);
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(sum.settled_picos.as_picos(), 2 * SETTLED_COST_PICOS);
-
-        // Restore the older backup (knows only op0) into thread B.
-        copy_dir_tree(&backup, &thread_b);
-
-        // Restored copy is detached from current ledger lineage: refuse even with ample budget.
-        let stale = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-backup-stale",
-            "--thread",
-            thread_b.to_str().unwrap(),
-        ]);
-        assert!(!stale.status.success(), "stale restored thread must be refused");
-        assert!(
-            stale.stderr.contains("stale_or_detached_thread"),
-            "expected stale_or_detached_thread, got: {}",
-            stale.stderr
-        );
-        assert_eq!(mock.request_count(), 2, "stale copy must not dispatch");
-
-        // Fresh independent thread cannot reuse an already-reserved ledger op_id.
-        let thread_c = root.join("thread_c");
-        let dup_a = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-backup-1",
-            "--thread",
-            thread_c.to_str().unwrap(),
-        ]);
-        assert!(!dup_a.status.success(), "duplicate op_id must be refused");
-        assert!(
-            dup_a.stderr.contains("duplicate reservation rejected"),
-            "expected duplicate reservation error, got: {}",
-            dup_a.stderr
-        );
-
-        // Current thread still cannot exceed the unchanged cap (remaining $0.00015 < candidate).
-        let over_a = run_skein(&[
-            "run",
-            "--config",
-            cfg_s,
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-backup-2",
-            "--thread",
-            thread_a.to_str().unwrap(),
-        ]);
-        assert!(!over_a.status.success(), "cap must be enforced");
-        assert!(
-            over_a.stderr.contains("budget_cap_exceeded"),
-            "expected budget_cap_exceeded, got: {}",
-            over_a.stderr
-        );
-        assert_eq!(mock.request_count(), 2, "rejected ops must not dispatch");
-
-        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(sum_after.ops.len(), 2);
-        assert_eq!(sum_after.settled_picos.as_picos(), 2 * SETTLED_COST_PICOS);
+/// The reply never came. That is on record, its cost is unknown, and the thread can go on.
+#[test]
+fn a_lost_connection_is_a_receipt_with_an_unknown_cost() {
+    let root = TestDir::new("lost");
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", gone.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let mut s = gone.accept().unwrap().0;
+            read_http_request(&mut s).unwrap();
+        }
+    });
+    let cfg = SkeinConfig::parse_strict_json(&metered(&url).to_string()).unwrap();
+    let thread = root.join("thread");
+    for op in ["one", "two"] {
+        let e = execute_run(&cfg, op, "hi", Some(&thread), skein::engine::CrashStep::None).unwrap_err();
+        assert!(e.contains("http_transport_error"), "{e}");
     }
+    server.join().unwrap();
+    let (t, _) = journal::read(&thread).unwrap();
+    assert!(t.open_effects().is_empty());
+    assert!(matches!(t.records.last(), Some(Record::Receipt { outcome: Outcome::Model(m), .. }) if m.status == ReplyStatus::NoReply));
+    assert_eq!(spend(&thread).unknown, 2);
+}
 
-    // --- Revoked authority: dispatch blocked; inspect/ledger status read-only immutable ---
-    {
-        let root = TestDir::new("revoked-authority");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let normal_cfg = write_config(
-            &root.join("normal.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
-        );
-        let setup = run_skein(&[
-            "run",
-            "--config",
-            normal_cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-auth",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(setup.status.success(), "setup run failed: {}", setup.stderr);
-        assert_eq!(mock.request_count(), 1);
-
-        let dispatch_revoked_cfg = write_config(
-            &root.join("dispatch_revoked.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", false, true),
-        );
-
-        let thread_before = snapshot_dir_tree(&thread_dir).unwrap();
-        let ledger_before = snapshot_dir_tree(&ledger_dir).unwrap();
-
-        // Revoked allow_dispatch blocks skein run.
-        let blocked = run_skein(&[
-            "run",
-            "--config",
-            dispatch_revoked_cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-blocked",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(!blocked.status.success(), "revoked dispatch must fail");
-        assert!(
-            blocked.stderr.contains("authority_revoked"),
-            "expected authority_revoked, got: {}",
-            blocked.stderr
-        );
-        assert_eq!(mock.request_count(), 1);
-
-        // Read-only inspect and ledger status still succeed.
-        let inspect = run_skein(&["inspect", "--thread", thread_dir.to_str().unwrap()]);
-        assert!(
-            inspect.status.success(),
-            "inspect failed: {}",
-            inspect.stderr
-        );
-        let iv: Value = serde_json::from_str(&inspect.stdout).unwrap();
-        assert_eq!(iv["status"], json!("clean"));
-        assert!(iv["event_count"].as_u64().unwrap() >= 1);
-        assert_eq!(iv["unresolved_intents"], json!([]));
-
-        let status = run_skein(&[
-            "ledger",
-            "status",
-            "--ledger",
-            ledger_dir.to_str().unwrap(),
-            "--cap-usd",
-            "0.00035",
-        ]);
-        assert!(
-            status.status.success(),
-            "ledger status failed: {}",
-            status.stderr
-        );
-        let sv: Value = serde_json::from_str(&status.stdout).unwrap();
-        assert_eq!(sv["settled_usd"], json!("0.0001"));
-        assert_eq!(sv["remaining_under_cap_usd"], json!("0.00025"));
-
-        // Byte-for-byte SHA-256 directory immutability after revoked run + read-only ops.
-        let thread_after = snapshot_dir_tree(&thread_dir).unwrap();
-        let ledger_after = snapshot_dir_tree(&ledger_dir).unwrap();
-        assert_eq!(
-            thread_before, thread_after,
-            "thread directory must be byte-for-byte immutable for revoked/read-only ops"
-        );
-        assert_eq!(
-            ledger_before, ledger_after,
-            "ledger directory must be byte-for-byte immutable for revoked/read-only ops"
-        );
-
-        // Revoked allow_reconcile blocks ledger reconcile and writeoff.
-        let reconcile_revoked_cfg = write_config(
-            &root.join("reconcile_revoked.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, false),
-        );
-        let thread_before2 = snapshot_dir_tree(&thread_dir).unwrap();
-        let ledger_before2 = snapshot_dir_tree(&ledger_dir).unwrap();
-
-        let rec_blocked = run_skein(&[
-            "ledger",
-            "reconcile",
-            "--config",
-            reconcile_revoked_cfg.to_str().unwrap(),
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(!rec_blocked.status.success(), "revoked reconcile must fail");
-        assert!(
-            rec_blocked.stderr.contains("authority_revoked"),
-            "expected authority_revoked for reconcile, got: {}",
-            rec_blocked.stderr
-        );
-
-        let wo_blocked = run_skein(&[
-            "ledger",
-            "writeoff",
-            "--config",
-            reconcile_revoked_cfg.to_str().unwrap(),
-            "--op-id",
-            "op-auth",
-            "--reason",
-            "should be blocked",
-        ]);
-        assert!(!wo_blocked.status.success(), "revoked writeoff must fail");
-        assert!(
-            wo_blocked.stderr.contains("authority_revoked"),
-            "expected authority_revoked for writeoff, got: {}",
-            wo_blocked.stderr
-        );
-
-        assert_eq!(thread_before2, snapshot_dir_tree(&thread_dir).unwrap());
-        assert_eq!(ledger_before2, snapshot_dir_tree(&ledger_dir).unwrap());
-    }
-
-    // --- Audited write-off retains liability and restores zero cap headroom ---
-    {
-        let root = TestDir::new("writeoff");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(500, json!({"error": "upstream exploded"}))
-        });
-        let ledger_dir = root.join("ledger");
-        let thread_dir = root.join("thread");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
-        );
-        let failed = run_skein(&[
-            "run",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-writeoff",
-            "--thread",
-            thread_dir.to_str().unwrap(),
-        ]);
-        assert!(!failed.status.success(), "HTTP 500 run must fail");
-        assert_eq!(mock.request_count(), 1);
-
-        let sum_before = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec_before = sum_before.ops.get("op-writeoff").unwrap();
-        assert_eq!(rec_before.state, OpLedgerState::UnsettledLiability);
-        assert_eq!(
-            sum_before.unsettled_liability_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-        assert_eq!(
-            sum_before.total_committed_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-        assert_eq!(sum_before.written_off_liability_picos, PicoUsd::ZERO);
-
-        let wo = run_skein(&[
-            "ledger",
-            "writeoff",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--op-id",
-            "op-writeoff",
-            "--reason",
-            "audited test writeoff",
-        ]);
-        assert!(wo.status.success(), "writeoff failed: {}", wo.stderr);
-        let wv: Value = serde_json::from_str(&wo.stdout).unwrap();
-        assert_eq!(wv["status"], json!("written_off_liability_retained"));
-        assert_eq!(wv["op_id"], json!("op-writeoff"));
-
-        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec_after = sum_after.ops.get("op-writeoff").unwrap();
-        assert_eq!(rec_after.state, OpLedgerState::WrittenOffLiability);
-        assert_eq!(
-            sum_after.written_off_liability_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS
-        );
-        assert_eq!(sum_after.unsettled_liability_picos, PicoUsd::ZERO);
-        assert_eq!(
-            sum_after.total_committed_picos.as_picos(),
-            EXPECTED_CANDIDATE_PICOS,
-            "write-off must retain total committed liability"
-        );
-
-        // Next run under the unchanged cap still fails budget_cap_exceeded.
-        let next_thread = root.join("thread_next");
-        let next = run_skein(&[
-            "run",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--prompt",
-            "hi",
-            "--op-id",
-            "op-after-writeoff",
-            "--thread",
-            next_thread.to_str().unwrap(),
-        ]);
-        assert!(!next.status.success(), "write-off must not free capacity");
-        assert!(
-            next.stderr.contains("budget_cap_exceeded"),
-            "expected budget_cap_exceeded, got: {}",
-            next.stderr
-        );
-        assert_eq!(mock.request_count(), 1);
-    }
-
-    // --- --no-store still enforces strict cap; zero thread files created ---
-    {
-        let root = TestDir::new("nostore-cap");
-        let mock = MockServer::start(|_, _| {
-            MockResponse::json(200, chat_json("MockProv", "ok", "0.0001"))
-        });
-        let ledger_dir = root.join("ledger");
-        let cfg = write_config(
-            &root.join("config.json"),
-            &capped_config(&mock.base_url(), &ledger_dir, "0.00035", true, true),
-        );
-        let cwd = root.join("cwd");
-        fs::create_dir_all(&cwd).unwrap();
-
-        let first = run_skein_in(
-            &[
-                "run",
-                "--config",
-                cfg.to_str().unwrap(),
-                "--prompt",
-                "hi",
-                "--op-id",
-                "op-nostore-1",
-                "--no-store",
-            ],
-            Some(&cwd),
-        );
-        assert!(
-            first.status.success(),
-            "first --no-store failed: {}",
-            first.stderr
-        );
-        assert_eq!(mock.request_count(), 1);
-        assert_eq!(
-            entries_in(&cwd),
-            0,
-            "--no-store must create zero files in cwd"
-        );
-
-        let sum = ledger::inspect_readonly(&ledger_dir).unwrap();
-        let rec = sum
-            .ops
-            .get("op-nostore-1")
-            .expect("ledger reservation recorded");
-        assert_eq!(rec.state, OpLedgerState::Settled);
-        assert_eq!(rec.thread_ref, "stateless_no_store");
-        assert_eq!(sum.settled_picos.as_picos(), SETTLED_COST_PICOS);
-
-        // Second --no-store run still hits the strict cap.
-        let second = run_skein_in(
-            &[
-                "run",
-                "--config",
-                cfg.to_str().unwrap(),
-                "--prompt",
-                "hi",
-                "--op-id",
-                "op-nostore-2",
-                "--no-store",
-            ],
-            Some(&cwd),
-        );
-        assert!(
-            !second.status.success(),
-            "second --no-store must be cap-blocked"
-        );
-        assert!(
-            second.stderr.contains("budget_cap_exceeded"),
-            "expected budget_cap_exceeded, got: {}",
-            second.stderr
-        );
-        assert_eq!(mock.request_count(), 1, "cap-blocked run must not dispatch");
-        assert_eq!(entries_in(&cwd), 0, "still zero thread files created");
-        let sum_after = ledger::inspect_readonly(&ledger_dir).unwrap();
-        assert_eq!(sum_after.ops.len(), 1);
+/// A header cut off in the middle of writing is an unfinished record: reported, repaired by
+/// `skein recover`, and never mistaken for damage.
+#[test]
+fn a_header_cut_off_is_repaired_on_request_only() {
+    let dir = TestDir::new("torn-header");
+    for (i, torn) in ["H", "HJNL2", "HJNL2 ", "HJNL2 3", "HJNL2 3 12", "HJNL2 3 120 "].iter().enumerate() {
+        let thread = dir.join(&format!("case-{i}"));
+        Journal::open(&thread).unwrap().append(Record::say("hello")).unwrap();
+        let mut f = fs::OpenOptions::new().append(true).open(thread.join("journal.hlog")).unwrap();
+        f.write_all(torn.as_bytes()).unwrap();
+        let (t, tail) = journal::read(&thread).unwrap();
+        assert!(t.records.len() == 2 && matches!(tail, Tail::Torn { .. }), "{torn:?}: {tail:?}");
+        assert!(Journal::open(&thread).is_err(), "{torn:?}: a writer needs an explicit repair");
+        let done = run_skein(&["recover", "--thread", thread.to_str().unwrap()]);
+        let said: Value = serde_json::from_str(&done.stdout).unwrap();
+        let want = json!({"status": "repaired_trailing_truncate", "event_count": 2, "unresolved_intents": [], "truncated_bytes": torn.len()});
+        assert_eq!(said["thread"], want, "{torn:?}");
+        assert!(Journal::open(&thread).is_ok(), "{torn:?}");
     }
 }
 
@@ -2304,26 +1188,11 @@ fn test_core_blank_single_shot_multiturn_sse_escape_config_and_cli() {
             "expected allow_fallbacks rejection, got: {err}"
         );
 
-        // Unpriced strict-cap route (no pricing_bound).
-        let unpriced = format!(
-            r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/skein-ledger-unused"}}}}"#
-        );
-        let err = SkeinConfig::parse_strict_json(&unpriced).unwrap_err();
-        assert!(
-            err.contains("pricing_bound"),
-            "expected unpriced route rejection, got: {err}"
-        );
-
-        // Unbounded strict-cap route (pricing_bound present but max_tokens missing).
-        let unbounded_route = r#"{"base_url":"http://127.0.0.1:9/v1","model":"m","billing":"metered","pricing_bound":{"input_usd_per_1m":"1.00","output_usd_per_1m":"2.00","prompt_transform_overhead_bps":0}}"#;
-        let unbounded = format!(
-            r#"{{"route":{unbounded_route},"budget":{{"cap_usd":"1.00","ledger_dir":"/tmp/skein-ledger-unused"}}}}"#
-        );
-        let err = SkeinConfig::parse_strict_json(&unbounded).unwrap_err();
-        assert!(
-            err.contains("max_tokens"),
-            "expected unbounded route rejection, got: {err}"
-        );
+        // What was removed is refused like anything unknown, and not ignored: he may count on it.
+        for old in [r#""budget":{"cap_usd":"1.00","ledger_dir":"/tmp/x"}"#, r#""tools":{"read":{"enabled":true}}"#, r#""policy":{}"#, r#""execution":{"backend":"seatbelt"}"#] {
+            let err = SkeinConfig::parse_strict_json(&format!(r#"{{"route":{route_ok},{old}}}"#)).unwrap_err();
+            assert!(err.contains("unknown field"), "{old}: {err}");
+        }
 
         // Binary path also rejects duplicate JSON keys fail-closed.
         let root = TestDir::new("strict-config-cli");
@@ -2549,16 +1418,6 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
     }
 
     let root = TestDir::new("zt-policy");
-    let ledger = root.join("ledger");
-    let unpriced = format!(
-        r#"{{"route":{route_ok},"budget":{{"cap_usd":"1.00","ledger_dir":"{}"}}}}"#,
-        ledger.display()
-    );
-    assert!(
-        SkeinConfig::parse_strict_json(&unpriced).is_err(),
-        "strict cap requires pricing_bound"
-    );
-
     let cfg = write_config(
         &root.join("config.json"),
         &json!({
@@ -2568,7 +1427,7 @@ fn test_zero_tolerance_policy_enforcement_fail_closed() {
                 "billing": "local",
                 "timeout_seconds": 10
             },
-            "authority": {"allow_dispatch": false, "allow_reconcile": true}
+            "authority": {"allow_dispatch": false}
         }),
     );
     let cfg_s = cfg.to_str().unwrap();

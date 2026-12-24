@@ -12,25 +12,17 @@
 //!       An --op-id can be used once; leave it out to get a fresh one.
 //!   skein inspect --thread <dir>
 //!   skein export --thread <dir>
-//!   skein recover --thread <dir> [--ledger <dir>]
-//!   skein ledger status --ledger <dir> [--cap-usd <dec>]
-//!   skein ledger reconcile --config <path> --thread <dir>
-//!   skein ledger writeoff --config <path> --op-id <id> --reason <text>
+//!   skein recover --thread <dir>
 
 mod ask;
 mod desk;
 mod voice;
 
 use skein::config::SkeinConfig;
-use skein::engine::{
-    execute, reconcile_thread_to_ledger, CancelBoundary, CrashStep, Extras, Go,
-};
+use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go};
 use skein::frame::Tail;
 use skein::interrupt::install_signal_handlers;
 use skein::journal::{self, Next};
-use skein::ledger;
-use skein::money::PicoUsd;
-use skein::sandbox::run_confined_read_worker;
 use skein::v1;
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
@@ -80,7 +72,7 @@ fn default_op_id() -> String {
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 && !desk::is_for_a_person() {
-        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|ledger|version>, see README.md", ask::USAGE);
+        eprintln!("{}\n\nAlso: skein <run|inspect|export|recover|version>, see README.md", ask::USAGE);
         std::process::exit(2);
     }
     let word = args.get(1).map_or("", String::as_str);
@@ -100,8 +92,6 @@ fn main() {
         "inspect" => plain(cmd_inspect(&args[2..])),
         "export" => plain(cmd_export(&args[2..])),
         "recover" => plain(cmd_recover(&args[2..])),
-        "ledger" => plain(cmd_ledger(&args[2..])),
-        "__confined-read" => plain(cmd_confined_read(&args[2..])),
         other => Err(format!("unknown subcommand: {other}").into()),
     };
     match res {
@@ -111,34 +101,6 @@ fn main() {
             std::process::exit(f.code);
         }
     }
-}
-
-fn cmd_confined_read(args: &[String]) -> Result<(), String> {
-    let (vals, _) = parse_flags(
-        args,
-        &["--path", "--max-file-bytes", "--max-output-bytes"],
-        &[],
-    )?;
-    let path = vals
-        .get("--path")
-        .ok_or_else(|| "missing required --path <path>".to_string())?;
-    let max_file_bytes: u64 = vals
-        .get("--max-file-bytes")
-        .ok_or_else(|| "missing required --max-file-bytes <n>".to_string())?
-        .parse()
-        .map_err(|_| "invalid --max-file-bytes integer".to_string())?;
-    let max_output_bytes: usize = vals
-        .get("--max-output-bytes")
-        .ok_or_else(|| "missing required --max-output-bytes <n>".to_string())?
-        .parse()
-        .map_err(|_| "invalid --max-output-bytes integer".to_string())?;
-
-    let result = run_confined_read_worker(Path::new(path), max_file_bytes, max_output_bytes)?;
-    println!(
-        "{}",
-        serde_json::to_string(&result).map_err(|e| e.to_string())?
-    );
-    Ok(())
 }
 
 fn cmd_run(args: &[String]) -> Result<(), String> {
@@ -259,118 +221,13 @@ fn cmd_export(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_recover(args: &[String]) -> Result<(), String> {
-    let (vals, _) = parse_flags(args, &["--thread", "--ledger"], &[])?;
-    if !vals.contains_key("--thread") && !vals.contains_key("--ledger") {
-        return Err("recover requires --thread <dir> and/or --ledger <dir>".to_string());
-    }
-    let mut thread_status = serde_json::Value::Null;
-    if let Some(td) = vals.get("--thread") {
-        let removed = journal::recover(Path::new(td))?;
-        let (t, _) = journal::read(Path::new(td))?;
-        thread_status = json!({
-            "status": if removed > 0 { "repaired_trailing_truncate" } else { "clean" },
-            "event_count": t.records.len(),
-            "unresolved_intents": t.open_effects(),
-            "truncated_bytes": removed,
-        });
-    }
-    let mut ledger_truncated = serde_json::Value::Null;
-    if let Some(ld) = vals.get("--ledger") {
-        let bytes = ledger::recover_ledger(Path::new(ld))?;
-        ledger_truncated = json!(bytes);
-    }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "thread": thread_status,
-            "ledger_truncated_bytes": ledger_truncated,
-        }))
-        .map_err(|e| e.to_string())?
-    );
-    Ok(())
-}
-
-fn cmd_ledger(args: &[String]) -> Result<(), String> {
-    if args.is_empty() {
-        return Err("Usage: skein ledger <status|reconcile|writeoff> [options]".to_string());
-    }
-    match args[0].as_str() {
-        "status" => {
-            let (vals, _) = parse_flags(&args[1..], &["--ledger", "--cap-usd"], &[])?;
-            let ld = vals
-                .get("--ledger")
-                .ok_or_else(|| "missing required --ledger <dir>".to_string())?;
-            let sum = ledger::inspect_readonly(Path::new(ld))?;
-            let rem = match vals.get("--cap-usd") {
-                Some(c) => {
-                    let cap = PicoUsd::parse_decimal_str(c, false)?;
-                    Some(sum.remaining_under_cap(cap).to_decimal_string())
-                }
-                None => None,
-            };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "settled_usd": sum.settled_picos.to_decimal_string(),
-                    "in_flight_reserved_usd": sum.in_flight_reserved_picos.to_decimal_string(),
-                    "unsettled_liability_usd": sum.unsettled_liability_picos.to_decimal_string(),
-                    "written_off_liability_usd": sum.written_off_liability_picos.to_decimal_string(),
-                    "accounting_breach_usd": sum.accounting_breach_picos.to_decimal_string(),
-                    "accounting_breach_count": sum.ops.values().filter(|r| r.state == ledger::OpLedgerState::AccountingBreach).count(),
-                    "total_committed_usd": sum.total_committed_picos.to_decimal_string(),
-                    "remaining_under_cap_usd": rem,
-                    "entry_count": sum.entry_count,
-                    "op_count": sum.ops.len(),
-                }))
-                .map_err(|e| e.to_string())?
-            );
-            Ok(())
-        }
-        "reconcile" => {
-            let (vals, _) = parse_flags(&args[1..], &["--config", "--thread"], &[])?;
-            let cfg_path = vals
-                .get("--config")
-                .ok_or_else(|| "missing required --config <path>".to_string())?;
-            let td = vals
-                .get("--thread")
-                .ok_or_else(|| "missing required --thread <dir>".to_string())?;
-            let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
-            let rep = reconcile_thread_to_ledger(&cfg, Path::new(td))?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&rep).map_err(|e| e.to_string())?
-            );
-            Ok(())
-        }
-        "writeoff" => {
-            let (vals, _) = parse_flags(&args[1..], &["--config", "--op-id", "--reason"], &[])?;
-            let cfg_path = vals
-                .get("--config")
-                .ok_or_else(|| "missing required --config <path>".to_string())?;
-            let op_id = vals
-                .get("--op-id")
-                .ok_or_else(|| "missing required --op-id <id>".to_string())?;
-            let reason = vals
-                .get("--reason")
-                .ok_or_else(|| "missing required --reason <text>".to_string())?;
-            let cfg = SkeinConfig::load_from_path(Path::new(cfg_path))?;
-            let ld = cfg
-                .budget
-                .as_ref()
-                .map(|b| b.ledger_dir.as_str())
-                .ok_or_else(|| "no budget.ledger_dir configured".to_string())?;
-            ledger::audit_writeoff(Path::new(ld), op_id, reason, cfg.authority.allow_reconcile)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "status": "written_off_liability_retained",
-                    "op_id": op_id,
-                    "reason": reason,
-                }))
-                .map_err(|e| e.to_string())?
-            );
-            Ok(())
-        }
-        other => Err(format!("unknown ledger subcommand: {other}")),
-    }
+    let dir = thread_arg(args)?;
+    let removed = journal::recover(Path::new(&dir))?;
+    let (t, _) = journal::read(Path::new(&dir))?;
+    print_json(&json!({"thread": {
+        "status": if removed > 0 { "repaired_trailing_truncate" } else { "clean" },
+        "event_count": t.records.len(),
+        "unresolved_intents": t.open_effects(),
+        "truncated_bytes": removed,
+    }}))
 }

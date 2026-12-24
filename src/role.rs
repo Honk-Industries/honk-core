@@ -76,12 +76,8 @@ pub fn settings(
         stop: file.stop,
         route,
         system_prompt: file.system_prompt,
-        budget: None,
         authority: AuthorityConfig::default(),
-        tools: None,
-        policy: None,
         view,
-        execution: None,
         limits: file.limits,
     };
     // One role may have paid and unpaid routes. The line matters only where money is spent.

@@ -84,25 +84,6 @@ impl ChatMessage {
             reasoning_details: Vec::new(),
         }
     }
-
-    pub fn approx_byte_len(&self) -> usize {
-        let mut n = self.role.len() + 16;
-        if let Some(ref c) = self.content {
-            n += c.len();
-        }
-        if let Some(ref id) = self.tool_call_id {
-            n += id.len() + 16;
-        }
-        if let Some(ref name) = self.name {
-            n += name.len() + 8;
-        }
-        if let Some(ref calls) = self.tool_calls {
-            for tc in calls {
-                n += tc.id.len() + tc.kind.len() + tc.function.name.len() + tc.function.arguments.len() + 32;
-            }
-        }
-        n + self.reasoning_details.iter().map(|r| r.to_string().len() + 1).sum::<usize>()
-    }
 }
 
 /// The wire format of a request. It follows from how the route is paid for.
@@ -208,25 +189,6 @@ impl ModelReply {
 
 /// Largest reply Skein will read.
 const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Canonical Phase 2A read-only tool schema sent ONLY when `tools.read.enabled == true`.
-pub fn read_tool_wire_schema() -> Value {
-    json!({
-        "type": "function",
-        "function": {
-            "name": "read",
-            "description": "Read a bounded UTF-8 text file within explicitly allowlisted directories.",
-            "parameters": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path"],
-                "properties": {
-                    "path": { "type": "string" }
-                }
-            }
-        }
-    })
-}
 
 /// The request body without its messages. Identical input always gives identical JSON (`L-13`).
 pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {

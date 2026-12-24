@@ -7,9 +7,8 @@ use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record};
-use skein::ledger::LedgerEntry;
-use skein::money::{BillingOutcome, PicoUsd};
-use skein::{ledger, v1};
+use skein::money::BillingOutcome;
+use skein::v1;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};
@@ -105,9 +104,7 @@ fn calls(calls: &[(&str, &str, &str)]) -> String {
 fn config_json(url: &str, ws: &Path) -> String {
     let mut v = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"}, "system_prompt": "Be brief."});
     if cfg!(target_os = "macos") {
-        v["tools"] = json!({"read": {"enabled": true}});
-        v["policy"] = json!({"read_allow": [ws]});
-        v["execution"] = json!({"backend": "seatbelt"});
+        v["view"] = json!({"read": [ws]});
         v["limits"] = json!({"max_requests": 4, "max_tool_calls": 4});
     }
     v.to_string()
@@ -176,29 +173,18 @@ fn recorded(dir: &Dir) -> (PathBuf, SkeinConfig, Arc<Mutex<Vec<Value>>>) {
     let ws = dir.0.join("ws");
     fs::create_dir_all(&ws).unwrap();
     fs::write(ws.join("notes.txt"), "the notes").unwrap();
-    let good = json!({"path": ws.join("notes.txt")}).to_string();
-    let missing = json!({"path": ws.join("nope.txt")}).to_string();
+    let good = json!({"command": "cat notes.txt"}).to_string();
+    let missing = json!({"command": "cat nope.txt"}).to_string();
     let (url, seen) = serve(vec![
         says("hello"),
-        calls(&[("c1", "read", &good), ("c2", "read", &missing)]),
+        calls(&[("c1", "exec", &good), ("c2", "exec", &missing)]),
         says("done"),
     ]);
     let cfg = config(&url, &ws);
     let thread = dir.0.join("thread");
     run(&cfg, "a", "hi", &thread).unwrap();
     if cfg!(target_os = "macos") {
-        // The confined reader is the skein binary itself, so a permitted read needs the real one.
-        let file = dir.0.join("cfg.json");
-        fs::write(&file, config_json(&url, &ws)).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_skein"))
-            .args(["run", "--op-id", "b", "--prompt", &"long ".repeat(9000), "--config"])
-            .arg(&file)
-            .arg("--thread")
-            .arg(&thread)
-            .env("HOME", &dir.0)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        run(&cfg, "b", &"long ".repeat(9000), &thread).unwrap();
     }
     (thread, cfg, seen)
 }
@@ -298,7 +284,7 @@ fn every_request_is_rebuilt_exactly_and_tool_problems_reach_the_model() {
         let answers: Vec<&str> =
             messages.iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap()).collect();
         assert!(answers[0].contains("the notes"));
-        assert!(answers[1].contains("policy_denied: target_metadata_failed"), "{}", answers[1]);
+        assert!(answers[1].contains("No such file"), "{}", answers[1]);
     }
 }
 
@@ -338,11 +324,11 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
     }
     let dir = Dir::new();
     let stuck = TcpListener::bind("127.0.0.1:0").unwrap();
-    let file = dir.0.join("cfg.json");
+    let (file, ws) = (dir.0.join("cfg.json"), dir.0.join("ws"));
+    fs::create_dir_all(&ws).unwrap();
     let write_cfg = |url: &str| {
         let v = json!({"route": {"base_url": url, "model": "mock", "billing": "metered"},
-            "tools": {"read": {"enabled": true}}, "policy": {"read_allow": [dir.0]},
-            "execution": {"backend": "seatbelt"}});
+            "view": {"read": [ws]}});
         fs::write(&file, v.to_string()).unwrap();
     };
     write_cfg(&format!("http://{}/v1", stuck.local_addr().unwrap()));
@@ -397,7 +383,7 @@ fn a_record_that_does_not_fit_is_refused_unwritten() {
 
 /// Written by the last release before v2, with a tool turn and a message stored as a blob.
 #[test]
-fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
+fn old_threads_are_read_only() {
     let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v1");
     let dir = Dir::new();
     let thread = dir.0.join("thread");
@@ -442,10 +428,6 @@ fn old_threads_are_read_only_and_old_ledgers_stay_valid() {
         assert_eq!(events.len(), 12, "{torn}");
         assert!(matches!(tail, Tail::Torn { .. }), "{torn}: {tail:?}");
     }
-
-    // The ledger format did not change, so an existing cap keeps counting.
-    let sum = ledger::inspect_readonly(&old.join("ledger")).unwrap();
-    assert_eq!((sum.ops.len(), sum.settled_picos.as_picos()), (3, 300_000_000));
 }
 
 /// A valid hash proves the bytes, not the meaning. Repair must not touch such a log, and
@@ -461,36 +443,8 @@ fn repair_refuses_when_an_earlier_record_is_unusable() {
         }
         out + &format!("{magic} {} ", payloads.len() + 1)
     };
-    let reserve = LedgerEntry::Reserve {
-        op_id: "x".into(),
-        thread_ref: "t".into(),
-        candidate_max_picos: PicoUsd::from_picos(50).unwrap(),
-        cap_picos_at_reserve: PicoUsd::from_picos(100).unwrap(),
-    };
-    let settle = |n| LedgerEntry::Settle {
-        op_id: "x".into(),
-        billing: BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(n).unwrap() },
-    };
-    let json = |e: &LedgerEntry| serde_json::to_string(e).unwrap();
     let garbage = vec!["{not-json".to_string()];
-    let settled_twice = vec![json(&reserve), json(&settle(10)), json(&settle(20))];
-
     let dir = Dir::new();
-    let ledger_log = dir.0.join("ledger.hlog");
-    for payloads in [&garbage, &settled_twice] {
-        let bytes = log("HLED1", payloads);
-        fs::write(&ledger_log, &bytes).unwrap();
-        let seen = ledger::inspect_readonly(&dir.0).unwrap_err();
-        assert!(seen.contains("corrupt") && !seen.contains("skein recover"), "{seen}");
-        assert!(ledger::recover_ledger(&dir.0).unwrap_err().contains("corrupt"));
-        assert_eq!(fs::read_to_string(&ledger_log).unwrap(), bytes);
-    }
-    // Control: the same history without the second settlement is repaired.
-    fs::write(&ledger_log, log("HLED1", &settled_twice[..2])).unwrap();
-    assert!(ledger::inspect_readonly(&dir.0).unwrap_err().contains("skein recover"));
-    ledger::recover_ledger(&dir.0).unwrap();
-    assert_eq!(ledger::inspect_readonly(&dir.0).unwrap().settled_picos.as_picos(), 10);
-
     let bytes = log("HJNL2", &garbage);
     fs::write(dir.0.join("journal.hlog"), &bytes).unwrap();
     assert!(journal::recover(&dir.0).is_err());

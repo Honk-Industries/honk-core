@@ -2,11 +2,9 @@
 //!
 //! It is never taken from an environment, because a confined child can read its parent's.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
 
 /// Larger than any key or token.
 const MAX_BYTES: u64 = 64 * 1024;
@@ -61,20 +59,4 @@ pub fn read_key(path: &str) -> Result<String, String> {
         return Err(bad(path, "must hold one key of at least 8 characters and nothing else"));
     }
     Ok(key.to_string())
-}
-
-/// Whether `path` is the credential file under any name, or one of the files kept beside it while
-/// it is replaced (same name, longer ending). Says yes if it cannot tell.
-pub fn is_credential(credential_file: &str, path: &Path) -> bool {
-    let (Ok(a), Ok(b)) = (fs::metadata(credential_file), fs::metadata(path)) else {
-        return true;
-    };
-    if (a.dev(), a.ino()) == (b.dev(), b.ino()) {
-        return true;
-    }
-    let (Ok(credential), Ok(path)) = (fs::canonicalize(credential_file), fs::canonicalize(path))
-    else {
-        return true;
-    };
-    path.as_os_str().as_bytes().starts_with(credential.as_os_str().as_bytes())
 }

@@ -15,10 +15,11 @@
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
 use crate::config::ViewConfig;
-use crate::sandbox::resolve_home_params;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -84,7 +85,7 @@ impl View {
         if !cfg!(target_os = "macos") {
             return Err("unsupported_confinement_backend: exec needs macOS for now".to_string());
         }
-        let home = resolve_home_params()?;
+        let homes = homes(std::env::var_os("HOME").as_deref())?;
         let mut folders = Vec::new();
         for folder in &cfg.read {
             let real = real_path("view folder", folder)?;
@@ -94,8 +95,7 @@ impl View {
             if cfg.resolved && plain_path(&real)? != *folder {
                 return Err(format!("view folder {folder:?} leads to {} since a moment ago; nothing was run", real.display()));
             }
-            let holds = |inner: &str| Path::new(inner).starts_with(&real);
-            if holds(&home.pw_canon_home) || holds(&home.env_canon_home) {
+            if homes.iter().any(|h| h.starts_with(&real)) {
                 return Err(format!("view folder {folder:?} would expose the whole home folder"));
             }
             folders.push(plain_path(&real)?);
@@ -156,6 +156,40 @@ impl View {
     }
 }
 
+/// The home folders no view may hold: the one the system has on record, and the one `HOME` names,
+/// which anybody can change and so cannot hide the first.
+pub fn homes(named: Option<&OsStr>) -> Result<[PathBuf; 2], String> {
+    let own = passwd_home()?;
+    let named = named.filter(|h| !h.is_empty()).map_or_else(|| own.clone(), PathBuf::from);
+    let real = |what: &str, home: PathBuf| {
+        let climbs = home.components().any(|c| c == std::path::Component::ParentDir);
+        if !home.is_absolute() || climbs || plain_path(&home).is_err() {
+            return Err(format!("{what} is not a plain path: {home:?}"));
+        }
+        Ok(home.canonicalize().unwrap_or(home))
+    };
+    Ok([real("the home folder on record", own)?, real("HOME", named)?])
+}
+
+fn passwd_home() -> Result<PathBuf, String> {
+    let mut buf = vec![0u8; 16_384];
+    loop {
+        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut found) };
+        match rc {
+            0 if !found.is_null() && !pwd.pw_dir.is_null() => {
+                let dir = unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) };
+                return Ok(PathBuf::from(OsStr::from_bytes(dir.to_bytes())));
+            }
+            0 => return Err("the system has no home folder on record for this user".to_string()),
+            libc::EINTR => {}
+            libc::ERANGE if buf.len() < 1_048_576 => buf.resize(buf.len() * 2, 0),
+            _ => return Err(format!("the home folder on record: {}", std::io::Error::from_raw_os_error(rc))),
+        }
+    }
+}
+
 /// The path the kernel will check. `/System/Volumes/Data` is a second spelling of every user
 /// folder that resolving does not remove, and no rule here would recognize it.
 fn real_path(what: &str, path: &str) -> Result<PathBuf, String> {
@@ -208,7 +242,7 @@ const BASE: &str = r#"(version 1)
   (literal "/opt/homebrew") (literal "/Applications") (literal "/Library") (literal "/private/var/db"))
 "#;
 
-/// Names that hold secrets by convention, wherever they are (as in `policy.rs`).
+/// Names that hold secrets by convention, wherever they are.
 const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (subpath "/Library/Keychains")
   (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC])(/|$)")

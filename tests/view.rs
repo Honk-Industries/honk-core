@@ -400,6 +400,23 @@ fn long_output_keeps_its_start_and_its_end() {
     assert!(raw.ends_with("ok"), "bytes that are not text do no harm: {raw}");
 }
 
+/// Whatever `HOME` says, the home folder the system has on record is never opened up.
+#[test]
+fn a_changed_home_does_not_hide_the_real_one() {
+    use skein::exec::homes;
+    use std::ffi::OsStr;
+    let [own, named] = homes(None).unwrap();
+    assert!(own.is_absolute() && own == named);
+    assert_eq!(homes(Some(OsStr::new(""))).unwrap(), [own.clone(), own.clone()]);
+    let other = std::env::temp_dir();
+    let want = [own, other.canonicalize().unwrap()];
+    assert_eq!(homes(Some(other.as_os_str())).unwrap(), want);
+    assert_eq!(homes(Some(OsStr::new(&format!("{}/", other.display())))).unwrap(), want);
+    for bad in ["relative/home", "/tmp/a/../b", "/tmp/bad\nhome"] {
+        assert!(homes(Some(OsStr::new(bad))).is_err(), "{bad:?}");
+    }
+}
+
 #[test]
 fn settings_are_checked() {
     let base = json!({"route": {"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}});

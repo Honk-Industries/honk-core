@@ -88,7 +88,7 @@ REQUIRED_SUITE_TESTS = {
     "2_idle_and_unsolicited_inference": "test_zero_tolerance_idle_and_unsolicited_inference",
     "3_disabled_component_init_zero_storage_io": "test_zero_tolerance_disabled_component_zero_storage_io",
     "4_policy_enforcement_fail_closed": "test_zero_tolerance_policy_enforcement_fail_closed",
-    "5_interrupted_mutation_recovery": "test_b3_six_step_real_sigkill_crash_matrix",
+    "5_interrupted_mutation_recovery": "test_real_sigkill_crash_matrix",
 }
 
 
@@ -514,7 +514,7 @@ def main(argv: list[str] | None = None) -> int:
             "active_host_external_crates": deps["active_host_external_count"],
             "cargo_lock_external_crates": deps["cargo_lock_external_count"],
             "release_binary_bytes": bin_bytes,
-            "cli_subcommand_contracts": ["desk --json", "open --json", "watch --json", "ask --request", "stop", "run", "inspect", "export", "recover", "ledger status", "ledger reconcile", "ledger writeoff"],
+            "cli_subcommand_contracts": ["desk --json", "open --json", "watch --json", "ask --typed --name --after", "stop", "run", "inspect", "export", "recover"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
             "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],

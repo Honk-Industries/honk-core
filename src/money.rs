@@ -21,7 +21,7 @@ const DECIMALS: usize = 12;
 ///
 /// Serializes as an exact unsigned 64-bit integer when `<= u64::MAX` (~$18.44M) or as an
 /// exact base-10 integer string for larger `i128` values, avoiding `serde`'s internal
-/// `Content` `i128` limitation inside internally tagged enums (`LedgerEntry`, `BillingOutcome`).
+/// `Content` `i128` limitation inside internally tagged enums (`BillingOutcome`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PicoUsd(i128);
 
@@ -86,24 +86,9 @@ impl PicoUsd {
             .map(Self)
     }
 
-    pub fn checked_sub(self, rhs: Self) -> Result<Self, String> {
-        let diff = self
-            .0
-            .checked_sub(rhs.0)
-            .ok_or_else(|| "PicoUsd subtraction overflow".to_string())?;
-        if diff < 0 {
-            return Err(format!(
-                "PicoUsd underflow: {} - {}",
-                self.to_decimal_string(),
-                rhs.to_decimal_string()
-            ));
-        }
-        Ok(Self(diff))
-    }
-
     /// Parse an exact decimal USD string (e.g. `"0.000007725"`, `"1.50"`, `"7.725e-6"`)
     /// into pico-dollars. Fails closed on negative, NaN, Inf, non-decimal, or precision > 12 digits
-    /// unless `ceil_round` is true (conservative upward rounding for bounds/reservations).
+    /// unless `ceil_round` is true (rounded up).
     pub fn parse_decimal_str(raw: &str, ceil_round: bool) -> Result<Self, String> {
         let s = raw.trim();
         if s.is_empty() {
@@ -264,53 +249,4 @@ impl BillingOutcome {
             } => *reported_cost_picos,
         }
     }
-}
-
-/// Conservative upper-bound reservation calculator for per-1M-token pricing bounds.
-/// Uses exact checked `i128` arithmetic with upward ceiling division:
-///   ceil(tokens * rate_picos_per_1m / 1_000_000)
-pub fn compute_token_cost_ceil(tokens: u64, rate_picos_per_1m: PicoUsd) -> Result<PicoUsd, String> {
-    let numerator = (tokens as i128)
-        .checked_mul(rate_picos_per_1m.as_picos())
-        .ok_or_else(|| "token cost reservation overflow".to_string())?;
-    let denom: i128 = 1_000_000;
-    let ceiled = if numerator == 0 {
-        0
-    } else {
-        numerator
-            .checked_add(denom - 1)
-            .ok_or_else(|| "token cost ceiling overflow".to_string())?
-            / denom
-    };
-    PicoUsd::from_picos(ceiled)
-}
-
-/// Compute conservative pre-dispatch maximum USD reservation across prompt, completion,
-/// and per-request fixed fees (plus safety buffer in basis points, rounded UP).
-pub fn compute_candidate_max_picos(
-    prompt_tokens_upper: u64,
-    max_completion_tokens: u64,
-    input_rate_picos_per_1m: PicoUsd,
-    output_rate_picos_per_1m: PicoUsd,
-    per_request_fee_picos: PicoUsd,
-    buffer_bps: u32,
-) -> Result<PicoUsd, String> {
-    let in_cost = compute_token_cost_ceil(prompt_tokens_upper, input_rate_picos_per_1m)?;
-    let out_cost = compute_token_cost_ceil(max_completion_tokens, output_rate_picos_per_1m)?;
-    let base = in_cost
-        .checked_add(out_cost)?
-        .checked_add(per_request_fee_picos)?;
-    let mult = 10_000i128 + (buffer_bps as i128);
-    let num = base
-        .as_picos()
-        .checked_mul(mult)
-        .ok_or_else(|| "reservation buffer overflow".to_string())?;
-    let ceiled = if num == 0 {
-        0
-    } else {
-        num.checked_add(9_999)
-            .ok_or_else(|| "reservation buffer ceiling overflow".to_string())?
-            / 10_000
-    };
-    PicoUsd::from_picos(ceiled)
 }
