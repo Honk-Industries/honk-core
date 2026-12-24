@@ -96,7 +96,7 @@ class Window(check.T):
         check.BIN, check.FILES = SKEIN, folder or home.work
         self.start(w, h, args, env, shell)
         if desk and not args and not shell:
-            self.type("/desk")
+            self.type("/list")
             self.key("Enter", wait=0.3)
 
     def close(self):
@@ -114,7 +114,7 @@ def main():
 
     t = Window(h, desk=False)
     ok("it begins with the question what to do", "What shall we do?" in t.screen(), t.screen())
-    t.type("/desk")
+    t.type("/list")
     t.key("Enter", wait=0.3)
     ok("an empty desk says so, and where assignments come from", "A clear desk." in t.screen() and "skein ask" in t.screen(), t.screen())
     t.key("C-d", wait=0.4)
@@ -135,7 +135,7 @@ def main():
     s = t.screen()
     ok("the desk has the real assignments, in the order they were begun", 0 < s.find("● " + first) < s.find("● " + second) < s.find("× " + third), s)
     ok("in his words, with the answer and the state", "Where is step five?" in s and "Step 5 is at" in s and re.search(third + r"\s+failed", s) and "503" in s, s)
-    t.type("/open " + first)
+    t.type("/show " + first)
     t.key("Enter", wait=0.3)
     s = t.screen()
     ok("a conversation opens with what was done and said", "% Where is step five?" in s and "nl -ba lib/a.rs" in s and "fn step_5() {}" in s, s)
@@ -146,14 +146,22 @@ def main():
         t.type(word)
         ok(f"{word}: not yet, and it says so", "comes later" in t.flat(), t.screen())
         t.key("Enter", "C-u")
+    for word, way in (("help", "/help shows"), ("quit", "/quit leaves"), ("exit", "/quit leaves"), ("-h", "/help shows"), ("--help", "/help shows")):
+        t.type(word)
+        t.key("Enter", wait=0.2)
+        ok(f"{word}: not sent, and it says what to type", "Not sent" in t.flat() and way in t.flat() and Model.asked == asked, t.screen())
+        t.key("C-u")
+    t.type("- a list item")
+    ok("words that begin with a dash can be sent", "Enter sends this to" in t.flat(), t.screen())
+    t.key("C-u")
     t.key("C-c")
     ok("Ctrl-C offers nothing it cannot do", "/stop" not in t.screen(), t.screen())
-    t.type("/find zebracrossing")
+    t.type("/search zebracrossing")
     ok("find looks into conversations that were never opened", t.until(f"Enter opens {second}", 5), t.screen())
     t.key("Enter", wait=0.3)
     s = t.screen()
     ok("a model cannot steer the terminal, nor speak as Skein", "owned" not in t.tmux("display", "-p", "-t", "t", "#{pane_title}") and "zebracrossing" in s and not re.search(r"(?m)^\? forged", s), s)
-    for page in ("/turns " + first, "/cost " + first, "/all " + first, "/refs " + first, "/help", "/desk"):
+    for page in ("/cost " + first, "/refs " + first, "/show " + first, "/show", "/help", "/list"):
         t.type(page, wait=0.05)
         t.key("Enter", wait=0.2)
         ok(f"{page.split()[0]} shows a page", re.search(r"(?m)^%", t.screen()) and "EXIT" not in t.screen(), t.screen())
@@ -234,7 +242,7 @@ def main():
     ok("killed: stopped, and what is unknown is named", fifth["state"] == "stopped" and "nothing is recorded about how it ended" in fifth["detail"], fifth)
     t = Window(h)
     t.key("Enter", wait=0.4)
-    ok("the application shows it, and says what helps", "/again sends the last request once more, which may already count" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
+    ok("the application shows it, and says what helps", "/retry sends the last request once more, which may already count" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
     go_on = fifth["go_on"].split()
     Model.replies[:] = ["Found again."]
     Model.hold.set()
@@ -270,7 +278,7 @@ def main():
 
     # Another window goes on with it meanwhile.
     h.ask(name, "And then?", replies=["Newer words."], word="reply")
-    t.type("/all")
+    t.type("/show")
     t.key("Enter", wait=0.4)
     ok("every page of a conversation is asked for anew, and says when", "Newer words." in t.screen() and re.search(r"as of \d\d:\d\d", t.screen()), t.screen())
     t.close()
@@ -280,7 +288,7 @@ def main():
     open(journal, "wb").write(whole[:-7])
     t = Window(h)
     ok("a damaged record is named on the desk", re.search(second + r"\s+damaged", t.screen()) and "1 damaged: " + second in t.screen(), t.screen())
-    t.type("/open " + second)
+    t.type("/show " + second)
     t.key("Enter", wait=0.3)
     ok("and shown as far as it can be read", "The record is damaged" in t.flat() and "What stands above could still be read" in t.flat(), t.screen())
     t.close()
@@ -368,7 +376,7 @@ def main():
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.6)
-    t.type("/open quick")
+    t.type("/show quick")
     t.key("Enter", wait=0.4)
     t.type("/1")
     t.key("Enter", wait=0.4)
@@ -386,9 +394,9 @@ def main():
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
-    t.type("/find q")
+    t.type("/search q")
     t.key("C-u")
-    t.type("/open x")
+    t.type("/show x")
     t.key("Enter", wait=2)
     t.key("C-l", wait=0.4)
     ok("an older reading does not replace a newer one, nor print it twice", t.history().count("NEWER") == 1, t.history())
@@ -399,12 +407,12 @@ def main():
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
-    t.type("/find q")
+    t.type("/search q")
     t.key("C-u")
-    t.type("/open x")
+    t.type("/show x")
     t.key("Enter", wait=2)
-    t.type("/find q")
-    ok("a failure that is out of date is forgotten", t.until("Enter opens", 3) and "not every conversation" not in t.flat(), t.screen())
+    t.type("/search q")
+    ok("a failure that is out of date is forgotten", t.until("Enter opens", 3) and "not every thread" not in t.flat(), t.screen())
     t.close()
     shutil.rmtree(alone)
     shutil.rmtree(h.dir)
@@ -419,7 +427,7 @@ def acting(h):
     Model.hold.clear()
     Model.replies[:] = [("See `lib/a.rs:5`.\n\nAnd ", "that is all."), "You are welcome."]
     t.type("Where is five?")
-    ok("before Enter it says what will begin, and where", "Enter starts this as a new assignment in " in t.flat() and "/work: five" in t.flat(), t.screen())
+    ok("before Enter it says what will begin, and where", "Enter starts this as a new thread in " in t.flat() and "/work: five" in t.flat(), t.screen())
     t.key("Enter", wait=0)
     ok("the first words stand there while the rest is written", t.until("See `?lib/a.rs:5"), t.screen())
     late = time.time() - Model.wrote
@@ -448,7 +456,7 @@ def acting(h):
     t.key("Enter", wait=0)
     ok("stopped", t.until("Stopped: you stopped it") and row("five")["state"] == "stopped", t.screen())
     ok("what had come is kept, and marked", "Going" in t.history(), t.history())
-    t.type("/again")
+    t.type("/retry")
     ok("again says that it sends something twice", "may already count" in t.flat(), t.screen())
     Model.hold.set()
     t.key("Enter", wait=0)
@@ -479,7 +487,7 @@ def acting(h):
         ok(f"{how}: and ends, having asked once", row("five")["answer"] == f"Part and whole {i}." and Model.asked == n + 1, row("five"))
         # From another folder: it is still about the first one, and so are its references.
         t = Window(h, folder="/usr", desk=False)
-        t.type("/open five")
+        t.type("/show five")
         t.key("Enter", wait=0.4)
         ok(f"{how}: it is there afterwards", f"and whole {i}." in t.screen(), t.screen())
     Model.replies[:] = ["Of course `lib/a.rs:7`."]
@@ -497,7 +505,7 @@ def acting(h):
     os.rename(h.work, h.work + ".was")
     os.symlink(h.dir + "/swapped", h.work)
     t = Window(h, folder="/usr", desk=False)
-    t.type("/open five")
+    t.type("/show five")
     t.key("Enter", wait=0.4)
     there = "Of course" in t.screen()
     t.key("Right", "Enter", wait=0.3)
@@ -518,7 +526,7 @@ def acting(h):
     open(role, "w").write(old)
     # Somebody else goes on with it while it stands open and still.
     t.key("C-u")
-    t.type("/open five")
+    t.type("/show five")
     t.key("Enter", wait=0.4)
     h.ask("five", "Meanwhile", replies=["Elsewhere."], word="reply")
     n = Model.asked

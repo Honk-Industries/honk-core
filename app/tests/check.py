@@ -111,7 +111,7 @@ class T:
         time.sleep(wait)
 
     def type(self, text, wait=0.15):
-        self.tmux("send-keys", "-t", "t", "-l", text)
+        self.tmux("send-keys", "-t", "t", "-l", "--", text)
         time.sleep(wait)
 
     def paste(self, text):
@@ -271,15 +271,15 @@ def deciding():
 
 def finding():
     t = T(100, 30, "desk")
-    t.type("/find zebracrossing")
+    t.type("/search zebracrossing")
     before = t.screen()
     t.cli("tell", "exec-limit", "zebracrossing please")
     t.key("Enter", wait=0.5)
-    ok("Enter never opens a result that was not on the screen", "Nothing by those words" in before and "/find zebracrossing" in t.screen(), t.screen())
+    ok("Enter never opens a result that was not on the screen", "Nothing like that" in before and "/search zebracrossing" in t.screen(), t.screen())
     t.key("Down", wait=0.3)
     ok("once shown, it is named", "Enter opens exec-limit" in t.screen(), t.screen())
     t.key("Enter", wait=0.5)
-    ok("and opens", "/find" not in t.screen() and "zebracrossing" in t.screen(), t.screen())
+    ok("and opens", "/search" not in t.screen() and "zebracrossing" in t.screen(), t.screen())
     t.close()
 
 
@@ -666,7 +666,7 @@ def sizes():
     for w, h in [(50, 30), (100, 30), (40, 12), (100, 30), (63, 20), (100, 30)]:
         t.size(w, h)
     h = t.history()
-    ok("resizing leaves one input line and one hint", h.count("% Say something to") == 1 and h.count("← desk") == 1, h[-1500:])
+    ok("resizing leaves one input line and one hint", h.count("% Say something to") == 1 and h.count("← list") == 1, h[-1500:])
     ok("resizing leaves the text as it was", [l for l in body(h) if l] == [l for l in before if l], "\n".join(body(h)))
     t.type("this draft is long enough to need two or three rows once the window is as narrow as a phone")
     for w in (38, 100, 52, 100):
@@ -677,7 +677,7 @@ def sizes():
         t = T(w, h, "desk")
         s = t.screen()
         ok(f"{w}x{h}: says whether you are needed, and has an input line", ("need you" in s or w == 20) and re.search(r"(?m)^%", s), s)
-        for page in ("/workers heat", "/report", "/help", "/cost heat", "/all exec-limit", "/turns exec-limit"):
+        for page in ("/workers heat", "/report", "/help", "/cost heat", "/show exec-limit", "/show"):
             t.type(page, wait=0.05)
             t.key("Enter", wait=0.1)
             lines = t.screen().split("\n")
@@ -748,8 +748,8 @@ def reading():
     t.key("Right")
     ok("→ again: the same text, alive, with its neighbour", "I never ran the change" in t.screen() and "before  commit message" in t.screen(), t.screen())
     t.key("C-f")
-    t.type("131072 unit")
-    ok("Ctrl-F finds while typing, the conversation stays in sight", "Enter opens exec-limit" in t.screen() and "I never ran the change" in t.screen(), t.screen())
+    t.type("has no unit")
+    ok("Ctrl-F finds while typing, the thread stays in sight", "Enter opens exec-limit" in t.screen() and "I never ran the change" in t.screen(), t.screen())
     t.key("Enter")
     ok("Enter: that turn", "has no unit. I measured it" in t.screen(), t.screen())
     for _ in range(12):
@@ -788,7 +788,7 @@ def reading():
     ok("a model in one burst with Enter changes nothing", "from here on gpt-6-luna" not in t.history() and "Not decided yet" in t.screen(), t.screen())
     t.key("C-c")
     t.type("/model astra")
-    ok("another model: who gets what is said first", "sent this whole conversation" in " ".join(t.screen().split()), t.screen())
+    ok("another model: who gets what is said first", "sent this whole thread" in " ".join(t.screen().split()), t.screen())
     t.key("Enter")
     ok("and then it says so", t.until("from here on gpt-6.3-astra"), t.screen())
     t.type("see @src/spa")

@@ -513,7 +513,7 @@ fn index_notes(w: &Pretend) -> Vec<Event> {
     }
     t.put(Ev::Failed {
         why: "Your plan reached its limit. The index of 108 of 212 files is kept.".into(),
-        way: "Go on later with /again, or choose another model with /model.".into(),
+        way: "Go on later with /retry, or choose another model with /model.".into(),
     });
     t.over = true;
     t.converse()

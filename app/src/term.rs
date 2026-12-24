@@ -109,7 +109,7 @@ impl Term {
     pub fn open(log: Option<&Path>) -> Result<Self, String> {
         unsafe {
             if libc::isatty(0) == 0 || libc::isatty(1) == 0 {
-                return Err("this needs a terminal; for scripts there are desk, all, find, cost and refs".into());
+                return Err("the application needs a terminal".into());
             }
             let mut t: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(0, &mut t) != 0 {

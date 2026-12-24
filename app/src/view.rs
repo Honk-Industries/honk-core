@@ -442,7 +442,7 @@ fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         return Vec::new();
     }
     if a.here {
-        let again = if a.resend { "Say something to go on. /again sends the last request once more, which may already count." } else { "Say something to go on, or /again." };
+        let again = if a.resend { "Say something to go on. /retry sends the last request once more, which may already count." } else { "Say something to go on, or /retry." };
         return prose(again, S::Dim, 2, w);
     }
     a.go_on.iter().flat_map(|way| prose(&format!("try: {way}"), S::Dim, 2, w)).collect()
@@ -716,13 +716,13 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
     let earlier = m.assignments().filter(|a| m.is_earlier(a)).count();
     if earlier > 0 {
         gap(&mut page);
-        put(&mut page, vec![vec![p(S::Dim, format!("    {} put away · /find brings them back", plural(earlier, "assignment")))]]);
+        put(&mut page, vec![vec![p(S::Dim, format!("    {} put away · /search finds them", plural(earlier, "thread")))]]);
     }
     if shown.is_empty() {
         gap(&mut page);
         put(&mut page, vec![vec![p(S::Plain, "    A clear desk.")]]);
         if m.looked.is_some() {
-            put(&mut page, prose("What you ask with `skein ask \"...\"` in the shell is here afterwards.", S::Dim, 4, w));
+            put(&mut page, prose("What you ask with `skein ask` in the shell is here afterwards.", S::Dim, 4, w));
         }
     }
     if goose && h >= page.len() + 10 && m.asks().is_empty() && !m.assignments().any(|a| m.is_busy(&a.who)) {
@@ -1166,12 +1166,12 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     for (k, t, without) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
         ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines", "completes a /command or @file. In a file, marks lines, and again unmarks them"),
-        ("│ ┊", "beside a line of source: it came up in this conversation. Broken: only its number did, and nothing shows that it is the same line", "="),
-        ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the desk", "out and in. → steps into the last answer: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the desk"),
-        ("↑ ↓", "choose, or scroll; in a conversation, what you typed before", "="),
+        ("│ ┊", "beside a line of source: it came up in this thread. Broken: only its number did, and nothing shows that it is the same line", "="),
+        ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the list", "out and in. → steps into the last answer: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the list"),
+        ("↑ ↓", "choose, or scroll; in a thread, what you typed before", "="),
         ("Ctrl-F", "find anything while you type: what was said, workers, files, lines of the open file", "find anything while you type: what was said, files, lines of the open file"),
-        ("Ctrl-T", "the turns of a long conversation, in your own words", "="),
-        ("Ctrl-L", "", "look again: the desk is as it was when you came. The open conversation follows by itself"),
+        ("Ctrl-T", "the turns of a long thread, in your own words", "="),
+        ("Ctrl-L", "", "look again: the list is as it was when you came. The open thread follows by itself"),
         ("Ctrl-N", "the next question that needs you, wherever it is", ""),
         ("/goose", "sends Gossamer away, or calls her back", "="),
         ("Ctrl-O", "the whole output of the last command", "="),
@@ -1186,7 +1186,7 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
         }
     }
     rows.push(Row::new());
-    rows.push(vec![p(S::Dim, "The same words work here with a slash and in the shell without one. There a name has to be given.")]);
+    rows.push(vec![p(S::Dim, "ask, show, list, search, stop and retry are the same in the shell, without the slash. skein(1) has the rest.")]);
     rows.push(Row::new());
     for v in verbs {
         rows.extend(labelled(&format!("/{} {}", v.name, v.args), v.does, S::Plain, w));
@@ -1638,14 +1638,12 @@ pub fn welcome(m: &Model, w: usize) -> Vec<Row> {
 /// Everything whose words fit, nearest first: this file, this conversation, other names, what was
 /// said elsewhere, files by name. It answers while he types.
 pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: usize) -> Vec<(Row, Target)> {
-    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if words.is_empty() {
+    // As `skein search` looks for it.
+    let wanted = query.trim().to_lowercase();
+    if wanted.is_empty() {
         return Vec::new();
     }
-    let fits = |t: &str| {
-        let t = t.to_lowercase();
-        words.iter().all(|w| t.contains(w.as_str()))
-    };
+    let fits = |t: &str| t.to_lowercase().contains(&wanted);
     let mut out: Vec<(u32, Row, Target)> = Vec::new();
     let row = |a: Option<&Agent>, name: &str, text: &str| -> Row {
         let name_w = 24.min(w / 3);

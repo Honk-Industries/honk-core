@@ -17,7 +17,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
-const KNOWN: &[&str] = &["desk", "new", "open", "stop", "again", "turns", "cost", "all", "refs", "find", "copy", "goose", "help", "leave"];
+const KNOWN: &[&str] = &["ask", "show", "list", "search", "stop", "retry", "cost", "refs", "copy", "goose", "help", "quit"];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
 struct Assignment {
@@ -286,7 +286,7 @@ const STATES: &[&str] = &["working", "finished", "failed", "stopped", "damaged",
 
 /// Everything has to be there. What is missing would otherwise be shown as something it is not.
 fn assignment(v: &Value) -> Result<Assignment, String> {
-    let bad = |k: &str| format!("`skein` said nothing this program understands about {k:?} of an assignment");
+    let bad = |k: &str| format!("`skein` said nothing this program understands about {k:?} of a thread");
     let text = |k: &str| v[k].as_str().map(str::to_string).ok_or_else(|| bad(k));
     let or_null = |k: &str| match v.get(k) {
         Some(Value::Null) => Ok(String::new()),

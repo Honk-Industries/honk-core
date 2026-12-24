@@ -1,4 +1,4 @@
-//! Skein's application: the desk, conversations and what they rest on. It knows only what a `World`
+//! Skein's application: the desk, threads and what they rest on. It knows only what a `World`
 //! tells it. `skein.rs` is the real one; the checks bring a pretend one.
 
 pub mod app;
@@ -18,7 +18,7 @@ pub mod term;
 pub mod text;
 pub mod view;
 
-/// One word, one meaning, in the shell and after a slash.
+/// The words after a slash. Those the shell has too mean the same there.
 pub struct Verb {
     pub name: &'static str,
     pub args: &'static str,
@@ -30,25 +30,23 @@ const fn v(name: &'static str, args: &'static str, does: &'static str) -> Verb {
 }
 
 pub const VERBS: &[Verb] = &[
-    v("desk", "", "every assignment and how it stands"),
-    v("new", "WORDS", "start an assignment"),
-    v("open", "NAME", "open a conversation or a worker"),
-    v("workers", "[NAME]", "the workers of an assignment, by question"),
+    v("ask", "WORDS", "begin a thread"),
+    v("show", "[NAME]", "open a thread or a worker. The one that is open: all of it, from the start"),
+    v("list", "", "every thread and how it stands"),
+    v("search", "TEXT", "find a text in all threads and in file names"),
+    v("stop", "[NAME]", "stop the work, and its workers"),
+    v("retry", "[NAME]", "finish what failed or was stopped"),
+    v("workers", "[NAME]", "the workers of a thread, by question"),
     v("later", "WORDS", "say something that is read only when the work is done"),
     v("unsend", "", "take back the last thing that was not read yet"),
-    v("stop", "[NAME]", "stop the work, and its workers"),
-    v("again", "[NAME]", "go on after a stop or a failure"),
     v("report", "", "what happened while you were away"),
-    v("turns", "[NAME]", "a long conversation at a glance, in your own words"),
-    v("model", "NAME", "let another model go on with this conversation"),
+    v("model", "NAME", "let another model go on with this thread"),
     v("cost", "[NAME]", "what was spent, what is open and what is unknown"),
-    v("all", "[NAME]", "everything in a conversation, from the start"),
     v("refs", "[NAME]", "whether the lines its answers name still say the same"),
-    v("find", "WORDS", "search all conversations, also those put away"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
-    v("name", "WORDS", "give the assignment another name"),
-    v("put-away", "[NAME]", "take finished work off the desk"),
+    v("name", "WORDS", "give the thread another name"),
+    v("put-away", "[NAME]", "take finished work off the list"),
     v("goose", "", "send Gossamer away, or call her back"),
     v("help", "", "keys and commands"),
-    v("leave", "", "leave; work goes on. The one word the shell has no use for"),
+    v("quit", "", "leave; work goes on"),
 ];

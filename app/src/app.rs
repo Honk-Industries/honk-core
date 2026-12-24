@@ -286,7 +286,7 @@ impl App {
                     if self.key(k)? {
                         break;
                     }
-                    if self.line().starts_with("/find ") {
+                    if self.line().starts_with("/search ") {
                         self.world.need_all();
                     }
                 }
@@ -523,7 +523,7 @@ impl App {
                 // A file opened from nowhere is looked at with the last conversation about it.
                 let last = || view::last_talk_of(&self.m, |a| a.folder.as_deref().is_none_or(code::starts_in));
                 let Some(w) = self.place().who().map(str::to_string).or_else(|| last().map(|a| a.who.clone())) else {
-                    self.note = Some("No conversation is about this folder yet.".into());
+                    self.note = Some("No thread is about this folder yet.".into());
                     return;
                 };
                 let cited = by.map(|by| (line, end, by));
@@ -696,6 +696,13 @@ impl App {
         if line == "?" {
             return (Do::Show(Place::Help), "Enter shows the keys and commands".into());
         }
+        // What he types to a shell or a pager is not meant for a model, which would be paid for it.
+        match line {
+            "help" => return (Do::Nothing, "Not sent. /help shows the keys and commands.".into()),
+            "quit" | "exit" => return (Do::Nothing, "Not sent. /quit leaves, and work goes on.".into()),
+            _ if line.len() > 1 && line.starts_with('-') && !line.contains(char::is_whitespace) => return (Do::Nothing, "Not sent, as it looks like an option. /help shows the commands.".into()),
+            _ => {}
+        }
         let Some(a) = agent else {
             return self.start(line);
         };
@@ -740,7 +747,7 @@ impl App {
     fn start(&self, words: &str) -> (Do, String) {
         let name = self.new_name(words);
         let about = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
-        (Do::Act(Act::Start { name: name.clone(), text: words.into() }), format!("Enter starts this as a new assignment{about}: {name}"))
+        (Do::Act(Act::Start { name: name.clone(), text: words.into() }), format!("Enter starts this as a new thread{about}: {name}"))
     }
 
     /// The keys worth knowing right here, and no others.
@@ -750,7 +757,7 @@ impl App {
             t.push(first.to_string());
         }
         if self.stack.len() > 1 {
-            t.push(if self.stack.len() == 2 { "← desk".into() } else { "← back".to_string() });
+            t.push(if self.stack.len() == 2 { "← list".into() } else { "← back".to_string() });
         }
         match self.place() {
             Place::Talk(w) if !self.m.workers(w).is_empty() => t.push("→ workers".into()),
@@ -900,10 +907,13 @@ impl App {
             };
         }
         match verb {
-            "new" if args.is_empty() => no("Say what you want done: /new ..."),
-            "new" => self.start(args),
-            "open" => {
+            "ask" if args.is_empty() => no("Say what: /ask ..."),
+            "ask" => self.start(args),
+            "show" => {
                 let a = which!();
+                if here.is_some_and(|h| h.who == a.who) {
+                    return (Do::Show(Place::All(a.who.clone())), format!("Enter shows all of {}, from the start", a.name));
+                }
                 let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
                 (Do::Go(to), format!("Enter opens {}", a.name))
             }
@@ -918,7 +928,7 @@ impl App {
             "later" => match here {
                 _ if args.is_empty() => no("Say what: /later ..."),
                 Some(a) => (Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true }), format!("Enter: {} gets this when it is done", a.short())),
-                None => no("Open the assignment it is meant for first."),
+                None => no("Open the thread it is meant for first."),
             },
             "unsend" => match here.and_then(|a| a.pending.last()) {
                 Some((_, t, _)) => (Do::Unsend, format!("Enter takes back: {}", cut(&crate::text::one_line(t), 60))),
@@ -935,7 +945,7 @@ impl App {
                 let open = if sent > 0 { format!(" {} may still be paid for.", if sent == 1 { "1 request already sent".into() } else { format!("{sent} requests already sent") }) } else { String::new() };
                 (Do::Act(Act::Stop { who: a.who.clone() }), format!("Enter stops {}{with}. What is done is kept.{open}", a.name))
             }
-            "again" => {
+            "retry" => {
                 let a = which!();
                 if a.busy() || a.ask.is_some() {
                     return (Do::Nothing, format!("{} is still running.", a.name));
@@ -947,31 +957,23 @@ impl App {
                 (Do::Act(Act::Again { who: a.who.clone() }), format!("Enter lets {} go on from where it ended{twice}", a.name))
             }
             "model" => match self.model_of() {
-                None => no("Open a conversation first."),
+                None => no("Open a thread first."),
                 Some(a) => match self.routes(args).get(self.pick) {
                     Some(r) if *r == a.route => (Do::Nothing, format!("{} already answers with this one · ↑ ↓ choose", a.name)),
                     // He names the provider, sees what it will be sent and who pays, and says yes.
-                    Some(r) => (Do::Act(Act::Route { who: a.who.clone(), route: r.to_string() }), format!("Enter lets {} go on with {r}. It is sent this whole conversation, and nothing of it is cached there.", a.name)),
+                    Some(r) => (Do::Act(Act::Route { who: a.who.clone(), route: r.to_string() }), format!("Enter lets {} go on with {r}. It is sent this whole thread, and nothing of it is cached there.", a.name)),
                     None => no("This role allows no model by that name."),
                 },
             },
-            "turns" => {
-                let a = which!();
-                (Do::Show(Place::Turns(a.who.clone())), format!("Enter shows the turns of {}", a.name))
-            }
             "report" => (Do::Show(Place::Report), format!("Enter shows what happened since {}", view::clock(self.since, self.m.now))),
             "cost" => {
                 let a = which!();
                 (Do::Show(Place::Cost(a.who.clone())), format!("Enter shows what {} has used", a.name))
             }
-            "all" => {
-                let a = which!();
-                (Do::Show(Place::All(a.who.clone())), format!("Enter shows all of {}", a.name))
-            }
-            "find" if args.is_empty() => no("Say what to look for: /find ..."),
-            "find" => {
+            "search" if args.is_empty() => no("Say what to look for: /search ..."),
+            "search" => {
                 let found = self.found(args);
-                let more = if self.world.is_reading() { " · still reading the conversations" } else if self.world.unread() > 0 { " · not every conversation could be read" } else if !code::ready() { " · still reading the file names" } else if !code::named() { " · not every file name is known" } else { "" };
+                let more = if self.world.is_reading() { " · still reading the threads" } else if self.world.unread() > 0 { " · not every thread could be read" } else if !code::ready() { " · still reading the file names" } else if !code::named() { " · not every file name is known" } else { "" };
                 match self.chosen(&found).and_then(|i| found.get(i)) {
                     Some((row, t)) => {
                         let name = row.get(1).map_or("", |x| x.1.trim());
@@ -979,7 +981,7 @@ impl App {
                     }
                     None if !code::ready() => no("Still reading the file names in this folder."),
                     None if !found.is_empty() => no("What you had marked is gone. ↑ ↓ mark another."),
-                    None => (Do::Nothing, format!("Nothing by those words in any conversation or file name{more}.")),
+                    None => (Do::Nothing, format!("Nothing like that in any thread or file name{more}.")),
                 }
             }
             "name" => match here.filter(|a| !a.is_worker()) {
@@ -991,7 +993,7 @@ impl App {
                     }
                     (Do::Act(Act::Name { who: a.who.clone(), name: name.clone() }), format!("Enter renames {} to {name}", a.name))
                 }
-                None => no("Open the assignment first."),
+                None => no("Open the thread first."),
             },
             "put-away" => {
                 let a = which!();
@@ -1001,23 +1003,23 @@ impl App {
                 if a.away {
                     return (Do::PutBack(a.who.clone()), format!("{} is already put away.", a.name));
                 }
-                (Do::Act(Act::PutAway { who: a.who.clone() }), format!("Enter takes {} off the desk. /find still finds it.", a.name))
+                (Do::Act(Act::PutAway { who: a.who.clone() }), format!("Enter takes {} off the list. /search still finds it.", a.name))
             }
             "copy" => {
-                let Some(a) = here else { return no("Open a conversation first.") };
+                let Some(a) = here else { return no("Open a thread first.") };
                 match view::copied(a, args) {
                     Ok((what, hint)) => (Do::Copy(what), format!("Enter copies {hint}")),
                     Err(e) => (Do::Nothing, e),
                 }
             }
             "help" => (Do::Show(Place::Help), "Enter shows the keys and commands".into()),
-            "desk" => (Do::Show(Place::Desk), "Enter goes to the desk".into()),
+            "list" => (Do::Show(Place::Desk), "Enter goes to the list".into()),
             "refs" => {
                 let a = which!();
                 (Do::Show(Place::Refs(a.who.clone())), format!("Enter shows whether the lines {} names still say the same", a.name))
             }
             "goose" => (Do::Goose, if self.goose.here { "Enter sends Gossamer away until you call her".into() } else { "Enter calls Gossamer back".into() }),
-            "leave" => (Do::Leave, "Enter leaves. Work goes on.".into()),
+            "quit" => (Do::Leave, "Enter leaves. Work goes on.".into()),
             _ => no("That one is for the shell."),
         }
     }
@@ -1088,10 +1090,10 @@ impl App {
                 (_, Some(t)) => self.follow(t),
             },
             Key::Ctrl('n') => self.next_ask(),
-            Key::Ctrl('f') => self.editor().set("/find "),
+            Key::Ctrl('f') => self.editor().set("/search "),
             Key::Ctrl('t') => match self.place().who().map(|w| w.split('/').next().unwrap_or(w).to_string()) {
                 Some(w) => self.go(Place::Turns(w)),
-                None => self.note = Some("Open a conversation first.".into()),
+                None => self.note = Some("Open a thread first.".into()),
             },
             Key::Ctrl('o') => {
                 let who = self.place().who().map(str::to_string);
@@ -1169,7 +1171,7 @@ impl App {
             self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
             return;
         }
-        if let Some(q) = self.line().strip_prefix("/find ") {
+        if let Some(q) = self.line().strip_prefix("/search ") {
             let found = self.found(q);
             let to = self.chosen(&found).map_or(0, |i| i.saturating_add_signed(by).min(found.len().saturating_sub(1)));
             self.picked = found.into_iter().nth(to).map(|x| x.1);
@@ -1491,7 +1493,7 @@ impl App {
             });
             return rows.collect();
         }
-        if let Some(query) = line.strip_prefix("/find ").filter(|q| !q.trim().is_empty()) {
+        if let Some(query) = line.strip_prefix("/search ").filter(|q| !q.trim().is_empty()) {
             let found = self.found(query);
             let most = (self.term.h / 3).clamp(3, 9);
             let at = self.chosen(&found);
@@ -1579,7 +1581,7 @@ impl App {
         self.keep_up();
         self.settle_selection();
         // What is marked at first is as much a choice as what he marks himself.
-        if let (None, Some(q)) = (&self.picked, self.line().strip_prefix("/find ").filter(|q| !q.trim().is_empty())) {
+        if let (None, Some(q)) = (&self.picked, self.line().strip_prefix("/search ").filter(|q| !q.trim().is_empty())) {
             self.picked = self.found(q).into_iter().next().map(|x| x.1);
         }
         self.settle_hint();
@@ -1717,7 +1719,7 @@ impl App {
             if from > 0 {
                 lines.push(Row::new());
                 let n = a.turns().len() - 1;
-                lines.push(vec![(S::Dim, if n > 0 { format!("  {} before this · Ctrl-T", view::plural(n, "turn")) } else { "  some steps before this · /all".into() })]);
+                lines.push(vec![(S::Dim, if n > 0 { format!("  {} before this · Ctrl-T", view::plural(n, "turn")) } else { "  some steps before this · /show".into() })]);
             }
             self.last_talk = Some(who.to_string());
             self.streamed = 0;
