@@ -2,7 +2,7 @@
 //!
 //! Every model call follows the same steps: journal the intent, send once, journal the receipt.
 //! Nothing is ever sent or run twice by Skein itself.
-//! A failure ends the run or becomes a result for the model; it never strands the thread (`I-19`).
+//! A failure ends the run or becomes a result for the model; it never strands the thread.
 
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, RunLimitsConfig};
 use crate::credential::read_key;

@@ -1,4 +1,4 @@
-//! Offline B3 / B5 / Milestone 1B invariant suite (strictly $0.00, loopback only).
+//! Accounting and recovery after a crash, offline (strictly $0.00, loopback only).
 //!
 //! Exercises the real `skein` library and the compiled `skein` binary against a local
 //! `std::net::TcpListener` mock HTTP server. Zero external network calls, zero live
@@ -465,7 +465,7 @@ fn exit_interrupted_turn_continues_without_repeating_or_losing_history() {
     let sent: Value = serde_json::from_slice(&mock.requests()[1].body).unwrap();
     assert_eq!(sent["messages"].as_array().unwrap().len(), 2, "both messages, no invented reply");
 
-    // The intent is missing too: that is an older copy, and it may not spend (`I-10`).
+    // The intent is missing too: that is an older copy, and it may not spend.
     let prefix = cut_before("HJNL2 3 ");
     let err =
         execute_run(&cfg, "stale", "continue", Some(&thread), CrashStep::None).unwrap_err();
@@ -542,7 +542,7 @@ fn entries_in(dir: &Path) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// 1. B5 exact PicoUsd conservation, billing classification.
+// 1. Exact PicoUsd conservation, billing classification.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1059,7 +1059,7 @@ fn a_reply_from_another_provider_is_refused() {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Dedicated zero-tolerance suites for ADR-0005 section 9.
+// 4. What must never happen. The gate requires these tests by name.
 // ---------------------------------------------------------------------------
 
 #[test]

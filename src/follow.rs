@@ -5,7 +5,7 @@
 //! as long as he works, and the system says which process that is, so no process number is ever
 //! written down that could be out of date. The file holds the reply being written, which is not
 //! part of the record. To stop the work is to send that process a SIGTERM. Nobody waits by looking
-//! again and again: the system wakes whoever follows (`I-18`).
+//! again and again: the system wakes whoever follows.
 
 use crate::credential::begun;
 use crate::durability::{hold, holder, own_file, plain_file};
@@ -383,7 +383,7 @@ fn watch(queue: &Queue, f: &File) -> Result<(), String> {
     queue.add(f.as_raw_fd() as usize, libc::EVFILT_VNODE, libc::NOTE_WRITE | libc::NOTE_EXTEND)
 }
 
-/// Not on Linux yet (`ADR-0016`): there the work stays in its window.
+/// Not on Linux yet: there the work stays in its window.
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
     use std::time::Duration;

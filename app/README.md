@@ -1,6 +1,6 @@
 # The application
 
-What `skein` without a word opens, and what prints a thread as text for `skein show`. It grew from the prototype on branch `proto/tui` (`d6e00f5`), whose README has the ideas, the choices and their reasons. What it must never become is in [`INTERFACE.md`](../INTERFACE.md), why it stands where it does in [`ADR-0016`](../ADR/0016-the-application-comes-first.md).
+What `skein` without a word opens, and what prints a thread as text for `skein show`. Its rules are in [`DESIGN.md`](../DESIGN.md).
 
 | Part | |
 |---|---|

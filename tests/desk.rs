@@ -1,5 +1,5 @@
 //! `skein desk` and `skein open`: what front ends are told about stored threads, and that telling
-//! it changes nothing (`I-11`). The application's own checks are in `app/tests`.
+//! it changes nothing. The application's own checks are in `app/tests`.
 
 use serde_json::{json, Value};
 use skein::http_client::{Api, ModelReply, ReplyStatus, ToolCall, ToolCallFunction};
@@ -424,7 +424,7 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
     }
 }
 
-/// Threads of `skein run`, which is gone, and those in the first format can still be read (`I-15`).
+/// Threads of `skein run`, which is gone, and those in the first format can still be read.
 #[test]
 fn a_thread_that_lies_elsewhere_can_be_read() {
     let h = Home::new();

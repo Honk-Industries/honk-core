@@ -1,4 +1,4 @@
-//! The ChatGPT plan route (`ADR-0009`) against a mock on this machine. Nothing here is live.
+//! The ChatGPT plan route against a mock on this machine. Nothing here is live.
 
 use serde_json::{json, Value};
 use skein::config::SkeinConfig;

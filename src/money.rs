@@ -1,4 +1,4 @@
-//! Exact checked scaled-integer USD accounting (B5, ADR-0003, ADR-0006).
+//! Exact checked scaled-integer USD accounting.
 //!
 //! Scale: 1 USD = 1_000_000_000_000 pico-dollars (`PICO_PER_USD = 10^12`).
 //! Every monetary calculation uses checked `i128` arithmetic — zero floating-point
@@ -215,13 +215,13 @@ impl fmt::Display for PicoUsd {
     }
 }
 
-/// Explicit billing classification (ADR-0003, B5).
+/// What is known about the cost of a request. A missing cost is never a zero.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum BillingOutcome {
     /// Explicitly verified $0.00 (e.g., local inference, verified free tier, or 100% free cache hit).
     VerifiedZero { reason: String },
-    /// The route bills no money per request (`ADR-0009`). Not a cost of zero.
+    /// The route bills no money per request. Not a cost of zero.
     NotMetered,
     /// Provider-reported settled non-zero `usage.cost`.
     Settled { cost_picos: PicoUsd },

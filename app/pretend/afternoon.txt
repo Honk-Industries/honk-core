@@ -1,4 +1,4 @@
-# Three hours with one agent, about a real defect in this repository (HANDOFF.md, section 3).
+# Three hours with one agent, about a real defect in this repository.
 # Both voices are invented. The code, the line numbers and the measurements are real:
 # check.py compares every quoted line with the source.
 #

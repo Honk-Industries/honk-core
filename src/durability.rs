@@ -1,5 +1,5 @@
 //! Native OS durability primitives, exclusive file locking, atomic blob publication,
-//! and SHA-256 verification promoted from Phase 1 Milestone 1A (ADR-0007).
+//! and SHA-256 verification.
 //!
 //! Honesty boundary: `fcntl(F_FULLFSYNC)` (macOS APFS) and `fsync(2)` (FreeBSD/Unix)
 //! request OS durability barriers; process `SIGKILL` tests verify atomic publication and
@@ -223,7 +223,7 @@ pub fn random_hex() -> Result<String, String> {
     Ok(hex_encode(&b))
 }
 
-/// Strict ADR-0007 #5 external content-addressed blob publication:
+/// Publish a blob under its digest, whole and on disk before any record can refer to it:
 /// write temp -> sync temp -> verify digest -> rename(2) -> sync parent dir.
 pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> {
     let blobs_dir = base_dir.join("blobs");

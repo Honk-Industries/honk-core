@@ -214,7 +214,7 @@ impl Group {
 }
 
 /// Collect output until the leader exits (`None`), time runs out or the operator stops it.
-/// The kernel wakes this for each event; it never polls (`I-18`).
+/// The kernel wakes this for each event; it never polls.
 fn watch(
     out: &mut File,
     pid: libc::pid_t,

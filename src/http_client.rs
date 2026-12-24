@@ -4,7 +4,7 @@
 //! - `1 invoke = 1 HTTP request` (zero implicit retries, zero redirects, zero ambient proxies).
 //! - Optional provider routing and post-response checks, not proof of provider billing bounds.
 //! - Supports both non-streaming JSON and SSE streaming (`stream: true`, `include_usage: true`).
-//! - Exact `BillingOutcome` extraction (`B5`): distinguishes verified `$0.00`, positive settled
+//! - Exact `BillingOutcome` extraction: distinguishes verified `$0.00`, positive settled
 //!   `usage.cost`, and nullable `Unknown` (never substitutes `0.0` for missing/malformed cost).
 
 use crate::config::{Billing, RouteConfig};
@@ -195,7 +195,8 @@ impl ModelReply {
 /// Largest reply Skein will read.
 const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The request body without its messages. Identical input always gives identical JSON (`L-13`).
+/// The request body without its messages. Identical input always gives identical JSON, because a
+/// provider's prompt cache only helps while the beginning stays the same byte for byte.
 pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
     let mut p = json!({"model": route.model, "stream": route.stream});
     if !tools.is_empty() {
@@ -228,7 +229,7 @@ pub fn request_body(params: &Value, key: &str, history: Value) -> Result<Vec<u8>
     serde_json::to_vec(&Value::Object(body)).map_err(|e| format!("encode request: {e}"))
 }
 
-/// Extract token counts and exact `BillingOutcome` from an OpenAI/OpenRouter `usage` object (`B5`).
+/// Extract token counts and exact `BillingOutcome` from an OpenAI/OpenRouter `usage` object.
 pub fn parse_usage_and_billing(
     usage: Option<&Value>,
     local: bool,
@@ -403,7 +404,7 @@ pub fn dispatch(
         req = req.set("X-OpenRouter-Cache", "false");
     }
     if api == Api::Responses && !session.is_empty() {
-        // Undocumented. It only improves caching, and nothing may depend on it (`ADR-0009`).
+        // Undocumented. It only improves caching, and nothing may depend on it.
         req = req.set("session-id", session);
     }
 

@@ -1,4 +1,4 @@
-//! Strict fail-closed JSON configuration loader (ADR-0005, ADR-0006, Astra §4).
+//! Strict JSON configuration loader: what it does not understand is refused, never skipped.
 //!
 //! Single canonical config format (JSON):
 //! - Rejects duplicate keys at ANY nesting depth BEFORE lossy map conversion.
@@ -31,8 +31,7 @@ pub struct SkeinConfig {
     pub stop: Option<StopConfig>,
 }
 
-/// A brake per thread that goes by an estimate, not a cap (`I-7`). Only the provider's own key limit
-/// is one.
+/// A brake per thread that goes by an estimate, not a cap. Only the provider's own key limit is one.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StopConfig {
@@ -152,13 +151,13 @@ fn default_max_wall_seconds() -> u64 {
 /// The only address a ChatGPT plan token may be sent to.
 const PLAN_BASE_URL: &str = "https://api.openai.com/v1";
 
-/// How a route is paid for (`I-6`). It is always stated, never guessed.
+/// How a route is paid for. It is always stated, never guessed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Billing {
     /// A request can cost money.
     Metered,
-    /// Each request uses a ChatGPT plan's allowance (`ADR-0009`).
+    /// Each request uses a ChatGPT plan's allowance.
     Subscription,
     /// No provider is paid. Loopback only.
     Local,

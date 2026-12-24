@@ -1,0 +1,133 @@
+# Skein: the design
+
+This file is the authority on what Skein is. A decision changes a sentence here, and the commit message says why. The documents it replaced are at the tag `docs-archive-2026-12`.
+
+## What it is
+
+An agent you can leave alone. Skein sends one person's questions to a language model he chose, lets the model run shell commands within a reach he gave, and keeps a record of what was intended, what happened and what it cost. It is a personal Unix application: one user, one computer, a working operating system.
+
+It has four parts:
+
+- **Journal:** the append-only record of one thread, and the only authority for what happened and what it cost.
+- **View:** the folders a command can read. The operating system enforces it.
+- **Loop:** reads the journal and picks the next step.
+- **Route:** one pinned way to reach one model.
+
+A **role** is a file that names a prompt, a view, limits and the routes that may see the data.
+
+## What it isn't
+
+A personal assistant platform, a chat gateway, a plugin marketplace, a vector database or a resident service. It isn't a wrapper around another agent. It doesn't gain a feature because another agent has it.
+
+## Rules
+
+Each is held by the code or test named with it. A rule that nothing holds is a goal, further down.
+
+### Requests
+
+- One step sends one request: no retry, no redirect, no proxy, no hidden second call. (`src/http_client.rs`, `tests/b3_b5_invariants.rs`)
+- A reply from another model or provider than the route names is refused, and its cost is kept. (`tests/route.rs`)
+- Unknown settings, unknown options and missing protection are refused before anything is sent. (`src/config.rs`, `src/exec.rs`, `tests/ask.rs`)
+- A role works only with the routes it names. (`tests/ask.rs`)
+- A provider that has not seen a thread is named before it is sent one. (`tests/attended.rs`)
+- The same request, sent twice by accident, counts once. (`tests/attended.rs`)
+
+### Money
+
+- A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
+- A paid thread warns at $1 and stops at $5 unless its role says otherwise. This goes by an estimate and is never called a cap. (`src/spend.rs`, `tests/ask.rs`)
+- If an unknown cost can't be estimated, a paid thread goes on only with `--accept-unknown-cost`. (`tests/ask.rs`)
+
+### The record
+
+- What Skein is about to do is written down before it is done, and the result afterwards. (`src/journal.rs`)
+- A missing result means "outcome unknown". Skein says so and never repeats the action by itself. (`tests/journal_v2.rs`)
+- One process writes a thread at a time. (`tests/journal_v2.rs`)
+- Killing Skein at any step loses no finished record and invents none. Tested with SIGKILL; nothing is claimed about power loss. (`tests/b3_b5_invariants.rs`)
+- An older or second copy of a thread is refused, and `skein fork` goes on with it. This holds within one home folder only. (`tests/ask.rs`)
+- Looking at threads writes nothing and asks no model. (`tests/journal_v2.rs`, `app/tests/real.py`)
+- The owner's words and text from a pipe are recorded as what they are. (`tests/attended.rs`)
+- Threads in the first format can still be read, and not continued. (`tests/journal_v2.rs`)
+
+### Commands and keys
+
+- A command reads the named folders and the system's programs, writes only to a temporary folder, and has no network. (`tests/view.rs`)
+- A view can't hold the whole home folder or the folders where Skein keeps keys and threads. (`tests/view.rs`, `tests/attended.rs`)
+- A key comes from a private file, never from the environment, and no command can read it. (`tests/route.rs`, `tests/view.rs`)
+- When output is cut, both the model and the owner are told how much is missing. (`tests/ask.rs`)
+- Text from a model or a file can't steer the terminal or pass for Skein's own words. (`tests/ask.rs`, `app/tests/check.py`)
+
+### Behaviour
+
+- Closing the window stops no work, and stopping is prompt. (`tests/attended.rs`)
+- Waiting costs nothing: no polling, and an idle screen is still. (`tests/attended.rs`, `app/tests/real.py`)
+- After a failure, Skein names a command that goes on from there. (`tests/ask.rs`)
+- What has been printed is not changed, and a moved reference says from where it moved. (`app/tests/real.py`, `app/tests/check.py`)
+- The application works without colour, and in ASCII. (`app/tests/check.py`)
+- A goose that was sent away stays away. (`app/tests/check.py`)
+- Direct dependencies are on a list, and a licence that is not permissive fails the gate. (`scripts/check.py`)
+
+## Decisions in force
+
+### Shape
+
+- Skein is an original program in Rust, with five direct dependencies in the core and no async runtime.
+- The application is a separate program with two more dependencies, for Unicode. It runs `skein` and reads what it prints, so it can do nothing a script can't, and the size of an interface stays out of the program that holds the key.
+- Front ends read versioned events, one JSON object per line. A client refuses a version or an event it doesn't know.
+- MCP servers and domain tools stay outside the core, as ordinary programs that a command can call.
+- There is one mechanism for each job. What is replaced is deleted in the same change, with no compatibility layer; old data stays readable.
+- Line counts are reported, and above a threshold they ask for a look. They never fail the gate.
+
+### Work
+
+- The engine runs one turn and exits. There is no daemon.
+- Work is a forked child in a session of its own. It holds a lock on a file called `live`, and the kernel says which process that is.
+- To stop work is to send that process a SIGTERM. Followers sleep in a kqueue until something changes.
+- A thread keeps the folder, prompt and route it began with until the owner says otherwise.
+- Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
+- The whole conversation is sent each time. Nothing is summarized or dropped.
+
+### Storage
+
+- A thread is a hash-chained log with its larger contents beside it, named by digest. There is no database.
+- Stored contents are never shared between threads, so deleting a thread's folder deletes what it held.
+- A content file is complete before a record refers to it.
+- A small anchor outside the thread holds its last known position. That is how an old copy is noticed.
+
+### Reach
+
+- The view is the permission. The text of a command isn't judged, because that can't be done reliably.
+- `exec` is the only tool, and it can only read.
+- Commands run under macOS's `sandbox-exec`. Where there is no such protection, they are refused.
+- Files that usually hold secrets are closed by name. The list is partial, and a secret in any other file is sent.
+- A command can see the environment and arguments of the owner's other programs. No sandbox rule prevents it, so secrets don't belong there.
+
+### Paying
+
+- Every route states how it is paid for: `metered`, `subscription` or `local`. No route falls back to another.
+- There is no hard cap in Skein, because no provider guarantees a maximum price. The only real cap is the limit on the provider's own key.
+- In the estimate, each unknown cost counts as the largest one known in the thread.
+- A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check.
+- Money limits don't apply to a plan. Its brakes are the limits on requests, commands and time.
+- Signing in is a separate program. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
+- OpenRouter routes name their provider. Prompt caching is off unless the route asks for it.
+- Skein trusts the certificate roots compiled into it, not the system's.
+
+### Platforms
+
+- macOS on Apple silicon is what is built and tested. Linux is wanted and untested. FreeBSD is parked until the owner says otherwise.
+
+## Goals
+
+Nothing enforces these yet.
+
+- Work comes in five steps: Open, Steer, Change, Delegate, Further. Skein is in Open. A step is done when the owner has used it for something real; passing the gate means it is ready for him to try.
+- A week of his use decides what comes after Open: Change if he left only to edit, Steer if he could not redirect the work, a better model if the answers were wrong, a rethink if he hardly used it. At the end of Change he decides whether to go on at all.
+- **Steer:** speak while it works, and be asked without being stopped.
+- **Change:** edit within a given reach, with undo. Asking happens only to widen the view, and permission can be given in advance. An unknown outcome outside the computer blocks other such actions until he answers.
+- **Delegate:** a helper never has more reach than whoever sent it, all share one budget, and copies of one source count as one.
+- **Further:** energy per task, other computers over ssh with the key staying here, shorter contexts.
+- Dollars, joules and seconds are reported separately and never merged into one score. A wrong answer is not made good by being cheap.
+- What can be done in the application can be done in the shell, with the same word.
+- Skein calls once, only when it needs him, and never invents activity.
+- `login`, `config` and `rm` are reserved as command names.

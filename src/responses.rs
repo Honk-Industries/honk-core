@@ -1,4 +1,4 @@
-//! The OpenAI Responses API, as a ChatGPT plan allows it (`ADR-0009`): streaming, nothing stored
+//! The OpenAI Responses API, as a ChatGPT plan allows it: streaming, nothing stored
 //! by the provider, the whole history in every request.
 
 use crate::config::RouteConfig;
@@ -67,7 +67,7 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
 }
 
 /// Read a whole stream. Only `response.completed` is success, and a later event may not contradict
-/// it. A stream without an ending leaves the outcome unknown (`I-9`). A connection that breaks
+/// it. A stream without an ending leaves the outcome unknown. A connection that breaks
 /// after a complete ending changes nothing.
 pub fn parse(raw: &str, cut: Option<String>) -> ModelReply {
     let mut reply = ModelReply::without_reply(

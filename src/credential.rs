@@ -1,4 +1,4 @@
-//! The provider key, read from one private file (`I-13`).
+//! The provider key, read from one private file.
 //!
 //! It is never taken from an environment, because a confined child can read its parent's.
 

@@ -1,6 +1,6 @@
 //! Read-only access to threads written before journal v2 (`thread.hlog`).
 //!
-//! They can be inspected and exported (`I-15`). They cannot be continued.
+//! They can be inspected and exported. They cannot be continued.
 
 use crate::durability::{hex_encode, verify_blob_readonly};
 use crate::frame::{self, Layout, Tail};

@@ -1,9 +1,9 @@
 //! `skein list`, `show`, `search` and `stop`: the stored threads and the work on them. Looking
-//! never touches anything (`I-11`).
+//! never touches anything.
 //!
 //! With `-j` they print what every front end is given: how things stand, and the events of a thread
 //! (`skein::events`). A thread as text is printed by the application, `skein-app`, a program of its
-//! own beside this one (`ADR-0016`).
+//! own beside this one, which keeps the size of an interface away from the provider's key.
 
 use crate::ask::{ended, kept, state_folder, way_on, Fail};
 use crate::voice::{clean, one_line, say, Ending};

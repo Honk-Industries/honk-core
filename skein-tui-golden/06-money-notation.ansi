@@ -1,9 +1,0 @@
-  58.875 µ$      exact: shown in full because it fits
-  ~1.60 m$       rounded actual; the ledger keeps the exact value
-  ~1.20 $        larger amounts switch units
-  free           verified zero (cache hit, verified local run)
-  [1m?[0m              unknown; never printed as 0
-  ≥ 168 µ$       total containing a ?; rounds down, stays a lower bound
-  ≤ 3.99 m$      reservation; rounds up, stays an upper bound
-  [38;5;208mheld ≤ 357 m$[0m  liability kept while unresolved; rounds up
-  [38;5;208m! breach[0m       ~5.12 m$ reported > 4.00 m$ reserved; both kept

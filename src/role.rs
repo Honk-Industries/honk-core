@@ -1,4 +1,4 @@
-//! Roles and routes: two small files the operator writes (`ADR-0008` sections 1 and 2).
+//! Roles and routes: two small files the operator writes.
 //!
 //! `roles/look.json` says what the model is told, what commands may read, how far a run may go and
 //! which routes may see any of it. `routes/luna.json` is one pinned way to reach one model.

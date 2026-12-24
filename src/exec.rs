@@ -1,11 +1,11 @@
-//! Shell commands in a read-only view (`ADR-0008` section 2).
+//! Shell commands in a read-only view.
 //!
 //! The view is the permission. A command may do anything the operating system lets it, and it lets
 //! it read the named folders and the system's own programs, write to a temporary folder that is
 //! deleted afterwards, and nothing else: no network, no home folder, no key.
 //!
 //! Known limits, all on macOS:
-//! - A command can read the environment and arguments of other programs of the same user (`L-17`).
+//! - A command can read the environment and arguments of other programs of the same user.
 //!   No sandbox rule prevents it, so secrets do not belong in environments.
 //! - A command that puts a process in a group of its own can leave it running, still confined and
 //!   limited in processor time.

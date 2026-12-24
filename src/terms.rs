@@ -3,7 +3,7 @@
 //! taken anew from the files or the folder he happens to stand in.
 //!
 //! If something here can no longer be established, or a file now says something else, the thread
-//! does not go on until he has said what he means (`I-4`).
+//! does not go on until he has said what he means.
 
 use crate::config::{Billing, SkeinConfig};
 use crate::exec::plain_path;

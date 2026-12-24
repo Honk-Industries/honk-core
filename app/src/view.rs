@@ -185,7 +185,7 @@ pub fn dur(ms: Ms) -> String {
     }
 }
 
-/// The first paragraph, word for word. Skein never writes a summary of its own (I-3).
+/// The first paragraph, word for word. Skein never writes a summary of its own.
 fn first_words(text: &str) -> String {
     let mut parts = text.split("\n\n").map(str::trim);
     let first = parts.clone().next().unwrap_or("");
@@ -1495,7 +1495,7 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Opti
     page
 }
 
-/// The way back through a long conversation: his own words, never a summary (I-3).
+/// The way back through a long conversation: his own words, never a summary.
 pub fn turns(a: &Agent, now: Ms, w: usize, only: Option<(&str, usize)>) -> Page {
     let w = w.min(110);
     let mut page = Page::new();

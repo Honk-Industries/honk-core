@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The skein gate: every Rust test plus the ADR-0005 checks (Python 3 stdlib only).
+"""The skein gate: every test, plus size, dependencies and licences (Python 3 stdlib only).
 
 Checks:
 1. Handwritten core runtime LOC. Above 10,000 in all, or 1,000 in a file, it asks for a review and
@@ -7,16 +7,15 @@ Checks:
 2. Explicit Cargo.toml direct dependency allowlist, Cargo.lock banned-crate audit,
    active host `cargo tree --offline` count, and local-cache SPDX license audit.
 3. One run of every test Cargo discovers. Fails on a failed, ignored or filtered test,
-   on a test binary that reports no result, on an empty run, or if a dedicated
-   zero-tolerance test (ADR-0005 section 9) did not pass.
-4. The application (ADR-0016): its own line threshold and dependencies, and its two checks in a real
+   on a test binary that reports no result, on an empty run, or if one of the five
+   tests it requires by name did not pass.
+4. The application: its own line threshold and dependencies, and its two checks in a real
    terminal. They need `tmux`; without it the gate fails.
 
 Limits: it guards against accidents, not a hostile author.
 - A doc example marked `no_run` is only compiled, yet counts as passed.
 - A test that prints a fake result line could hide a missing dedicated test.
 - Code for other operating systems is not compiled, so run it on each platform.
-- The Python tests under `bench/phase0/` are not run.
 - It is run by hand. Nothing stops a push without it.
 """
 from __future__ import annotations
@@ -80,9 +79,9 @@ ALLOWED_SPDX_TOKENS = frozenset({
     "0BSD",
 })
 
-# ADR-0005 section 9 requires five distinct zero-tolerance suites, each
-# substantiated by its own dedicated test function. This is a floor, not the
-# list of tests to run: the gate runs everything Cargo discovers.
+# Five things that must never break: cost accounting, unasked requests, writes by what is
+# switched off, refusal of bad settings, and recovery after a kill. Named here so that none of
+# these tests can disappear unnoticed. The gate runs everything else Cargo discovers too.
 REQUIRED_SUITE_TESTS = {
     "1_accounting": "test_b5_exact_pico_usd_conservation_and_rounding",
     "2_idle_and_unsolicited_inference": "test_zero_tolerance_idle_and_unsolicited_inference",
@@ -361,7 +360,7 @@ def check_dependencies_and_spdx(repo_root: Path) -> dict[str, Any]:
 
 
 def run_all_tests(repo_root: Path) -> dict[str, Any]:
-    """Run every test Cargo discovers, once, and require the dedicated ADR-0005 section 9 tests."""
+    """Run every test Cargo discovers, once, and require the five that are named above."""
     proc = subprocess.run(
         [
             "cargo",
@@ -489,7 +488,7 @@ def run_login_tests(repo_root: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="skein gate: every test plus ADR-0005 size and dependency checks")
+    ap = argparse.ArgumentParser(description="skein gate: every test, plus size, dependencies and licences")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report path")
     args = ap.parse_args(argv)
 

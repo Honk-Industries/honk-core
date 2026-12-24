@@ -1,6 +1,6 @@
-//! The journal: one append-only record of a thread, and the only authority over it (`I-8`).
+//! The journal: one append-only record of a thread, and the only authority over it.
 //!
-//! An intent is written before an effect and a receipt after it (`I-9`). An assistant message is
+//! An intent is written before an effect and a receipt after it. An assistant message is
 //! the receipt of a model call. Everything else is derived: what the model sees (`render`), what
 //! happens next (`next`) and which effects are open.
 //!
@@ -53,7 +53,7 @@ pub enum Record {
     Terms(Terms),
     Say {
         text: String,
-        /// Whose words these are (`I-20`). Not known for older threads.
+        /// Whose words these are. Not known for older threads.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<Speaker>,
         /// Text that came through a pipe beside the words. Never the speaker's own.
@@ -162,7 +162,7 @@ pub struct ModelRequest {
 }
 
 impl ModelRequest {
-    /// Whether money may be owed for it if its outcome is unknown (`ADR-0009`).
+    /// Whether money may be owed for it if its outcome is unknown. Never on a plan.
     pub fn may_cost(&self) -> bool {
         self.api == Api::Chat
     }
@@ -275,7 +275,7 @@ impl Thread {
     /// Whether a request that was made with the first `after` records in view has been taken
     /// already: these very words, and what was piped along, came next or, for one without words,
     /// the work went on. An error if something else happened. So a request counts once, however
-    /// often it arrives (`ADR-0017`).
+    /// often it arrives.
     pub fn has_taken(&self, after: u64, say: Option<(&str, Option<&str>)>) -> Result<bool, String> {
         let new = usize::try_from(after).ok().and_then(|n| self.records.get(n..));
         let next = new.map(|new| new.iter().find(|r| !matches!(r, Record::Open { .. } | Record::Terms(_))));
@@ -472,7 +472,7 @@ pub fn rebuild_request(records: &[Record], index: usize) -> Result<Vec<u8>, Stri
     }
 }
 
-/// Read a thread without writing, locking or creating anything (`I-11`).
+/// Read a thread without writing, locking or creating anything.
 pub fn read(dir: &Path) -> Result<(Thread, Tail), String> {
     let mut r = Reader::new(dir);
     let tail = r.more()?;
@@ -533,7 +533,7 @@ impl Reader {
     }
 }
 
-/// Whether a process works on this thread. Asks without taking the lock or creating it (`I-11`).
+/// Whether a process works on this thread. Asks without taking the lock or creating it.
 pub fn in_use(dir: &Path) -> Result<bool, String> {
     is_locked(&dir.join(LOCK)).map_err(|e| format!("whether something works on it cannot be told: {LOCK}: {e}"))
 }
@@ -640,7 +640,7 @@ impl Journal {
     }
 
     /// Refuse a copy that lacks an effect this computer already started, such as one restored
-    /// from a backup (`I-10`). Restoring the whole computer restores the anchor too, and nothing
+    /// from a backup. Restoring the whole computer restores the anchor too, and nothing
     /// here can notice that. Also refuse a second folder with the same thread, because the two
     /// would go separate ways under one identity.
     pub fn anchor(&mut self, anchors: &Path) -> Result<(), String> {
@@ -747,7 +747,7 @@ pub fn recover(dir: &Path) -> Result<u64, String> {
     frame::repair_torn_tail(&dir.join(FILE), &LAYOUT)
 }
 
-/// A whole thread as JSON, in either format (`I-15`). Read-only.
+/// A whole thread as JSON, in either format. Read-only.
 pub fn export(dir: &Path) -> Result<Value, String> {
     let (format, records, tail) = if v1::exists(dir) {
         let (events, tail) = v1::read(dir)?;

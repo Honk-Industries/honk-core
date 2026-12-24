@@ -1024,7 +1024,7 @@ impl App {
         }
     }
 
-    /// The owner's own first words, never a generated title (I-3).
+    /// The owner's own first words. A generated title would be a request nobody asked for.
     fn new_name(&self, text: &str) -> String {
         let base = slug(text, 24);
         let taken = |n: &str| self.m.agents.iter().any(|a| a.name == n || a.who == n);

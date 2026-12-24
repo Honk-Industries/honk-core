@@ -435,7 +435,7 @@ fn mock_flake(w: &Pretend) -> Vec<Event> {
     t.tool("ran", "for i in $(seq 120); do cargo test --test b3_b5_invariants; done", 14 * M, "exit 0", true, "120 of 120 runs passed", 214_000);
     t.stream(Cost::NotMetered, "Fixed, one line. Accepted sockets kept the listener's non-blocking mode, so an early read failed.\n\n- Before: 9 of 120 runs failed.\n- After: 0 of 120.\n\nThe same line already existed in the Phase 2A copy of the mock. Two copies of one test server is the real fault; I left that alone because you did not ask for it.");
     t.wait(2 * S);
-    t.put(Ev::Check { cmd: "python3 scripts/check_adr0005.py".into(), ok: true });
+    t.put(Ev::Check { cmd: "python3 scripts/check.py".into(), ok: true });
     t.put(Ev::Done);
     t.converse()
 }

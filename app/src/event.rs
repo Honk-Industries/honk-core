@@ -22,9 +22,9 @@ pub enum Cost {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// More reach. Only a numbered choice can grant it (I-13).
+    /// More reach. Only a numbered choice can grant it.
     Reach,
-    /// Something was sent and no receipt came back (I-9).
+    /// Something was sent and no receipt came back.
     Unknown,
     /// The owner's preference. Words are as good as a number.
     Choice,

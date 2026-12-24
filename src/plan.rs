@@ -1,7 +1,7 @@
-//! A saved ChatGPT sign-in and its renewal (`ADR-0009` section 6).
+//! A saved ChatGPT sign-in and its renewal.
 //!
 //! The sign-in program writes the file. Skein only reads it, and renews an expired access token
-//! right before a request that needs one, never on a timer (`I-18`). OpenAI replaces the refresh
+//! right before a request that needs one, never on a timer. OpenAI replaces the refresh
 //! token on every use, so a renewal whose outcome is unknown is not tried again: the old token
 //! may already be spent.
 

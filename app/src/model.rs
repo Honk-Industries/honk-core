@@ -105,7 +105,7 @@ impl Spend {
         self.tout.join(o.tout);
     }
 
-    /// Settled, plus the largest settled cost for each unknown one (ADR-0008 section 5). An
+    /// Settled, plus the largest settled cost for each unknown one. An
     /// estimate that limits nothing by itself, and `None` if there is nothing to go by.
     pub fn estimate(&self) -> Option<u64> {
         (self.unknown == 0 || self.settled_n > 0).then(|| self.settled.saturating_add(self.unknown.saturating_mul(self.largest)))
@@ -500,7 +500,7 @@ impl Model {
                 set(a, State::Failed);
             }
             Ev::Stopped(by) => {
-                // What was sent has no receipt now, so its cost is unknown (I-6), each of them.
+                // What was sent has no receipt now, so its cost is unknown, each of them.
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     for (_, hold) in std::mem::take(&mut s.holds) {
                         if hold > 0 { s.unknown += 1 } else { s.plan += 1 }

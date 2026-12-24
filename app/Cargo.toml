@@ -1,4 +1,4 @@
-# The application: a client of `skein` that knows only what `skein` prints (ADR-0016). It has limits
+# The application: a client of `skein` that knows only what `skein` prints. It has limits
 # of its own in the gate. The two Unicode tables are here and not in the core: a table written by
 # hand was wrong for 15,664 code points.
 [package]

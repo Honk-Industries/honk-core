@@ -1,5 +1,0 @@
-# Invalid preliminary supplement
-
-Do not use `s0_terminal_supplement.json` for efficiency comparisons or S1 decisions. The executed runner tracked the gateway as a child as well as adding its delta, contaminating multi-process CPU-adjacent, energy and memory figures. Its percentage called energy completeness is based on CPU capture and does not bound missing energy. The runner also combines nonsimultaneous memory peaks, and wait4 and zombie child-CPU totals disagreed in Codex probes. Its measurements and bootstrap intervals are exploratory only. The runner has subsequently been disabled, not validated or repaired.
-
-The synthetic workloads used to investigate terminal accounting were accidentally executed outside the required Seatbelt profile. They were local and offline, but violated the containment constraint; their results do not satisfy the requested validation. A separate, contained synthetic validation and a corrected runner are required before rerunning affected S0 arms. Original S0 files are not replaced by these artifacts.

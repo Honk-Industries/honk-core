@@ -1,4 +1,4 @@
-//! What front ends are told about a thread (`ADR-0008` section 7).
+//! What front ends are told about a thread.
 //!
 //! Records say what was written down. Events say what that means: who pays, what a reply cost,
 //! what was lost, whether it is over and why. That is worked out here and nowhere else.
@@ -30,7 +30,7 @@ pub enum Payer {
     NotRecorded,
 }
 
-/// What one request cost, as far as anybody said. Never an estimate (`I-6`).
+/// What one request cost, as far as anybody said. Never an estimate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Cost {
@@ -159,7 +159,7 @@ impl Teller {
             self.model = Some((model.to_string(), m.base_url.clone()));
             out.push(Event::Model { model, base_url: &m.base_url });
         }
-        // Only a plan is spoken to in this format (`ADR-0009`), so older records tell that much.
+        // Only a plan is spoken to in this format, so older records tell that much.
         let payer = m.billing.map_or(if m.may_cost() { Payer::NotRecorded } else { Payer::Plan }, payer);
         self.open.push((id.to_string(), Some(if m.may_cost() { Cost::Unknown } else { Cost::NotMetered })));
         out.push(Event::Request { id, payer });

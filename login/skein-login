@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign in to ChatGPT, so that Skein can use your plan (ADR-0009, section 6).
+"""Sign in to ChatGPT, so that Skein can use your plan.
 
     skein-login [--file ~/.config/skein/chatgpt.json]
 

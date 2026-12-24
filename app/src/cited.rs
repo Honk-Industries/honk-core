@@ -1,6 +1,5 @@
 //! Whether a source reference still names what it named. Judged by the text the model was shown,
-//! never by the number alone. The rule and how often it errs were measured before it was built:
-//! `reviews/2026-12-23-reference-experiment.md`. Nothing here says that a line supports a claim.
+//! never by the number alone. Nothing here says that a line supports a claim.
 
 use crate::model::{Entry, Ms};
 use crate::text::clean;

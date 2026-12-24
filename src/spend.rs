@@ -1,4 +1,4 @@
-//! What a thread has cost, and when to stop (`I-7`, `ADR-0008` section 5).
+//! What a thread has cost, and when to stop.
 //!
 //! Three amounts, never merged: what providers reported, how many costs are unknown, and an
 //! estimate that exists only to decide whether to go on. The stop line is not a cap. A request

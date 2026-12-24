@@ -1,7 +1,7 @@
-//! `skein ask`, `reply`, `retry` and `fork`: what begins work on a thread (`ADR-0008`).
+//! `skein ask`, `reply`, `retry` and `fork`: what begins work on a thread.
 //!
 //! This process forks: the child works in a session of its own and the parent only follows it, so
-//! that closing the terminal ends the following and not the work (`ADR-0017`).
+//! that closing the terminal ends the following and not the work.
 
 use crate::desk::{self, Place};
 use crate::voice::{clean, header, note, one_line, say, Ending, Voice};
