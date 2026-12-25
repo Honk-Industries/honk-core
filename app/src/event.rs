@@ -266,6 +266,9 @@ pub struct Fact {
     pub new_provider: Option<String>,
     /// The effort the provider says it used, where none was asked for.
     pub effort_used: Option<String>,
+    /// What he said while it worked and nobody has read: its id, the words, and whether they wait
+    /// for the end of the work.
+    pub waiting: Vec<(String, String, bool)>,
     pub context: Context,
     /// How much its model takes in, if its route says so.
     pub limit: Option<u64>,

@@ -893,7 +893,7 @@ impl App {
         if line.is_empty() {
             // Said, and not read yet: Enter once more does not wait for the step to end.
             if let (Some(a), Place::Talk(_)) = (agent, self.place()) {
-                if a.busy() && a.pending.iter().any(|p| !p.2) {
+                if a.busy() && a.pending.iter().any(|p| !p.2) && self.world.knows("hurry") {
                     return (
                         Do::Act(Act::Hurry { who: a.who.clone() }),
                         "Enter again: stop this step and read it now".into(),
@@ -1232,7 +1232,10 @@ impl App {
                 _ if args.is_empty() => no("Say what: /later ..."),
                 Some(a) => (
                     Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true }),
-                    format!("Enter: {} gets this when it is done", a.short()),
+                    match a.busy() {
+                        true => format!("Enter: {} gets this when it is done", a.short()),
+                        false => format!("Enter sends this to {} now, as it is done", a.short()),
+                    },
                 ),
                 None => no("Open the thread it is meant for first."),
             },
@@ -1269,6 +1272,12 @@ impl App {
                 let a = which!();
                 if a.busy() || a.ask.is_some() {
                     return (Do::Nothing, format!("{} is still running.", a.name));
+                }
+                if !a.pending.is_empty() {
+                    return (
+                        Do::Act(Act::Again { who: a.who.clone() }),
+                        format!("Enter lets {} go on, and read what you said", a.name),
+                    );
                 }
                 if a.here && a.state == State::Finished {
                     return (Do::Nothing, format!("{} is finished. Say something to go on.", a.name));
@@ -2417,6 +2426,9 @@ impl App {
         }
         let Some(a) = self.m.get(&who) else { return };
         live.extend(view::now_rows(&self.m, a, w, look.map(|l| l.rows)));
+        if self.winds() && (a.busy() || !a.pending.is_empty()) {
+            live.push(Row::new());
+        }
         // Counted as they will stand on the screen.
         let after = lines.split_off(asks.as_ref().map_or(0, |a| a.1));
         let within = |rows: Vec<Row>| rows.into_iter().flat_map(|r| crate::text::within(r, w)).collect::<Vec<Row>>();

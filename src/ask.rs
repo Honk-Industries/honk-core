@@ -17,10 +17,11 @@ use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Effect, Journal, Next, Record, Speaker, Thread, Watch, Why};
 use skein::name::slug;
+use skein::notes::{self, Note};
 use skein::role::{self, check_name};
 use skein::spend::Spend;
 use skein::terms::{pin, Route, Settled, Terms, Wish, UNPINNED};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::fmt;
 use std::fs::DirBuilder;
 use std::fs::File;
@@ -276,19 +277,73 @@ fn fresh_thread(role: &str, base: &str) -> Result<Place, Fail> {
 
 // ---- the work ----
 
-/// Do it, here. `ready` is called once, when the words are on record or the work goes on.
+/// Do it, here, and then whatever he said meanwhile. `ready` is called once, when the words are on
+/// record or the work goes on.
 fn work(
     p: Plan,
     order: &Order,
-    mut hear: impl FnMut(&Record) + 'static,
+    hear: impl FnMut(&Record) + 'static,
     ready: impl FnOnce() + 'static,
 ) -> Result<(), Fail> {
+    let place = p.place.clone();
+    let mut live = OnceCell::new();
+    let mut more = turn(p, order, &live, hear, ready)?;
+    while more && !is_cancelled() {
+        if notes::waiting(&place.dir, None).is_empty() {
+            // Once more after giving it back: whoever left a note before that saw a worker.
+            drop(live.take());
+            if notes::waiting(&place.dir, None).is_empty() {
+                break;
+            }
+        }
+        more = match next_question(&place, &live) {
+            Err(f) if !notes::waiting(&place.dir, None).is_empty() => {
+                // Nobody is there to be told, so the thread says why it was not asked.
+                let detail = f.error;
+                let _ = Journal::open_existing(&place.dir, Some(&place.role)).and_then(|mut j| {
+                    j.anchor(&state_folder()?.join("anchors"))?;
+                    // Once it was begun, how it ended is on record already.
+                    if j.thread().next() == Next::Wait {
+                        j.append(Record::End { why: Why::Failed, detail })?;
+                    }
+                    Ok(())
+                });
+                false
+            }
+            other => other.unwrap_or(false),
+        };
+    }
+    Ok(())
+}
+
+/// A question of its own: the settings, the sign-in and what he agreed to are looked at again.
+fn next_question(place: &Place, live: &OnceCell<Arc<File>>) -> Result<bool, Fail> {
+    let order = Order { thread: Some(place.called()?), ..Order::default() };
+    let p = plan(&order)?;
+    if let Some(who) = &p.stranger {
+        return Err(format!("{who} has not seen this thread and would be sent all of it; nothing was sent").into());
+    }
+    turn(p, &order, live, |_| {}, || {})
+}
+
+/// From one question to its answer. `false`: this very request was carried out before.
+fn turn(
+    p: Plan,
+    order: &Order,
+    live: &OnceCell<Arc<File>>,
+    mut hear: impl FnMut(&Record) + 'static,
+    ready: impl FnOnce() + 'static,
+) -> Result<bool, Fail> {
     let Place { role, dir, .. } = &p.place;
     let go = order.say.as_deref().map_or(Go::Resend, Go::Say);
     let began = Rc::new(RefCell::new(Some(ready)));
-    let first = Rc::clone(&began);
+    let (first, speaks) = (Rc::clone(&began), order.say.is_some());
     let watch: Watch = Box::new(move |r| {
-        if !matches!(r, Record::Open { .. } | Record::Terms(_)) {
+        let aside = match r {
+            Record::Say { note, .. } => speaks && note.is_some(),
+            r => matches!(r, Record::Open { .. } | Record::Terms(_)),
+        };
+        if !aside {
             if let Some(ready) = first.borrow_mut().take() {
                 ready();
             }
@@ -306,18 +361,18 @@ fn work(
         by: order.by,
         piped: order.piped.clone(),
         after: order.after.or(order.thread.is_none().then_some(0)),
-        attended: true,
+        live: Some(live),
     };
     let op = random_hex()?;
     let done = execute(&p.settled.cfg, &op, go, Some(dir), CrashStep::None, CancelBoundary::None, extras);
     let begun = began.borrow().is_none();
     match done {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(true),
         Err(e) if e == TAKEN_ALREADY => {
             if let Some(ready) = began.borrow_mut().take() {
                 ready();
             }
-            Ok(())
+            Ok(false)
         }
         Err(error) if !dir.join(journal::FILE).is_file() => {
             // Nothing was recorded, so there is nothing to go on with.
@@ -448,7 +503,7 @@ pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<
     let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_)));
     let at_the_line = matches!(last, Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
     if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }))
-        || t.next() == Next::Wait
+        || (t.next() == Next::Wait && notes::waiting(&place.dir, Some(t)).is_empty())
         || at_the_line
         || place.path.is_some()
     {
@@ -587,7 +642,71 @@ pub fn ask(g: &Given) -> Result<i32, Fail> {
 pub fn reply(g: &Given) -> Result<i32, Fail> {
     let mut order = Order { thread: Some(g.operands[0].clone()), ..order(g)? };
     words(g, &g.operands[1], &mut order)?;
-    begin(&order)
+    match say_midway(&order, g.has("--later"))? {
+        Some(code) => Ok(code),
+        None => begin(&order),
+    }
+}
+
+/// While something works on the thread, his words wait beside it. `None`: nothing does, so they
+/// are an ordinary reply.
+fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
+    let (Some(name), Some(text)) = (&order.thread, &order.say) else { return Ok(None) };
+    let place = desk::find(name)?;
+    // If that cannot be told, the ordinary way says why.
+    if place.path.is_some() || !follow::reads_notes(&place.dir) {
+        return Ok(None);
+    }
+    if order.route.is_some() || order.effort.is_some() || order.moves || order.accept_unknown_cost {
+        let what =
+            "something works on this thread; -m, -e, -C and --accept-unknown-cost go with a reply once it is done";
+        return Err(Fail::from(what).hint(format!("skein show -f {}", place.typed())));
+    }
+    let (t, _) = journal::read(&place.dir)?;
+    let same = |s: &str, p: &Option<String>| s == text && *p == order.piped;
+    // The application may send the same twice, and it counts once.
+    let again = order.after.is_some_and(|n| {
+        let new = t.records.iter().skip(n as usize);
+        new.into_iter().any(|r| matches!(r, Record::Say { text, piped, .. } if same(text, piped)))
+            || notes::waiting(&place.dir, None).iter().any(|w| w.after == Some(n) && same(&w.text, &w.piped))
+    });
+    if !again {
+        let (text, piped) = (text.clone(), order.piped.clone());
+        let words = Note { id: String::new(), text, later, by: order.by, piped, after: order.after };
+        let id = notes::leave(&place.dir, &words)?;
+        // If the work has ended meanwhile, nobody may have seen it.
+        if !follow::reads_notes(&place.dir) && notes::take_back(&place.dir, &id)? {
+            return Ok(None);
+        }
+    }
+    if order.detach || !follow::POSSIBLE {
+        return say(&format!("{}\n", place.called()?)).map(|()| Some(0)).map_err(Fail::from);
+    }
+    let when = if later { "when it is done" } else { "before its next step" };
+    note(&format!("{} is at work and reads this {when}", place.name));
+    install_signal_handlers();
+    let mut window = Window { voice: Voice::new(None), dir: place.dir.clone(), asked: false };
+    follow::follow(&place.dir, t.records.len() as u64, true, &mut window)?;
+    window.voice.ending.as_ref().map_or(Ok(0), |e| ended(&place, e)).map(Some)
+}
+
+/// Take back what nobody has read yet, the last of it first, and print it with what was piped along.
+pub fn unsend(g: &Given) -> Result<i32, Fail> {
+    let place = desk::find(&g.operands[0])?;
+    // What a crashed worker had taken waits again, if nothing works on the thread now.
+    if !follow::at_work(&place.dir)? {
+        let (_held, j) = take(&place)?;
+        notes::recover(&place.dir, j.thread())?;
+    }
+    let mut all = notes::waiting(&place.dir, None);
+    all.retain(|n| g.value("--note").is_none_or(|id| n.id == id));
+    match all.pop() {
+        Some(n) if notes::take_back(&place.dir, &n.id)? => {
+            let piped = n.piped.map_or(String::new(), |p| format!("\n{}\n", p.trim_end_matches('\n')));
+            say(&format!("{}\n{piped}", n.text)).map(|()| 0).map_err(Fail::from)
+        }
+        _ => Err("nothing is waiting there: all of it was read".into()),
+    }
 }
 
 pub fn retry(g: &Given) -> Result<i32, Fail> {
@@ -839,7 +958,7 @@ pub fn model(g: &Given) -> Result<i32, Fail> {
 /// a name it is about to lose.
 fn take(place: &Place) -> Result<(Arc<File>, Journal), Fail> {
     let open = || {
-        let held = follow::attend(&place.dir)?;
+        let held = follow::attend_briefly(&place.dir)?;
         let mut j = Journal::open_existing(&place.dir, Some(&place.role))?;
         j.anchor(&state_folder()?.join("anchors"))?;
         Ok((held, j))

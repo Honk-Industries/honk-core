@@ -104,7 +104,8 @@ It only observes, or can't see:
 
 ### Work
 
-- The engine runs one turn and exits. There is no daemon.
+- The engine runs until the thread waits for the owner, and exits. There is no daemon.
+- What he says meanwhile waits as a file beside the journal, which has one writer. The worker puts it on record before its next step or, if he wants, as a new question after its answer. Such a question is planned anew: settings, sign-in and consent to a cost are those of its own time. A stop or a limit reads nothing more; what waits goes along when he goes on. (`tests/attended.rs`)
 - Work is a forked child in a session of its own. It holds a lock on a file called `live`, and the kernel says which process that is.
 - To stop work is to send that process a SIGTERM. Followers sleep in a kqueue until something changes.
 - A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, tier and who pays. The choice goes on record at once, so the shell and the application share it.

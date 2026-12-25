@@ -19,7 +19,7 @@ use std::time::Duration;
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
     "ask", "show", "list", "search", "stop", "retry", "model", "effort", "cost", "refs", "copy", "name", "put-away",
-    "rm", "goose", "help", "quit",
+    "rm", "later", "unsend", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -270,6 +270,9 @@ impl Skein {
             old.fact.context = real::context(v)?;
             old.fact.effort_used = v["effort_used"].as_str().map(str::to_string);
         }
+        if let Some(id) = v["note"].as_str() {
+            old.fact.waiting.retain(|w| w.0 != id);
+        }
         if v["event"] != "state" {
             old.fact.beats += u32::from(v["event"] == "partial");
             return old.all.as_mut().map_or(Ok(()), |s| s.hear(v));
@@ -423,6 +426,10 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         folder.is_some() && needs.is_none() && ["finished", "failed", "stopped", "damaged"].contains(&state.as_str());
     let resend = v["resend"].as_bool().ok_or_else(|| bad("resend"))?;
     let records = v["records"].as_u64().ok_or_else(|| bad("records"))?;
+    let waiting = v["waiting"].as_array().ok_or_else(|| bad("waiting"))?.iter().map(|w| {
+        let text = |k: &str| w[k].as_str().map(str::to_string);
+        Some((text("id")?, text("text")?, w["later"].as_bool()?))
+    });
     let fact = Fact {
         state,
         detail: or_null("detail")?,
@@ -439,6 +446,7 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         away: v["away"].as_bool().ok_or_else(|| bad("away"))?,
         new_provider: some("new_provider")?,
         effort_used: some("effort_used")?,
+        waiting: waiting.collect::<Option<_>>().ok_or_else(|| bad("waiting"))?,
         context: real::context(v)?,
         limit: match v.get("context_limit") {
             Some(Value::Null) => None,
@@ -463,6 +471,16 @@ fn same(a: &Fact, b: &Fact) -> bool {
 }
 
 impl Assignment {
+    /// What he said and nobody has read.
+    fn waits(&self) -> impl Iterator<Item = Event> + '_ {
+        let of = |(id, text, after): &(String, String, bool)| Event {
+            at: self.fact.changed,
+            who: self.name.clone(),
+            ev: Ev::Queued { id: id.clone(), text: text.clone(), after: *after },
+        };
+        self.fact.waiting.iter().map(of)
+    }
+
     /// What the desk knows of it, as long as nobody has asked for more.
     fn known(&self) -> Vec<Event> {
         let role = format!("role {}", self.role);
@@ -486,7 +504,8 @@ impl Assignment {
 
 impl World for Skein {
     fn events(&self) -> Vec<Event> {
-        self.all.iter().flat_map(|a| a.all.as_ref().map_or_else(|| a.known(), Story::told)).collect()
+        let told = |a: &Assignment| a.all.as_ref().map_or_else(|| a.known(), Story::told);
+        self.all.iter().flat_map(|a| told(a).into_iter().chain(a.waits())).collect()
     }
 
     fn act(&mut self, act: Act) -> Result<Did, String> {
@@ -503,9 +522,10 @@ impl World for Skein {
                 let args = ["ask", "-d", "--typed", "--after", "0", "-n", name].into_iter().chain(model);
                 (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
-            Act::Tell { who, text, .. } => {
+            Act::Tell { who, text, after } => {
                 let (seen, told) = (seen(self, who), self.told(who));
-                let args = ["reply", "-d", "--typed", "--after", &seen].into_iter().chain(told);
+                let later = after.then_some("--later");
+                let args = ["reply", "-d", "--typed", "--after", &seen].into_iter().chain(later).chain(told);
                 (self.tell(&args.chain([who, "-"]).collect::<Vec<_>>(), text), who)
             }
             Act::Again { who } => {
@@ -549,6 +569,19 @@ impl World for Skein {
                 self.all.retain(|a| a.name != *who);
                 self.unread.remove(who);
                 return Ok(Did { at: now(), id: String::new(), act });
+            }
+            Act::Untell { id } => {
+                let holds = |a: &&Assignment| a.fact.waiting.iter().any(|w| w.0 == *id);
+                let who = &self.all.iter().find(holds).ok_or("It was read already.")?.name.clone();
+                return match self.tell(&["unsend", "--note", id, who], "") {
+                    Ok(_) => {
+                        if let Some(a) = self.all.iter_mut().find(|a| a.name == *who) {
+                            a.fact.waiting.retain(|w| w.0 != *id);
+                        }
+                        Ok(Did { at: now(), id: String::new(), act })
+                    }
+                    Err(e) => self.need(who, true).and(Err(e)),
+                };
             }
             Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
             _ => return Ok(Did { at: now(), id: String::new(), act }),
@@ -688,15 +721,17 @@ impl World for Skein {
                 let busy = self.fact(who).is_some_and(|f| f.state == "working");
                 return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
             }
+            Act::Untell { .. } => return None,
             Act::Tell { who, .. } | Act::Again { who } => who,
             _ => return Some("That cannot be done from here yet.".into()),
         };
         let fact = self.fact(who)?;
-        if fact.here {
+        // While it works, his words wait beside it.
+        if fact.here || (fact.state == "working" && matches!(act, Act::Tell { .. })) {
             return None;
         }
         Some(match (fact.state.as_str(), fact.needs.as_deref(), act) {
-            ("working", ..) => format!("{who} is at work. Your words stay here, not sent, until it is done."),
+            ("working", ..) => format!("{who} is at work."),
             ("unknown", ..) => "Something may be working on it now.".into(),
             (_, Some("folder"), _) => {
                 format!("It is not on record which folder {who} is about. In the shell, reply -C names one.")

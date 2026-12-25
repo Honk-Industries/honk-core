@@ -6,7 +6,7 @@
 //! own beside this one, which keeps the size of an interface away from the provider's key.
 
 use crate::ask::{ended, home, kept, state_folder, stranger, way_on, Fail};
-use crate::voice::{clean, one_line, say, Ending};
+use crate::voice::{clean, note, one_line, say, Ending};
 use crate::Given;
 use serde_json::{json, Value};
 use skein::context::Context;
@@ -15,6 +15,7 @@ use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
+use skein::notes;
 use skein::role::{check_name, context_limit};
 use skein::spend::Spend;
 use skein::v1;
@@ -156,9 +157,9 @@ fn changed(dir: &Path) -> u64 {
 fn look(p: &Place, name: &str) -> Value {
     let mut tries = 0;
     loop {
-        let before = (journal::in_use(&p.dir), changed(&p.dir));
+        let before = (follow::at_work(&p.dir), changed(&p.dir));
         let read = journal::read(&p.dir);
-        let after = (journal::in_use(&p.dir), changed(&p.dir));
+        let after = (follow::at_work(&p.dir), changed(&p.dir));
         tries += 1;
         if before == after || tries == 5 {
             // Something that changes all the time is being worked on.
@@ -234,6 +235,8 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "context_limit": t.terms().and_then(|t| context_limit(&home().ok()?.join(".config/skein"), &t.route.name)),
         // What he has to say before it goes on at all: `-C` or `--accept-unknown-cost`.
         "needs": needs,
+        // What was said and nobody has read.
+        "waiting": notes::waiting(&p.dir, idle.then_some(t)),
         "go_on": if idle { way_on(p, t, tail) } else { None },
     })
 }
@@ -276,7 +279,8 @@ pub fn rm(g: &Given) -> Result<i32, Fail> {
         // The beginning of a name is enough to read a thread and too little to delete it.
         return Err(format!("nothing was deleted: write the whole name, {}", place.typed()).into());
     }
-    let _held = follow::attend(&place.dir).map_err(|e| Fail::from(e).hint(format!("skein stop {}", place.typed())))?;
+    let _held =
+        follow::attend_briefly(&place.dir).map_err(|e| Fail::from(e).hint(format!("skein stop {}", place.typed())))?;
     let (t, tail) = journal::read(&place.dir).map_err(|e| by_hand(&format!("what it cost cannot be read: {e}")))?;
     if let Tail::Corrupt { detail, .. } = tail {
         return Err(by_hand(&format!("what it cost cannot all be read: {detail}")));
@@ -443,6 +447,11 @@ impl Listener for Printer<'_> {
         self.line(Line { v, thread, seq, at, event })?;
         self.out.flush().map_err(lost)
     }
+
+    /// Whoever reads this has all of it while nothing more comes.
+    fn stay(&mut self) -> bool {
+        self.out.flush().is_ok()
+    }
 }
 
 /// The events of a thread, then how it stands. With `on`, everything that follows as long as
@@ -536,6 +545,13 @@ pub fn stop(g: &Given) -> Result<i32, Fail> {
     };
     if !end.wait(Duration::from_secs(10)).map_err(Fail::failed)? {
         return Err(Fail::failed("it was asked to stop and has not ended yet"));
+    }
+    let left = notes::waiting(&place.dir, journal::read(&place.dir).ok().map(|r| r.0).as_ref()).len();
+    if left > 0 {
+        let name = place.typed();
+        note(&format!(
+            "  {left} of your messages were not read. They go along when you go on, unless: skein unsend {name}"
+        ));
     }
     Ok(0)
 }

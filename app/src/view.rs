@@ -595,13 +595,22 @@ pub fn now_rows(m: &Model, a: &Agent, w: usize, goose: Option<Vec<Row>>) -> Vec<
         State::Queued(why) => out.push(vec![p(S::Dim, cut(&format!("· waiting: {why}"), w))]),
         _ => out.extend(goose.unwrap_or_default()),
     }
-    for (_, text, after) in &a.pending {
-        let when = if *after { "  when it is done: " } else { "  before its next step: " };
-        out.push(vec![
-            p(S::Dim, when),
-            p(S::Plain, cut(&one_line(text), w.saturating_sub(when.len() + 11))),
-            p(S::Dim, " · /unsend"),
-        ]);
+    // His words as they will stand once they are read, and where the time will be, when.
+    if !a.pending.is_empty() && row_width(out.last().unwrap_or(&Row::new())) > 0 {
+        out.push(Row::new());
+    }
+    for (i, (_, text, after)) in a.pending.iter().enumerate() {
+        let when = match after {
+            _ if !a.busy() => "when you go on",
+            true => "when it is done",
+            false => "before its next step",
+        };
+        let last = if i + 1 == a.pending.len() { " · /unsend" } else { "" };
+        let when = format!("{when}{last}");
+        // In a narrow window that goes below.
+        let room = w.saturating_sub(width(&when) + 4);
+        let room = if room < 24 { w.saturating_sub(2) } else { room };
+        out.extend(spread(vec![p(S::Dim, "% "), p(S::Plain, cut(&one_line(text), room))], vec![p(S::Dim, when)], w));
     }
     out
 }

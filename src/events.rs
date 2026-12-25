@@ -86,6 +86,10 @@ pub enum Event<'a> {
         text: &'a str,
         by: Option<Speaker>,
         piped: Option<&'a str>,
+        /// The note it was, if it was said while something worked on the thread.
+        note: Option<&'a str>,
+        /// It was read between two steps, and the work goes on with it.
+        midway: bool,
     },
     Request {
         id: &'a str,
@@ -199,6 +203,8 @@ pub struct Teller {
     /// Whether something was asked, and whether it came to an end.
     asked: bool,
     over: bool,
+    /// The last thing was a note, and more words may come before there is a request.
+    noted: bool,
     context: Context,
     /// The effort and the tier the last request asked for.
     wanted: (Option<String>, Option<String>),
@@ -299,15 +305,21 @@ impl Teller {
                     brief: t.route.brief(),
                 })
             }
-            Record::Say { text, by, piped } => {
-                out = self.rest();
+            Record::Say { text, by, piped, note } => {
+                let midway = self.noted || (note.is_some() && self.asked && !self.over);
+                self.noted = note.is_some();
+                if midway {
+                    self.lost(&mut out);
+                } else {
+                    out = self.rest();
+                }
                 (self.asked, self.over) = (true, false);
-                out.push(Event::Said { text, by: *by, piped: piped.as_deref() });
+                out.push(Event::Said { text, by: *by, piped: piped.as_deref(), note: note.as_deref(), midway });
             }
             Record::Intent { id, effect: Effect::Model(m) } => {
                 // Work went on without a receipt for the step before: that one is lost.
                 self.lost(&mut out);
-                self.over = false;
+                (self.over, self.noted) = (false, false);
                 self.request(id, m, &mut out);
             }
             Record::Intent { id, effect: Effect::Tool(call) } => {

@@ -1078,7 +1078,7 @@ fn a_record_that_is_no_event_does_not_block_the_next_question() {
     let m = Model::new(1, Duration::ZERO);
     let h = Home::new(&m);
     let name = name_in(&h.skein("one", &["ask", "hi"]));
-    add(&h, &name, &Record::Say { text: "and?".into(), by: Some(journal::Speaker::Owner), piped: None });
+    add(&h, &name, &Record::Say { text: "and?".into(), by: Some(journal::Speaker::Owner), piped: None, note: None });
     add(
         &h,
         &name,
@@ -1205,7 +1205,7 @@ fn work_that_is_under_way_is_not_disturbed_and_says_how_to_reach_it() {
     let m = Model::new(1, Duration::ZERO);
     let h = Home::new(&m);
     let name = h.leave(&["HANG"]);
-    let o = h.skein("one", &["reply", &name, "hello?"]);
+    let o = h.skein("one", &["retry", &name]);
     let e = text(&o.stderr);
     assert!(
         o.status.code() == Some(2)
@@ -1213,7 +1213,6 @@ fn work_that_is_under_way_is_not_disturbed_and_says_how_to_reach_it() {
         "{e}"
     );
     assert!(h.skein("one", &["stop", &name]).status.success());
-    assert!(!h.records(&name).iter().any(|r| matches!(r, Record::Say { text, .. } if text == "hello?")));
 }
 
 /// A provider may repeat the key, also in the middle of a text that is shown while it comes in.
@@ -1232,4 +1231,233 @@ fn a_key_in_the_reply_is_not_shown_on_the_way_either() {
     }
     assert!(worst.contains("your key is ") && !worst.contains("sk-p"), "{worst}");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---- said while it works ----
+
+/// What each request ended with, by whom, and how many messages it had.
+fn asked(m: &Model) -> Vec<Vec<String>> {
+    let said = |v: &Value| v["content"].as_str().unwrap_or("").to_string();
+    let users = |b: &Value| {
+        let all = b["messages"].as_array().unwrap().iter();
+        all.filter(|v| v["role"] == "user").map(said).collect()
+    };
+    m.seen.lock().unwrap().iter().map(users).collect()
+}
+
+fn waits_for(what: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !what() {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn words_said_midway_are_read_before_the_next_step_or_after_the_work() {
+    let m = Model::new(3, Duration::from_millis(150));
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 1"]);
+    waits_for(|| h.records(&name).len() > 4);
+    let later = h.piped(&["reply", "-d", "--typed", "--later", &name, "-"], b"and then?");
+    let now = h.piped(&["reply", "-d", "--typed", &name, "-"], b"only the names");
+    let never = h.skein("one", &["reply", "-d", &name, "forget it"]);
+    assert!([&later, &now, &never].iter().all(|o| o.status.success() && text(&o.stdout) == "t\n"), "{later:?}{now:?}");
+    let waiting = h.state(&name)["waiting"].clone();
+    let texts: Vec<_> = waiting.as_array().unwrap().iter().map(|w| (w["text"].clone(), w["later"].clone())).collect();
+    assert_eq!(json!(texts), json!([["and then?", true], ["only the names", false], ["forget it", false]]));
+    // Taken back, it is never sent.
+    let back = h.skein("one", &["unsend", &name]);
+    assert_eq!(text(&back.stdout), "forget it\n");
+
+    let s = h.until(&name, "finished");
+    assert_eq!(s["waiting"], json!([]));
+    let run = "RUN sleep 1".to_string();
+    let (one, two) = ("only the names".to_string(), "and then?".to_string());
+    assert_eq!(asked(&m), [vec![run.clone()], vec![run.clone(), one.clone()], vec![run, one, two]]);
+    // One answer for the first two, another for the third, and nothing in between broke off.
+    let log = text(&h.skein("one", &["show", "-j", &name]).stdout);
+    let events: Vec<Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let kinds: Vec<&str> = events.iter().map(|e| e["event"].as_str().unwrap()).collect();
+    assert_eq!(kinds.iter().filter(|k| **k == "finished").count(), 2, "{kinds:?}");
+    assert!(!kinds.contains(&"stopped") && !kinds.contains(&"failed"), "{kinds:?}");
+    let midway: Vec<&Value> = events.iter().filter(|e| e["event"] == "said").map(|e| &e["midway"]).collect();
+    assert_eq!(midway, [&json!(false), &json!(true), &json!(false)]);
+    assert_eq!(h.skein("one", &["unsend", &name]).status.code(), Some(2));
+}
+
+#[test]
+fn whoever_says_something_midway_hears_the_answer_to_it() {
+    let m = Model::new(2, Duration::from_millis(100));
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 1"]);
+    waits_for(|| h.records(&name).len() > 4);
+    let o = h.skein("one", &["reply", &name, "briefly"]);
+    assert!(o.status.success() && text(&o.stdout).contains(PIECE), "{o:?}");
+    assert!(text(&o.stderr).contains("reads this before its next step"), "{o:?}");
+    // Another model or folder is not slipped in under running work.
+    let name = h.leave(&["-n", "u", "RUN sleep 1"]);
+    waits_for(|| h.records(&name).len() > 4);
+    let o = h.skein("one", &["reply", "-m", "other", &name, "x"]);
+    assert!(!o.status.success() && h.state(&name)["waiting"] == json!([]), "{o:?}");
+    h.until(&name, "finished");
+    // Where nothing works, it is an ordinary reply.
+    let o = h.skein("one", &["reply", "--later", &name, "now?"]);
+    assert!(o.status.success() && asked(&m).last().unwrap().last().unwrap() == "now?", "{o:?}");
+}
+
+/// A stop is a stop: what waits is not read until he goes on, and it is not lost either.
+#[test]
+fn what_waits_outlives_a_stop_and_a_crash() {
+    let m = Model::new(2, Duration::from_millis(50));
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "HANG"]);
+    waits_for(|| m.asked() == 1 && m.first.lock().unwrap().is_some());
+    for (option, words) in [("-d", "one"), ("--later", "two")] {
+        assert!(h.skein("one", &["reply", "-d", option, &name, words]).status.success());
+    }
+    let o = h.skein("one", &["stop", &name]);
+    assert!(o.status.success() && text(&o.stderr).contains("2 of your messages were not read"), "{o:?}");
+    let s = h.until(&name, "stopped");
+    assert_eq!((s["waiting"].as_array().unwrap().len(), m.asked()), (2, 1), "{s}");
+    // As if a worker had died after taking the first, before it was on record.
+    let first = h.thread(&name).join("notes").join(s["waiting"][0]["id"].as_str().unwrap());
+    fs::rename(&first, first.with_extension("taken")).unwrap();
+    assert_eq!(h.state(&name)["waiting"], s["waiting"], "it still counts");
+    assert!(h.skein("one", &["reply", &name, "go on"]).status.success());
+    h.until(&name, "finished");
+    let all = asked(&m);
+    assert_eq!(all[1..], [vec!["HANG", "one", "go on"], vec!["HANG", "one", "go on", "two"]]);
+    // And after it was on record it is not said twice.
+    let id = first.file_name().unwrap().to_str().unwrap();
+    fs::write(first.with_extension("taken"), json!({"text": "one", "later": false}).to_string()).unwrap();
+    assert!(h.skein("one", &["reply", &name, "more"]).status.success());
+    assert_eq!(asked(&m).last().unwrap(), &["HANG", "one", "go on", "two", "more"], "{id}");
+}
+
+/// Words that arrive just as the work ends are read by one side or the other, once.
+#[test]
+fn no_words_fall_between_the_end_of_the_work_and_the_next_question() {
+    let m = Model::new(1, Duration::from_millis(1));
+    let h = Home::new(&m);
+    h.leave(&["-n", "t", "start"]);
+    let all: Vec<String> = (0..60).map(|n| format!("words {n}")).collect();
+    for (n, words) in all.iter().enumerate() {
+        thread::sleep(Duration::from_millis(n as u64 % 13));
+        let said = || h.skein("one", &["reply", "-d", "t", words]);
+        // A worker that is just beginning or ending refuses, and then nothing was taken.
+        waits_for(|| said().status.success());
+    }
+    waits_for(|| h.state("t")["state"] == "finished" && h.state("t")["waiting"] == json!([]));
+    let said: Vec<String> = h
+        .records("t")
+        .into_iter()
+        .filter_map(|r| if let Record::Say { text, .. } = r { Some(text) } else { None })
+        .collect();
+    assert_eq!(said[0], "start");
+    assert_eq!(said[1..], all[..]);
+}
+
+/// Whoever follows sees a command while it runs, and not once it is done.
+#[test]
+fn a_command_is_told_when_it_begins() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 3"]);
+    let mut f = h.command("one", &["show", "-fj", &name]).spawn().unwrap();
+    let mut lines = BufReader::new(f.stdout.take().unwrap()).lines();
+    assert!(lines.any(|l| l.unwrap().contains("\"event\":\"tool\"")));
+    assert!(!h.records(&name).iter().any(|r| matches!(r, Record::Receipt { outcome: journal::Outcome::Tool(_), .. })));
+    drop(lines);
+    let _ = (f.kill(), f.wait());
+    h.until(&name, "finished");
+}
+
+/// It is a new question: what he has changed or withdrawn meanwhile holds for it.
+#[test]
+fn a_question_for_later_goes_by_the_settings_of_its_own_time() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 1"]);
+    waits_for(|| h.records(&name).len() > 4);
+    let o = h.skein("one", &["reply", "-d", "--accept-unknown-cost", &name, "x"]);
+    assert!(!o.status.success() && h.state(&name)["waiting"] == json!([]), "{o:?}");
+    let o = h.skein("one", &["reply", "-d", "--later", &name, "and then?"]);
+    assert!(o.status.success(), "{o:?}");
+    // The role loses its route.
+    let role = json!({"routes": ["other"], "system_prompt": "Be brief.", "view": {"read": ["."]}});
+    h.write("roles/look.json", &role);
+    let s = h.until(&name, "failed");
+    assert!(s["detail"].as_str().unwrap().contains("mock") && s["waiting"][0]["text"] == "and then?", "{s}");
+    assert_eq!(m.asked(), 2, "the question before that was answered, and this one not sent");
+    // Allowed again, it goes on by the command that the thread names.
+    h.role("Be brief.", &["."]);
+    assert_eq!(s["go_on"], json!("skein retry t"));
+    assert!(h.skein("one", &["retry", &name]).status.success());
+    assert_eq!(asked(&m).last().unwrap().last().unwrap(), "and then?");
+}
+
+#[test]
+fn the_same_words_sent_twice_midway_count_once() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "hello"]);
+    let after = h.until(&name, "finished")["records"].to_string();
+    // The first begins the work, and the second arrives while it goes on.
+    assert!(h.more(&name, &after, "RUN sleep 1").status.success());
+    assert!(h.more(&name, &after, "RUN sleep 1").status.success());
+    waits_for(|| h.records(&name).len() > 11);
+    let now = h.records(&name).len().to_string();
+    assert!(h.more(&name, &now, "briefly").status.success() && h.more(&name, &now, "briefly").status.success());
+    h.until(&name, "finished");
+    assert_eq!(asked(&m).last().unwrap(), &["hello", "RUN sleep 1", "briefly"]);
+}
+
+#[test]
+fn what_was_taken_back_is_whole_and_a_limit_reads_nothing_more() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let role = json!({"routes": ["mock"], "system_prompt": "Be brief.", "view": {"read": ["."]},
+        "limits": {"max_requests": 6, "max_tool_calls": 6, "max_wall_seconds": 2}});
+    h.write("roles/look.json", &role);
+    let name = h.leave(&["-n", "t", "RUN sleep 9"]);
+    waits_for(|| h.records(&name).len() > 4);
+    assert!(h.piped(&["reply", "-d", &name, "explain this"], b"precious").status.success());
+    let s = h.until(&name, "stopped");
+    assert!(
+        s["detail"].as_str().unwrap().contains("max_wall_seconds") && s["waiting"][0]["piped"] == "precious",
+        "{s}"
+    );
+    let o = h.skein("one", &["unsend", &name]);
+    assert_eq!(text(&o.stdout), "explain this\n\nprecious\n");
+}
+
+/// A change of model holds the thread for a moment, and nobody would read a note then.
+#[test]
+fn words_are_not_left_with_somebody_who_reads_none() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "hello"]);
+    h.until(&name, "finished");
+    let held = skein::follow::attend_briefly(&h.thread(&name)).unwrap();
+    let o = h.skein("one", &["reply", "-d", &name, "hm"]);
+    assert!(!o.status.success() && !h.thread(&name).join("notes").exists(), "{o:?}");
+    drop(held);
+    assert!(h.skein("one", &["reply", &name, "hm"]).status.success());
+}
+
+#[test]
+fn a_later_question_that_is_stopped_ends_once() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 1"]);
+    waits_for(|| h.records(&name).len() > 4);
+    for words in ["RUN sleep 9", "and then?"] {
+        assert!(h.skein("one", &["reply", "-d", "--later", &name, words]).status.success());
+    }
+    waits_for(|| h.state(&name)["waiting"].as_array().unwrap().len() == 1 && h.records(&name).len() > 12);
+    assert!(h.skein("one", &["stop", &name]).status.success());
+    let s = h.until(&name, "stopped");
+    assert_eq!((&s["detail"], &s["waiting"][0]["text"]), (&json!("you stopped it"), &json!("and then?")));
+    assert_eq!(h.records(&name).iter().filter(|r| matches!(r, Record::End { .. })).count(), 1);
 }

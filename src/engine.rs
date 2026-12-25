@@ -14,11 +14,13 @@ use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall};
 use crate::interrupt::{is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::money::{BillingOutcome, PicoUsd};
+use crate::notes;
 use crate::plan;
 use crate::spend::Spend;
 use crate::terms::Terms;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::OnceCell;
 use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
@@ -142,6 +144,15 @@ struct Step {
     reply: ModelReply,
     request_bytes: usize,
     request_sha256: String,
+}
+
+/// Put the next thing he said meanwhile on record. `done`: also what was to wait for the end.
+fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, String> {
+    let Some(dir) = beside else { return Ok(false) };
+    let Some(n) = notes::take(dir, done, j.thread())? else { return Ok(false) };
+    j.append(Record::Say { text: n.text, by: n.by, piped: n.piped, note: Some(n.id.clone()) })?;
+    notes::forget(dir, &n.id);
+    Ok(true)
 }
 
 /// How a model call is made, apart from what it says.
@@ -346,8 +357,9 @@ pub struct Extras<'a> {
     pub piped: Option<String>,
     /// How many records the thread had when this was asked for. The same is not done twice.
     pub after: Option<u64>,
-    /// Let others follow this run and stop it, and do not wait for a reply once it is stopped.
-    pub attended: bool,
+    /// Let others follow this run and stop it, and do not wait for a reply once it is stopped. The
+    /// lock that says so is kept here, so that it lasts from one question to the next.
+    pub live: Option<&'a OnceCell<Arc<File>>>,
 }
 
 /// Run a thread until it needs the operator. How it ended is on record, if anything was begun.
@@ -389,10 +401,19 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let Extras { watch, terms, by, piped, after, attended, accept_unknown_cost, .. } = extras;
+    let Extras { watch, terms, by, piped, after, live, accept_unknown_cost, .. } = extras;
     // Whoever follows this run finds it by this, and so does a stop. Declared before the journal,
     // it is also given back after it.
-    let live = place.filter(|_| attended).map(|(dir, _)| attend(dir)).transpose()?;
+    let attended = live.is_some();
+    let live = match (live, place) {
+        (Some(kept), Some((dir, _))) => {
+            if kept.get().is_none() {
+                let _ = kept.set(attend(dir)?);
+            }
+            kept.get()
+        }
+        _ => None,
+    };
     let mut j = match place {
         None => Journal::in_memory()?,
         Some((dir, anchors)) => {
@@ -423,14 +444,17 @@ pub fn execute(
     if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
+    let beside = thread_dir.filter(|_| attended);
     let new_terms = terms.map(|t| t.0).filter(|t| j.thread().terms() != Some(t));
     match go {
         Go::Say(text) => {
             if let Some(t) = new_terms {
                 j.append(Record::Terms(t))?;
             }
+            // What he said before that and nobody has read comes first, as he said it.
+            while heed(&mut j, beside, false)? {}
             let by = by.or(Some(Speaker::Owner));
-            j.append(Record::Say { text: text.to_string(), by, piped })?
+            j.append(Record::Say { text: text.to_string(), by, piped, note: None })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
             return Err(
@@ -438,12 +462,18 @@ pub fn execute(
                     .to_string(),
             )
         }
-        Go::Continue | Go::Resend if j.thread().next() == Next::Wait => {
-            return Err("nothing to retry: this thread waits for a question".to_string())
-        }
         Go::Continue | Go::Resend => {
+            let done = j.thread().next() == Next::Wait;
+            let next = beside.filter(|_| done).map(|dir| notes::waiting(dir, Some(j.thread())));
+            if done && next.is_none_or(|n| n.is_empty()) {
+                return Err(NOTHING.to_string());
+            }
             if let Some(t) = new_terms {
                 j.append(Record::Terms(t))?;
+            }
+            // It is done, and what he said meanwhile is the next question.
+            if done && !heed(&mut j, beside, true)? {
+                return Err(NOTHING.to_string());
             }
         }
     }
@@ -464,7 +494,7 @@ pub fn execute(
         loop {
             match j.thread().next() {
                 Next::Wait => {
-                    let step = last.ok_or("nothing to retry: this thread waits for a question")?;
+                    let step = last.ok_or(NOTHING)?;
                     let r = step.reply;
                     return Ok(RunOutcome {
                         op_id: op_id.to_string(),
@@ -504,6 +534,11 @@ pub fn execute(
                             counted(max_requests.into(), "request")
                         )));
                     }
+                    check_wall_remaining(start, max_wall).map_err(limit)?;
+                    while heed(&mut j, beside, false)? {
+                        // The results it waits for are not all that is new, so it is handed everything.
+                        claude = None;
+                    }
                     let timeout = Duration::from_secs(cfg.route.timeout_seconds)
                         .min(check_wall_remaining(start, max_wall).map_err(limit)?);
                     requests += 1;
@@ -513,7 +548,7 @@ pub fn execute(
                         api_key: api_key.as_deref(),
                         tools: &tools,
                         crash_step,
-                        live: live.as_ref(),
+                        live,
                         prompt_stop: attended,
                     };
                     let step = call_model(&call, &id, &mut j, timeout, &mut claude).map_err(|error| Ended {
@@ -581,6 +616,8 @@ pub fn execute(
         error
     })
 }
+
+const NOTHING: &str = "nothing to retry: this thread waits for a question";
 
 /// A front end sent the same request twice.
 pub const TAKEN_ALREADY: &str = "this request was taken already; nothing was done a second time";

@@ -465,9 +465,7 @@ impl RouteConfig {
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
             return Err(
-                "not confirmed yet that extra usage is off, in the usage settings of claude.ai; skein config asks \
-                        for it and notes the day (credits_blocked_on)"
-                    .to_string(),
+                "nobody has confirmed yet that extra usage is off; skein config asks (credits_blocked_on)".to_string()
             );
         }
         self.validate_effort()?;
@@ -508,9 +506,7 @@ impl RouteConfig {
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
             return Err(
-                "not confirmed yet, in the usage settings of ChatGPT, that apps may not use credits, that this \
-                        app's limit is below 100%, and that automatic credit purchases are off; skein config \
-                        asks for it and notes the day (credits_blocked_on)"
+                "nobody has confirmed yet that this plan can cost nothing more; skein config asks (credits_blocked_on)"
                     .to_string(),
             );
         }

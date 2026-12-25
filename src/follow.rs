@@ -45,6 +45,27 @@ pub fn attend(dir: &Path) -> Result<Arc<File>, String> {
     })
 }
 
+/// The same for a change of a moment, which reads no notes. The file says so.
+pub fn attend_briefly(dir: &Path) -> Result<Arc<File>, String> {
+    let f = attend(dir)?;
+    (&*f).write_all(BRIEFLY).map_err(|e| format!("{LIVE}: {e}"))?;
+    Ok(f)
+}
+
+const BRIEFLY: &[u8] = b"-";
+
+/// Whether there is a worker who will still look for notes.
+pub fn reads_notes(dir: &Path) -> bool {
+    let briefly = || std::fs::read(dir.join(LIVE)).is_ok_and(|b| b == BRIEFLY);
+    matches!(worker(dir), Ok(Some(_))) && !briefly()
+}
+
+/// Whether something works on a thread. A worker holds it from one question to the next, when
+/// nobody writes its journal.
+pub fn at_work(dir: &Path) -> Result<bool, String> {
+    Ok(journal::in_use(dir)? || matches!(worker(dir), Ok(Some(_))))
+}
+
 /// The process that works on a thread and can be asked to stop.
 pub fn worker(dir: &Path) -> Result<Option<libc::pid_t>, String> {
     holder(&dir.join(LIVE)).map_err(|e| format!("who works on it cannot be told: {LIVE}: {e}"))
@@ -179,7 +200,7 @@ pub fn follow(dir: &Path, after: u64, on: bool, ear: &mut dyn Listener) -> Resul
         if let Some(w) = &mut waiter {
             w.arm(dir)?;
         }
-        let working = journal::in_use(dir);
+        let working = at_work(dir);
         let tail = reader.more();
         let t = &reader.thread;
         for (i, r) in t.records.iter().enumerate().skip(told) {

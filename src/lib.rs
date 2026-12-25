@@ -13,6 +13,7 @@ pub mod interrupt;
 pub mod journal;
 pub mod money;
 pub mod name;
+pub mod notes;
 pub mod plan;
 pub mod responses;
 pub mod role;

@@ -77,8 +77,8 @@ const COMMANDS: &[Command] = &[
     Command { name: "put-away", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::put_away },
     Command {
         name: "reply",
-        usage: "[-d] [-C dir] [-e effort] [-m route] [--accept-unknown-cost] thread question",
-        options: &["-d", "-C:", "-e:", "-m:", "--accept-unknown-cost", "--after:", "--told:", "--typed"],
+        usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [--accept-unknown-cost] thread question",
+        options: &["-d", "--later", "-C:", "-e:", "-m:", "--accept-unknown-cost", "--after:", "--told:", "--typed"],
         takes: &["a thread", "a question"],
         spare: 0,
         run: ask::reply,
@@ -102,6 +102,14 @@ const COMMANDS: &[Command] = &[
         run: desk::show,
     },
     Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::stop },
+    Command {
+        name: "unsend",
+        usage: "thread",
+        options: &["--note:"],
+        takes: &["a thread"],
+        spare: 0,
+        run: ask::unsend,
+    },
 ];
 
 /// The options and operands of a command.

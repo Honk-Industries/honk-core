@@ -144,8 +144,8 @@ def main():
     ok("a reference opens the file at its line", re.search(r"(?m)^› +5 .*step_5", t.screen()), t.screen())
     t.key("Escape", "Escape", wait=0.3)
     t.type("/later x")
-    ok("/later: not yet, and it says so", "comes later" in t.flat(), t.screen())
-    t.key("Enter", "C-u")
+    ok("/later where nothing works sends now, and says so", "Enter sends this to step-five now, as it is done" in t.flat(), t.screen())
+    t.key("C-u")
     for word, way in (("help", "/help shows"), ("quit", "/quit leaves"), ("exit", "/quit leaves"), ("-h", "/help shows"), ("--help", "/help shows")):
         t.type(word)
         t.key("Enter", wait=0.2)
@@ -342,7 +342,7 @@ def main():
         r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
         ok(f"{what} is refused, not guessed at", r.returncode == 2 and not r.stdout, r)
     stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
-    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "effort_used": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
+    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "waiting": [], "effort_used": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
     for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on", "id", "away", "new_provider", "effort_used", "context_measured", "context_limit"):
         part = {k: v for k, v in row.items() if k != gone}
         open(alone + "/skein", "w").write("#!/bin/sh\necho '" + stands(part).strip() + "'\n")
@@ -446,7 +446,7 @@ def beginning(url):
     answer(t, "y")
     ok("it asks what only he can know", t.until("Is extra usage off") and "claude.ai/settings/usage" in t.screen() and "credit purchases" not in t.screen(), t.screen())
     answer(t, "")
-    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "not confirmed yet" in t.flat() and "YYYY-MM-DD" in open(file).read(), t.screen())
+    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "nobody has confirmed yet" in t.flat().lower() and "YYYY-MM-DD" in open(file).read(), t.screen())
     t.close()
 
     # It is a link into a folder of his, with words of his own where the day belongs.
@@ -769,16 +769,29 @@ def acting(h):
     ok(f"and soon: {late * 1000:.0f} ms after the model wrote them", late < 0.2, late)
     ok("nothing pretends to be older than it is", t.until("writing .*since") and "as of" not in t.screen(), t.screen())
     t.type("Thanks!")
-    ok("words typed meanwhile stay, and it says so", "five is at work. Your words stay here, not sent, until it is done." in t.flat(), t.screen())
-    t.key("Enter", wait=0.2)
-    ok("also after Enter", re.search(r"(?m)^% Thanks!", t.screen()) and Model.asked == n + 1, t.screen())
+    ok("while it works, words can wait for its next step or for the end", "Enter: five gets this before its next step · Tab: when it is done" in t.flat(), t.screen())
+    t.key("Enter", wait=0.4)
+    ok("they stand below the work, waiting", re.search(r"(?m)^% Thanks! +before its next step · /unsend", t.screen()) and Model.asked == n + 1 and len(row("five")["waiting"]) == 1, t.screen())
+    ok("and what is being written goes on standing there once", t.screen().count("lib/a.rs:5") == 1, t.screen())
+    t.type("/unsend")
+    t.key("Enter", wait=0.4)
+    ok("taken back, they are his to change", re.search(r"(?m)^% Thanks!", t.screen()) and "/unsend" not in t.screen() and row("five")["waiting"] == [], t.screen())
+    t.key("Tab", wait=0.4)
+    ok("or they wait until it is done", re.search(r"(?m)^% Thanks! +when it is done", t.screen()) and row("five")["waiting"][0]["later"], t.screen())
     Model.hold.set()
-    ok("the rest arrives by itself, and then they can go", t.until("that is all") and t.until("Enter sends this to five"), t.screen())
-    ok("still there, still his to send", re.search(r"(?m)^% Thanks!", t.screen()) and Model.asked == n + 1, t.screen())
-    t.key("Enter", wait=0)
     ok("sent, once, and answered", t.until("You are welcome.") and Model.asked == n + 2 and said() == ["Where is five?", "Thanks!"], t.screen())
+    ok("and nothing waits any more", t.until("(?s)You are welcome.*Say something to five") and "/unsend" not in t.screen(), t.screen())
+    Model.replies[:] = [{"command": "sleep 3; ls"}, "Only one, then."]
+    t.type("What is here?")
+    t.key("Enter", wait=0)
+    t.until("sleep 3; ls")
+    t.type("Just the first")
+    t.key("Enter", wait=0)
+    ok("words said during a command go with its output", t.until("Only one, then.") and said()[-2:] == ["What is here?", "Just the first"], t.screen())
+    ok("and stand where they were read", re.search(r"(?s)sleep 3; ls.*Just the first.*Only one, then\.", t.history()) and t.history().count("Just the first") == 1, t.history())
+    n = Model.asked - 2
     said_by = [e["by"] for e in map(json.loads, h.run("show", "-j", "five")[1].splitlines()) if e["event"] == "said"]
-    ok("on record as the owner's words", said_by == ["owner", "owner"], said_by)
+    ok("on record as the owner's words", said_by == ["owner"] * 4, said_by)
 
     Model.hold.clear()
     Model.replies[:] = [("Going ", "nowhere."), "Here again."]
@@ -796,6 +809,24 @@ def acting(h):
     Model.hold.set()
     t.key("Enter", wait=0)
     ok("and goes on", t.until("Here again."), t.screen())
+
+    # What waits when he stops it.
+    Model.hold.clear()
+    Model.replies[:] = [("Long ", "story."), "Short, then."]
+    t.type("Tell me all")
+    t.key("Enter", wait=0)
+    t.until("Long")
+    t.type("Make it short")
+    t.key("Enter", wait=0.4)
+    t.key("C-c", wait=0.8)
+    t.key("Enter", wait=0)
+    ok("after a stop, unread words wait for him", t.until(r"(?m)^% Make it short +when you go on · /unsend"), t.screen())
+    ok("the shell names them too", "nobody has read it yet:\n  Make it short" in h.run("show", "five")[1], h.run("show", "five")[1])
+    t.type("/retry")
+    ok("/retry says that they go along", "and read what you said" in t.flat(), t.screen())
+    Model.hold.set()
+    t.key("Enter", wait=0)
+    ok("and they are answered", t.until("Short, then.") and said()[-2:] == ["Tell me all", "Make it short"] and "/unsend" not in t.screen(), t.screen())
 
     # He leaves in the middle, in every way there is.
     for i, how in enumerate(("Ctrl-D", "the window closes", "the application is killed")):

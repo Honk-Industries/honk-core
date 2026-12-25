@@ -250,9 +250,11 @@ impl Story {
             words += "\n\n[this came through a pipe]";
         }
         if self.open.is_some() {
-            self.put(Ev::Turn);
-            // Said once for each question.
-            self.differs = None;
+            if v["midway"] != true {
+                self.put(Ev::Turn);
+                // Said once for each question.
+                self.differs = None;
+            }
             self.said += 1;
             let id = format!("say{}", self.said);
             self.put(Ev::Heard { id, text: words });

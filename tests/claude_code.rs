@@ -324,3 +324,23 @@ fn a_route_through_claude_code_takes_nothing_it_cannot_use() {
         assert!(home.heard().is_empty(), "{key}");
     }
 }
+
+/// Its process waits for the results alone, so with new words it is handed everything again.
+#[test]
+fn words_said_midway_reach_it_too() {
+    let home = Home::new(json!([{"calls": [exec("sleep 1; cat a.txt")]}, {"text": "Briefly: forty-two."}]));
+    assert!(home.skein(&["ask", "-d", "-n", "t", "what is in it?"]).0);
+    let began = Instant::now();
+    while !home.records().iter().any(|r| kind(r) == 'T') {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (ok, out, err) = home.skein(&["reply", "t", "briefly"]);
+    assert!(ok && out == "Briefly: forty-two.\n", "{out}{err}");
+    let handed = home.handed();
+    assert_eq!((handed.len(), home.replies().len()), (2, 2), "{handed:?}");
+    let last = &handed[1];
+    assert!(last[2].contains("forty-two") && last.last().unwrap() == "<user>\nbriefly\n</user>", "{last:?}");
+    let order: String = home.records().iter().map(kind).collect();
+    assert_eq!(order, "otsMmTtsMm");
+}

@@ -54,6 +54,10 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
             told += view::span(a, told);
         }
         if let Some(code) = end {
+            if !a.pending.is_empty() {
+                show([vec![], vec![(S::Bold, "You said this, and nobody has read it yet:".into())]]);
+                show(a.pending.iter().map(|(_, text, _)| vec![(S::Plain, format!("  {}", text::one_line(text)))]));
+            }
             let (stale, sound) = view::refs_page(a, m.now, w, false);
             show([vec![], vec![(S::Dim, format!("Cost: {}", view::cost(&m.total(&name))))]]);
             if !sound {

@@ -62,6 +62,9 @@ pub enum Record {
         /// Text that came through a pipe beside the words. Never the speaker's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         piped: Option<String>,
+        /// Which note it was, if it was said while the work went on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     Intent {
         id: String,
@@ -82,7 +85,7 @@ pub enum Record {
 impl Record {
     /// Words of the operator.
     pub fn say(text: impl Into<String>) -> Self {
-        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None }
+        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, note: None }
     }
 }
 
@@ -299,7 +302,10 @@ impl Thread {
     /// often it arrives.
     pub fn has_taken(&self, after: u64, say: Option<(&str, Option<&str>)>) -> Result<bool, String> {
         let new = usize::try_from(after).ok().and_then(|n| self.records.get(n..));
-        let next = new.map(|new| new.iter().find(|r| !matches!(r, Record::Open { .. } | Record::Terms(_))));
+        // What waited while the work went on is put before new words.
+        let aside =
+            |r: &&Record| matches!(r, Record::Open { .. } | Record::Terms(_) | Record::Say { note: Some(_), .. });
+        let next = new.map(|new| new.iter().find(|r| !aside(r)));
         match (next, say) {
             // A thread that has only been opened. Later, terms on their own are news too: whoever
             // asks has not seen them.
@@ -312,6 +318,10 @@ impl Thread {
             (Some(Some(Record::Intent { .. })), None) => Ok(true),
             _ => Err("something else has happened in this thread since you looked; nothing was sent".to_string()),
         }
+    }
+
+    pub fn has_note(&self, id: &str) -> bool {
+        self.records.iter().any(|r| matches!(r, Record::Say { note: Some(n), .. } if n == id))
     }
 
     pub fn is_open(&self, id: &str) -> bool {

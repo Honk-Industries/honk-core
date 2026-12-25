@@ -45,6 +45,7 @@
 .Nm
 .Cm reply
 .Op Fl d
+.Op Fl -later
 .Op Fl C Ar dir
 .Op Fl e Ar effort
 .Op Fl m Ar route
@@ -71,6 +72,9 @@
 .Ar thread
 .Nm
 .Cm stop
+.Ar thread
+.Nm
+.Cm unsend
 .Ar thread
 .Sh DESCRIPTION
 The
@@ -168,6 +172,12 @@ Take a thread off the list until something is said in it.
 Continue a thread in the folder it began in.
 Standard input is treated as by
 .Cm ask .
+If something works on the thread, the words are read before its next step, and
+the rest of the work is printed.
+If the work stops before that they are kept, and go along with the next
+.Cm reply
+or
+.Cm retry .
 A record cut short by a crash is removed.
 .It Cm retry
 Finish a thread that failed or was stopped.
@@ -191,6 +201,9 @@ Print a thread and what the provider charged, or
 Lines of files that an answer names are listed if they are not there any more.
 .It Cm stop
 Stop the work on a thread.
+.It Cm unsend
+Take back the last words that nobody has read yet, and print them with what was
+piped along.
 .El
 .Pp
 The options are as follows:
@@ -198,6 +211,10 @@ The options are as follows:
 .It Fl -accept-unknown-cost
 Continue although an earlier cost is unknown and cannot be estimated.
 The default is to refuse.
+.It Fl -later
+If something works on the thread, have the words read when it is done, as a
+question of their own.
+Its limits begin anew, and it goes by the settings of that time.
 .It Fl a
 List also the threads that were put away.
 .It Fl C Ar dir
@@ -325,6 +342,11 @@ Leave the work running, stop it, finish it and save the answer:
 .Dl $ skein stop review
 .Dl $ skein retry -d review
 .Dl $ skein show -fl review > review.md
+.Pp
+Say something while it works, and something for when it is done:
+.Pp
+.Dl $ skein reply -d review \(dqLeave out the tests.\(dq
+.Dl $ skein reply -d \-\-later review \(dqWhich one is the worst?\(dq
 .Pp
 Find a thread again and read all of it:
 .Pp
