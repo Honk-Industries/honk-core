@@ -66,6 +66,11 @@ impl Evidence {
         all
     }
 
+    /// Whether entry `by` itself showed this line of this file, and whole.
+    pub fn shown_by(&self, by: usize, path: &str, line: usize) -> bool {
+        self.lines.get(path).and_then(|f| f.get(&line)).is_some_and(|v| v.iter().any(|(i, _)| *i == by))
+    }
+
     /// Whether a file of this name was read, as far as anything says so.
     pub fn knows(&self, path: &str) -> bool {
         self.lines.contains_key(path) || self.partly.contains_key(path) || self.hazy.iter().any(|h| h.1.names(path))
@@ -269,6 +274,11 @@ fn pieces(command: &str) -> Vec<Piece> {
     out
 }
 
+/// Whether all that a command prints are names of files, from the folder it began in.
+pub fn lists(command: &str) -> bool {
+    pieces(command).iter().all(|p| *p == Piece::Names)
+}
+
 /// `head`, `head -40` or `head -n 40`: whole lines from the start. How many, if it says.
 fn head(stage: &[&str]) -> Option<Option<usize>> {
     match stage {
@@ -308,7 +318,7 @@ fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
         },
         [program @ ("rg" | "grep"), args @ ..] if rest.iter().all(|r| head(r).is_some()) => {
             let (mut numbered, mut names, mut args) = (false, Vec::new(), args.iter());
-            let mut pattern = false;
+            let (mut pattern, mut listed) = (false, false);
             while let Some(&w) = args.next() {
                 if let Some(long) = w.strip_prefix("--") {
                     let (name, value) = long.split_once('=').map_or((long, None), |(n, v)| (n, Some(v)));
@@ -316,12 +326,13 @@ fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
                         "glob" | "include" | "exclude" | "exclude-dir" if value.is_some() => {}
                         "glob" => drop(args.next()?),
                         "line-number" => numbered = true,
+                        "files-with-matches" => listed = true,
                         "hidden" | "no-ignore" | "ignore-case" | "fixed-strings" | "no-heading" => {}
                         // Others may print something else than whole lines.
                         _ => return None,
                     }
                 } else if let Some(short) = w.strip_prefix('-').filter(|s| !s.is_empty()) {
-                    let (plain, valued) = if *program == "rg" { ("niFwSsPx", "egt") } else { ("niFwExPrRHI", "e") };
+                    let (plain, valued) = if *program == "rg" { ("nliFwSsPx", "egt") } else { ("nliFwExPrRHI", "e") };
                     // One that takes a value may stand last, and its value next.
                     let last = short.chars().last().filter(|c| valued.contains(*c));
                     if !short[..short.len() - usize::from(last.is_some())].chars().all(|c| plain.contains(c)) {
@@ -332,9 +343,13 @@ fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
                         pattern |= last == Some('e');
                     }
                     numbered |= short.contains('n');
+                    listed |= short.contains('l');
                 } else {
                     names.push(w);
                 }
+            }
+            if listed {
+                return Some(vec![Piece::Names]);
             }
             let places = if pattern { names.as_slice() } else { names.get(1..)? };
             numbered.then(|| {
@@ -373,7 +388,7 @@ pub fn number(t: &str) -> Option<usize> {
     t.parse().ok().filter(|n| digits && (1..=MOST_LINES).contains(n))
 }
 
-fn is_cut(l: &str) -> bool {
+pub fn is_cut(l: &str) -> bool {
     l.trim()
         .strip_prefix('[')
         .and_then(|l| l.strip_suffix(" bytes omitted]"))

@@ -266,13 +266,29 @@ def main():
 
     # A name opens wherever it stands, if it can only mean one file.
     open(h.work + "/notes.md", "w").write("# Notes\n\nThe fifth step: lib/a.rs:5.\nNo file: lib/none.rs:5.\n")
+    os.makedirs(h.work + "/part/src/lib")
+    open(h.work + "/part/src/x.md", "w").write("It is at lib/a.rs:5.\n")
+    open(h.work + "/part/src/lib/a.rs", "w").write("another\n" * 9)
+    os.rename(h.work + "/part/src/lib", h.work + "/part/lib")
     linked = h.ask("Where is it named?", replies=[{"command": "grep -rn 'step_5()' lib"}, "See notes.md:3."])[0]
-    moved = h.ask("And from in there?", replies=[{"command": "cd lib; echo lib/a.rs:5"}, "The same."])[0]
+    moves = ("cd lib; echo lib/a.rs:5", "find lib -name a.rs -execdir echo lib/a.rs:5 ';'", "grep -c 'lib/a.rs:5\\|step' lib/a.rs notes.md", "for i in 1 2 3; do echo lib/a.rs:5; done")
+    listed = h.ask("Which file is it?", replies=[{"command": "grep -rl 'step_5()' lib"}, "That one."])[0]
+    two = h.ask("Which of the two?", replies=["See part/src/x.md:1."])[0]
+    plain = h.ask("Nothing?", replies=[{"command": "true"}, "Nothing."])[0]
+    moved = [h.ask("And from in there?", replies=[{"command": c}, "The same."])[0] for c in moves]
     t = Window(h, desk=False)
-    t.type("/show " + moved)
+    for x in moved:
+        t.type("/show " + x)
+        t.key("Enter", wait=0.4)
+        t.key("C-o", wait=0.3)
+        ok("in an output, what may not be a line of that file is only text", re.search(r"(?m)^  lib/a.rs:\d", t.screen()) and "Enter opens" not in t.screen(), t.screen())
+    t.type("/show " + listed)
     t.key("Enter", wait=0.4)
     t.key("C-o", wait=0.3)
-    ok("a name in the output of a command that changed the folder is only text", "lib/a.rs:5" in t.screen() and "Enter opens" not in t.screen(), t.screen())
+    ok("a file that was listed opens", "Enter opens lib/a.rs" in t.flat(), t.screen())
+    t.type("/show " + plain)
+    t.key("Enter", wait=0.4)
+    ok("where there is nothing to open, nothing says so", "Nothing." in t.screen() and "choose what to open" not in t.screen(), t.screen())
     t.type("/show " + linked)
     t.key("Enter", wait=0.4)
     ok("under a printed answer stands how to open what it names", "→ choose what to open" in t.screen(), t.screen())
@@ -300,12 +316,19 @@ def main():
     ok("a name in an output opens where it stands", "ran" in t.screen() and "Enter opens lib/a.rs at 5" in t.flat(), t.screen())
     t.key("Right", wait=0.3)
     ok("and → opens it as Enter does", re.search(r"(?m)^› ?.*5  .*step_5", t.screen()), t.screen())
+    t.type("/show " + two)
+    t.key("Enter", wait=0.4)
+    t.key("Right", wait=0.3)
+    t.key("Enter", wait=0.3)
+    t.key("Down", wait=0.2)
+    ok("a name in a file that fits two files is only text", "It is at lib/a.rs:5" in t.screen() and "Enter opens" not in t.screen(), t.screen())
     t.type("/refs " + linked)
     t.key("Enter", wait=0.3)
     ok("a line of /refs opens too", "Enter opens notes.md at 3" in t.flat(), t.screen())
     t.close()
-    ok("(they are deleted too)", all(run("rm", x)[0] == 0 for x in (linked, moved)))
+    ok("(they are deleted too)", all(run("rm", x)[0] == 0 for x in (linked, two, listed, plain, *moved)))
     os.remove(h.work + "/notes.md")
+    shutil.rmtree(h.work + "/part")
     asked = Model.asked
 
     # Work that goes on elsewhere while he looks.

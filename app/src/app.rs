@@ -1768,7 +1768,7 @@ impl App {
         match near {
             Some(i) => {
                 s.sel = Some(heads[i].1.clone());
-                if i == 0 {
+                if i == 0 && !reading {
                     s.scroll = 0;
                 }
                 self.show_selected();

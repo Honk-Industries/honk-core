@@ -1330,16 +1330,21 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
             );
         }
         gap(&mut page);
-        // In another folder the same name is another file.
-        let moves = arg.split(|c: char| !(c.is_alphanumeric() || "-_".contains(c)));
-        let stays = verb == "ran"
-            && !moves.into_iter().any(|x| matches!(x, "cd" | "pushd" | "chdir" | "-C" | "--directory" | "--relative"));
+        // Only a line that this command is known to have shown, or a file it listed. Whatever else looks
+        // like a place may be a count, half a name, or a name in another folder.
+        let lists = verb == "ran" && crate::cited::lists(arg);
         for (n, l) in out.iter().enumerate() {
             let row = vec![p(diff_style(verb, l), crate::text::clean(l))];
             let place = |r: &Ref| {
-                stays.then(|| {
-                    Target::Link(n, Box::new(Target::Code(r.path.clone(), r.line, r.end, (!r.file).then_some(idx))))
-                })
+                let near = [n.checked_sub(1), Some(n + 1)].into_iter().flatten().filter_map(|i| out.get(i));
+                let sure = match r.file {
+                    true => {
+                        lists && crate::cited::plain(l) == r.path && !near.into_iter().any(|l| crate::cited::is_cut(l))
+                    }
+                    false => r.line == r.end && a.evidence().shown_by(idx, &r.path, r.line),
+                };
+                let to = Target::Code(r.path.clone(), r.line, r.end, (!r.file).then_some(idx));
+                sure.then(|| Target::Link(n, Box::new(to)))
             };
             for mut line in alive(row, a, w - 2, place) {
                 line.row.insert(0, p(S::Plain, "  "));
@@ -1366,12 +1371,13 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
     page
 }
 
-/// Whether the last answer names something that can be opened.
+/// Whether the last turn names something that can be opened.
 pub fn leads(a: &Agent) -> bool {
     let from = a.turns().last().copied().unwrap_or(0);
-    a.entries[from.min(a.entries.len())..].iter().any(|(_, e)| match e {
-        Entry::Tool { .. } => true,
-        Entry::Prose(t) => !crate::code::refs_in(t, |p| a.evidence().knows(p)).is_empty(),
+    let names = |t: &str| !crate::code::refs_in(t, |p| a.evidence().knows(p)).is_empty();
+    (from..a.entries.len()).any(|i| match &a.entries[i].1 {
+        Entry::Tool { arg, .. } => names(arg) || detail_no(a, i).is_some(),
+        Entry::Prose(t) | Entry::You { text: t, .. } => names(t),
         _ => false,
     })
 }
@@ -2152,10 +2158,11 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Opti
         let indent = (l.len() - t.len()).min(24) + 2;
         let room = w.saturating_sub(digits + 4);
         let mut first = true;
-        // Named from the folder of the thread. Where the file's own folder has one too, nobody can tell.
+        // Named from the folder of the thread. Where a folder on the way to this file has one too, nobody
+        // can tell.
         let place = |r: &Ref| {
-            let near = path.rsplit_once('/').map(|(dir, _)| format!("{dir}/{}", r.path));
-            let sure = r.path != path && !near.is_some_and(|n| crate::code::is_here(&n));
+            let mut nearer = path.match_indices('/').map(|(i, _)| format!("{}/{}", &path[..i], r.path));
+            let sure = r.path != path && !nearer.any(|n| crate::code::is_here(&n));
             sure.then(|| Target::Link(no, Box::new(Target::Code(r.path.clone(), r.line, r.end, None))))
         };
         let most = room.saturating_sub(indent).max(20).max(if width(l) <= room { room } else { 0 });
