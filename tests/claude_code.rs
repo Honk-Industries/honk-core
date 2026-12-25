@@ -267,7 +267,7 @@ fn a_reply_that_is_not_whole_is_no_answer() {
             ReplyStatus::Failed,
         ),
         (json!({"text": "Hi", "stop": "max_tokens"}), "cut short: max_tokens", ReplyStatus::Failed),
-        (json!({}), "no content", ReplyStatus::Failed),
+        (json!({}), "came back empty", ReplyStatus::Failed),
         (json!({"refused": 429, "why": "You've hit your limit"}), "hit your limit", ReplyStatus::Refused),
         (json!({"refused": 401, "why": "expired"}), "skein login claude", ReplyStatus::Refused),
     ] {

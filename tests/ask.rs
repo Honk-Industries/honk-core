@@ -157,7 +157,7 @@ fn a_question_is_answered_and_the_thread_goes_on() {
     let host = url.split('/').nth(2).unwrap();
     let head = format!("look · mock · {host} · local · sees no files · thread {name}\n");
     assert!(notes.starts_with(&head), "{notes}");
-    assert!(notes.contains("1 request(s) · tokens in: 200 (25% cached), out: 5"), "{notes}");
+    assert!(notes.contains("1 request · tokens in: 200 (25% cached), out: 5"), "{notes}");
     let second = home.skein(&["reply", &name, "And the language?"]);
     assert_eq!(text(&second.stdout), "German.\n");
     assert_eq!(home.threads().len(), 1);
@@ -1043,7 +1043,9 @@ fn a_request_that_never_left_costs_nothing_and_the_thread_goes_on() {
     let failed = home.skein(&["ask", "hello"]);
     let err = text(&failed.stderr);
     assert!(
-        failed.status.code() == Some(1) && err.contains("nothing was sent") && !err.contains("billed"),
+        failed.status.code() == Some(1)
+            && err.contains("nothing was sent: https://skein-test.invalid cannot be reached: ")
+            && !err.contains("billed"),
         "{failed:?}"
     );
     assert_eq!(
@@ -1060,10 +1062,13 @@ fn a_request_that_never_left_costs_nothing_and_the_thread_goes_on() {
     let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
     let plain = deaf.local_addr().unwrap();
     thread::spawn(move || deaf.incoming().for_each(|s| drop(s.unwrap().write_all(b"HTTP/1.1 400 Bad\r\n\r\n"))));
-    for url in [format!("http://{closed}/v1"), format!("https://{plain}/v1")] {
+    let refused = format!("nothing was sent: no model answers at http://{closed}: Connection refused; try");
+    let private = format!("nothing was sent: https://{plain} cannot be reached: ");
+    for (url, why) in [(format!("http://{closed}/v1"), refused), (format!("https://{plain}/v1"), private)] {
         let home = Home::new(&url);
         home.write("routes/mock.json", &json!({"base_url": url, "model": "mock", "billing": "metered"}));
         let failed = home.skein(&["ask", "hello"]);
+        assert!(text(&failed.stderr).contains(&why), "{failed:?}");
         let (t, _) = journal::read(&home.thread(&home.threads()[0])).unwrap();
         assert!(!t.last_call_unanswered(), "{url}: {failed:?}");
         assert_eq!(Spend::of(&t).unwrap(), Spend::default(), "{url}");

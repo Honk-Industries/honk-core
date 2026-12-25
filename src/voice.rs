@@ -5,6 +5,7 @@
 
 use skein::config::Billing;
 use skein::context::{Context, NEARLY};
+use skein::engine::counted;
 use skein::events::{Event, Reason};
 use skein::spend::Spend;
 use skein::terms::{Route, Terms};
@@ -238,9 +239,9 @@ impl Voice {
         if self.requests == 0 {
             return None;
         }
-        let mut out = format!("{} request(s) · tokens in: {}", self.requests, self.input.show());
-        let counted = !self.input.missing && !self.cached.missing && self.input.sum > 0;
-        if let Some(all) = self.cached.sum.checked_mul(100).filter(|_| counted) {
+        let mut out = format!("{} · tokens in: {}", counted(self.requests.into(), "request"), self.input.show());
+        let known = !self.input.missing && !self.cached.missing && self.input.sum > 0;
+        if let Some(all) = self.cached.sum.checked_mul(100).filter(|_| known) {
             out += &format!(" ({}% cached)", all / self.input.sum);
         }
         out += &format!(", out: {} · {seconds:.1} s", self.output.show());
@@ -253,7 +254,7 @@ impl Voice {
             Some(s) if terms.is_some_and(|t| t.route.spends_money()) || !s.is_nothing() => {
                 out += &format!(" · this thread cost {}", s.settled);
                 if s.unknown > 0 {
-                    out += &format!(" and {} unknown amount(s)", s.unknown);
+                    out += &format!(", and {} at unknown cost", counted(s.unknown.into(), "request"));
                     if let Ok(Some(e)) = s.estimate() {
                         out += &format!(", at a guess {e}, which bounds nothing");
                     }

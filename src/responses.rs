@@ -135,7 +135,7 @@ fn event(ev: &Value, reply: &mut ModelReply, partial: &mut String, items: &mut V
                 take_output(reply, all.clone())?;
             }
             if reply.text.is_empty() && reply.tool_calls.is_empty() {
-                return Err("reply has no content".to_string());
+                return Err("the answer came back empty".to_string());
             }
             reply.status = ReplyStatus::Completed;
             reply.error = None;

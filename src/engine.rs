@@ -10,7 +10,7 @@ use crate::credential::read_key;
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::exec::{End, View};
 use crate::follow::{attend, Live};
-use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall};
+use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, NO_ANSWER};
 use crate::interrupt::{is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -92,7 +92,7 @@ impl CancelBoundary {
     }
 }
 
-fn counted(n: u64, one: &str) -> String {
+pub fn counted(n: u64, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -219,10 +219,10 @@ fn call_model(
         trigger_sigkill();
     }
 
-    // No reply from a model that has only ever answered for nothing: no cost either.
+    // No whole reply from a model that has only ever answered for nothing: no cost either.
     let bare = reply.status == ReplyStatus::Refused || reply.raw.is_empty();
     if let BillingOutcome::Unknown { reason, reported_cost_picos: None } = &reply.billing {
-        if bare && cfg.route.billing == Billing::Local && Spend::local_is_free(j.thread()) {
+        if (bare || reason == NO_ANSWER) && cfg.route.billing == Billing::Local && Spend::local_is_free(j.thread()) {
             reply.billing = BillingOutcome::VerifiedZero { reason: format!("local_route: {reason}") };
         }
     }

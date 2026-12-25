@@ -88,9 +88,9 @@ impl Spend {
         match self.estimate()? {
             None if consent => Ok(()),
             None => Err(format!(
-                "the cost of {} earlier request(s) is unknown and cannot be estimated: check the \
+                "the cost of {} is unknown and cannot be estimated: check the \
                  provider's record, then accept it with --accept-unknown-cost",
-                self.unknown
+                crate::engine::counted(self.unknown.into(), "earlier request")
             )),
             Some(e) if e >= line => Err(format!(
                 "this thread's estimated spending {e} has reached the stop line {line} of its role. \

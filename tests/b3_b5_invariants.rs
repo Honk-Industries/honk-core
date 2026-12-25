@@ -815,6 +815,9 @@ fn a_refusal_is_told_in_its_words_and_its_cost_is_unknown() {
         (r#"{"error": {"message": "", "code": "too_long"}}"#, r#""code": "too_long"}}"#),
         (r#"{"error": {"message": "No.", "metadata": {"raw": {"error": "why"}}}}"#, r#"{"error": "why"}}}}"#),
         ("<html>gone</html>", "<html>gone</html>"),
+        ("<!DOCTYPE html><title>502 Bad\n Gateway</title><p>Ray 1", "HTTP 500: 502 Bad Gateway"),
+        ("<title></title><h1>Bad key</h1>", "HTTP 500: Bad key"),
+        ("<title>Error</title><pre>Cannot POST</pre>", "<pre>Cannot POST</pre>"),
         (r#"{"error": {"message": "Invalid value", "param": "effort"}}"#, r#""param": "effort"}}"#),
         (r#"{"error": {"message": "Flagged", "metadata": {"reasons": ["why"]}}}"#, r#"["why"]}}}"#),
         (r#"{"error": {"message": "Too long", "param": null, "code": 400}}"#, "Too long"),
@@ -851,31 +854,46 @@ fn a_refusal_is_told_in_its_words_and_its_cost_is_unknown() {
 #[test]
 fn a_local_route_is_free_when_it_fails_only_if_its_answers_were() {
     let root = TestDir::new("proxy");
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut v = metered(&format!("http://{}/v1", server.local_addr().unwrap()));
-    v["route"]["billing"] = json!("local");
-    let answers = thread::spawn(move || {
-        let priced = json!({"model": "mock-model", "choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0.5}});
-        let mut free = priced.clone();
-        free["usage"]["cost"] = Value::Null;
-        for answer in [None, Some(free), None, Some(priced), None] {
-            let (status, body) = answer.map_or(("500 No", "no".into()), |a| ("200 OK", a.to_string()));
-            let mut s = server.accept().unwrap().0;
-            read_http_request(&mut s).unwrap();
-            write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    // Refused, broken off where a price would have stood, a failure told as an answer, and one cut short.
+    let failures = [
+        ("500 No", "no"),
+        ("200 OK", r#"{"choices": [{"message": {"content": "Half"#),
+        ("200 OK", r#"{"error": {"message": "No."}, "usage": {"prompt_tokens": 0}}"#),
+        (
+            "200 OK",
+            r#"{"choices": [{"message": {"content": "Half"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 1}}"#,
+        ),
+    ];
+    for (i, failure) in failures.into_iter().enumerate() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut v = metered(&format!("http://{}/v1", server.local_addr().unwrap()));
+        v["route"]["billing"] = json!("local");
+        let answers = thread::spawn(move || {
+            let priced = json!({"model": "mock-model", "choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0.5}});
+            let mut free = priced.clone();
+            free["usage"]["cost"] = Value::Null;
+            for answer in [None, Some(free), None, Some(priced), None] {
+                let (status, body) = match answer {
+                    None => (failure.0, failure.1.into()),
+                    Some(a) => ("200 OK", a.to_string()),
+                };
+                let mut s = server.accept().unwrap().0;
+                read_http_request(&mut s).unwrap();
+                write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let cfg = SkeinConfig::parse_strict_json(&v.to_string()).unwrap();
+        let thread = root.join(&format!("thread-{i}"));
+        let mut unknown = Vec::new();
+        for op in ["one", "two", "three", "four", "five"] {
+            let done = execute_run(&cfg, op, "hi", Some(&thread), skein::engine::CrashStep::None);
+            assert_eq!(done.is_ok(), ["two", "four"].contains(&op), "{done:?}");
+            unknown.push(spend(&thread).unknown);
         }
-    });
-    let cfg = SkeinConfig::parse_strict_json(&v.to_string()).unwrap();
-    let thread = root.join("thread");
-    let mut unknown = Vec::new();
-    for op in ["one", "two", "three", "four", "five"] {
-        let done = execute_run(&cfg, op, "hi", Some(&thread), skein::engine::CrashStep::None);
-        assert_eq!(done.is_ok(), ["two", "four"].contains(&op), "{done:?}");
-        unknown.push(spend(&thread).unknown);
+        answers.join().unwrap();
+        assert_eq!(unknown, [1, 1, 1, 1, 2], "{failure:?}");
     }
-    answers.join().unwrap();
-    assert_eq!(unknown, [1, 1, 1, 1, 2]);
 }
 
 /// A header cut off in the middle of writing is an unfinished record: reported, repaired

@@ -528,7 +528,7 @@ impl Reading {
         let empty = self.text.is_empty() && calls.is_empty();
         let calls = read.and_then(|()| parse_tool_calls_value(Some(&Value::Array(calls)))).and_then(|calls| {
             if empty {
-                Err("reply has no content".to_string())
+                Err("the answer came back empty".to_string())
             } else {
                 Ok(calls)
             }

@@ -341,7 +341,7 @@ fn only_a_completed_reply_is_an_answer() {
             ReplyStatus::Failed,
             "server_error: oops",
         ),
-        (then(completed(json!([]))), ReplyStatus::Failed, "no content"),
+        (then(completed(json!([]))), ReplyStatus::Failed, "came back empty"),
         (then(completed(json!([said("x"), custom]))), ReplyStatus::Failed, "unsupported output item"),
         (then(completed(json!([foreign.clone()]))), ReplyStatus::Failed, "unknown namespace"),
         (then(json!({"no": "type"})), ReplyStatus::Failed, "no type"),

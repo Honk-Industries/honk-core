@@ -358,7 +358,14 @@ fn refusal(raw: &str) -> String {
     match (said, &error["metadata"]["raw"]) {
         (Some(said), Value::Null) => said.to_string(),
         (Some(said), Value::String(more)) => format!("{said}: {more}"),
-        _ => raw.to_string(),
+        // A gateway's own page. A name of one word, such as "Error", says less than the page.
+        _ => ["title", "h1"]
+            .iter()
+            .filter(|_| raw.trim_start().starts_with('<'))
+            .filter_map(|tag| raw.split_once(&format!("<{tag}>"))?.1.split_once("</"))
+            .map(|(named, _)| named.split_whitespace().collect::<Vec<_>>())
+            .find(|words| words.len() > 1)
+            .map_or_else(|| raw.to_string(), |words| words.join(" ")),
     }
 }
 
@@ -447,7 +454,7 @@ pub fn dispatch(
             // No address, no connection or no TLS on it: the request had not begun. Every other
             // failure, a timeout too, may have come after it.
             ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed => {
-                ModelReply::not_sent(format!("nothing was sent: {t}"))
+                ModelReply::not_sent(format!("nothing was sent: {}", unreached(&route.base_url, &t)))
             }
             _ => {
                 let error = format!("http_transport_error: {t}");
@@ -465,6 +472,17 @@ pub fn dispatch(
             )
         },
         _ => reply,
+    }
+}
+
+/// Who could not be reached, and why, without the client's own words around it.
+fn unreached(url: &str, t: &ureq::Transport) -> String {
+    let host = url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    let why = std::error::Error::source(t).map_or_else(|| t.to_string(), |e| e.to_string());
+    let why = why.split(" (os error").next().unwrap_or_default();
+    match crate::config::is_loopback_base_url(url) && why.contains("refused") {
+        true => format!("no model answers at {host}: {why}"),
+        false => format!("{host} cannot be reached: {why}"),
     }
 }
 
@@ -762,6 +780,9 @@ impl Parts {
     }
 }
 
+/// Why the cost of a local reply that is no answer is unknown.
+pub const NO_ANSWER: &str = "local_reply_is_no_answer";
+
 fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_picos: Option<PicoUsd>) -> ModelReply {
     let mut p = Parts::default();
     let read = if sse { p.read_sse(raw) } else { p.read_json(raw).map(|()| true) };
@@ -769,7 +790,7 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
     let whole = cut.is_none() && (matches!(read, Ok(true)) || (!sse && p.usage.is_some()));
     let (status, error) = match (cut, read) {
         (Some(e), _) => (ReplyStatus::Incomplete, Some(e)),
-        (None, Ok(false)) => (ReplyStatus::Incomplete, Some("incomplete SSE response".into())),
+        (None, Ok(false)) => (ReplyStatus::Incomplete, Some("the answer broke off before its end".into())),
         (None, Err(e)) => (ReplyStatus::Failed, Some(e)),
         // Cut short by a limit or a filter. The text stays in the record but is not an answer.
         (None, Ok(true)) if !ended_well(p.finish.as_deref()) => {
@@ -777,13 +798,17 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
             (ReplyStatus::Failed, Some(format!("reply was cut short: {why}")))
         }
         (None, Ok(true)) if p.text.is_none() && p.tool_calls.is_empty() => {
-            (ReplyStatus::Failed, Some("reply has no content".into()))
+            (ReplyStatus::Failed, Some("the answer came back empty".into()))
         }
         (None, Ok(true)) => (ReplyStatus::Completed, None),
     };
     let (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, mut billing) =
         parse_usage_and_billing(p.usage.as_ref(), local, max_sane_picos);
-    if !whole && !local && billing.reported_cost_picos().is_some() {
+    let named = p.usage.as_ref().is_some_and(|u| !u["cost"].is_null());
+    if local && !named && status != ReplyStatus::Completed {
+        // Nobody named a cost, and it is no answer. Whether it was free is for the thread to say.
+        billing = BillingOutcome::Unknown { reason: NO_ANSWER.into(), reported_cost_picos: None };
+    } else if !whole && billing.reported_cost_picos().is_some() {
         billing = BillingOutcome::Unknown {
             reason: "incomplete_reply".into(),
             reported_cost_picos: billing.reported_cost_picos(),
