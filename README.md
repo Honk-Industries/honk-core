@@ -13,7 +13,15 @@ You ask about a folder. A model you chose looks through it with shell commands t
 
 ## Where it is
 
-Early, on macOS (arm64). It asks, follows up and stops, in the shell and in an application, and goes on working when the window closes. It can't edit files or take instructions midway yet. Check the answers: on one harder question, neither of two was fully correct.
+Early, on macOS (arm64). In the shell and in an application, it can:
+
+- ask, follow up and stop, and go on working when the window closes;
+- use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter;
+- change model or effort within a thread, and show what it cost and how full it is.
+
+**The Claude plan is new.** It is tested with the real Claude Code against a pretend server, not yet with a real sign-in.
+
+It can't edit files, take instructions midway or delete a thread yet. After `skein rm` and better roles comes a week of daily use, which decides whether editing or helpers are next. Check the answers: on one harder question, neither of two was fully correct.
 
 ## Try it
 
@@ -59,7 +67,7 @@ A paid route, through OpenRouter:
 
 Any route can say `"context_tokens": 922000`, so that Skein warns before a thread is full, and `"efforts"`, a list of what `skein effort` may pin. A paid one can have a `"service_tier"` and its price for a million tokens: `"price": {"input_usd": "…", "cached_input_usd": "…", "output_usd": "…", "checked_on": "YYYY-MM-DD"}`.
 
-A **role** says what the model is told, what it may read and which routes may see it. This is `roles/look.json`:
+A **role** says what the model is told, what it may read and which routes may see it. This is `roles/look.json`; `luna` is the route for a ChatGPT plan, which `skein config` writes too:
 
 ```json
 {
@@ -84,7 +92,7 @@ skein ask "Where are timeouts handled?"
 
 **A file can try to mislead the model.** Commands only read and have no network, which limits what that can lead to. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
 
-**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing more is sent, in any thread, once extra usage is reported, until you delete the file it names. What exactly is sent, and who pays in the end, is up to Claude Code and Anthropic.
+**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing more is sent, in any thread, once extra usage is reported, until you delete the file it names. What exactly is sent, how often after a refusal, and who pays in the end, is up to Claude Code and Anthropic.
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 
