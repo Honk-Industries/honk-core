@@ -6,10 +6,36 @@ A small agent runtime that tells you the truth about what it did.
 
 You ask about a folder. A model you chose looks through it with shell commands that can change nothing, and answers. Skein writes down what it is about to do, does it once, records what happened, and stops. When it doesn't know something, it says so.
 
+![The greeting: nothing needs you, one thread failed, and a goose](art/screens/greeting.webp)
+
 - **A cost is billed or unknown.** Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no quiet switch to another model. When there is no work, there is no process.
 - **Nothing happens twice by accident.** If a reply is lost, the outcome is unknown, and Skein doesn't try again and hope.
 - **If it can't enforce a rule, it refuses.**
+
+## What it looks like
+
+An answer, with what was run for it and what it cost:
+
+![A question, the command that was run, the answer with the lines it names, and the cost](art/screens/answer.webp)
+
+Enter on a line it names opens the file there. The bar marks lines that came up in the thread:
+
+![Source code, open at the line the answer named](art/screens/line.webp)
+
+<details>
+<summary>More: the list, work under way, help, a mistyped command, a narrow window, the dogs</summary>
+
+![Every thread and how it stands](art/screens/list.webp)
+![An answer while it is being written](art/screens/working.webp)
+![Help, beginning with what matters here](art/screens/help.webp)
+![/modle: there is no such command, did you mean /model?](art/screens/meant.webp)
+![The same answer in a narrow window](art/screens/narrow.webp)
+![Frank and Wayne, the dogs](art/screens/dogs.webp)
+
+</details>
+
+The application is real; a script stood in for the model.
 
 ## Where it is
 
