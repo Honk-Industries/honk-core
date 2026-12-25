@@ -1,4 +1,4 @@
-.Dd December 24, 2026
+.Dd December 25, 2026
 .Dt SKEIN 1
 .Os
 .Sh NAME
@@ -308,6 +308,144 @@ What the deleted threads cost.
 .It Pa ~/.local/state/skein/threads
 The threads.
 .El
+.Sh SETTINGS
+Settings are JSON files.
+A name that is not known is an error, and nothing is sent.
+.Cm config
+writes a route for each plan you have, and two roles.
+.Pp
+A route is one way to reach one model:
+.Pp
+.Bl -tag -width Ds -compact
+.It Cm base_url
+Where requests go.
+It has to begin with
+.Li https:// ,
+except on this computer.
+.It Cm model
+The name the provider has for the model.
+.It Cm billing
+.Li subscription
+for a plan,
+.Li metered
+if each request is paid for, or
+.Li local
+for a model on this computer.
+.It Cm credential_file
+The absolute path of the file that holds the key or the sign-in.
+Only you may be able to read it.
+.It Cm claude_code
+The absolute path of Claude Code, for a Claude plan.
+.It Cm credits_blocked_on
+For a plan: the day you made sure that nothing beyond it can be paid, as
+YYYY-MM-DD.
+.Nm
+cannot check that itself.
+.It Cm context_tokens
+How much text the model takes, so that you are warned before a thread is full.
+.It Cm efforts , reasoning_effort
+The efforts that a thread may be pinned to, and the one that is asked for
+otherwise.
+.It Cm max_tokens
+The longest answer that is asked for.
+.It Cm stream
+Whether the answer comes as it is written.
+.It Cm timeout_seconds
+The limit for one request, 90 if it is not given.
+.It Cm price
+What the provider asks for a million tokens:
+.Cm input_usd ,
+.Cm cached_input_usd
+and
+.Cm output_usd ,
+and in
+.Cm checked_on
+the day you looked.
+It is shown, and never used to work out a cost.
+.It Cm provider_only , expected_response_provider
+For OpenRouter: who may answer, and the name that the answer must give.
+.Cm service_tier
+and
+.Cm prompt_cache
+need the first.
+.It Cm expected_response_model
+The name of the model that the answer must give, if it is another.
+.It Cm service_tier
+.Li default ,
+.Li flex
+or
+.Li priority .
+Each has a price of its own.
+.It Cm prompt_cache
+Whether the provider is asked to keep the conversation at hand.
+That makes a single request dearer and a long thread cheaper.
+.It Cm disable_provider_cache
+Whether OpenRouter is told not to answer from its own cache.
+.El
+.Pp
+A role says what a model is for:
+.Pp
+.Bl -tag -width Ds -compact
+.It Cm routes
+The names of the routes that may see what this role reads.
+The first is used unless you choose another.
+.It Cm system_prompt
+What the model is told before your words.
+.It Cm view
+What commands may touch.
+Without it the model sees no files.
+.Cm read
+lists the folders, and
+.Li \&.
+is the one you start in.
+.Cm timeout_seconds
+limits one command, 60 if it is not given, and
+.Cm max_output_bytes
+what is kept of its output, 16384.
+.It Cm limits
+When one turn ends:
+.Cm max_requests ,
+2 if it is not given;
+.Cm max_tool_calls ,
+1; and
+.Cm max_wall_seconds ,
+30.
+.It Cm stop
+For routes that are paid by use:
+.Cm warn_usd ,
+1.00 if it is not given, and
+.Cm stop_usd ,
+5.00.
+Both go by an estimate for the whole thread.
+Only a limit on the provider's own key is a real cap.
+.El
+.Pp
+A route that is paid by use, in
+.Pa ~/.config/skein/routes/sonnet.json :
+.Bd -literal -offset indent
+{
+  "base_url": "https://openrouter.ai/api/v1",
+  "model": "anthropic/claude-sonnet-5.6",
+  "provider_only": ["anthropic"],
+  "expected_response_provider": "Anthropic",
+  "billing": "metered",
+  "stream": true,
+  "prompt_cache": true,
+  "credential_file": "/absolute/path/to/openrouter.key"
+}
+.Ed
+.Pp
+A role that reads the folder you are in, in
+.Pa ~/.config/skein/roles/look.json :
+.Bd -literal -offset indent
+{
+  "routes": ["claude", "sonnet"],
+  "system_prompt": "Answer from the files. Name file and line.",
+  "view": {"read": ["."]},
+  "limits": {"max_requests": 20, "max_tool_calls": 40,
+             "max_wall_seconds": 600}
+}
+.Ed
 .Sh EXIT STATUS
 .Ex -std
 In particular:

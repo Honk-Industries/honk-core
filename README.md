@@ -70,47 +70,18 @@ skein login chatgpt   # or claude, or openrouter
 skein config          # says what is ready, and asks what is missing
 ```
 
-The settings are small files in `~/.config/skein`. A **route** is one way to reach one model. This is `routes/claude.json`, for a Claude plan. It goes through your installed Claude Code; you confirm that extra usage is off:
-
-```json
-{
-  "base_url": "https://api.anthropic.com",
-  "model": "claude-sonnet-5-6",
-  "billing": "subscription",
-  "claude_code": "/absolute/path/to/claude",
-  "credits_blocked_on": "the date you checked, as YYYY-MM-DD"
-}
-```
-
-A paid route, through OpenRouter:
-
-```json
-{
-  "base_url": "https://openrouter.ai/api/v1",
-  "model": "anthropic/claude-sonnet-5.6",
-  "provider_only": ["anthropic"],
-  "expected_response_provider": "Anthropic",
-  "billing": "metered",
-  "stream": true,
-  "prompt_cache": true,
-  "credential_file": "/absolute/path/to/.config/skein/openrouter.key"
-}
-```
-
-Any route can say `"context_tokens": 922000`, so that Skein warns before a thread is full, and `"efforts"`, a list of what `skein effort` may pin. A paid one can have a `"service_tier"` and its price for a million tokens: `"price": {"input_usd": "…", "cached_input_usd": "…", "output_usd": "…", "checked_on": "YYYY-MM-DD"}`.
-
-A **role** says what the model is told, what it may read and which routes may see it. This is `roles/look.json`; `luna` is the route for a ChatGPT plan, which `skein config` writes too:
+The settings are small files in `~/.config/skein`, and `skein config` writes the first ones. A **route** is one way to reach one model, and says who pays. A **role** says what the model is told, what it may read, and which routes may see it. This one reads the folder you are in:
 
 ```json
 {
   "routes": ["claude", "luna"],
-  "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
+  "system_prompt": "Answer from the files, and name the file and line for each claim.",
   "view": {"read": ["."]},
   "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}
 }
 ```
 
-Without a `view` it sees no files. Such a role is `talk`, for what has nothing to do with a folder: `{"routes": ["claude", "luna"], "system_prompt": "Be brief."}`. `skein config` writes both if there are none. `/role` or `skein ask -r talk` chooses one.
+Without a `view` it sees no files, which is right for a talk about nothing in particular. `/role` or `skein ask -r talk` chooses another one. Every setting is in `man skein`, with a route that is paid by use.
 
 Then, in the folder you want to ask about:
 

@@ -633,6 +633,12 @@ def beginning(url):
 def manual(url):
     """Every example in skein.1, as it stands there and in that order, in a folder with a change in it."""
     page = open(os.path.join(check.ROOT, "skein.1")).read()
+    # Whoever adds a setting says there what it does.
+    code = open(os.path.join(check.ROOT, "src/config.rs")).read()
+    fields = [f for n in ("Stop", "View", "RunLimits", "Route", "Price") for f in re.findall(r"(?m)^    pub (\w+):", re.search(rf"pub struct {n}Config \{{.*?\n\}}", code, re.S)[0])]
+    told = page.split(".Sh SETTINGS")[1].split("\n.Sh ")[0]
+    missing = [f for f in fields if not re.search(rf"\b{f}\b", told) and f not in ("resolved", "keys")]
+    ok("the manual has every setting", len(fields) > 25 and not missing, missing)
     lines = [l.replace(r"\(dq", '"').replace(r"\-", "-") for l in re.findall(r"(?m)^\.Dl \$ (.*)$", page)]
     h = Home(url)
     os.rmdir(h.work + "/.git")
