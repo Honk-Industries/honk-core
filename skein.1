@@ -613,6 +613,8 @@ When one turn ends:
 .Cm max_helper_requests ,
 40 for all helpers together, each of which also keeps to the other limits and
 has to be done before the time of its lead is up.
+Before its last request, or when less than a fifth of the time is left, the
+model is told to answer with what it has.
 .It Cm stop
 For routes that are paid by use:
 .Cm warn_usd ,

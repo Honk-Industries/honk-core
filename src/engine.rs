@@ -649,7 +649,9 @@ pub fn execute(
                     last = Some(step);
                 }
                 Next::RunTools(calls) => {
+                    let mut to_run = calls.len();
                     for call in calls {
+                        to_run -= 1;
                         check_cancel(CancelBoundary::BeforeToolExec, cancel_at, "before_tool_exec").map_err(stopped)?;
                         let wall = check_wall_remaining(start, max_wall).map_err(limit)?;
                         tool_calls += 1;
@@ -717,6 +719,12 @@ pub fn execute(
                         } else {
                             refuse(format!("unsupported_tool_requested: there is no tool {:?}", call.function.name))
                         };
+                        let late = start.elapsed() > max_wall / 5 * 4;
+                        let result = if to_run == 0 && (late || requests + 1 == max_requests) {
+                            the_end_is_near(result)
+                        } else {
+                            result
+                        };
                         if crash_step == CrashStep::AfterToolExecBeforeReceipt {
                             trigger_sigkill();
                         }
@@ -745,6 +753,17 @@ pub fn execute(
         }
         error
     })
+}
+
+/// Else a model reads on until the limit stops it, and all of its work comes to nothing.
+fn the_end_is_near(mut last: ToolResult) -> ToolResult {
+    if let Ok(Value::Object(mut shown)) = serde_json::from_str(&last.content) {
+        let words = "from Skein: your next answer is the last one of this turn. Run nothing more. Give the result \
+                     as far as you have it, and say what is missing.";
+        shown.insert("limit".into(), json!(words));
+        last.content = Value::Object(shown).to_string();
+    }
+    last
 }
 
 /// Whether it is time to leave out the older output of commands, and what is kept then. For a thread

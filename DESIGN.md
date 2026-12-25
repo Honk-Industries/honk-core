@@ -112,13 +112,14 @@ It only observes, or can't see:
 ### Work
 
 - The engine runs until the thread waits for the owner, and exits. There is no daemon. Work is a forked child in a session of its own that holds a lock on a file called `live`; to stop it is to send it a SIGTERM. Followers sleep in a kqueue until something changes.
+- Before the last request of a turn, or when little time is left, the model is told to answer with what it has. Otherwise it reads until the limit, and nobody gets an answer. (`tests/helpers.rs`)
 - What he says meanwhile waits as a file beside the journal. The worker puts it on record before its next step or, if he wants, as a new question after its answer, with the settings, sign-in and consent to a cost of its own time. A stop or a limit reads nothing more; what waits goes along when he goes on. (`tests/attended.rs`)
 - A thread keeps the folder, prompt and route it began with until he says otherwise. The choice goes on record at once, so the shell and the application share it.
 - An effort can be pinned to a thread, and stays, also with another model, until he takes it off.
 - A thread keeps its role, because what was read under one may not be seen under another. More reach comes with a copy in another role, and only if the first role allows every route which that one names. What the model asked for under one reach is never run under another. A role without a view gets no tool. (`tests/edit.rs`)
 - A project's `AGENTS.md` is a file like any other, which the prompt asks the model to read. It has no authority of Skein's.
 - A helper is an ordinary thread in its lead's folder, with a process of its own, so what shows, stops, answers and counts a thread does it for a helper too. There is no scheduler and no mailbox: the lead waits for all it sent, which costs nothing, and has their answers in one result. The same name again goes on with that helper.
-- A helper begins empty and not with a copy of the conversation, which each would pay for anew: no cache holds it for another model. The lead picks model and effort by what the routes say; `good_for` is the owner's word on that.
+- A helper begins empty and not with a copy of the conversation, which each would pay for anew: no cache holds it for another model. The lead names the model for each, by what the routes say; `good_for` is the owner's word on that.
 - Errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
 - The whole conversation is sent each time, and OpenRouter is told to drop nothing. Reasoning in a form Skein knows goes back as it came, to the model that wrote it and no other. Only Claude's from before a change of prompt, tools or outputs stays out, because Claude refuses it. (`tests/route.rs`)
 

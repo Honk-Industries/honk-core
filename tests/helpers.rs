@@ -21,7 +21,8 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 
 /// A lead that hears `SEND {..}` sends those helpers, and then says what came back. A helper does
 /// what its task says: `RUN command`, `MEET n` (answers once so many ask at the same time), `HANG`,
-/// `FAIL`, `LONG`, `FULL`, or it repeats what it was told.
+/// `FAIL`, `LONG`, `FULL`, `DIG` (reads on until it is told to come to an end), or it repeats what it
+/// was told.
 fn serve() -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -76,6 +77,11 @@ fn serve() -> (String, Seen) {
                     match all.iter().filter(|m| m["role"] == "tool").count() {
                         8 => json!({"content": "read it all"}),
                         n => call("exec", json!({"command": format!("echo part {n}; cat long.txt")}).to_string()),
+                    }
+                } else if text.starts_with("DIG") || (last["role"] == "tool" && all[1]["content"] == "DIG") {
+                    match serde_json::from_str::<Value>(&text).ok().filter(|v| v["limit"].is_string()) {
+                        Some(_) => json!({"content": "what I have so far"}),
+                        None => call("exec", json!({"command": "cat a.txt"}).to_string()),
                     }
                 } else {
                     json!({"content": format!("Got {text}")})
@@ -391,6 +397,26 @@ fn one_line_holds_for_all_of_them() {
     assert!(home.skein(&["reply", "t", &format!("SEND {more}")]).status.success());
     assert!(home.back()["error"].as_str().unwrap().contains("max_helper_requests"), "{}", home.back());
     assert!(!seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn whoever_reads_until_the_limit_is_told_in_time_to_answer() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    home.role("look", json!({"limits": {"max_requests": 4}}));
+    assert!(home.send(json!([{"name": "one", "task": "DIG"}])).status.success());
+    let one = home.back()["helpers"][0].clone();
+    assert_eq!((&one["requests"], &one["state"]), (&json!(4), &json!("finished")), "{one}");
+    assert!(one.to_string().contains("what I have so far"), "{one}");
+    // It hears that once, before its last request, and a thread of his does as well.
+    let told = |b: &Value| b["messages"].to_string().matches("last one of this turn").count();
+    assert_eq!(of_helper(&seen, "DIG").iter().map(told).collect::<Vec<_>>(), [0, 0, 0, 1]);
+    let own = home.skein(&["ask", "-n", "mine", "DIG"]);
+    assert!(own.status.success() && String::from_utf8_lossy(&own.stdout).contains("what I have so far"));
+    // Time runs out as well.
+    home.role("look", json!({"limits": {"max_requests": 200, "max_wall_seconds": 5}}));
+    let own = home.skein(&["ask", "-n", "late", "DIG"]);
+    assert!(own.status.success(), "{}", String::from_utf8_lossy(&own.stderr));
 }
 
 #[test]

@@ -107,12 +107,14 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
     let models: Vec<String> = cfg.helpers.iter().map(|o| format!("{}: {}", o.route, o.words)).collect();
     let names: Vec<&str> = cfg.helpers.iter().map(|o| o.route.as_str()).collect();
     let writes = cfg.view.as_ref().is_some_and(|v| !v.write.is_empty());
+    // Left to itself a lead sends its own like, also to read files.
+    let needed: &[&str] = if names.len() > 1 { &["name", "task", "model"] } else { &["name", "task"] };
     let mut one = json!({
         "name": {"type": "string", "description": "A word for the part it does, as in api-docs. The name of one you \
             sent before goes on with it: it still knows what it did."},
         "task": {"type": "string", "description": "All it has to know: what to find or do, where to look, what you \
             know already, what to bring back and in which form."},
-        "model": {"type": "string", "enum": names, "description": format!("The smallest that can do the part: a small one to search, read and check, a strong one to judge. Without it: the one you are, or the first. {}", models.join(". "))},
+        "model": {"type": "string", "enum": names, "description": format!("The smallest that can do the part: a small one to search, read and check, a strong one to judge. One you sent before keeps its own. {}", models.join(". "))},
         "effort": {"type": "string", "description": "How hard it thinks. Leave it out unless the task asks for more or less than usual."},
         "give": {"type": "array", "items": {"type": "string"}, "description": "What it is given beside the task, word \
             for word, so that you need not repeat it: \"user\" for the user's last message, or the name of a helper \
@@ -139,7 +141,7 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
                 "additionalProperties": false,
                 "required": ["helpers"],
                 "properties": {"helpers": {"type": "array", "minItems": 1, "maxItems": MOST, "items": {
-                    "type": "object", "additionalProperties": false, "required": ["name", "task"], "properties": one
+                    "type": "object", "additionalProperties": false, "required": needed, "properties": one
                 }}}
             }
         }
