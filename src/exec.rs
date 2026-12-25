@@ -155,7 +155,8 @@ impl View {
         })
     }
 
-    /// Folder names enter as parameters, never as part of the profile's text.
+    /// Folder names enter as parameters, never as part of the profile's text. A clone of a folder would
+    /// take along what is closed by its place, since only the folder itself is looked at.
     fn profile(&self) -> String {
         let params = |f: &dyn Fn(usize) -> String| -> String { (0..self.folders.len()).map(f).collect() };
         let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
@@ -169,7 +170,7 @@ impl View {
 {GIT}
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
 (allow mach-lookup (global-name (param "MARK")))
-(deny file-write-flags)
+(deny file-write-flags file-clone)
 {SECRETS}
 (deny file-read* file-test-existence file-write*{own}{keys})
 "#
