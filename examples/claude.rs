@@ -25,7 +25,16 @@ fn main() {
     let id = read()["request_id"].clone();
     say(json!({"type": "control_response", "response": {"request_id": id, "subtype": "success",
         "response": {"account": script["account"]}}}));
-    read();
+    let message = read();
+    // On a plan it has its own part kept for an hour, unless it is told otherwise, and the provider
+    // refuses that after a part that is kept for five minutes.
+    let blocks = message["message"]["content"].as_array().unwrap();
+    if blocks.iter().any(|b| b["cache_control"]["ttl"] == "5m") && std::env::var_os("FORCE_PROMPT_CACHING_5M").is_none()
+    {
+        say(json!({"type": "result", "is_error": true, "api_error_status": 400, "result": "API Error: 400 \
+            a ttl='1h' cache_control block must not come after a ttl='5m' cache_control block."}));
+        return;
+    }
     // It has those it was given, unless the script says otherwise.
     let args: Vec<String> = std::env::args().collect();
     let given = args.windows(2).find(|w| w[0] == "--allowedTools").map_or("", |w| &w[1]);

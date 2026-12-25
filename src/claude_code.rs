@@ -227,10 +227,9 @@ impl Session {
         c.env_clear().env("HOME", home).env("TMPDIR", tmp).env("PATH", "/usr/bin:/bin").env("LANG", "en_US.UTF-8");
         c.envs(std::env::var_os("USER").map(|u| ("USER", u)));
         c.envs(SWITCHES.iter().filter_map(|s| s.split_once('=')));
-        if keeps(request) == "1h" {
-            // As the mark in `content`: a shorter one may not come before it.
-            c.env("ENABLE_PROMPT_CACHING_1H", "1");
-        }
+        // As the mark in `content`: a longer one may not come after it. Left to itself it takes the
+        // hour on a plan and five minutes elsewhere.
+        c.env(if keeps(request) == "1h" { "ENABLE_PROMPT_CACHING_1H" } else { "FORCE_PROMPT_CACHING_5M" }, "1");
         c.current_dir("/var/empty").process_group(0);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = c.spawn().map_err(|e| format!("start Claude Code: {e}"))?;

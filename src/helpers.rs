@@ -112,7 +112,7 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
             sent before goes on with it: it still knows what it did."},
         "task": {"type": "string", "description": "All it has to know: what to find or do, where to look, what you \
             know already, what to bring back and in which form."},
-        "model": {"type": "string", "enum": names, "description": format!("Without it: the one you are, or the first. {}", models.join(". "))},
+        "model": {"type": "string", "enum": names, "description": format!("The smallest that can do the part: a small one to search, read and check, a strong one to judge. Without it: the one you are, or the first. {}", models.join(". "))},
         "effort": {"type": "string", "description": "How hard it thinks. Leave it out unless the task asks for more or less than usual."},
         "give": {"type": "array", "items": {"type": "string"}, "description": "What it is given beside the task, word \
             for word, so that you need not repeat it: \"user\" for the user's last message, or the name of a helper \

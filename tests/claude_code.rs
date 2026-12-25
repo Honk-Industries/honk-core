@@ -160,8 +160,8 @@ fn a_helper_through_claude_code_is_a_process_of_its_own() {
     let tools = |v: &Value| v["args"].to_string().contains("mcp__skein__exec,mcp__skein__delegate");
     assert_eq!((starts.len(), tools(&starts[0]), tools(&starts[1])), (2, true, false), "it sends nobody itself");
     // What is over in a minute is not kept for an hour, which costs more of the plan.
-    let hour = |v: &Value| v["env"].to_string().contains("ENABLE_PROMPT_CACHING_1H");
-    assert!(hour(&starts[0]) && !hour(&starts[1]));
+    let told = |v: &Value, what| v["env"].to_string().contains(what);
+    assert!(told(&starts[0], "ENABLE_PROMPT_CACHING_1H") && told(&starts[1], "FORCE_PROMPT_CACHING_5M"));
     let handed: Vec<String> = home.heard().iter().filter(|v| v["message"].is_object()).map(Value::to_string).collect();
     assert!(handed[0].contains("\"ttl\":\"1h\"") && handed[1].contains("\"ttl\":\"5m\""), "{handed:?}");
     assert!(handed.len() == 2 && !handed[1].contains("What is in it?"), "{handed:?}");
