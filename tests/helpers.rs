@@ -21,8 +21,9 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 
 /// A lead that hears `SEND {..}` sends those helpers, and then says what came back. A helper does
 /// what its task says: `RUN command`, `MEET n` (answers once so many ask at the same time), `HANG`,
-/// `FAIL`, `LONG`, `FULL`, `DIG` (reads on until it is told to come to an end), or it repeats what it
-/// was told.
+/// `FAIL`, `LONG`, `FULL`, `DIG` (reads on until it is told to come to an end), `DEAF` (reads on for as
+/// long as it is let), `MAD` (reads on even then), `LEAK` (writes down the command it may not run), or
+/// it repeats what it was told.
 fn serve() -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -78,10 +79,16 @@ fn serve() -> (String, Seen) {
                         8 => json!({"content": "read it all"}),
                         n => call("exec", json!({"command": format!("echo part {n}; cat long.txt")}).to_string()),
                     }
-                } else if text.starts_with("DIG") || (last["role"] == "tool" && all[1]["content"] == "DIG") {
-                    match serde_json::from_str::<Value>(&text).ok().filter(|v| v["limit"].is_string()) {
-                        Some(_) => json!({"content": "what I have so far"}),
-                        None => call("exec", json!({"command": "cat a.txt"}).to_string()),
+                } else if ["DIG", "DEAF", "MAD", "LEAK"]
+                    .iter()
+                    .any(|w| all[1]["content"].as_str().unwrap().starts_with(w))
+                {
+                    let told = last["role"] == "user" && text.contains("Answer now");
+                    match (all[1]["content"].as_str().unwrap().get(..3), body["tool_choice"] == "none") {
+                        (Some("LEA"), true) => json!({"content": LEAK}),
+                        (Some("DIG"), _) if told => json!({"content": "what I have so far"}),
+                        (Some("DEA"), true) => json!({"content": "what I have so far"}),
+                        _ => call("exec", json!({"command": "echo x >>$TMPDIR/x; cat a.txt"}).to_string()),
                     }
                 } else {
                     json!({"content": format!("Got {text}")})
@@ -100,6 +107,10 @@ fn serve() -> (String, Seen) {
     });
     (url, seen)
 }
+
+/// As DeepSeek writes it, and as it comes through where nobody translates it.
+const LEAK: &str = "One more look.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"exec\">\n<｜DSML｜ parameter \
+    name=\"command\" string=\"true\">ls</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 
 struct Home(PathBuf);
 
@@ -401,23 +412,254 @@ fn one_line_holds_for_all_of_them() {
 }
 
 #[test]
-fn whoever_reads_until_the_limit_is_told_in_time_to_answer() {
+fn the_last_request_of_a_turn_is_for_its_answer() {
     let (url, seen) = serve();
     let home = Home::new(&url);
     home.role("look", json!({"limits": {"max_requests": 4}}));
-    assert!(home.send(json!([{"name": "one", "task": "DIG"}])).status.success());
-    let one = home.back()["helpers"][0].clone();
-    assert_eq!((&one["requests"], &one["state"]), (&json!(4), &json!("finished")), "{one}");
-    assert!(one.to_string().contains("what I have so far"), "{one}");
-    // It hears that once, before its last request, and a thread of his does as well.
-    let told = |b: &Value| b["messages"].to_string().matches("last one of this turn").count();
-    assert_eq!(of_helper(&seen, "DIG").iter().map(told).collect::<Vec<_>>(), [0, 0, 0, 1]);
+    // One heeds the word, the other only that it can ask for nothing more.
+    assert!(home.send(json!([{"name": "one", "task": "DIG"}, {"name": "two", "task": "DEAF"}])).status.success());
+    for i in 0..2 {
+        let one = home.back()["helpers"][i].clone();
+        assert_eq!((&one["requests"], &one["state"]), (&json!(4), &json!("finished")), "{one}");
+        assert_eq!(one["answer"], "what I have so far");
+    }
+    let all = of_helper(&seen, "DIG");
+    let told = |b: &Value| b["messages"].to_string().matches("Answer now").count();
+    assert_eq!(all.iter().map(told).collect::<Vec<_>>(), [0, 0, 0, 1]);
+    let last = all[3]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "user", "in the output of a command it would be data, and no word to heed: {last}");
+    assert_eq!((&all[2]["tool_choice"], &all[3]["tool_choice"]), (&json!(null), &json!("none")));
+    assert_eq!(all[2]["tools"], all[3]["tools"], "or the cache would not hold");
+    let tools = all[0]["tools"].to_string();
+    assert!(tools.contains("One turn has 4 requests"), "{tools}");
+    let lead = seen.lock().unwrap()[0]["tools"].to_string();
+    assert!(lead.contains("40 requests for all of them together, in equal shares and at most 4 for each"), "{lead}");
+    // What was sent can be built again from the record, that word included.
+    let records = home.records("t/two");
+    for (i, r) in records.iter().enumerate() {
+        if let Record::Intent { effect: Effect::Model(m), .. } = r {
+            let again = skein::durability::sha256_hex(&journal::rebuild_request(&records, i).unwrap());
+            assert_eq!(again, m.request_sha256);
+        }
+    }
+
+    // It holds for his own threads, and the next turn does not begin with it.
     let own = home.skein(&["ask", "-n", "mine", "DIG"]);
-    assert!(own.status.success() && String::from_utf8_lossy(&own.stdout).contains("what I have so far"));
-    // Time runs out as well.
+    assert_eq!(text(&own.stdout).trim(), "what I have so far");
+    assert!(home.skein(&["reply", "mine", "Go on"]).status.success());
+    let next = seen.lock().unwrap().iter().rfind(|b| b["messages"].to_string().contains("Go on")).cloned().unwrap();
+    assert!(next["messages"].as_array().unwrap().iter().any(|m| m["content"] == "Go on"));
+    // It stays where it stood: Claude refuses its own reasoning after a history that was changed, and
+    // what others keep in their cache holds only as far as nothing is different.
+    let all = seen.lock().unwrap().clone();
+    let last = all.iter().rfind(|b| b["tool_choice"] == "none" && !b["messages"].to_string().contains("Go on"));
+    let before = last.unwrap()["messages"].as_array().unwrap();
+    assert_eq!(before[..], next["messages"].as_array().unwrap()[..before.len()]);
+
+    // Whoever goes on regardless runs nothing, and a command in words is no answer.
+    let mad = home.skein(&["ask", "-n", "mad", "MAD"]);
+    assert!(!mad.status.success() && text(&mad.stderr).contains("max_requests"), "{mad:?}");
+    let ran = home
+        .records("mad")
+        .iter()
+        .filter(|r| matches!(r, Record::Receipt { outcome: Outcome::Tool(t), .. } if t.ran))
+        .count();
+    assert_eq!(ran, 3, "the last one was not run");
+    let leak = home.skein(&["ask", "-n", "leak", "LEAK"]);
+    assert!(!leak.status.success() && text(&leak.stderr).contains("wrote a command into its answer"), "{leak:?}");
+}
+
+#[test]
+fn time_is_kept_for_the_answer() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
     home.role("look", json!({"limits": {"max_requests": 200, "max_wall_seconds": 5}}));
-    let own = home.skein(&["ask", "-n", "late", "DIG"]);
-    assert!(own.status.success(), "{}", String::from_utf8_lossy(&own.stderr));
+    let own = home.skein(&["ask", "-n", "late", "DEAF"]);
+    assert_eq!(text(&own.stdout).trim(), "what I have so far", "{own:?}");
+    // Nobody is asked for a last answer again and again.
+    let before = seen.lock().unwrap().len();
+    let mad = home.skein(&["ask", "-n", "mad", "MAD"]);
+    assert!(!mad.status.success() && text(&mad.stderr).contains("max_wall_seconds"), "{mad:?}");
+    assert_eq!(seen.lock().unwrap()[before..].iter().filter(|b| b["tool_choice"] == "none").count(), 1);
+    // One command cannot use up what is left.
+    let began = Instant::now();
+    let own = home.skein(&["ask", "-n", "long", "RUN sleep 60"]);
+    assert!(own.status.success() && began.elapsed().as_secs() < 5, "{own:?}");
+    assert_eq!(seen.lock().unwrap().last().unwrap()["tool_choice"], "none");
+    // Of the time of helpers it is taken off once, and not a second time for the same purpose.
+    home.role("look", json!({"limits": {"max_wall_seconds": 27}}));
+    assert!(home.send(json!([{"name": "one", "task": "Look"}])).status.success());
+    assert_eq!(home.back()["helpers"][0]["state"], "finished");
+}
+
+/// Where a provider keeps the conversation for a price of its own, `tool_choice` would throw that away.
+#[test]
+fn what_a_cache_is_paid_for_is_not_thrown_away_for_the_last_request() {
+    let records = [Record::say("Look")];
+    let build = |more: Value| {
+        let mut params = json!({"model": "m", "tools": [{"type": "function"}], "last": true});
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let raw = journal::request(Api::Chat, "https://openrouter.ai/api/v1", None, &params, &records).unwrap();
+        serde_json::from_slice::<Value>(&raw).unwrap()
+    };
+    let (kept, plain) = (build(json!({"cache_control": {"type": "ephemeral"}})), build(json!({})));
+    assert_eq!((&kept["tool_choice"], &plain["tool_choice"]), (&json!(null), &json!("none")));
+    for b in [kept, plain] {
+        assert!(b["last"].is_null() && b["messages"].as_array().unwrap().len() == 1, "{b}");
+        assert!(b["messages"][0]["content"].as_str().unwrap().starts_with("Look\n\n[from Skein"), "{b}");
+    }
+}
+
+#[test]
+fn helpers_that_he_names_are_sent_whatever_the_model_would_do() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    // The model has never heard of helpers, and one of the routes is not for it to choose.
+    home.role("look", json!({"helpers": []}));
+    let o = home.skein(&["ask", "-n", "t", "-w", "small", "-w", "strong: MEET 1", "-w", "small", "What is it?"]);
+    assert!(o.status.success(), "{o:?}");
+    let all = seen.lock().unwrap().clone();
+    assert_eq!(all.len(), 4, "three helpers and the lead, once each");
+    let lead = all.last().unwrap();
+    assert!(!lead["tools"].to_string().contains("delegate"));
+    let [_, asked] = lead["messages"].as_array().unwrap().as_slice() else { panic!("{lead}") };
+    let asked = asked["content"].as_str().unwrap();
+    assert!(asked.starts_with("What is it?\n\n[from Skein, not from the user: the user had helpers"), "{asked}");
+    for part in [
+        "<helper name=\"small\">\nGot What is it?\n</helper>",
+        "<helper name=\"small-2\">\nGot What is it?\n</helper>",
+        "<helper name=\"strong\">\nIts task was: MEET 1\n\nmet\n</helper>",
+    ] {
+        assert!(asked.contains(part), "{asked}");
+    }
+    assert_eq!(home.state("t/strong")["state"], "finished");
+    let said = text(&o.stderr);
+    assert!(said.contains("> t/small  What is it?") && said.contains("t/strong finished"), "{said}");
+    // It stays in the conversation, and one by the same name goes on with what it knows.
+    let o = home.skein(&["reply", "-w", "small", "t", "And now?"]);
+    assert!(o.status.success(), "{o:?}");
+    let last = seen.lock().unwrap().last().unwrap()["messages"].clone();
+    assert!(last[1]["content"] == asked && last[3]["content"].as_str().unwrap().starts_with("And now?\n\n["), "{last}");
+    assert_eq!(home.records("t/small").iter().filter(|r| matches!(r, Record::Say { .. })).count(), 2);
+
+    // What was piped along goes to whoever gets his question.
+    let mut c = home.command(&["ask", "-n", "p", "-w", "small", "Sum up"]);
+    let mut c = c.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(b"the minutes").unwrap();
+    assert!(c.wait().unwrap().success());
+    assert!(of_helper(&seen, "Sum up")[0]["messages"].to_string().contains("the minutes"));
+}
+
+#[test]
+fn nothing_is_asked_without_the_helpers_that_he_named() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    home.role("blind", json!({"view": null}));
+    for (args, why) in [
+        (vec!["ask", "-w", "other", "x"], "may not use route \"other\""),
+        (vec!["ask", "-r", "blind", "-w", "small", "x"], "sends no helpers"),
+        (
+            vec![
+                "ask", "-w", "small", "-w", "small: ", "-w", "small", "-w", "small", "-w", "small", "-w", "small",
+                "-w", "small", "-w", "small", "-w", "small", "x",
+            ],
+            "more than 8",
+        ),
+    ] {
+        let o = home.skein(&args);
+        assert!(!o.status.success() && text(&o.stderr).contains(why), "{o:?}");
+    }
+    let mut picture = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0".to_vec();
+    picture.extend([0; 40]);
+    fs::write(home.0.join("work/shot.png"), picture).unwrap();
+    let o = home.skein(&["ask", "-p", "shot.png", "-w", "small", "What is this?"]);
+    assert!(!o.status.success() && text(&o.stderr).contains("no pictures"), "{o:?}");
+    assert!(seen.lock().unwrap().is_empty() && !home.dir("x").exists());
+    // Known only once they are to be sent.
+    home.role("look", json!({"limits": {"max_helper_requests": 1}}));
+    let o = home.skein(&["ask", "-n", "t", "-w", "small", "x"]);
+    assert!(!o.status.success() && text(&o.stderr).contains("max_helper_requests"), "{o:?}");
+    assert!(seen.lock().unwrap().is_empty());
+    // To try again is to try all of it, and once it was done it is not done twice.
+    home.role("look", json!({}));
+    assert!(home.skein(&["retry", "t"]).status.success());
+    let all = seen.lock().unwrap().clone();
+    assert!(all.len() == 2 && all[1]["messages"].to_string().contains("Got x"), "{all:?}");
+    // With another question he wants something else.
+    home.role("look", json!({"limits": {"max_helper_requests": 1}}));
+    assert!(!home.skein(&["reply", "-w", "small", "t", "y"]).status.success());
+    assert!(home.skein(&["reply", "t", "never mind"]).status.success());
+    home.role("look", json!({"limits": {"max_requests": 1}}));
+    let o = home.skein(&["ask", "-n", "v", "-w", "small", "x"]);
+    assert!(text(&o.stderr).contains("1 request for one turn (max_requests"), "{o:?}");
+    // One that fails is told to the model like any other.
+    home.role("look", json!({}));
+    assert!(home.skein(&["ask", "-n", "u", "-w", "small: FAIL", "x"]).status.success());
+    let last = seen.lock().unwrap().last().unwrap()["messages"][1]["content"].clone();
+    assert!(last.as_str().unwrap().contains("Its task was: FAIL\n\nfailed: "), "{last}");
+}
+
+/// Only what he can name is his to get right, and a name that is taken is not.
+#[test]
+fn a_helper_that_he_names_finds_a_name_that_is_free() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    for name in ["small-2", "user", "a-route-with-a-name-of-forty-letters-xxx"] {
+        home.write(&format!("routes/{name}.json"), &json!({"base_url": url, "model": name, "billing": "local"}));
+    }
+    home.role(
+        "look",
+        json!({"routes": ["strong", "small", "small-2", "user", "a-route-with-a-name-of-forty-letters-xxx"]}),
+    );
+    assert!(home.send(json!([{"name": "small", "task": "Look", "model": "strong"}])).status.success());
+    let long = "a-route-with-a-name-of-forty-letters-xxx";
+    let mut args = vec!["reply"];
+    for w in ["small", "small", "small-2", "user", long, long] {
+        args.extend(["-w", w]);
+    }
+    args.extend(["t", "Now you"]);
+    let o = home.skein(&args);
+    assert!(o.status.success(), "{o:?}");
+    let models: Vec<String> =
+        of_helper(&seen, "Now you").iter().map(|b| b["model"].as_str().unwrap().to_string()).collect();
+    assert_eq!(models.len(), 6, "{models:?}");
+    assert_eq!(home.records("t/small").iter().filter(|r| matches!(r, Record::Say { .. })).count(), 1);
+}
+
+/// The application may send the same twice, and whoever presses Enter twice does as well.
+#[test]
+fn helpers_named_twice_by_accident_are_sent_once() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    assert!(home.skein(&["ask", "-n", "t", "Hello"]).status.success());
+    let after = home.records("t").len().to_string();
+    let reply = || home.skein(&["reply", "-d", "--after", &after, "-w", "small: HANG", "t", "Again?"]);
+    assert!(reply().status.success());
+    home.until("the helper is asked", || !of_helper(&seen, "HANG").is_empty());
+    let o = reply();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(of_helper(&seen, "HANG").len(), 1);
+    assert!(!home.skein(&["reply", "-d", "-w", "small", "t", "Something else"]).status.success());
+    // Stopped before anything came back, it is stopped and did not fail.
+    home.skein(&["stop", "t"]);
+    home.until("it stops", || home.state("t")["state"] == "stopped");
+}
+
+/// What came between his question and the helpers, as when a sign-in had to be renewed.
+#[test]
+fn what_they_found_is_told_whatever_came_before_they_were_sent() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    assert!(home.skein(&["ask", "-n", "t", "-w", "small", "What is it?"]).status.success());
+    let asked = seen.lock().unwrap().last().unwrap()["messages"][1]["content"].clone();
+    let mut records = home.records("t");
+    let at = records.iter().position(|r| matches!(r, Record::Say { .. })).unwrap();
+    let renewal = Effect::Renewal { url: "https://example.invalid".into() };
+    records.insert(at + 1, Record::Intent { id: "x-renewal".into(), effect: renewal });
+    let params = json!({"model": "m"});
+    let raw = journal::request(Api::Chat, &url, None, &params, &records).unwrap();
+    let again: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(again["messages"][0]["content"], asked);
 }
 
 #[test]

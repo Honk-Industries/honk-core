@@ -679,9 +679,29 @@ def helping(url):
     t.type("/search quaggafinch")
     ok("what a helper said is found", t.until(r"Enter opens [\w-]+/finder", 5), t.screen())
     t.key("C-u")
+    # Those he sends himself: the model that answers has no say in it.
+    t.key("Escape", wait=0.2)
+    t.type("/with ")
+    ok("/with shows whom he can name", re.search(r"mock .*\n.*\n +small", t.screen()) and "a comma adds another" in t.flat(), t.screen())
+    show(t, "with")
+    t.type("sm")
+    t.key("Tab", wait=0.2)
+    t.type(",moc")
+    t.key("Tab", wait=0.2)
+    ok("Tab completes one after the other", "/with small,mock" in t.screen(), t.screen())
+    t.type(" What is new?")
+    ok("and it says what Enter does", re.search(r"Enter starts new, which asks small and mock first|Enter asks small and mock first, and then", t.flat()), t.screen())
+    Model.to = {"What is new?": ["The roof.", "The door."]}
+    Model.replies[:] = ["The roof and the door."]
+    t.key("Enter")
+    ok("their answers are there before it is asked", t.until(r"The roof and the door\."), t.screen())
+    asked = Model.bodies[-1]["messages"][-1]["content"]
+    ok("and it reads them with his question", all(w in asked for w in ("What is new?", '<helper name="small">', '<helper name="mock">', "The roof.", "The door.")), asked)
+    ok("he sees whom he sent, and not what Skein adds for the model", re.search(r"sent +2 helpers", t.screen()) and "from Skein" not in t.screen(), t.screen())
+    show(t, "with-done")
     t.close()
     Model.to = {}
-    lead = os.listdir(h.state + "/threads/look")[0]
+    lead = next(n for n in os.listdir(h.state + "/threads/look") if n.startswith("step-five"))
     # Two that cost something, looked at by somebody who was not there.
     json.dump({"base_url": url, "model": "paid-mock", "billing": "metered", "stream": True}, open(h.dir + "/.config/skein/routes/paid.json", "w"))
     json.dump({"routes": ["mock", "paid"], "helpers": ["paid"], "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/paid.json", "w"))

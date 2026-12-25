@@ -412,6 +412,21 @@ pub fn look_up(url: &str) -> Result<Option<Value>, String> {
     serde_json::from_slice(&raw).map(Some).map_err(|e| format!("look up {url}: {e}"))
 }
 
+/// What OpenRouter adds to a refusal for its own books, beside what the provider said.
+const THEIRS: [&str; 11] = [
+    "raw",
+    "provider_name",
+    "is_byok",
+    "provider_error_code",
+    "limit_source",
+    "remedy_hint",
+    "retry_after_seconds",
+    "retry_after_seconds_raw",
+    "headers",
+    "routing_funnel",
+    "failed_routing_step",
+];
+
 /// The words of a refusal, out of the form most providers put them in, with what a provider behind
 /// the first one said. Where anything else is said, all of it is shown as it came.
 fn refusal(raw: &str) -> String {
@@ -422,7 +437,7 @@ fn refusal(raw: &str) -> String {
     let error = &body["error"];
     let alone = only(&body, &["error", "user_id"])
         && only(error, &["message", "type", "code", "metadata"])
-        && only(&error["metadata"], &["raw", "provider_name"]);
+        && only(&error["metadata"], &THEIRS);
     let said = error["message"].as_str().or(error.as_str()).filter(|s| alone && !s.trim().is_empty());
     match (said, &error["metadata"]["raw"]) {
         (Some(said), Value::Null) => said.to_string(),
@@ -435,6 +450,15 @@ fn refusal(raw: &str) -> String {
             .map(|(named, _)| named.split_whitespace().collect::<Vec<_>>())
             .find(|words| words.len() > 1)
             .map_or_else(|| raw.to_string(), |words| words.join(" ")),
+    }
+}
+
+/// Theirs leads to a page where nothing has to be changed: it is the route that asks for this.
+pub fn kept_out(route: &RouteConfig, said: &str) -> &'static str {
+    let deny = || route.request.get("provider").is_some_and(|p| p["data_collection"] == "deny");
+    match route.is_openrouter() && said.contains("data policy") && deny() {
+        true => " (this route allows no provider that collects data: data_collection in its file)",
+        false => "",
     }
 }
 
@@ -568,7 +592,7 @@ pub fn dispatch(
                     // Theirs may be no more than "User not found."
                     match &route.credential_file {
                         Some(file) if status == 401 => key_refused(file, &said),
-                        _ => said,
+                        _ => format!("{said}{}", kept_out(route, &said)),
                     }
                 }
                 _ => responses::explain_http(status, &raw),

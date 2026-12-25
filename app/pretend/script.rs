@@ -113,7 +113,7 @@ impl<'a> Tape<'a> {
             .iter()
             .filter(|d| d.at <= self.t && !gone(&d.id))
             .filter_map(|d| match &d.act {
-                Act::Tell { who, text, after } if *who == self.who && (idle || !after) => {
+                Act::Tell { who, text, after, .. } if *who == self.who && (idle || !after) => {
                     Some((d.id.clone(), text.clone()))
                 }
                 _ => None,
@@ -367,13 +367,13 @@ pub fn play(w: &Pretend) -> Vec<Event> {
     out.extend(release_notes(w));
     out.extend(heat_pumps(w));
     for d in &w.did {
-        if let Act::Start { name, text } = &d.act {
+        if let Act::Start { name, text, .. } = &d.act {
             out.extend(fresh(w, name, text, d.at));
         }
         if let Act::Route { who, route } = &d.act {
             out.push(Event { at: d.at, who: who.clone(), ev: Ev::Route(route.clone()) });
         }
-        if let Act::Tell { who, text, after } = &d.act {
+        if let Act::Tell { who, text, after, .. } = &d.act {
             let ev = Ev::Queued { id: d.id.clone(), text: text.clone(), after: *after };
             out.push(Event { at: d.at, who: who.clone(), ev });
         }

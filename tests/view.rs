@@ -73,6 +73,8 @@ fn ordinary_commands_work() {
     fs::create_dir(&other).unwrap();
     fs::write(other.join("b.txt"), "second folder").unwrap();
     let view = open(&[&dir.inside(), &other], None, 16_384);
+    // Without this a model finds no file by `src/*.rs`, and looks for them one by one.
+    assert_eq!(sh(&view, "echo *.txt; ls [a]*").1, "a.txt\na.txt");
     let inside = dir.inside();
     for (command, want) in [
         ("pwd", inside.to_str().unwrap()),

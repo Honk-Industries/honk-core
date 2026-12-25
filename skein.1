@@ -24,6 +24,7 @@
 .Op Fl n Ar name
 .Op Fl p Ar picture
 .Op Fl r Ar role
+.Op Fl w Ar helper
 .Ar question
 .Nm
 .Cm config
@@ -73,6 +74,7 @@
 .Op Fl e Ar effort
 .Op Fl m Ar route
 .Op Fl p Ar picture
+.Op Fl w Ar helper
 .Op Fl -accept-unknown-cost
 .Ar thread
 .Ar question
@@ -392,6 +394,20 @@ The default is
 .Sq look .
 .It Fl V
 Print the version.
+.It Fl w Ar helper
+Send this helper before the model is asked.
+.Ar helper
+is a route of the role, or a route, a colon and a task of its own; without a
+task it gets the question and what was piped along.
+It can be given up to eight times.
+The model then answers with what they found.
+It cannot leave them out, and if none can be sent it is not asked:
+.Cm retry
+tries to send them again.
+A helper gets no pictures, so with
+.Fl p
+each needs a task of its own.
+A route that is paid by use needs no other permission than this.
 .El
 .Pp
 An argument that begins with a dash is an option unless it follows
@@ -402,6 +418,11 @@ In a role that reads files, the model can send up to eight helpers at a time:
 other models, or itself once more, which work side by side on parts of the
 question.
 Ask for it, or leave it to the model.
+Those named with
+.Fl w
+or, in the application, with
+.Cm /with
+are sent whatever the model would do.
 .Pp
 A helper is a thread, called
 .Ar thread Ns / Ns Ar helper .
@@ -613,8 +634,9 @@ When one turn ends:
 .Cm max_helper_requests ,
 40 for all helpers together, each of which also keeps to the other limits and
 has to be done before the time of its lead is up.
-Before its last request, or when less than a fifth of the time is left, the
-model is told to answer with what it has.
+The last request of a turn is for the answer, and so is the last fifth of its
+time, at most three minutes: the model is told to answer with what it has, and
+runs nothing more.
 .It Cm stop
 For routes that are paid by use:
 .Cm warn_usd ,

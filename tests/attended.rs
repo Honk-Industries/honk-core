@@ -66,6 +66,7 @@ impl Model {
                         write!(s, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
                     let mut send = |v: Value| s.write_all(format!("data: {v}\n\n").as_bytes()).and_then(|()| s.flush());
                     if let Some(command) = text.strip_prefix("RUN ") {
+                        thread::sleep(gap);
                         let call = json!([{"index": 0, "id": "c", "type": "function", "function": {"name": "exec", "arguments": json!({"command": command}).to_string()}}]);
                         let _ = send(json!({"model": "mock", "choices": [{"delta": {"tool_calls": call}}]}));
                         let _ =
@@ -1087,6 +1088,7 @@ fn a_record_that_is_no_event_does_not_block_the_next_question() {
             piped: None,
             pictures: Vec::new(),
             note: None,
+            with: Vec::new(),
         },
     );
     add(
@@ -1425,19 +1427,17 @@ fn the_same_words_sent_twice_midway_count_once() {
 
 #[test]
 fn what_was_taken_back_is_whole_and_a_limit_reads_nothing_more() {
-    let m = Model::new(1, Duration::ZERO);
+    // It asks for a command where only an answer is left, and takes its time.
+    let m = Model::new(1, Duration::from_secs(1));
     let h = Home::new(&m);
     let role = json!({"routes": ["mock"], "system_prompt": "Be brief.", "view": {"read": ["."]},
-        "limits": {"max_requests": 6, "max_tool_calls": 6, "max_wall_seconds": 2}});
+        "limits": {"max_requests": 1}});
     h.write("roles/look.json", &role);
     let name = h.leave(&["-n", "t", "RUN sleep 9"]);
-    waits_for(|| h.records(&name).len() > 4);
+    waits_for(|| m.asked() == 1);
     assert!(h.piped(&["reply", "-d", &name, "explain this"], b"precious").status.success());
     let s = h.until(&name, "stopped");
-    assert!(
-        s["detail"].as_str().unwrap().contains("max_wall_seconds") && s["waiting"][0]["piped"] == "precious",
-        "{s}"
-    );
+    assert!(s["detail"].as_str().unwrap().contains("max_requests") && s["waiting"][0]["piped"] == "precious", "{s}");
     let o = h.skein("one", &["unsend", &name]);
     assert_eq!(text(&o.stdout), "explain this\n\nprecious\n");
 }

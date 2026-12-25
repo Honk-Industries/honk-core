@@ -42,6 +42,7 @@ pub const VERBS: &[Verb] = &[
     v("stop", "[NAME]", "stop the work"),
     v("retry", "[NAME]", "finish what failed or was stopped"),
     v("helpers", "[NAME]", "the helpers of a thread: what each one does, says and costs"),
+    v("with", "MODEL,MODEL WORDS", "ask these models first, each by itself. The thread answers with what they found"),
     v("later", "WORDS", "say something that is read only when the work is done"),
     v("unsend", "", "take back the last thing that was not read yet"),
     v("model", "[NAME]", "choose the model, its provider and who pays, for this thread or for a new one"),

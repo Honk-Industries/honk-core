@@ -842,6 +842,19 @@ fn a_refusal_is_told_in_its_words_and_its_cost_is_unknown() {
         (r#"{"error": {"message": "Invalid value", "param": "effort"}}"#, r#""param": "effort"}}"#),
         (r#"{"error": {"message": "Flagged", "metadata": {"reasons": ["why"]}}}"#, r#"["why"]}}}"#),
         (r#"{"error": {"message": "Too long", "param": null, "code": 400}}"#, "Too long"),
+        // As OpenRouter says it.
+        (
+            r#"{"error": {"message": "Provider returned error", "code": 429, "metadata": {"raw": "m is rate-limited",
+            "provider_name": "Acme", "is_byok": false, "provider_error_code": "RATE_LIMIT_EXCEEDED",
+            "limit_source": "upstream_provider_shared_pool", "remedy_hint": "Retry shortly", "retry_after_seconds": 60,
+            "retry_after_seconds_raw": 60, "headers": {"Retry-After": "60"}}}, "user_id": "u"}"#,
+            "HTTP 500: Provider returned error: m is rate-limited",
+        ),
+        (
+            r#"{"error": {"message": "No endpoints found", "code": 404, "metadata": {"routing_funnel":
+            [{"step": "Initial Endpoints", "endpoint_count": 69}], "failed_routing_step": "Filter by Data Policy"}}}"#,
+            "HTTP 500: No endpoints found",
+        ),
     ];
     for (i, (body, words)) in bodies.into_iter().enumerate() {
         for local in [true, false] {

@@ -511,7 +511,7 @@ impl RouteConfig {
     /// them, to drop what was said, to have another model answer or the provider run something are
     /// refused, and so is what looks like a key. A provider can know other names for the same.
     fn validate_request(&self) -> Result<(), String> {
-        const OWN: [&str; 16] = [
+        const OWN: [&str; 17] = [
             "model",
             "messages",
             "input",
@@ -528,6 +528,8 @@ impl RouteConfig {
             "cache_control",
             "usage",
             "n",
+            // Not a name that providers know, but one that Skein needs.
+            "last",
         ];
         const ELSEWHERE: [&str; 7] =
             ["models", "fallbacks", "route", "preset", "transforms", "context_management", "prompt"];

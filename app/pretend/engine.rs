@@ -143,8 +143,8 @@ impl World for Pretend {
 
 fn encode(d: &Did) -> String {
     let mut v = match &d.act {
-        Act::Start { name, text } => json!({"do": "start", "name": name, "text": text}),
-        Act::Tell { who, text, after } => json!({"do": "tell", "who": who, "text": text, "after": after}),
+        Act::Start { name, text, .. } => json!({"do": "start", "name": name, "text": text}),
+        Act::Tell { who, text, after, .. } => json!({"do": "tell", "who": who, "text": text, "after": after}),
         Act::Untell { id } => json!({"do": "untell", "of": id}),
         Act::Hurry { who } => json!({"do": "hurry", "who": who}),
         Act::Route { who, route } => json!({"do": "route", "who": who, "text": route}),
@@ -170,8 +170,8 @@ fn decode(line: &str) -> Option<Did> {
     let v: Value = serde_json::from_str(line).ok()?;
     let s = |k: &str| v[k].as_str().map(str::to_string);
     let act = match v["do"].as_str()? {
-        "start" => Act::Start { name: s("name")?, text: s("text")? },
-        "tell" => Act::Tell { who: s("who")?, text: s("text")?, after: v["after"].as_bool()? },
+        "start" => Act::Start { name: s("name")?, text: s("text")?, with: Vec::new() },
+        "tell" => Act::Tell { who: s("who")?, text: s("text")?, after: v["after"].as_bool()?, with: Vec::new() },
         "untell" => Act::Untell { id: s("of")? },
         "hurry" => Act::Hurry { who: s("who")? },
         "route" => Act::Route { who: s("who")?, route: s("text")? },

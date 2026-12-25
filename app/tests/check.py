@@ -5,13 +5,33 @@ behind it, and checks what is on the screen. What Skein itself delivers is check
 usage: check.py [FILE ...]     real threads, from `skein open NAME --json`
 """
 from concurrent.futures import ThreadPoolExecutor
-import json, os, random, re, shutil, subprocess, sys, tempfile, time, unicodedata
+import atexit, json, os, random, re, shutil, subprocess, sys, tempfile, time, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, "../.."))
 BIN = os.path.join(ROOT, "target/pretend/release/skein-pretend")
 AS_WRITTEN = "d9f36e4"  # the repository the long conversation is about
-FILES = os.path.realpath(tempfile.mkdtemp(prefix="skein-check-files-"))
+
+
+def room():
+    """One folder for all that this run and what it starts leave behind, and one for the sockets of
+    tmux, whose names may not be long. Both go when it ends, unless it is killed."""
+    ours, sockets = tempfile.mkdtemp(prefix="skein-check-"), tempfile.mkdtemp(prefix="sk-", dir="/tmp")
+    os.environ["TMPDIR"] = tempfile.tempdir = ours
+    os.environ["TMUX_TMPDIR"] = sockets
+
+    def clear():
+        for d, _, names in os.walk(sockets):
+            for n in names:
+                subprocess.run(["tmux", "-S", os.path.join(d, n), "kill-server"], capture_output=True)
+        for d in (ours, sockets):
+            shutil.rmtree(d, ignore_errors=True)
+
+    atexit.register(clear)
+
+
+room()
+FILES = os.path.realpath(tempfile.mkdtemp(prefix="files-"))
 failed = []
 
 

@@ -175,7 +175,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 .chain((2..).map(|i| format!("{base}-{i}")))
                 .find(|n| !taken(n))
                 .unwrap_or(base);
-            world.act(Act::Start { name: name.clone(), text })?;
+            world.act(Act::Start { name: name.clone(), text, with: Vec::new() })?;
             if word == "new" {
                 println!("{name} is at work. Come back with: skein-pretend open {name}");
             } else if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
@@ -308,7 +308,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 "goes on with this now"
             };
             println!("{} {when}.", a.name);
-            world.act(Act::Tell { who: a.who.clone(), text, after: word == "later" })?;
+            world.act(Act::Tell { who: a.who.clone(), text, after: word == "later", with: Vec::new() })?;
         }
         "stop" => {
             alone(1)?;

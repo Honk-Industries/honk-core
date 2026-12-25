@@ -21,7 +21,7 @@ use std::time::Duration;
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
     "ask", "show", "list", "search", "stop", "retry", "model", "role", "effort", "cost", "diff", "undo", "refs",
-    "shorten", "copy", "helpers", "name", "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
+    "shorten", "copy", "helpers", "name", "fork", "put-away", "rm", "with", "later", "unsend", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -498,6 +498,10 @@ fn along(text: &str) -> Vec<String> {
     picture::named(text).into_iter().filter_map(|p| p.into_os_string().into_string().ok()).collect()
 }
 
+fn helpers(with: &[String]) -> impl Iterator<Item = &str> {
+    with.iter().flat_map(|m| ["-w", m])
+}
+
 fn pictures(along: &[String]) -> impl Iterator<Item = &str> {
     along.iter().flat_map(|p| ["-p", p])
 }
@@ -679,7 +683,7 @@ impl World for Skein {
         }
         let seen = |s: &Self, who: &str| s.get(who).and_then(|a| a.all.as_ref()).map_or(0, |s| s.seq).to_string();
         let (done, who) = match &act {
-            Act::Start { name, text } => {
+            Act::Start { name, text, with } => {
                 // His files may say something else by now than what he was shown.
                 let (fresh, may) = (self.begins(), self.may());
                 if (&fresh, &may) != (&self.fresh, &self.may) {
@@ -704,10 +708,11 @@ impl World for Skein {
                 let args = ["ask", "-d", "--typed", "--after", "0", "-n", name]
                     .into_iter()
                     .chain(model)
+                    .chain(helpers(with))
                     .chain(pictures(&along));
                 (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
-            Act::Tell { who, text, after } => {
+            Act::Tell { who, text, after, with } => {
                 let along = along(text);
                 let (seen, told) = (seen(self, who), self.told(who));
                 let later = after.then_some("--later");
@@ -715,6 +720,7 @@ impl World for Skein {
                     .into_iter()
                     .chain(later)
                     .chain(told)
+                    .chain(helpers(with))
                     .chain(pictures(&along));
                 (self.tell(&args.chain([who, "-"]).collect::<Vec<_>>(), text), who)
             }
@@ -814,7 +820,7 @@ impl World for Skein {
             // It is on record. If it cannot be shown just now, looking again will say why.
             let _ = self.follow(&name);
         }
-        let act = if let Act::Start { text, .. } = act {
+        let act = if let Act::Start { text, with, .. } = act {
             // They were chosen for this one.
             if self.chosen.take().is_some() {
                 let _ = keep(NEW_MODEL, "");
@@ -824,7 +830,7 @@ impl World for Skein {
                 let _ = (keep(NEW_EFFORT, ""), keep(NEW_ROLE, ""));
                 (self.fresh, self.may) = (self.begins(), self.may());
             }
-            Act::Start { name, text }
+            Act::Start { name, text, with }
         } else if let Act::Fork { role, .. } = act {
             Act::Fork { who, name, role: role.clone() }
         } else {
@@ -949,8 +955,9 @@ impl World for Skein {
         };
         let fact = self.fact(who)?;
         // While it works, his words wait beside it.
-        if fact.state == "working" && matches!(act, Act::Tell { .. }) {
-            return None;
+        if let ("working", Act::Tell { with, .. }) = (fact.state.as_str(), act) {
+            return (!with.is_empty())
+                .then(|| format!("{who} is at work. Helpers go with a question once it is done."));
         }
         // `skein` would refuse it too, but only once he has pressed Enter.
         if let Some((name, what)) = &fact.new_route {

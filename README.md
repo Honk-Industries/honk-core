@@ -42,14 +42,14 @@ The application is real; a script stood in for the model.
 
 ## Where it is
 
-Early, on macOS (arm64), in the shell and as an application. Helpers are new: tried on a Claude plan, and on the other routes only with models that follow a script.
+Early, on macOS (arm64), in the shell and as an application. Helpers are new: tried a few times on a Claude plan and with DeepSeek through OpenRouter, and on the other routes only with models that follow a script.
 
 - Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
 - See what a thread cost and how full it is, and make room in it.
 - Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
-- Let the model send helpers: small models that read a lot, or a strong one for a second opinion, side by side. You see what each does and costs, and can open, stop or question any of them.
+- Let the model send helpers: small models that read a lot, or a strong one for a second opinion, side by side. Or send them yourself: `skein ask -w luna -w claude "..."`, in the application `/with luna,claude ...`. You see what each does and costs, and can open, stop or question any of them.
 
 Commands get neither the network nor your home folder, so what needs those can't be built or tested. The Claude plan is new: nobody has yet seen it renew a sign-in, reach its end, or meet extra usage.
 

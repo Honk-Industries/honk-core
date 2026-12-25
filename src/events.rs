@@ -395,7 +395,7 @@ impl Teller {
                     brief: t.route.brief(),
                 })
             }
-            Record::Say { text, by, piped, pictures, note } => {
+            Record::Say { text, by, piped, pictures, note, .. } => {
                 let midway = self.noted || (note.is_some() && self.asked && !self.over);
                 self.noted = note.is_some();
                 if midway {

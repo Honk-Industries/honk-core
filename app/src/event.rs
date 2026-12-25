@@ -171,14 +171,17 @@ pub struct Event {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    /// `with`: the models that work on it first, as helpers.
     Start {
         name: String,
         text: String,
+        with: Vec<String>,
     },
     Tell {
         who: String,
         text: String,
         after: bool,
+        with: Vec<String>,
     },
     Untell {
         id: String,

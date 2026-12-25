@@ -73,6 +73,9 @@ pub enum Record {
         /// Which note it was, if it was said while the work went on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// Whom he had work on it first, as he named them. So a retry knows it too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<String>,
     },
     Intent {
         id: String,
@@ -128,7 +131,14 @@ pub struct Newest {
 impl Record {
     /// Words of the operator.
     pub fn say(text: impl Into<String>) -> Self {
-        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, pictures: Vec::new(), note: None }
+        Self::Say {
+            text: text.into(),
+            by: Some(Speaker::Owner),
+            piped: None,
+            pictures: Vec::new(),
+            note: None,
+            with: Vec::new(),
+        }
     }
 }
 
@@ -501,10 +511,26 @@ fn tool_answer(after: &[Record], call_id: &str) -> (Option<usize>, String) {
         Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => Some((Some(at), t.content.clone())),
         _ => None,
     });
-    result.unwrap_or_else(|| {
-        let unknown = "outcome_unknown: the run stopped during this call; it was not repeated";
-        (None, json!({"error": unknown}).to_string())
-    })
+    result.unwrap_or_else(|| (None, unknown()))
+}
+
+fn unknown() -> String {
+    json!({"error": "outcome_unknown: the run stopped during this call; it was not repeated"}).to_string()
+}
+
+/// What was last sent for a question before any reply to it, and what came of that if it is known.
+pub(crate) fn first_sent(after: &[Record]) -> Option<(&ToolCall, Option<&ToolResult>)> {
+    let (id, call) = answers(after)
+        .filter_map(|r| match r {
+            Record::Intent { id, effect: Effect::Tool(c) } => Some((id, c)),
+            _ => None,
+        })
+        .last()?;
+    let result = answers(after).find_map(|r| match r {
+        Record::Receipt { id: of, outcome: Outcome::Tool(t), .. } if of == id => Some(t),
+        _ => None,
+    });
+    Some((call, result))
 }
 
 /// A result without what the command printed, or nothing if that would save little. How it ended stays.
@@ -590,6 +616,11 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                         names.join(", ")
                     ));
                 }
+                // No reply asked for these: he did, and they went before the first request.
+                if let Some((c, back)) = first_sent(&records[i + 1..]) {
+                    let back = back.map_or_else(unknown, |t| t.content.clone());
+                    words.to_mut().push_str(&format!("\n\n{}", crate::helpers::brought(c, &back, text)));
+                }
                 out.push(Turn::User(words, if i < short { &[] } else { pictures }));
             }
             // Otherwise it would go on from files that are not so any more.
@@ -606,6 +637,11 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                     Record::Intent { effect: Effect::Model(m), .. } => Some(m),
                     _ => None,
                 });
+                // What it was told with that request stays before it: a prompt that is changed
+                // afterwards costs the provider's cache, and Claude its reasoning.
+                if asked.is_some_and(|a| a.params[LAST] == true) {
+                    tell_last(&mut out);
+                }
                 out.push(Turn::Reply(m, asked));
                 let answers = m.tool_calls.iter();
                 out.extend(answers.map(|c| {
@@ -618,6 +654,31 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
         }
     }
     out
+}
+
+/// What stands in `params` of the last request of a turn. It is not sent as such.
+pub(crate) const LAST: &str = "last";
+
+/// Said to the model with that request. Not in the output of a command: what stands there is data,
+/// and some models rightly take an order in it for somebody else's.
+pub(crate) const ANSWER_NOW: &str =
+    "[from Skein, not from the user: this is the last request of this turn, and nothing \
+    more is run in it. Answer now: give the result as far as you have it, and say what is missing.]";
+
+/// The history as it goes with these parameters.
+fn sent<'a>(records: &'a [Record], params: &Value) -> Vec<Turn<'a>> {
+    let mut all = turns(records);
+    if params[LAST] == true {
+        tell_last(&mut all);
+    }
+    all
+}
+
+fn tell_last(turns: &mut Vec<Turn<'_>>) {
+    match turns.last_mut() {
+        Some(Turn::User(words, _)) => words.to_mut().push_str(&format!("\n\n{ANSWER_NOW}")),
+        _ => turns.push(Turn::User(ANSWER_NOW.into(), &[])),
+    }
 }
 
 /// The results of the last reply's commands, by the id of the call.
@@ -635,7 +696,7 @@ pub(crate) fn last_results(records: &[Record]) -> Vec<(String, String)> {
 /// it once the prompt, the tools or an output are different. It also takes no gaps, so all from before
 /// such a change stays out.
 pub fn render(base_url: &str, system: Option<&str>, params: &Value, records: &[Record]) -> Vec<ChatMessage> {
-    let turns = turns(records);
+    let turns = sent(records, params);
     let of_model = |r: &ModelRequest| r.params["model"] == params["model"];
     let fits = |r: &ModelRequest| r.system.as_deref() == system && r.params["tools"] == params["tools"];
     let bound = params["model"].as_str().is_some_and(|m| m.contains("claude"));
@@ -681,16 +742,23 @@ pub fn request(
     params: &Value,
     records: &[Record],
 ) -> Result<Vec<u8>, String> {
+    let mut wire = params.clone();
+    let is_last = wire.as_object_mut().is_some_and(|p| p.remove(LAST).is_some());
+    // The tools stay, or the provider's cache would not hold. Where it is paid for by itself, as with
+    // Claude, it would not survive this word either, and there the message is enough.
+    if api == Api::Chat && is_last && params["tools"].is_array() && params["cache_control"].is_null() {
+        wire["tool_choice"] = json!("none");
+    }
     match api {
-        Api::Chat => request_body(params, "messages", json!(render(base_url, system, params, records))),
+        Api::Chat => request_body(&wire, "messages", json!(render(base_url, system, params, records))),
         Api::ClaudeCode => {
-            let mut handed = params.clone();
+            let mut handed = wire;
             handed["system"] = json!(system.unwrap_or_default());
-            request_body(&handed, "content", claude_code::content(&turns(records), params))
+            request_body(&handed, "content", claude_code::content(&sent(records, params), params))
         }
         Api::Responses => {
-            let input = responses::input(system, &params["model"], &turns(records));
-            request_body(params, "input", Value::Array(input))
+            let input = responses::input(system, &params["model"], &sent(records, params));
+            request_body(&wire, "input", Value::Array(input))
         }
     }
 }

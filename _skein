@@ -14,7 +14,7 @@ if (( CURRENT == 2 )); then
 fi
 
 case $words[CURRENT-1] in
-  -m) compadd -a routes; return ;;
+  -m|-w) compadd -a routes; return ;;
   -r) compadd -a roles; return ;;
   -e) compadd -a efforts; return ;;
   -p) _files; return ;;

@@ -13,7 +13,7 @@ use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::exec::{End, View};
 use crate::follow::{attend, Live};
 use crate::helpers;
-use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, NO_ANSWER};
+use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, ToolCallFunction, NO_ANSWER};
 use crate::interrupt::{self, is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -154,10 +154,20 @@ struct Step {
 fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, String> {
     let Some(dir) = beside else { return Ok(false) };
     let Some(n) = notes::take(dir, done, j.thread())? else { return Ok(false) };
-    j.append(Record::Say { text: n.text, by: n.by, piped: n.piped, pictures: n.pictures, note: Some(n.id.clone()) })?;
+    j.append(Record::Say {
+        text: n.text,
+        by: n.by,
+        piped: n.piped,
+        pictures: n.pictures,
+        note: Some(n.id.clone()),
+        with: Vec::new(),
+    })?;
     notes::forget(dir, &n.id);
     Ok(true)
 }
+
+/// So much time is kept for the answer at most.
+const RESERVE: Duration = Duration::from_secs(180);
 
 /// How a model call is made, apart from what it says.
 struct Call<'a> {
@@ -173,6 +183,8 @@ struct Call<'a> {
     /// has to be over.
     busy: Option<usize>,
     over: Option<Instant>,
+    /// The last one of this turn: it is for the answer.
+    last: bool,
 }
 
 /// Seconds before a busy provider is asked again, where it names none itself.
@@ -205,17 +217,24 @@ fn call_model(
     timeout: Duration,
     claude: &mut Option<claude_code::Session>,
 ) -> Result<Step, String> {
-    let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over } = *call;
+    let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over, last } = *call;
     let api = Api::of(&cfg.route);
     let mut params = api.params(&cfg.route, tools);
     if cfg.helper && api == Api::ClaudeCode {
         // It is done soon, and to keep a conversation for an hour costs more of the plan.
         params["cache"] = json!("5m");
     }
+    if last {
+        params[journal::LAST] = json!(true);
+    }
     let records = &j.thread().records;
     let body = journal::request(api, &cfg.route.base_url, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
-    let results = if api == Api::ClaudeCode { journal::last_results(records) } else { Vec::new() };
+    let mut results = if api == Api::ClaudeCode { journal::last_results(records) } else { Vec::new() };
+    if let Some((_, result)) = results.first_mut().filter(|_| last) {
+        // Claude Code is at work and takes nothing but results.
+        *result = with_note(result);
+    }
     let request = ModelRequest {
         api,
         base_url: cfg.route.base_url.clone(),
@@ -287,6 +306,11 @@ fn call_model(
             reply.status = ReplyStatus::Failed;
             reply.error = Some("reply asks for tools that were not offered".to_string());
         }
+    }
+
+    if reply.status == ReplyStatus::Completed && reply.tool_calls.is_empty() && is_call_in_words(&reply.text) {
+        reply.status = ReplyStatus::Failed;
+        reply.error = Some("the model wrote a command into its answer instead of asking for it, so nothing ran".into());
     }
 
     if let Some(asked) = reply.again_in.take() {
@@ -423,6 +447,9 @@ pub struct Extras<'a> {
     pub pictures: Vec<Picture>,
     /// How many records the thread had when this was asked for. The same is not done twice.
     pub after: Option<u64>,
+    /// Helpers he sends himself with `Go::Say`, as he named them. They go before the model is asked, so
+    /// that it is not up to the model.
+    pub with: Vec<String>,
     /// Let others follow this run and stop it, and do not wait for a reply once it is stopped. The
     /// lock that says so is kept here, so that it lasts from one question to the next.
     pub live: Option<&'a OnceCell<Arc<File>>>,
@@ -450,10 +477,10 @@ pub fn execute(
         (None, _) => None,
     };
     let view = cfg.view.as_ref().map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
-    let mut tools: Vec<Value> = view.iter().map(View::tool_schema).collect();
+    let limits = cfg.limits.clone().unwrap_or_default();
+    let mut tools: Vec<Value> = view.iter().map(|v| v.tool_schema(limits.max_requests)).collect();
     tools.extend(helpers::tool_schema(cfg).filter(|_| place.is_some()));
     let with_tools = !tools.is_empty();
-    let limits = cfg.limits.clone().unwrap_or_default();
     let (max_requests, max_wall) = if with_tools {
         (limits.max_requests, Duration::from_secs(limits.max_wall_seconds))
     } else {
@@ -468,7 +495,7 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, .. } = extras;
+    let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, with, .. } = extras;
     // Whoever follows this run finds it by this, and so does a stop. Declared before the journal,
     // it is also given back after it.
     let attended = live.is_some();
@@ -522,7 +549,7 @@ pub fn execute(
             // What he said before that and nobody has read comes first, as he said it.
             while heed(&mut j, beside, false)? {}
             let by = by.or(Some(Speaker::Owner));
-            j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None })?
+            j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None, with })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
             return Err(
@@ -563,8 +590,18 @@ pub fn execute(
         let mut before = None;
         let mut settled = Some(PicoUsd::ZERO);
         let mut last: Option<Step> = None;
+        // Kept back for the answer: commands and helpers end before that.
+        let reserve = (max_wall / 5).min(RESERVE);
+        let mut answer_now = false;
+        let send = thread_dir.filter(|_| with_tools).map_or_else(Vec::new, |d| helpers::wanted(&j.thread().records, d));
+        let mut by_user = (!send.is_empty()).then(|| ToolCall {
+            id: "by-user".to_string(),
+            kind: "function".to_string(),
+            function: ToolCallFunction { name: helpers::NAME.into(), arguments: json!({"helpers": send}).to_string() },
+        });
         loop {
-            match j.thread().next() {
+            let his = by_user.is_some();
+            match by_user.take().map_or_else(|| j.thread().next(), |call| Next::RunTools(vec![call])) {
                 Next::Wait => {
                     let step = last.ok_or(NOTHING)?;
                     let r = step.reply;
@@ -620,6 +657,7 @@ pub fn execute(
                     let left = check_wall_remaining(start, max_wall).map_err(limit)?;
                     let timeout = Duration::from_secs(cfg.route.timeout_seconds).min(left);
                     requests += 1;
+                    answer_now = with_tools && (requests >= max_requests || left <= reserve);
                     let id = model_id(requests);
                     let call = Call {
                         cfg,
@@ -630,6 +668,7 @@ pub fn execute(
                         prompt_stop: attended,
                         busy: (!with_tools || requests < max_requests).then_some(busy),
                         over: start.checked_add(max_wall),
+                        last: answer_now,
                     };
                     let step = call_model(&call, &id, &mut j, timeout, &mut claude).map_err(|error| Ended {
                         why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed },
@@ -649,11 +688,10 @@ pub fn execute(
                     last = Some(step);
                 }
                 Next::RunTools(calls) => {
-                    let mut to_run = calls.len();
                     for call in calls {
-                        to_run -= 1;
                         check_cancel(CancelBoundary::BeforeToolExec, cancel_at, "before_tool_exec").map_err(stopped)?;
-                        let wall = check_wall_remaining(start, max_wall).map_err(limit)?;
+                        let left = check_wall_remaining(start, max_wall).map_err(limit)?;
+                        let wall = left.saturating_sub(reserve);
                         tool_calls += 1;
                         let id = format!("{op_id}-t{tool_calls}");
                         j.append(Record::Intent { id: id.clone(), effect: Effect::Tool(call.clone()) })?;
@@ -666,7 +704,11 @@ pub fn execute(
                             let content = json!({"error": error}).to_string();
                             ToolResult { ran: false, error: Some(error), content }
                         };
-                        let result = if tool_calls > limits.max_tool_calls {
+                        let result = if answer_now {
+                            refuse("not_run: this turn had come to its answer".to_string())
+                        } else if wall.is_zero() {
+                            refuse("not_run: the time that is left is for your answer".to_string())
+                        } else if tool_calls > limits.max_tool_calls {
                             refuse(format!(
                                 "tool_call_limit_exceeded: not run, the role allows {} for one turn (max_tool_calls in its file)",
                                 counted(limits.max_tool_calls.into(), "command")
@@ -684,7 +726,7 @@ pub fn execute(
                                 Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
                             }
                         } else if let (Some(view), Some(dir), helpers::NAME, false) =
-                            (&view, thread_dir, call.function.name.as_str(), cfg.helpers.is_empty())
+                            (&view, thread_dir, call.function.name.as_str(), cfg.helpers.is_empty() && !his)
                         {
                             let lead = helpers::Lead {
                                 cfg,
@@ -693,6 +735,7 @@ pub fn execute(
                                 requests: limits.max_helper_requests.saturating_sub(of_helpers),
                                 left: wall,
                                 accept_unknown_cost,
+                                by_user: his,
                             };
                             match lead.prepare(&call.function.arguments) {
                                 Err(e) => refuse(format!("not_sent: {e}")),
@@ -719,12 +762,7 @@ pub fn execute(
                         } else {
                             refuse(format!("unsupported_tool_requested: there is no tool {:?}", call.function.name))
                         };
-                        let late = start.elapsed() > max_wall / 5 * 4;
-                        let result = if to_run == 0 && (late || requests + 1 == max_requests) {
-                            the_end_is_near(result)
-                        } else {
-                            result
-                        };
+                        let unsent = result.error.clone().filter(|_| his && !result.ran);
                         if crash_step == CrashStep::AfterToolExecBeforeReceipt {
                             trigger_sigkill();
                         }
@@ -733,6 +771,19 @@ pub fn execute(
                             duration_ms: took.as_millis() as u64,
                             outcome: Outcome::Tool(result),
                         })?;
+                        if let Some(error) = unsent {
+                            // He asked for their answers, so without them nothing is asked in his name.
+                            let why = if attended && is_cancelled() { Why::Stopped } else { Why::Failed };
+                            return Err(Ended { why, error });
+                        }
+                    }
+                    // It was asked for its answer and wants to go on: to ask again would only cost.
+                    if answer_now && requests < max_requests {
+                        return Err(limit(format!(
+                            "wall_time_exceeded: little is left of the {} that the role allows for one turn \
+                             (max_wall_seconds in its file), and it gave no answer",
+                            counted(max_wall.as_secs(), "second")
+                        )));
                     }
                 }
             }
@@ -759,15 +810,22 @@ pub fn execute(
     })
 }
 
-/// Else a model reads on until the limit stops it, and all of its work comes to nothing.
-fn the_end_is_near(mut last: ToolResult) -> ToolResult {
-    if let Ok(Value::Object(mut shown)) = serde_json::from_str(&last.content) {
-        let words = "from Skein: your next answer is the last one of this turn. Run nothing more. Give the result \
-                     as far as you have it, and say what is missing.";
-        shown.insert("limit".into(), json!(words));
-        last.content = Value::Object(shown).to_string();
+/// The same words as elsewhere, in a result.
+fn with_note(result: &str) -> String {
+    match serde_json::from_str(result) {
+        Ok(Value::Object(mut shown)) => {
+            shown.insert("skein".into(), json!(journal::ANSWER_NOW));
+            Value::Object(shown).to_string()
+        }
+        _ => result.to_string(),
     }
-    last
+}
+
+/// DeepSeek asks for a command in words of its own, which whoever serves it has to translate. Where
+/// that is left out they stand in the answer, and would pass for one.
+fn is_call_in_words(text: &str) -> bool {
+    let last = text.trim_end().lines().last().unwrap_or("");
+    text.lines().any(|l| l.starts_with("<｜DSML｜")) && last.contains("</｜DSML｜") && last.ends_with("calls>")
 }
 
 /// Whether it is time to leave out the older output of commands, and what is kept then. For a thread

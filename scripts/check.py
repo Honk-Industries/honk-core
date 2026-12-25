@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -507,6 +508,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON report path")
     args = ap.parse_args(argv)
 
+    # Whatever a killed Skein leaves behind goes with it.
+    with tempfile.TemporaryDirectory(prefix="skein-gate-", ignore_cleanup_errors=True) as room:
+        os.environ["TMPDIR"] = room
+        return gate(args)
+
+
+def gate(args: argparse.Namespace) -> int:
     if wrong := check_style(REPO_ROOT):
         print(wrong, file=sys.stderr)
         return 1

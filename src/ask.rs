@@ -116,6 +116,8 @@ struct Order {
     told: Vec<String>,
     /// Another model sent it, and waits.
     errand: Option<Errand>,
+    /// Helpers that work on it first, each a route or that and a task.
+    with: Vec<String>,
 }
 
 /// Where the work happens and what it goes by.
@@ -173,6 +175,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
                 e.into()
             }
         })?;
+        may_send(&config, role, order, &settled)?;
         let place = match (&order.name, order.after) {
             _ if errand.is_some() => helper_place(errand)?,
             (Some(name), after) => named_thread(role, name, after.is_some())?,
@@ -217,6 +220,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     let helper = helpers::lead(&place.dir).map(|_| may(changes));
     let wish = Wish { helper, ..wish };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(refused)?;
+    may_send(&config, &place.role, order, &settled)?;
     let stranger = stranger(&t, &settled.terms.route);
     let dearer = new_price(&t, &settled.cfg.route);
     // The application has shown who that is, and what it costs, or nothing is sent. The shell says it
@@ -239,6 +243,30 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         dearer,
         context,
     })
+}
+
+/// Said before anything is on record, and not by each helper once it is sent.
+fn may_send(config: &Path, role: &str, order: &Order, settled: &Settled) -> Result<(), Fail> {
+    if order.with.is_empty() {
+        return Ok(());
+    }
+    if order.with.len() > helpers::MOST {
+        return Err(format!("-w names more than {} helpers", helpers::MOST).into());
+    }
+    if settled.cfg.view.is_none() || settled.cfg.helper {
+        let who =
+            if settled.cfg.helper { "a helper".to_string() } else { format!("role {role:?}, which sees no files,") };
+        return Err(format!("{who} sends no helpers").into());
+    }
+    let all = role::routes(config, role)?;
+    let named: Vec<_> = order.with.iter().map(|w| helpers::named(w)).collect();
+    if !order.pictures.is_empty() && named.iter().any(|(_, task)| task.is_none()) {
+        return Err("a helper is sent words and no pictures; give each a task of its own (-w ROUTE:TASK)".into());
+    }
+    match named.iter().map(|n| n.0).find(|m| !all.iter().any(|r| r == m)) {
+        Some(m) => Err(format!("role {role:?} may not use route {m:?}, only: {}", all.join(", ")).into()),
+        None => Ok(()),
+    }
 }
 
 /// Whoever answers from now on, if the thread was sent to others and never to him.
@@ -444,6 +472,7 @@ fn turn(
         pictures: order.pictures.clone(),
         after: order.after.or(order.thread.is_none().then_some(0)),
         live: Some(live),
+        with: order.with.clone(),
     };
     let op = random_hex()?;
     let found = if p.taken { Ok(()) } else { setup::find_files(&p.settled.cfg) };
@@ -717,6 +746,7 @@ fn order(g: &Given) -> Result<Order, Fail> {
         accept_unknown_cost: g.has("--accept-unknown-cost"),
         detach: g.has("-d"),
         told: g.all("--told").to_vec(),
+        with: g.all("-w").to_vec(),
         pictures: g.all("-p").iter().map(|p| Picture::read(Path::new(p))).collect::<Result<_, _>>()?,
         ..Order::default()
     })
@@ -774,11 +804,6 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
     if place.path.is_some() || !follow::reads_notes(&place.dir) {
         return Ok(None);
     }
-    if order.route.is_some() || order.effort.is_some() || order.moves || order.accept_unknown_cost {
-        let what =
-            "something works on this thread; -m, -e, -C and --accept-unknown-cost go with a reply once it is done";
-        return Err(Fail::from(what).hint(format!("skein show -f {}", place.typed())));
-    }
     let (t, _) = journal::read(&place.dir)?;
     let same =
         |s: &str, p: &Option<String>, seen: &[Picture]| s == text && *p == order.piped && *seen == *order.pictures;
@@ -790,6 +815,12 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
                 .iter()
                 .any(|w| w.after == Some(n) && same(&w.text, &w.piped, &w.pictures))
     });
+    let more = order.route.is_some() || order.effort.is_some() || order.moves || order.accept_unknown_cost;
+    if !again && (more || !order.with.is_empty()) {
+        let what =
+            "something works on this thread; -m, -e, -w, -C and --accept-unknown-cost go with a reply once it is done";
+        return Err(Fail::from(what).hint(format!("skein show -f {}", place.typed())));
+    }
     let mut left = None;
     if !again {
         let (text, piped, pictures) = (text.clone(), order.piped.clone(), order.pictures.clone());

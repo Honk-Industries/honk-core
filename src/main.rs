@@ -41,8 +41,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "ask",
-        usage: "[-d] [-e effort] [-m route] [-n name] [-p picture] [-r role] question",
-        options: &["-d", "-e:", "-m:", "-n:", "-p+", "-r:", "--after:", "--typed"],
+        usage: "[-d] [-e effort] [-m route] [-n name] [-p picture] [-r role] [-w helper] question",
+        options: &["-d", "-e:", "-m:", "-n:", "-p+", "-r:", "-w+", "--after:", "--typed"],
         takes: &["a question"],
         spare: 0,
         run: ask::ask,
@@ -102,7 +102,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "refresh", usage: "[route]", options: &[], takes: &["a route"], spare: 1, run: add::refresh },
     Command {
         name: "reply",
-        usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [-p picture] [--accept-unknown-cost] thread question",
+        usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [-p picture] [-w helper] [--accept-unknown-cost] thread question",
         options: &[
             "-d",
             "--later",
@@ -110,6 +110,7 @@ const COMMANDS: &[Command] = &[
             "-e:",
             "-m:",
             "-p+",
+            "-w+",
             "--accept-unknown-cost",
             "--after:",
             "--told+",

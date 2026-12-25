@@ -166,7 +166,9 @@ impl View {
         &self.writes
     }
 
-    pub fn tool_schema(&self) -> Value {
+    /// `requests`: how many the role allows for one turn. Whoever does not know that spends them all on
+    /// reading.
+    pub fn tool_schema(&self, requests: u32) -> Value {
         let change = match self.writes.as_slice() {
             // Otherwise "I can't" is all he hears, and nothing tells him that another role can.
             [] => "Nothing there can be changed and there is no network. If the user asks for a change, say what it \
@@ -186,7 +188,9 @@ impl View {
                 "description": format!(
                     "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. {change}. $TMPDIR is writable and deleted afterwards. \
                      Output beyond {} bytes loses its middle, and omitted_bytes says how much. You have not \
-                     seen that part: read it in smaller pieces before you say what it holds or lacks.",
+                     seen that part: read it in smaller pieces before you say what it holds or lacks. One turn has \
+                     {requests} requests, and the last one is for your answer: put commands that do not depend on \
+                     each other into one reply.",
                     self.folders[0], self.folders.join(", "), self.max_output
                 ),
                 "parameters": {
@@ -462,10 +466,11 @@ fn unlock(folder: &Path) {
 /// as `kill 0` does, must not end the companion instead of itself. The rest limits processor time and
 /// file size, then becomes the command. Processor time adds up over threads, so the limit is what
 /// all cores together can give: only a process that outlives its command ever reaches it.
-/// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`.
+/// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`. There `-f`
+/// would not leave out the start files but the meaning of `*`.
 #[cfg(target_os = "macos")]
 const START: &str = "s='HUP INT QUIT ABRT PIPE ALRM TERM XCPU VTALRM PROF USR1 USR2'; trap '' $s; \
-                     { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null";
+                     { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -o no_rcs -c \"$2\" </dev/null";
 
 #[cfg(target_os = "macos")]
 pub const PATH: &str = "/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";

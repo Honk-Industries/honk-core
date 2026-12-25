@@ -382,8 +382,8 @@ impl App {
                     if let Some((_, awake)) = &mut self.goose.dogs {
                         awake.get_or_insert(now());
                     }
-                    // One letter is enough to mean `/model` or `/effort`.
-                    let chooses = |line: &str| line.starts_with("/m") || line.starts_with("/e");
+                    // One letter is enough to mean `/model`, `/effort` or `/with`.
+                    let chooses = |line: &str| ["/m", "/e", "/w"].iter().any(|w| line.starts_with(w));
                     let choosing = chooses(self.line());
                     let naming = self.line().starts_with("/ro");
                     let leaves = self.key(k)?;
@@ -1088,7 +1088,7 @@ impl App {
         // Looking at a line of source, what he types is about that line.
         let about = self.about();
         let said = about.as_ref().map_or(line.to_string(), |r| format!("{r} {line}"));
-        let tell = |after| Do::Act(Act::Tell { who: a.who.clone(), text: said.clone(), after });
+        let tell = |after| Do::Act(Act::Tell { who: a.who.clone(), text: said.clone(), after, with: Vec::new() });
         if let Some(r) = about {
             return (tell(after && a.busy()), format!("Enter asks this about {r}"));
         }
@@ -1109,7 +1109,7 @@ impl App {
         let name = self.new_name(words);
         let about = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
         (
-            Do::Act(Act::Start { name: name.clone(), text: words.into() }),
+            Do::Act(Act::Start { name: name.clone(), text: words.into(), with: Vec::new() }),
             format!("Enter starts this as a new thread{about}: {name}"),
         )
     }
@@ -1351,10 +1351,39 @@ impl App {
                     format!("Enter shows them: {}", view::plural(self.m.helpers(&a.who).len().max(1), "helper")),
                 )
             }
+            "with" => {
+                let (names, words) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+                if words.is_empty() {
+                    return no("Tab takes the marked one, a comma adds another, and then comes your question.");
+                }
+                let with: Vec<String> = names.split(',').filter(|n| !n.is_empty()).map(str::to_string).collect();
+                let all = self.routes("");
+                if let Some(n) = with.iter().find(|n| !all.is_empty() && !all.iter().any(|r| r.name == **n)) {
+                    return no(&format!("This role allows no model by the name {n}."));
+                }
+                if let Some((n, why)) =
+                    all.iter().filter(|r| with.contains(&r.name)).find_map(|r| Some((&r.name, r.trouble.as_ref()?)))
+                {
+                    return no(&format!("{n} cannot be used: {why}"));
+                }
+                let first = with.join(" and ");
+                let text = words.trim().to_string();
+                match here {
+                    Some(a) => (
+                        Do::Act(Act::Tell { who: a.who.clone(), text, after: false, with }),
+                        format!("Enter asks {first} first, and then {} with what they found", a.short()),
+                    ),
+                    None => {
+                        let name = self.new_name(&text);
+                        let hint = format!("Enter starts {name}, which asks {first} first");
+                        (Do::Act(Act::Start { name, text, with }), hint)
+                    }
+                }
+            }
             "later" => match here {
                 _ if args.is_empty() => no("Say what: /later ..."),
                 Some(a) => (
-                    Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true }),
+                    Do::Act(Act::Tell { who: a.who.clone(), text: args.into(), after: true, with: Vec::new() }),
                     match a.busy() {
                         true => format!("Enter: {} gets this when it is done", a.short()),
                         false => format!("Enter sends this to {} now, as it is done", a.short()),
@@ -1808,7 +1837,7 @@ impl App {
 
     fn up(&mut self, by: isize) {
         if let Some(all) = self.choosing(self.line()) {
-            let part = self.line().split_once(' ').map_or("", |l| l.1);
+            let part = choice(self.line());
             self.pick = Some(self.at(part, &all).saturating_add_signed(by).min(all.len().saturating_sub(1)));
             return;
         }
@@ -2015,6 +2044,15 @@ impl App {
             }
             return Ok(());
         }
+        if let Some((before, part)) = naming(&line) {
+            let all = self.routes(part);
+            if let Some(r) = all.get(self.at(part, &all)) {
+                let text = format!("{before}{}", r.name);
+                self.editor().set(&text);
+                self.pick = None;
+            }
+            return Ok(());
+        }
         if let Some((verb, part)) = line.split_once(' ').filter(|_| picture::is_command(&line)) {
             let names: Vec<String> =
                 self.m.agents.iter().map(|a| a.name.clone()).filter(|n| n.starts_with(part)).collect();
@@ -2163,7 +2201,7 @@ impl App {
 
     /// The models or the roles that what he types could mean.
     fn choosing(&self, line: &str) -> Option<Vec<Choice>> {
-        match line.strip_prefix("/model") {
+        match line.strip_prefix("/model").or(naming(line).map(|n| n.1)) {
             Some(part) => Some(self.routes(part)),
             None => line.strip_prefix("/role").map(|part| self.roles(part)),
         }
@@ -2264,7 +2302,7 @@ impl App {
             return out;
         }
         if let Some(choices) = self.choosing(line) {
-            let pick = self.at(line.split_once(' ').map_or("", |l| l.1), &choices);
+            let pick = self.at(choice(line), &choices);
             let mut all: Vec<Vec<Row>> = Vec::new();
             let words = match line.starts_with("/role") {
                 true if self.model_of().is_some() => "  · this thread",
@@ -2827,6 +2865,18 @@ impl App {
         let at = (live.len().saturating_sub(bottom.len()) + cur.0, cur.1);
         self.term.print(&lines, &live, at);
     }
+}
+
+/// The model he is naming after `/with`, as far as it is typed, and all that stands before it.
+fn naming(line: &str) -> Option<(&str, &str)> {
+    let names = line.strip_prefix("/with ").filter(|n| !n.contains(char::is_whitespace))?;
+    let part = names.rsplit(',').next().unwrap_or("");
+    Some((&line[..line.len() - part.len()], part))
+}
+
+/// What of a line chooses from a list.
+fn choice(line: &str) -> &str {
+    naming(line).map_or_else(|| line.split_once(' ').map_or("", |l| l.1), |n| n.1)
 }
 
 fn unseen(provider: &str) -> String {

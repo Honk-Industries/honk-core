@@ -67,6 +67,7 @@ All of these are held by `tests/helpers.rs`.
 - A helper reaches no more than its lead: the same folders, on a route that the role names. It only reads, unless it is sent alone to change files, which are undone with the lead's turn; what he asks of it himself is undone there. It sends no helpers.
 - It knows its task and what the lead gives it to the letter: the owner's words, or another helper's answer. Only its last message comes back; if that is cut, both are told.
 - A thread and its helpers have one stop line, one time and one count of requests for all helpers. On a route paid by use the lead can send one, or go on with one, only if it goes by that route itself or the role's `helpers` names it. So a helper is deleted and copied only with its lead, and a record that is damaged stops all of them.
+- Those he names with a question are sent by Skein, before the lead is asked. To force a model to send them is not possible: Claude Code has no way to, and DeepSeek refuses it while it thinks.
 - He can stop one, or all with the lead. They end with a lead that is killed.
 
 ### Behaviour
@@ -112,7 +113,7 @@ It only observes, or can't see:
 ### Work
 
 - The engine runs until the thread waits for the owner, and exits. There is no daemon. Work is a forked child in a session of its own that holds a lock on a file called `live`; to stop it is to send it a SIGTERM. Followers sleep in a kqueue until something changes.
-- Before the last request of a turn, or when little time is left, the model is told to answer with what it has. Otherwise it reads until the limit, and nobody gets an answer. (`tests/helpers.rs`)
+- The last request of a turn, and a fifth of its time but at most three minutes, belong to the answer. The model is told so in a message of its own: what stands in the output of a command is data, and DeepSeek took the same words there for an attack. Nothing more is run then. `tool_choice` says it as well, except where that would throw away a cache that was paid for. (`tests/helpers.rs`)
 - What he says meanwhile waits as a file beside the journal. The worker puts it on record before its next step or, if he wants, as a new question after its answer, with the settings, sign-in and consent to a cost of its own time. A stop or a limit reads nothing more; what waits goes along when he goes on. (`tests/attended.rs`)
 - A thread keeps the folder, prompt and route it began with until he says otherwise. The choice goes on record at once, so the shell and the application share it.
 - An effort can be pinned to a thread, and stays, also with another model, until he takes it off.

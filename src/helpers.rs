@@ -8,7 +8,7 @@
 use crate::config::{validate_no_duplicate_json_keys, SkeinConfig};
 use crate::events;
 use crate::follow;
-use crate::http_client::ReplyStatus;
+use crate::http_client::{ReplyStatus, ToolCall};
 use crate::interrupt::{is_cancelled, sleep, wake};
 use crate::journal::{self, Effect, Outcome, Record, Speaker, Thread, ToolResult};
 use crate::role::check_name;
@@ -31,6 +31,8 @@ const FOLDER: &str = "helpers";
 const ANSWER: usize = 24 << 10;
 /// Less than this is not worth beginning with.
 const LEAST_SECONDS: u64 = 20;
+/// Of the name of a route, in that of a helper, so that a number still fits behind it.
+const LONGEST_ROUTE: usize = 32;
 const LEAST_REQUESTS: u32 = 2;
 
 // ---- where they are ----
@@ -107,6 +109,7 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
     let models: Vec<String> = cfg.helpers.iter().map(|o| format!("{}: {}", o.route, o.words)).collect();
     let names: Vec<&str> = cfg.helpers.iter().map(|o| o.route.as_str()).collect();
     let writes = cfg.view.as_ref().is_some_and(|v| !v.write.is_empty());
+    let limits = cfg.limits.clone().unwrap_or_default();
     // Left to itself a lead sends its own like, also to read files.
     let needed: &[&str] = if names.len() > 1 { &["name", "task", "model"] } else { &["name", "task"] };
     let mut one = json!({
@@ -134,7 +137,9 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
                  conversation, and only its last message comes back. Use it for parts that do not depend on each \
                  other, for reading much of which you need little, for a second opinion, or where another model fits \
                  the part better. Do yourself what a few commands settle. A helper can be wrong: check what matters, \
-                 and count answers from the same source as one."
+                 and count answers from the same source as one. For one turn there are {} requests for all of them \
+                 together, in equal shares and at most {} for each: give each a part that fits.",
+                limits.max_helper_requests, limits.max_requests
             ),
             "parameters": {
                 "type": "object",
@@ -146,6 +151,88 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
             }
         }
     }))
+}
+
+/// A helper that he names himself: a route, or a route, a colon and a task of its own.
+pub fn named(one: &str) -> (&str, Option<&str>) {
+    let (route, task) = one.split_once(':').unwrap_or((one, ""));
+    (route.trim(), Some(task.trim()).filter(|t| !t.is_empty()))
+}
+
+/// Whom he wants to have worked on the question first, unless that was done. Whoever could not be
+/// sent is still wanted when it is tried again.
+pub(crate) fn wanted(records: &[Record], dir: &Path) -> Vec<Assignment> {
+    let open = records.iter().enumerate().rev().take_while(
+        |(_, r)| !matches!(r, Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed),
+    );
+    // Only what he said meanwhile can stand after it. With a new question he wants something else.
+    let said = open.filter_map(|(i, r)| match r {
+        Record::Say { text, piped, note, with, .. } => {
+            (note.is_none() || !with.is_empty()).then_some((i, text, piped, with))
+        }
+        _ => None,
+    });
+    let Some((i, question, piped, with)) = said.into_iter().next() else { return Vec::new() };
+    let mut after = &records[i + 1..];
+    loop {
+        if journal::first_sent(after).is_some_and(|(_, t)| t.is_none_or(|t| t.ran)) {
+            return Vec::new();
+        }
+        match after.iter().position(|r| matches!(r, Record::Say { .. })) {
+            Some(next) => after = &after[next + 1..],
+            None => break,
+        }
+    }
+    let mut out: Vec<Assignment> = Vec::new();
+    for (route, task) in with.iter().map(|w| named(w)) {
+        // By the name of its route, where that is free or belongs to one that can go on with this.
+        let fits = |name: &String| {
+            let there = place(dir, name);
+            let own = || journal::read(&there).ok().and_then(|(t, _)| t.terms().cloned());
+            name != USER
+                && !out.iter().any(|a| a.name == *name)
+                && (!there.exists() || own().is_some_and(|t| t.route.name == route && t.writes.is_empty()))
+        };
+        let short: String = route.chars().take(LONGEST_ROUTE).collect();
+        let names = std::iter::once(short.clone()).chain((2..).map(|n| format!("{short}-{n}")));
+        let name = names.into_iter().find(fits).unwrap_or(short);
+        out.push(Assignment {
+            name,
+            task: task.unwrap_or(question).to_string(),
+            model: Some(route.to_string()),
+            effort: None,
+            give: if task.is_none() && piped.is_some() { vec![USER.to_string()] } else { Vec::new() },
+            changes: false,
+        });
+    }
+    out
+}
+
+/// What those brought back, as the model reads it with his question.
+pub(crate) fn brought(call: &ToolCall, back: &str, question: &str) -> String {
+    let sent = read(&call.function.arguments).unwrap_or_default();
+    let v: Value = serde_json::from_str(back).unwrap_or_default();
+    let all: Vec<Back> = serde_json::from_value(v["helpers"].clone()).unwrap_or_default();
+    let mut out = "[from Skein, not from the user: the user had helpers work on this before you. They saw nothing of \
+                   this conversation. They can be wrong: check what matters.]"
+        .to_string();
+    if all.is_empty() {
+        out += &format!("\nThey brought nothing back: {}", v["error"].as_str().unwrap_or("nothing is on record"));
+    }
+    for b in &all {
+        let task = sent.iter().find(|a| a.name == b.name && a.task != question);
+        let task = task.map_or(String::new(), |a| format!("Its task was: {}\n\n", a.task));
+        let said = match (&b.answer, &b.unfinished) {
+            (Some(answer), _) => answer.clone(),
+            (None, last) => {
+                let why = b.why.as_deref().unwrap_or("without a word");
+                format!("{}: {why}\n{}", b.state, last.as_deref().unwrap_or(""))
+            }
+        };
+        let cut = b.omitted_bytes.map_or(String::new(), |n| format!("\n[{n} bytes more were left out]"));
+        out += &format!("\n\n{}", part("helper", &format!(" name={:?}", b.name), &format!("{task}{said}{cut}")));
+    }
+    out
 }
 
 /// What a call asks for, if it can be read at all.
@@ -190,6 +277,8 @@ pub struct Lead<'a> {
     pub requests: u32,
     pub left: Duration,
     pub accept_unknown_cost: bool,
+    /// He names them himself, so also a route that no model may choose.
+    pub by_user: bool,
 }
 
 /// What came of one of them, as the model that sent it is told, and the front ends too.
@@ -230,6 +319,12 @@ impl Lead<'_> {
             return Err("you can change no files here, and neither can a helper".into());
         }
         let limits = self.cfg.limits.clone().unwrap_or_default();
+        if limits.max_requests < LEAST_REQUESTS {
+            return Err(format!(
+                "the role allows {} for one turn (max_requests in its file), and a helper needs {LEAST_REQUESTS}",
+                crate::engine::counted(limits.max_requests.into(), "request")
+            ));
+        }
         let requests = limits.max_requests.min(self.requests / n as u32);
         if requests < LEAST_REQUESTS {
             return Err(format!(
@@ -238,9 +333,7 @@ impl Lead<'_> {
                 limits.max_helper_requests
             ));
         }
-        // What they bring back has to be read as well.
-        let left = self.left.as_secs();
-        let seconds = left - (left / 5).clamp(15, 90).min(left);
+        let seconds = self.left.as_secs();
         if seconds < LEAST_SECONDS {
             return Err("too little time is left in this turn; go on without helpers".into());
         }
@@ -259,7 +352,7 @@ impl Lead<'_> {
                 return Err(format!("helper {:?} has no task", a.name));
             }
             let dir = place(self.dir, &a.name);
-            let offered = |r: &String| self.cfg.helpers.iter().any(|o| o.route == *r);
+            let offered = |r: &String| self.by_user || self.cfg.helpers.iter().any(|o| o.route == *r);
             let route = if dir.join(journal::FILE).is_file() {
                 let (t, _) = journal::read(&dir)?;
                 let own = t.terms().ok_or_else(|| format!("helper {:?} cannot go on", a.name))?;
