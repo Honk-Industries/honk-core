@@ -3,6 +3,7 @@
 *.swp
 *.swo
 *~
+.claude/
 
 # Secrets and local environment
 .env
