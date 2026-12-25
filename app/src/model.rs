@@ -3,7 +3,7 @@
 use crate::cited::Evidence;
 use crate::context::Context;
 pub use crate::event::Ms;
-use crate::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
+use crate::event::{Act, Ask, Cost, Did, Ev, Event, Kind, Sent, World};
 use std::collections::HashMap;
 
 /// How it is said that no thread has a name.
@@ -16,7 +16,6 @@ const FOLD_AFTER: Ms = 24 * 3600 * 1000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    Queued(String),
     Working,
     Silent,
     NeedsYou,
@@ -30,9 +29,20 @@ pub enum State {
 }
 
 impl State {
+    /// From the word Skein has for it.
+    pub fn of(word: &str) -> Self {
+        match word {
+            "working" => State::Working,
+            "finished" => State::Finished,
+            "failed" | "not sent" => State::Failed,
+            "damaged" => State::Damaged,
+            "unknown" => State::Unknown,
+            _ => State::Stopped,
+        }
+    }
+
     pub fn mark(&self) -> &'static str {
         match self {
-            State::Queued(_) => "·",
             State::Working => "○",
             State::Silent | State::Unknown => "!",
             State::NeedsYou => "?",
@@ -44,7 +54,6 @@ impl State {
 
     pub fn word(&self) -> &'static str {
         match self {
-            State::Queued(_) => "waiting",
             State::Working => "working",
             State::Silent => "silent",
             State::NeedsYou => "needs you",
@@ -86,12 +95,11 @@ pub struct Spend {
     pub largest: u64,
     pub unknown: u64,
     pub plan: u64,
-    /// Requests on their way, and what was set aside for each.
+    /// Requests on their way.
     pub open: u64,
-    pub held: u64,
     /// How many of them may have to be paid for, however they end.
     pub owed: u64,
-    holds: Vec<(String, u64, bool)>,
+    asked: Vec<(String, bool)>,
     pub tin: Count,
     pub cached: Count,
     pub written: Count,
@@ -106,7 +114,6 @@ impl Spend {
         self.unknown += o.unknown;
         self.plan += o.plan;
         self.open += o.open;
-        self.held += o.held;
         self.owed += o.owed;
         self.tin.join(o.tin);
         self.cached.join(o.cached);
@@ -125,10 +132,11 @@ impl Spend {
 /// One line of a conversation, or a few.
 #[derive(Clone, Debug)]
 pub enum Entry {
-    /// `steer`: said while the work was under way.
+    /// `steer`: said while the work was under way. `lead`: by the model that sent this helper.
     You {
         text: String,
         steer: bool,
+        lead: bool,
     },
     Route(String),
     Differs(String),
@@ -147,11 +155,7 @@ pub enum Entry {
         out: Vec<String>,
         cut: u64,
         ms: Ms,
-    },
-    Judged {
-        what: String,
-        why: String,
-        back: String,
+        sent: Vec<Sent>,
     },
     Refused {
         what: String,
@@ -163,11 +167,6 @@ pub enum Entry {
         granted: Option<String>,
     },
     Withdrawn(String),
-    Plan(usize),
-    Check {
-        cmd: String,
-        ok: bool,
-    },
     Failed {
         why: String,
         way: String,
@@ -183,7 +182,7 @@ pub enum Entry {
 
 #[derive(Clone, Debug)]
 pub struct Agent {
-    /// `heat-pumps` or `heat-pumps/quotes-north`. Never changes.
+    /// `heat-pumps` or `heat-pumps/quotes`. Never changes.
     pub who: String,
     pub name: String,
     pub title: String,
@@ -191,18 +190,13 @@ pub struct Agent {
     /// The route it began with.
     pub first_route: String,
     pub reach: String,
-    pub question: Option<usize>,
     pub state: State,
     pub since: Ms,
     pub last: Ms,
     pub began: Ms,
     pub turn: Ms,
     pub entries: Vec<(Ms, Entry)>,
-    pub plan: Vec<Question>,
-    pub limits: Option<(u64, u64)>,
     pub ask: Option<Ask>,
-    pub back: Option<Back>,
-    pub check: Option<(String, bool)>,
     /// Words that arrived at Skein and that the agent has not been given yet.
     pub pending: Vec<(String, String, bool)>,
     pub partial: Option<String>,
@@ -248,7 +242,7 @@ impl Agent {
         self.evidence.get_or_init(|| Evidence::of(&self.entries))
     }
 
-    pub fn is_worker(&self) -> bool {
+    pub fn is_helper(&self) -> bool {
         self.who.contains('/')
     }
 
@@ -257,26 +251,18 @@ impl Agent {
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.state, State::Working | State::Silent | State::Queued(_))
+        matches!(self.state, State::Working | State::Silent)
     }
 
     pub fn is_new(&self) -> bool {
         self.last > self.seen && !self.busy()
     }
 
-    /// `finished` never sounds like more than it is: only a check that ran makes it `checked`.
-    pub fn state_words(&self) -> String {
-        match (&self.state, &self.check) {
-            (State::Finished, Some((_, true))) => "finished and checked".into(),
-            (State::Finished, Some((_, false))) => "finished, but the check FAILED".into(),
-            (s, _) => s.word().into(),
-        }
-    }
-
     /// What it is doing now, as something being done.
     pub fn doing_now(&self) -> String {
         let Some(d) = self.doing() else {
             return match self.entries.last() {
+                _ if self.partial.is_some() => "writing".into(),
                 _ if self.spend.open > 0 => "thinking".into(),
                 Some((_, Entry::Moved("busy", _))) => "waiting for the provider".into(),
                 _ => "between steps".into(),
@@ -292,6 +278,15 @@ impl Agent {
             other => other,
         };
         format!("{verb} {arg}")
+    }
+
+    /// Those it has sent and waits for.
+    pub fn waits_for(&self) -> &[Sent] {
+        let open = self.entries.iter().rev().find_map(|(_, e)| match e {
+            Entry::Tool { sent, end: None, .. } => Some(sent.as_slice()),
+            _ => None,
+        });
+        open.unwrap_or_default()
     }
 
     pub fn doing(&self) -> Option<String> {
@@ -326,8 +321,6 @@ pub struct Model {
     /// In the order they were started. That order never changes.
     pub agents: Vec<Agent>,
     index: HashMap<String, usize>,
-    /// When an interface was last closed.
-    pub left: Option<Ms>,
     /// The next moment at which something will look different without a new event.
     pub silent_at: Option<Ms>,
     /// When Skein was asked how things stand, if it does not say so by itself.
@@ -336,14 +329,7 @@ pub struct Model {
 
 impl Model {
     pub fn build(world: &dyn World, events: &[Event], now: Ms) -> Self {
-        let mut m = Self {
-            now,
-            agents: Vec::new(),
-            index: HashMap::new(),
-            left: None,
-            silent_at: None,
-            looked: world.looked(),
-        };
+        let mut m = Self { now, agents: Vec::new(), index: HashMap::new(), silent_at: None, looked: world.looked() };
         // What Skein has on record has happened, whatever a journal says about time.
         for e in events.iter().take_while(|e| e.at <= now || world.looked().is_some()) {
             m.apply(e);
@@ -351,23 +337,16 @@ impl Model {
         for d in world.did().iter().filter(|d| d.at <= now) {
             m.apply_act(d);
         }
-        // A lead whose workers are busy is not silent. It is waiting for them.
+        // A lead whose helpers are busy is not silent. It is waiting for them.
         let waits: std::collections::HashSet<String> = m
             .agents
             .iter()
-            .filter(|a| a.is_worker() && (a.busy() || a.ask.is_some()))
+            .filter(|a| a.is_helper() && (a.busy() || a.ask.is_some()))
             .filter_map(|a| a.who.split('/').next().map(str::to_string))
             .collect();
         for a in &mut m.agents {
             if let Some(f) = world.fact(&a.who) {
-                a.state = match f.state.as_str() {
-                    "working" => State::Working,
-                    "finished" => State::Finished,
-                    "failed" => State::Failed,
-                    "damaged" => State::Damaged,
-                    "unknown" => State::Unknown,
-                    _ => State::Stopped,
-                };
+                a.state = State::of(&f.state);
                 (a.detail, a.go_on, a.folder) = (f.detail.clone(), f.go_on.clone(), f.folder.clone());
                 (a.here, a.resend, a.away) = (f.here, f.resend, f.away);
                 a.effort_used.clone_from(&f.effort_used);
@@ -404,7 +383,7 @@ impl Model {
     }
 
     fn apply(&mut self, e: &Event) {
-        if let Ev::Open { title, route, reach, question, timed, .. } = &e.ev {
+        if let Ev::Open { title, route, reach, lead, timed, .. } = &e.ev {
             let top = e.who.split('/').next().and_then(|t| self.get(t)).map(|a| a.yarn);
             let yarn = top.unwrap_or_else(|| (self.assignments().count() % 7) as u8);
             self.index.insert(e.who.clone(), self.agents.len());
@@ -415,18 +394,13 @@ impl Model {
                 route: route.clone(),
                 first_route: route.clone(),
                 reach: reach.clone(),
-                question: *question,
-                state: State::Queued(String::new()),
+                state: State::Working,
                 since: e.at,
                 last: e.at,
                 began: e.at,
                 turn: e.at,
-                entries: vec![(e.at, Entry::You { text: title.clone(), steer: false })],
-                plan: Vec::new(),
-                limits: None,
+                entries: vec![(e.at, Entry::You { text: title.clone(), steer: false, lead: *lead })],
                 ask: None,
-                back: None,
-                check: None,
                 pending: Vec::new(),
                 partial: None,
                 spend: Spend::default(),
@@ -479,20 +453,14 @@ impl Model {
                 a.turn_from = a.entries.len();
                 a.turn_spend = Spend::default();
                 a.waited = 0;
-                a.check = None;
                 a.away = false;
                 set(a, State::Working);
             }
-            Ev::Plan(q) => {
-                a.plan = q.clone();
-                put(a, Entry::Plan(q.len()));
-            }
-            Ev::Limits { warn, stop } => a.limits = Some((*warn, *stop)),
             Ev::Queued { id, text, after } => a.pending.push((id.clone(), text.clone(), *after)),
-            Ev::Heard { id, text } => {
+            Ev::Heard { id, text, lead } => {
                 a.pending.retain(|p| p.0 != *id);
                 let steer = a.entries.len() > a.turn_from;
-                put(a, Entry::You { text: text.clone(), steer });
+                put(a, Entry::You { text: text.clone(), steer, lead: *lead });
             }
             Ev::Draft(t) => a.draft = t.clone(),
             Ev::Route(r) => {
@@ -521,8 +489,16 @@ impl Model {
                         out: Vec::new(),
                         cut: 0,
                         ms: 0,
+                        sent: Vec::new(),
                     },
                 );
+            }
+            Ev::Sent { id, all } => {
+                let step = a.entries.iter_mut().rev().find_map(|(_, e)| match e {
+                    Entry::Tool { id: i, sent, .. } if i == id => Some(sent),
+                    _ => None,
+                });
+                step.into_iter().for_each(|sent| sent.clone_from(all));
             }
             Ev::ToolEnd { id, end, ok, out, cut, ms } => {
                 if let Some(Entry::Tool { end: e, out: o, cut: c, ms: m, .. }) = a
@@ -538,12 +514,11 @@ impl Model {
                     *m = *ms;
                 }
             }
-            Ev::Request { id, hold, owed } => {
+            Ev::Request { id, owed } => {
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     s.open += 1;
-                    s.held += hold;
                     s.owed += u64::from(*owed);
-                    s.holds.push((id.clone(), *hold, *owed));
+                    s.asked.push((id.clone(), *owed));
                 }
             }
             Ev::Reply { id, cost, tin, cached, written, tout } => {
@@ -555,11 +530,9 @@ impl Model {
                 }
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     // A request is counted once, whatever else arrives for it.
-                    let Some(i) = s.holds.iter().position(|h| h.0 == *id) else { continue };
+                    let Some(i) = s.asked.iter().position(|r| r.0 == *id) else { continue };
                     s.open -= 1;
-                    let (_, hold, owed) = s.holds.remove(i);
-                    s.held -= hold;
-                    s.owed -= u64::from(owed);
+                    s.owed -= u64::from(s.asked.remove(i).1);
                     s.tin.add(*tin);
                     s.cached.add(*cached);
                     s.written.add(*written);
@@ -576,10 +549,6 @@ impl Model {
                 }
             }
             Ev::Lost(what) => put(a, Entry::Lost(what.clone())),
-            Ev::Waiting(why) => set(a, State::Queued(why.clone())),
-            Ev::Judged { what, why, back } => {
-                put(a, Entry::Judged { what: what.clone(), why: why.clone(), back: back.clone() })
-            }
             Ev::Refused { what, why } => put(a, Entry::Refused { what: what.clone(), why: why.clone() }),
             Ev::Ask(q) => {
                 a.ask = Some(q.clone());
@@ -597,11 +566,6 @@ impl Model {
                 a.ask = None;
                 put(a, Entry::Withdrawn(why.clone()));
             }
-            Ev::Handed(b) => a.back = Some(b.clone()),
-            Ev::Check { cmd, ok } => {
-                a.check = Some((cmd.clone(), *ok));
-                put(a, Entry::Check { cmd: cmd.clone(), ok: *ok });
-            }
             Ev::Failed { why, way } => {
                 put(a, Entry::Failed { why: why.clone(), way: way.clone() });
                 set(a, State::Failed);
@@ -609,15 +573,14 @@ impl Model {
             Ev::Stopped(by) => {
                 // What was sent has no receipt now, so its cost is unknown, each of them.
                 for s in [&mut a.spend, &mut a.turn_spend] {
-                    for (_, hold, _) in std::mem::take(&mut s.holds) {
-                        if hold > 0 {
+                    for (_, owed) in std::mem::take(&mut s.asked) {
+                        if owed {
                             s.unknown += 1
                         } else {
                             s.plan += 1
                         }
                     }
                     s.open = 0;
-                    s.held = 0;
                     s.owed = 0;
                 }
                 a.partial = None;
@@ -639,7 +602,6 @@ impl Model {
 
     fn apply_act(&mut self, d: &Did) {
         match &d.act {
-            Act::Seen { who } if who.is_empty() => self.left = Some(d.at),
             Act::Seen { who } => {
                 if let Some(&i) = self.index.get(who) {
                     self.agents[i].seen = self.agents[i].seen.max(d.at);
@@ -665,12 +627,12 @@ impl Model {
         }
     }
 
-    pub fn workers(&self, who: &str) -> Vec<&Agent> {
+    pub fn helpers(&self, who: &str) -> Vec<&Agent> {
         self.agents.iter().filter(|a| a.who.strip_prefix(who).is_some_and(|r| r.starts_with('/'))).collect()
     }
 
     pub fn assignments(&self) -> impl Iterator<Item = &Agent> {
-        self.agents.iter().filter(|a| !a.is_worker())
+        self.agents.iter().filter(|a| !a.is_helper())
     }
 
     /// Whether an assignment has left the desk. A problem or a question never does by itself.
@@ -681,7 +643,7 @@ impl Model {
 
     pub fn total(&self, who: &str) -> Spend {
         let mut s = self.get(who).map(|a| a.spend.clone()).unwrap_or_default();
-        for w in self.workers(who) {
+        for w in self.helpers(who) {
             s.add(&w.spend);
         }
         s
@@ -701,7 +663,7 @@ impl Model {
 
     /// Whether anything in the assignment still moves.
     pub fn is_busy(&self, who: &str) -> bool {
-        self.get(who).is_some_and(Agent::busy) || self.workers(who).iter().any(|w| w.busy())
+        self.get(who).is_some_and(Agent::busy) || self.helpers(who).iter().any(|w| w.busy())
     }
 
     /// An assignment by name, by full path, or by the unmistakable beginning of either.
@@ -715,16 +677,16 @@ impl Model {
         }
         let hits: Vec<&Agent> =
             self.agents.iter().filter(|a| a.name.starts_with(text) || a.who.starts_with(text)).collect();
-        let tops: Vec<&&Agent> = hits.iter().filter(|a| !a.is_worker()).collect();
-        let workers: Vec<&Agent> =
-            self.agents.iter().filter(|a| a.is_worker() && a.short().starts_with(text)).collect();
-        match (tops.as_slice(), hits.as_slice(), workers.as_slice()) {
+        let tops: Vec<&&Agent> = hits.iter().filter(|a| !a.is_helper()).collect();
+        let helpers: Vec<&Agent> =
+            self.agents.iter().filter(|a| a.is_helper() && a.short().starts_with(text)).collect();
+        match (tops.as_slice(), hits.as_slice(), helpers.as_slice()) {
             ([one], _, _) => Ok(one),
             ([], [one], _) => Ok(one),
             ([], [], [one]) => Ok(one),
             ([], [], []) => Err(format!("{NOBODY} {text:?}")),
             _ => {
-                let all = if hits.is_empty() { &workers } else { &hits };
+                let all = if hits.is_empty() { &helpers } else { &hits };
                 let some: Vec<&str> = all.iter().take(6).map(|a| a.name.as_str()).collect();
                 Err(format!("{text:?} could be {}{}", some.join(", "), if all.len() > 6 { " or others" } else { "" }))
             }

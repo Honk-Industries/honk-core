@@ -132,11 +132,13 @@ pub struct Voice {
     warned: bool,
     /// What the provider did otherwise, as it was last said.
     differs: Option<String>,
+    /// Its name, which those of its helpers begin with.
+    thread: String,
 }
 
 impl Voice {
-    pub fn new(limit: Option<u64>) -> Self {
-        Self { live: std::io::stdout().is_terminal(), limit, ..Self::default() }
+    pub fn new(limit: Option<u64>, thread: &str) -> Self {
+        Self { live: std::io::stdout().is_terminal(), limit, thread: thread.to_string(), ..Self::default() }
     }
 
     /// Said once, before the request it matters for or as soon as it is so.
@@ -153,6 +155,15 @@ impl Voice {
         if self.live {
             self.put(&clean(text));
             self.shown += text;
+        }
+    }
+
+    /// A helper, as he would type its name.
+    fn named(&self, helper: &str) -> String {
+        if self.thread.is_empty() {
+            line(helper)
+        } else {
+            format!("{}/{}", self.thread, line(helper))
         }
     }
 
@@ -177,7 +188,7 @@ impl Voice {
     pub fn event(&mut self, e: &Event) {
         Ending::hear(&mut self.ending, e);
         match e {
-            Event::Tool { name, argument, .. } => {
+            Event::Tool { name, argument, helpers, .. } => {
                 // What the model says before it uses a tool.
                 if !self.shown.is_empty() {
                     self.settle();
@@ -188,6 +199,22 @@ impl Voice {
                 self.words.clear();
                 let what = argument.as_deref().map(line).unwrap_or_default();
                 self.command = if *name == "exec" { format!("$ {what}") } else { format!("> {} {what}", line(name)) };
+                if !helpers.is_empty() {
+                    // He may want to look at one while it works, or to stop it.
+                    self.command = String::new();
+                    helpers.iter().for_each(|h| note(&format!("> {}  {}", self.named(&h.name), line(&h.task))));
+                }
+            }
+            Event::ToolEnd { ms, helpers, .. } if !helpers.is_empty() => {
+                for h in helpers {
+                    let why = h.why.as_ref().map_or(String::new(), |w| format!(": {}", line(w)));
+                    let took = match h.requests {
+                        0 => String::new(),
+                        n => format!(" · {} · {} · {}", line(&h.model), counted(n.into(), "request"), line(&h.cost)),
+                    };
+                    note(&format!("    {} {}{why}{took}", self.named(&h.name), line(&h.state)));
+                }
+                note(&format!("    {:.1} s in all", *ms as f64 / 1000.0));
             }
             Event::ToolEnd { ms, end, omitted_bytes, .. } => {
                 let cut = match omitted_bytes {
@@ -240,7 +267,8 @@ impl Voice {
                     note(&format!("  {}", one_line(doubt)));
                 }
             }
-            Event::Undone { .. } | Event::Shortened => {}
+            Event::Undone { .. } | Event::Shortened { kept_tokens: None } => {}
+            Event::Shortened { .. } => note("  older output of commands is not sent any more, to make room"),
             Event::Renewed => note("  ChatGPT sign-in renewed"),
             Event::Busy { why, seconds } => {
                 note(&format!("  the provider is busy, {}; asking again in {seconds} s", one_line(why)))

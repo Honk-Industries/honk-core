@@ -12,7 +12,7 @@ use crate::picture;
 use crate::skein::UNPINNED;
 use crate::term::{Key, Term, Wake};
 use crate::text::{clean, clusters, cut, row_width, spread, width, wrap_row, Row, S};
-use crate::view::{self, Board, Page, Target, PROSE};
+use crate::view::{self, Page, Target, PROSE};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
 
@@ -32,8 +32,9 @@ pub enum Place {
     Lines(String, String, usize),
     Turn(String, usize),
     Talk(String),
-    Workers(String),
-    Worker(String),
+    Helpers(String),
+    /// An open question on its own, from its beginning.
+    Question(String),
     All(String),
     Detail(String, usize),
     Cost(String),
@@ -42,7 +43,6 @@ pub enum Place {
     /// What its last work changed.
     Diff(String),
     Refs(String),
-    Report,
     Help,
 }
 
@@ -51,8 +51,8 @@ impl Place {
     fn who(&self) -> Option<&str> {
         match self {
             Self::Talk(w)
-            | Self::Workers(w)
-            | Self::Worker(w)
+            | Self::Helpers(w)
+            | Self::Question(w)
             | Self::All(w)
             | Self::Detail(w, _)
             | Self::Cost(w)
@@ -71,8 +71,8 @@ impl Place {
     fn rename(&mut self, old: &str, new: &str) {
         match self {
             Self::Talk(w)
-            | Self::Workers(w)
-            | Self::Worker(w)
+            | Self::Helpers(w)
+            | Self::Question(w)
             | Self::All(w)
             | Self::Detail(w, _)
             | Self::Cost(w)
@@ -82,10 +82,10 @@ impl Place {
             | Self::Saw(w, ..)
             | Self::Turns(w)
             | Self::Lines(w, ..)
-            | Self::Turn(w, _)
-                if w == old =>
-            {
-                *w = new.to_string()
+            | Self::Turn(w, _) => {
+                if let Some(rest) = w.strip_prefix(old).filter(|r| r.is_empty() || r.starts_with('/')) {
+                    *w = format!("{new}{rest}");
+                }
             }
             _ => {}
         }
@@ -248,7 +248,6 @@ pub struct App {
     m: Model,
     term: Term,
     stack: Vec<Screen>,
-    board: Board,
     /// Folders of which the list shows every thread.
     unfolded: Vec<String>,
     drafts: HashMap<String, Editor>,
@@ -270,7 +269,6 @@ pub struct App {
     /// How far each question has been on the screen, by its whole text. All of it, before it can be
     /// decided.
     read: HashMap<String, usize>,
-    since: Ms,
     note: Option<String>,
     /// Whether what stands on the line was written there by Ctrl-C.
     offered: bool,
@@ -312,7 +310,6 @@ impl App {
         code::begin();
         let events = world.events();
         let m = Model::build(&*world, &events, now());
-        let since = m.left.unwrap_or(world.since());
         let asks = m.asks().iter().filter_map(|a| a.ask.as_ref().map(|q| q.id.clone())).collect();
         let mut app = Self {
             world,
@@ -320,7 +317,6 @@ impl App {
             m,
             term,
             stack: Vec::new(),
-            board: Board { open: None, more: false },
             unfolded: Vec::new(),
             drafts: HashMap::new(),
             kept: HashMap::new(),
@@ -334,7 +330,6 @@ impl App {
             last_talk: None,
             asks,
             read: HashMap::new(),
-            since,
             note: None,
             offered: false,
             pick: None,
@@ -359,7 +354,6 @@ impl App {
         };
         app.go(Place::Desk);
         app.go(match start {
-            Some(who) if who.contains('/') => Place::Worker(who),
             Some(who) => Place::Talk(who),
             None => Place::Start,
         });
@@ -378,7 +372,7 @@ impl App {
             let next = [next, self.m.silent_at].into_iter().flatten().filter(|&t| t < Ms::MAX / 4).min();
             // Things that happen close together are drawn together.
             // A conversation follows closely; an overview does not have to.
-            let gap = if matches!(self.place(), Place::Talk(_) | Place::Worker(_)) { 50 } else { 250 };
+            let gap = if matches!(self.place(), Place::Talk(_)) { 50 } else { 250 };
             let frame = self.goose.next.map(|t| t.saturating_sub(now()).max(30));
             let ms = [next.map(|t| t.saturating_sub(now()).max(gap)), frame].into_iter().flatten().min();
             match self.term.wait(ms) {
@@ -440,7 +434,6 @@ impl App {
                 self.refresh();
             }
         }
-        let _ = self.world.act(Act::Seen { who: String::new() });
         self.refresh();
         let mut out = view::goodbye(&self.m);
         if self.goose.here && self.term.h >= 16 && self.term.w >= 50 {
@@ -539,6 +532,10 @@ impl App {
                 s.sel = Some(Target::Talk(new.to_string()));
             }
         }
+        // Those of its helpers are kept under their own names, and are read again when one is opened.
+        let theirs = format!("{old}/");
+        self.drafts.retain(|w, _| !w.starts_with(&theirs));
+        self.kept.retain(|w, _| !w.starts_with(&theirs));
         if let Some(d) = self.drafts.remove(old) {
             self.drafts.insert(new.to_string(), d);
         }
@@ -638,7 +635,9 @@ impl App {
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
             Place::Desk => self.look(None),
-            Place::Talk(w) | Place::All(w) | Place::Turns(w) | Place::Cost(w) | Place::Refs(w) => self.look(Some(w)),
+            Place::Talk(w) | Place::Helpers(w) | Place::All(w) | Place::Turns(w) | Place::Cost(w) | Place::Refs(w) => {
+                self.look(Some(w))
+            }
             // These are about something on the page he comes from, so they keep to what it showed.
             _ => {
                 if let Some(w) = place.who() {
@@ -677,11 +676,9 @@ impl App {
         if let Some(i) = self.stack.iter().position(|s| s.place == place) {
             self.stack.truncate(i + 1);
         } else {
-            if matches!(place, Place::Talk(_) | Place::Start) {
+            // From a helper there is a way back to whoever sent it.
+            if matches!(&place, Place::Start) || matches!(&place, Place::Talk(w) if !w.contains('/')) {
                 self.stack.truncate(1);
-            }
-            if matches!(place, Place::Workers(_)) {
-                self.board = Board { open: None, more: false };
             }
             self.stack.push(Screen {
                 place: place.clone(),
@@ -704,7 +701,7 @@ impl App {
                 s.scroll = at.saturating_sub(above);
             }
         }
-        if let Place::Talk(w) | Place::Worker(w) = &place {
+        if let Place::Talk(w) = &place {
             if self.m.get(w).is_some_and(|a| a.last > a.seen) {
                 let _ = self.act(Act::Seen { who: w.clone() });
             }
@@ -719,9 +716,12 @@ impl App {
                     let _ = self.act(Act::Seen { who: w });
                 }
             }
-            self.stack.pop();
-            if *self.place() == Place::Desk {
-                self.has(&Place::Desk);
+            let left = self.stack.pop().and_then(|s| s.place.who().map(str::to_string));
+            let here = self.place().clone();
+            // Another thread is the open one again.
+            if here == Place::Desk || (here.who().is_some() && here.who() != left.as_deref()) {
+                self.has(&here);
+                self.stand();
             }
         }
     }
@@ -729,9 +729,6 @@ impl App {
     fn follow(&mut self, t: Target) {
         match t {
             Target::Talk(w) => self.go(Place::Talk(w)),
-            Target::Worker(w) => self.go(Place::Worker(w)),
-            Target::Question(i) => self.board.open = if self.board.open == Some(i) { None } else { Some(i) },
-            Target::More => self.board.more = true,
             Target::Folder(f) => match self.unfolded.iter().position(|x| *x == f) {
                 Some(i) => drop(self.unfolded.remove(i)),
                 None => self.unfolded.push(f),
@@ -889,15 +886,14 @@ impl App {
                 &self.unfolded,
                 self.stack.last().and_then(|s| s.sel.as_ref()),
             ),
-            Place::Workers(a) => view::board(&self.m, agent(a)?, &self.board, w, self.term.h),
-            Place::Worker(a) => view::worker(&self.m, agent(a)?, w),
+            Place::Helpers(a) => view::helpers(&self.m, agent(a)?, w, self.term.h),
+            Place::Question(a) => view::question(agent(a)?, w),
             Place::All(a) => view::all(&self.m, agent(a)?, w),
             Place::Detail(a, i) => view::detail_page(agent(a)?, *i, w),
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
             Place::Costs => view::costs(&self.costs, w),
             Place::Diff(a) => view::diff(agent(a)?, &self.diff.0, view::undone(agent(a)?) > self.diff.1, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
-            Place::Report => view::report(&self.m, self.since, w),
             Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("hurry"), w),
         })
     }
@@ -929,7 +925,7 @@ impl App {
         match from {
             Place::Start => vec!["Enter", "← →", "Ctrl-F", "list", "model", "role", "effort"],
             Place::Desk => vec!["Enter", "← →", "↑ ↓", "Ctrl-F", "Ctrl-L", "put-away"],
-            Place::Talk(w) | Place::Worker(w) => {
+            Place::Talk(w) | Place::Question(w) => {
                 let Some(a) = self.m.get(w) else { return Vec::new() };
                 if a.busy() || a.ask.is_some() {
                     return vec!["Enter", "Tab", "← →", "Ctrl-O", "Ctrl-C", "stop", "later", "unsend"];
@@ -940,7 +936,7 @@ impl App {
                 out
             }
             Place::Code(..) => vec!["Enter", "Tab", "│ ┊", "← →", "↑ ↓", "Ctrl-F", "Ctrl-G"],
-            Place::Turns(_) | Place::Lines(..) | Place::Workers(_) => vec!["Enter", "← →", "↑ ↓", "Ctrl-F"],
+            Place::Turns(_) | Place::Lines(..) | Place::Helpers(_) => vec!["Enter", "← →", "↑ ↓", "Ctrl-F"],
             _ => vec!["← →", "↑ ↓", "Space", "Ctrl-F"],
         }
     }
@@ -1016,15 +1012,12 @@ impl App {
                 (Some(t), _) => {
                     let what = match &t {
                         Target::Talk(w) => format!("Enter opens {}", self.m.get(w).map_or(w.as_str(), |a| &a.name)),
-                        Target::Worker(w) => format!("Enter opens {}", w.rsplit('/').next().unwrap_or(w)),
-                        Target::Question(i) if self.board.open == Some(*i) => "Enter folds it".into(),
-                        Target::Question(_) => "Enter shows who says what".into(),
-                        Target::More => "Enter shows them all".into(),
                         Target::Folder(f) if self.unfolded.contains(f) => "Enter folds them".into(),
                         Target::Folder(_) => "Enter shows them all".into(),
                         Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
                         Target::Link(_, t) => match &**t {
                             Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
+                            Target::Talk(w) => format!("Enter opens {w}"),
                             _ => "Enter opens the whole output".into(),
                         },
                         Target::Detail(_) => "Enter opens the output".into(),
@@ -1069,7 +1062,7 @@ impl App {
                     return (Do::Nothing, format!("There is no {line} to choose here."));
                 };
                 // Only where the question itself is on the screen, never from a page about something else.
-                if !matches!(self.place(), Place::Talk(_) | Place::Worker(_)) {
+                if !matches!(self.place(), Place::Talk(_) | Place::Question(_)) {
                     return (Do::Nothing, format!("{} has a question. Open it first, then decide.", a.short()));
                 }
                 if !self.in_sight(a) {
@@ -1137,7 +1130,10 @@ impl App {
             t.push((BACK, if self.stack.len() == 2 { "← list".into() } else { "← back".to_string() }));
         }
         match self.place() {
-            Place::Talk(w) if !self.m.workers(w).is_empty() => t.push((INTO, "→ workers".into())),
+            Place::Talk(w) if self.m.helpers(w).iter().any(|h| h.busy() || h.ask.is_some()) => {
+                t.push((INTO, "→ helpers".into()));
+                t.push((MORE, "Ctrl-C stop".into()));
+            }
             Place::Talk(w) if self.m.is_busy(w) => t.push((INTO, "Ctrl-C stop".into())),
             Place::Talk(w) => {
                 if let Some(a) = self.m.get(w).filter(|a| !a.busy()) {
@@ -1230,7 +1226,7 @@ impl App {
 
     fn next_ask(&mut self) {
         match self.asks_from_here().first() {
-            Some(w) => self.go(if w.contains('/') { Place::Worker(w.clone()) } else { Place::Talk(w.clone()) }),
+            Some(w) => self.go(Place::Talk(w.clone())),
             None => {
                 self.note = Some(if self.m.asks().is_empty() {
                     "Nothing needs you.".into()
@@ -1255,7 +1251,7 @@ impl App {
 
     /// A question longer than the screen has not been scrolled through yet.
     fn unread(&self) -> bool {
-        let Place::Worker(w) = self.place() else { return false };
+        let Place::Question(w) = self.place() else { return false };
         let Some(q) = self.m.get(w).and_then(|a| a.ask.as_ref()) else { return false };
         let end = 2 + view::ask_rows(q, self.term.w.min(PROSE)).len();
         self.read.get(&format!("{q:?}")).is_none_or(|&seen| seen < end)
@@ -1318,7 +1314,7 @@ impl App {
                 return self.m.find(args);
             }
             let sel = match self.stack.last().and_then(|s| s.sel.as_ref()) {
-                Some(Target::Talk(w) | Target::Worker(w)) => self.m.get(w),
+                Some(Target::Talk(w)) => self.m.get(w),
                 _ => None,
             };
             here.or(sel).ok_or_else(|| "Which one? Give its name.".to_string())
@@ -1342,16 +1338,18 @@ impl App {
                         format!("Enter shows all of {}, from the start", a.name),
                     );
                 }
-                let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
-                (Do::Go(to), format!("Enter opens {}", a.name))
+                (Do::Go(Target::Talk(a.who.clone())), format!("Enter opens {}", a.name))
             }
-            "workers" => {
+            "helpers" => {
                 let a = which!();
                 let top = a.who.split('/').next().unwrap_or("").to_string();
-                if self.m.workers(&top).is_empty() {
-                    return (Do::Nothing, format!("{top} has no workers."));
+                if self.m.helpers(&top).is_empty() {
+                    return (Do::Nothing, format!("{top} has sent no helpers."));
                 }
-                (Do::Show(Place::Workers(top)), "Enter shows its workers".into())
+                (
+                    Do::Show(Place::Helpers(top)),
+                    format!("Enter shows them: {}", view::plural(self.m.helpers(&a.who).len().max(1), "helper")),
+                )
             }
             "later" => match here {
                 _ if args.is_empty() => no("Say what: /later ..."),
@@ -1371,10 +1369,10 @@ impl App {
             "stop" => {
                 let a = which!();
                 if !self.m.is_busy(&a.who) && self.m.asks_of(&a.who).is_empty() {
-                    return (Do::Nothing, format!("{} is not running: {}.", a.name, a.state_words()));
+                    return (Do::Nothing, format!("{} is not running: {}.", a.name, a.state.word()));
                 }
-                let n = self.m.workers(&a.who).iter().filter(|w| w.busy() || w.ask.is_some()).count();
-                let with = if n > 0 { format!(" and {}", view::plural(n, "worker")) } else { String::new() };
+                let n = self.m.helpers(&a.who).iter().filter(|w| w.busy() || w.ask.is_some()).count();
+                let with = if n > 0 { format!(" and {}", view::plural(n, "helper")) } else { String::new() };
                 let sent = self.m.total(&a.who).owed;
                 let open = if sent > 0 {
                     format!(
@@ -1496,10 +1494,6 @@ impl App {
                     }
                 }
             }
-            "report" => (
-                Do::Show(Place::Report),
-                format!("Enter shows what happened since {}", view::clock(self.since, self.m.now)),
-            ),
             "cost" if args.is_empty() && self.world.looked().is_some() => {
                 (Do::Show(Place::Costs), "Enter shows what all threads have used, by day and model".into())
             }
@@ -1568,7 +1562,8 @@ impl App {
                     ),
                 )
             }
-            "name" => match here.filter(|a| !a.is_worker()) {
+            "name" => match here {
+                Some(a) if a.is_helper() => no("A helper keeps the name that whoever sent it knows it by."),
                 _ if args.is_empty() => no("Say the new name: /name ..."),
                 Some(a) => {
                     let name = slug(args, 40);
@@ -1584,7 +1579,7 @@ impl App {
             },
             "fork" => {
                 let a = which!();
-                if a.is_worker() || a.busy() {
+                if a.busy() {
                     return (Do::Nothing, format!("{} is still at work.", a.name));
                 }
                 (
@@ -1594,7 +1589,10 @@ impl App {
             }
             "put-away" => {
                 let a = which!();
-                if a.is_worker() || self.m.is_busy(&a.who) || !self.m.asks_of(&a.who).is_empty() {
+                if a.is_helper() {
+                    return (Do::Nothing, "A helper is not on the list. It goes with the thread that sent it.".into());
+                }
+                if self.m.is_busy(&a.who) || !self.m.asks_of(&a.who).is_empty() {
                     return (Do::Nothing, format!("{} is not over yet.", a.name));
                 }
                 if a.away {
@@ -1607,7 +1605,7 @@ impl App {
             }
             "rm" => {
                 // Its name, written out, is the second thought.
-                let Some(a) = self.m.agents.iter().find(|a| !a.is_worker() && a.name == args) else {
+                let Some(a) = self.m.agents.iter().find(|a| a.name == args) else {
                     let which = here.map_or("NAME".into(), |a| a.name.clone());
                     return (Do::Nothing, format!("Write the whole name to delete it for good: /rm {which}"));
                 };
@@ -1691,7 +1689,9 @@ impl App {
             }
             Key::Left if empty => self.back(),
             Key::Right if empty => match (self.place().clone(), self.stack.last().and_then(|s| s.sel.clone())) {
-                (Place::Talk(w), _) if !self.m.workers(&w).is_empty() => self.go(Place::Workers(w)),
+                (Place::Talk(w), _) if self.m.helpers(&w).iter().any(|h| h.busy() || h.ask.is_some()) => {
+                    self.go(Place::Helpers(w))
+                }
                 (Place::Talk(w), _) => {
                     if let Some(i) = self.m.get(&w).and_then(|a| a.turns().last().copied()) {
                         self.go(Place::Turn(w, i));
@@ -2081,9 +2081,7 @@ impl App {
             }
             Do::Act(act) => {
                 let answered_in = match &act {
-                    Act::Tell { who, .. } if !matches!(self.place(), Place::Talk(_) | Place::Worker(_)) => {
-                        Some(who.clone())
-                    }
+                    Act::Tell { who, .. } if !matches!(self.place(), Place::Talk(_)) => Some(who.clone()),
                     _ => None,
                 };
                 let stale = match &act {
@@ -2107,7 +2105,7 @@ impl App {
                 if let Some(name) = open.filter(|n| self.m.get(n).is_some()) {
                     self.go(Place::Talk(name));
                 } else if let Some(w) = answered_in {
-                    self.go(if w.contains('/') { Place::Worker(w) } else { Place::Talk(w) });
+                    self.go(Place::Talk(w));
                 } else if away && !matches!(self.place(), Place::Desk) {
                     self.go(Place::Desk);
                 }
@@ -2133,7 +2131,7 @@ impl App {
                     self.term.bell();
                 }
             }
-            Do::Look(w) => self.go(Place::Worker(w)),
+            Do::Look(w) => self.go(Place::Question(w)),
             Do::Dogs => {
                 done(self);
                 if !matches!(self.place(), Place::Start | Place::Talk(_)) {
@@ -2158,9 +2156,9 @@ impl App {
         self.hint_moved == 0
     }
 
-    /// Whose model `/model` is about: the assignment's, also from a page of one of its workers.
+    /// Whose model `/model` is about.
     fn model_of(&self) -> Option<&Agent> {
-        self.m.get(self.place().who()?.split('/').next()?)
+        self.m.get(self.place().who()?)
     }
 
     /// The models or the roles that what he types could mean.
@@ -2580,7 +2578,7 @@ impl App {
         let Some(s) = self.stack.last_mut() else { return };
         let to = s.scroll + h;
         let (scroll, sel, words) = (s.scroll, s.sel.clone(), s.words.clone());
-        if let Place::Worker(w) = &s.place {
+        if let Place::Question(w) = &s.place {
             if let Some(q) = self.m.get(w).and_then(|a| a.ask.as_ref()) {
                 // Without a gap: what was skipped has not been read.
                 let seen = self.read.entry(format!("{q:?}")).or_default();
@@ -2800,7 +2798,7 @@ impl App {
             }
         }
         let Some(a) = self.m.get(&who) else { return };
-        live.extend(view::now_rows(&self.m, a, w, look.map(|l| l.rows)));
+        live.extend(view::now_rows(&self.m, a, w, self.term.h / 3, look.map(|l| l.rows)));
         if self.winds() && (a.busy() || !a.pending.is_empty()) {
             live.push(Row::new());
         }

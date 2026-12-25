@@ -72,7 +72,7 @@ def keep(file, records):
 class T:
     """One prototype in one terminal, with its own pretend morning."""
 
-    def __init__(self, w=90, h=28, args="", env="", workers=None, shell=False, home=False):
+    def __init__(self, w=90, h=28, args="", env="", shell=False, home=False):
         self.dir = tempfile.mkdtemp(prefix="skein-check-")
         self.env = {**os.environ, "SKEIN_PRETEND_DIR": self.dir + "/w", "SKEIN_PRETEND_FILES": FILES, "LANG": "en_US.UTF-8", "SKEIN_BELL": "0"}
         # Never the owner's own home: what he has sent away is not ours to call back.
@@ -82,8 +82,6 @@ class T:
         if home:
             # The folder it uses by itself.
             del self.env["SKEIN_PRETEND_DIR"]
-        if workers:
-            self.cli("reset", "--workers", str(workers))
         self.start(w, h, args, env, shell)
 
     def start(self, w, h, args="", env="", shell=False):
@@ -262,6 +260,7 @@ def deciding():
 
     t = T(36, 16, "open heat-pumps/utility-rebate")
     t.type("2")
+    t.key("Enter", wait=0.3)
     ok("no answer before the end was on screen", "Read it to the end first" in " ".join(t.screen().split()), t.screen())
     t.key("BSpace", "NPage", "NPage", "NPage", "NPage")
     t.type("2")
@@ -737,7 +736,7 @@ def sizes():
         t = T(w, h, "desk")
         s = t.screen()
         ok(f"{w}x{h}: says whether you are needed, and has an input line", ("need you" in s or w == 20) and re.search(r"(?m)^%", s), s)
-        for page in ("/workers heat", "/report", "/help", "/cost heat", "/show exec-limit", "/show"):
+        for page in ("/helpers heat", "/help", "/cost heat", "/show exec-limit", "/show"):
             t.type(page, wait=0.05)
             t.key("Enter", wait=0.1)
             lines = t.screen().split("\n")
@@ -784,17 +783,31 @@ def terminal():
     t.close()
 
 
-def swarm():
-    for n in (32, 200, 400):
-        t = T(80, 24, "", workers=n)
-        t.type("/workers heat")
-        t.key("Enter", wait=0.4)
-        s = t.screen()
-        ok(f"{n} workers, 24 rows: the one that needs you is on the first screen", "utility-rebate  needs you" in s and "contract-traps  failed" in s, s)
-        a = time.time()
-        t.type("quick")
-        t.until("% quick", 5)
-        t.close()
+def helpers():
+    t = T(100, 40, "open heat-pumps")
+    s = t.screen()
+    ok("a row for each helper at work, and who needs you", re.search(r"(?m)^  \? utility-rebate +needs you: May I", s) and "waiting for 6 helpers" in s and "→ helpers" in s, s)
+    t.key("Right")
+    s = t.screen()
+    ok("→ goes to them: task, state, model and cost of each", "The helpers of heat-pumps" in s and "contract-traps  failed" in s and "needs a membership" in s and "gpt-6-luna · 3 requests" in s, s)
+    for _ in range(8):
+        if "Enter opens heat-pumps/contract-traps" in t.screen():
+            break
+        t.key("Down", wait=0.05)
+    t.key("Enter")
+    s = t.screen()
+    ok("each is a conversation, and its task is not his words", "> Find what quotes" in s and "% Find" not in s and "Say something to contract-traps" in s, s)
+    t.key("Left")
+    ok("← leads back to them", "The helpers of heat-pumps" in t.screen(), t.screen())
+    t.key("Left")
+    ok("and to whoever sent them", "Say something to heat-pumps" in t.screen() and "waiting for 6 helpers" in t.screen(), t.screen())
+    t.cli("stop", "heat-pumps/utility-rebate")
+    t.cli("stop", "heat-pumps/quotes")
+    ok("one that is stopped says so, and the others go on", t.until(r"quotes +stopped"), t.screen())
+    t.close()
+    t = T(80, 20, "open heat-pumps")
+    ok("in a small window there is one row for all of them", re.search(r"(?m)^  7 helpers  \? 1 needs you", t.screen()), t.screen())
+    t.close()
 
 
 def reading():
@@ -905,7 +918,7 @@ if __name__ == "__main__":
     files()
     # Each has terminals of its own, and mostly waits.
     with ThreadPoolExecutor(4) as pool:
-        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, hints, still, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, swarm)]:
+        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, hints, still, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, helpers)]:
             done.result()
     real(sys.argv[1:])
     shutil.rmtree(FILES)

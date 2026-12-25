@@ -26,11 +26,18 @@ fn main() {
     say(json!({"type": "control_response", "response": {"request_id": id, "subtype": "success",
         "response": {"account": script["account"]}}}));
     read();
-    say(json!({"type": "system", "subtype": "init", "tools": script["tools"]}));
+    // It has those it was given, unless the script says otherwise.
+    let args: Vec<String> = std::env::args().collect();
+    let given = args.windows(2).find(|w| w[0] == "--allowedTools").map_or("", |w| &w[1]);
+    let given: Vec<&str> = given.split(',').collect();
+    let tools = Some(script["tools"].clone()).filter(|t| !t.is_null()).unwrap_or(json!(given));
+    say(json!({"type": "system", "subtype": "init", "tools": tools}));
     // Where the last process stopped: a new one goes on from there.
     let at = home.join(".claude/at");
-    let from = std::fs::read_to_string(&at).map_or(0, |n| n.parse().unwrap());
-    for (n, step) in script["steps"].as_array().unwrap().iter().enumerate().skip(from) {
+    let next = || std::fs::read_to_string(&at).map_or(0, |n| n.parse().unwrap());
+    let from: usize = next();
+    // A helper takes its steps between two of the lead's.
+    while let Some((n, step)) = script["steps"].get(next()).map(|s| (next(), s)) {
         std::fs::write(&at, (n + 1).to_string()).unwrap();
         let event = |e: Value| say(json!({"type": "stream_event", "event": e}));
         if let Some(line) = step["line"].as_str() {
@@ -81,7 +88,12 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(100));
             say(json!({"type": "rate_limit_event", "rate_limit_info": usage}));
         }
-        if calls.iter().any(|c| c["name"] != "mcp__skein__exec" || !c["input"]["command"].is_string()) {
+        let knows = |c: &Value| match c["name"].as_str() {
+            Some("mcp__skein__exec") => c["input"]["command"].is_string(),
+            Some(name) => given.contains(&name) && c["input"]["helpers"].is_array(),
+            None => false,
+        };
+        if !calls.iter().all(knows) {
             // It refuses such a call itself and asks again at once.
             event(json!({"type": "message_start", "message": {"id": "own", "model": model, "usage": {}}}));
             read();
@@ -90,7 +102,7 @@ fn main() {
         for (i, call) in calls.iter().enumerate() {
             say(json!({"type": "control_request", "request_id": format!("r{i}"), "request": {"subtype": "mcp_message",
                 "server_name": "skein", "message": {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params":
-                {"name": "exec", "arguments": call["input"], "_meta": {"claudecode/toolUseId": format!("toolu_{n}_{i}")}}}}}));
+                {"name": call["name"].as_str().unwrap().trim_start_matches("mcp__skein__"), "arguments": call["input"], "_meta": {"claudecode/toolUseId": format!("toolu_{n}_{i}")}}}}}));
             read();
         }
         if calls.is_empty() {

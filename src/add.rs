@@ -13,22 +13,12 @@ use serde_json::{json, Value};
 use skein::claude_code;
 use skein::config::{day, Billing, PriceConfig, RouteConfig, SkeinConfig, EFFORTS};
 use skein::http_client::look_up;
+use skein::models::ON_PLANS;
 use skein::role::{check_name, plain, short};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// The models of the plans: a short name, the full one, and what fits into it.
-pub const ON_PLANS: [(&str, &str, u64); 8] = [
-    ("sonnet", "claude-sonnet-5-6", 1_000_000),
-    ("opus", "claude-opus-5-6", 1_000_000),
-    ("haiku", "claude-haiku-5-5", 1_000_000),
-    ("fable", "claude-fable-5-2", 1_000_000),
-    ("sol", "gpt-6.2-sol", 500_000),
-    ("astra", "gpt-6.3-astra", 272_000),
-    ("terra", "gpt-6.1-terra", 500_000),
-    ("luna", "gpt-6-luna", 272_000),
-];
 const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
 /// The text of a settings file with one value replaced or put in, and not a letter changed besides.
@@ -267,7 +257,7 @@ pub fn add(g: &Given) -> Result<i32, Fail> {
         // One he has, by its name.
         model.to_string()
     } else if !model.contains('/') {
-        let Some((short_name, model, context)) = ON_PLANS.iter().find(|m| m.0 == model || m.1 == model) else {
+        let Some((short_name, model, context, _)) = ON_PLANS.iter().find(|m| m.0 == model || m.1 == model) else {
             let all: Vec<&str> = ON_PLANS.iter().map(|m| m.0).collect();
             return Err(format!(
                 "{model:?} is neither a route nor a model of a plan, which are {}; one at OpenRouter is named as in \

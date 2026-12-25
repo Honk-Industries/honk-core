@@ -7,10 +7,12 @@
 use crate::changes;
 use crate::claude_code;
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig};
+use crate::context::{Context, WARN};
 use crate::credential::read_key;
 use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::exec::{End, View};
 use crate::follow::{attend, Live};
+use crate::helpers;
 use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, NO_ANSWER};
 use crate::interrupt::{self, is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
@@ -205,7 +207,11 @@ fn call_model(
 ) -> Result<Step, String> {
     let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over } = *call;
     let api = Api::of(&cfg.route);
-    let params = api.params(&cfg.route, tools);
+    let mut params = api.params(&cfg.route, tools);
+    if cfg.helper && api == Api::ClaudeCode {
+        // It is done soon, and to keep a conversation for an hour costs more of the plan.
+        params["cache"] = json!("5m");
+    }
     let records = &j.thread().records;
     let body = journal::request(api, &cfg.route.base_url, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
@@ -444,7 +450,8 @@ pub fn execute(
         (None, _) => None,
     };
     let view = cfg.view.as_ref().map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
-    let tools: Vec<Value> = view.iter().map(View::tool_schema).collect();
+    let mut tools: Vec<Value> = view.iter().map(View::tool_schema).collect();
+    tools.extend(helpers::tool_schema(cfg).filter(|_| place.is_some()));
     let with_tools = !tools.is_empty();
     let limits = cfg.limits.clone().unwrap_or_default();
     let (max_requests, max_wall) = if with_tools {
@@ -552,6 +559,7 @@ pub fn execute(
         // How many of the last ones a busy provider refused.
         let mut busy = 0;
         let mut tool_calls: u32 = 0;
+        let mut of_helpers: u32 = 0;
         let mut before = None;
         let mut settled = Some(PicoUsd::ZERO);
         let mut last: Option<Step> = None;
@@ -588,7 +596,8 @@ pub fn execute(
                         .map_err(stopped)?;
                     }
                     if cfg.spends_money() {
-                        Spend::of(j.thread())?
+                        thread_dir
+                            .map_or_else(|| Spend::of(j.thread()), |dir| Spend::of_all(j.thread(), dir))?
                             .may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost)
                             .map_err(limit)?;
                     }
@@ -602,6 +611,10 @@ pub fn execute(
                     check_wall_remaining(start, max_wall).map_err(limit)?;
                     while heed(&mut j, beside, false)? {
                         // The results it waits for are not all that is new, so it is handed everything.
+                        claude = None;
+                    }
+                    if let Some(kept) = to_leave_out(cfg, &j) {
+                        j.append(Record::Shortened { kept: Some(kept) })?;
                         claude = None;
                     }
                     let left = check_wall_remaining(start, max_wall).map_err(limit)?;
@@ -668,6 +681,39 @@ pub fn execute(
                                 Ok((done, None)) => done,
                                 Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
                             }
+                        } else if let (Some(view), Some(dir), helpers::NAME, false) =
+                            (&view, thread_dir, call.function.name.as_str(), cfg.helpers.is_empty())
+                        {
+                            let lead = helpers::Lead {
+                                cfg,
+                                thread: j.thread(),
+                                dir,
+                                requests: limits.max_helper_requests.saturating_sub(of_helpers),
+                                left: wall,
+                                accept_unknown_cost,
+                            };
+                            match lead.prepare(&call.function.arguments) {
+                                Err(e) => refuse(format!("not_sent: {e}")),
+                                Ok(errands) => {
+                                    let mut run = || {
+                                        let began = Instant::now();
+                                        let (done, requests) = helpers::send(&errands);
+                                        took = began.elapsed();
+                                        of_helpers += requests;
+                                        (done, None)
+                                    };
+                                    // What one changes is on record here too, as what a command does.
+                                    let done = if errands.iter().any(|e| e.changes) {
+                                        changes::around(&mut before, view, &mut j, &id, wall, run)
+                                    } else {
+                                        Ok(run())
+                                    };
+                                    match done {
+                                        Err(e) => refuse(format!("not_run: {e}")),
+                                        Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
+                                    }
+                                }
+                            }
                         } else {
                             refuse(format!("unsupported_tool_requested: there is no tool {:?}", call.function.name))
                         };
@@ -699,6 +745,19 @@ pub fn execute(
         }
         error
     })
+}
+
+/// Whether it is time to leave out the older output of commands, and what is kept then. For a thread
+/// of his only where its route says so; a helper has nobody who could make room for it. In few large
+/// steps, because each costs what the provider's cache held.
+fn to_leave_out(cfg: &SkeinConfig, j: &Journal) -> Option<journal::Newest> {
+    let own = || cfg.route.context_tokens.filter(|_| cfg.helper).map(|all| all / 100 * WARN);
+    let at = cfg.route.shorten_at.or_else(own)?;
+    let context = Context::of(j.thread());
+    if context.measured.unwrap_or(0) + context.estimated < at {
+        return None;
+    }
+    journal::newest(&j.thread().records, at / 4).filter(|k| context.outputs.saturating_sub(k.tokens) >= at / 10)
 }
 
 const NOTHING: &str = "nothing to retry: this thread waits for a question";

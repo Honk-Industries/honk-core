@@ -1,8 +1,8 @@
-//! The pretend morning: seven assignments, one of them a swarm. All of it is invented.
+//! The pretend morning: seven assignments, one of them with helpers. All of it is invented.
 
 use crate::engine::Pretend;
 use crate::talk::{self, Step};
-use skein_app::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Ms, Question};
+use skein_app::event::{Act, Ask, Cost, Did, Ev, Event, Kind, Ms, Sent};
 use skein_app::view;
 
 const S: Ms = 1000;
@@ -121,7 +121,7 @@ impl<'a> Tape<'a> {
             .filter(|(id, _)| !self.out.iter().any(|e| matches!(&e.ev, Ev::Heard { id: x, .. } if x == id)))
             .collect();
         for (id, text) in &due {
-            self.push(Ev::Heard { id: id.clone(), text: text.clone() });
+            self.push(Ev::Heard { id: id.clone(), text: text.clone(), lead: false });
         }
         if !due.is_empty() {
             self.heard = self.t;
@@ -133,8 +133,7 @@ impl<'a> Tape<'a> {
         if !self.listen(false).is_empty() {
             self.say("Understood. I take that into account from this step on.");
         }
-        let hold = if matches!(cost, Cost::NotMetered) { 0 } else { 6_000_000 };
-        let id = self.request(hold);
+        let id = self.request(!matches!(cost, Cost::NotMetered));
         let ms = self.rand(1500, 4200);
         self.wait(ms);
         self.put(Ev::Reply { id, cost, tin: Some(tin), cached: Some(cached), written: None, tout: Some(tout) });
@@ -151,7 +150,7 @@ impl<'a> Tape<'a> {
     /// One request that leads to a step.
     fn step_cost(&mut self) {
         let cost = self.cost();
-        let id = self.request(if self.paid { 6_000_000 } else { 0 });
+        let id = self.request(self.paid);
         let ms = self.rand(900, 2600);
         self.wait(ms);
         self.put(Ev::Reply { id, cost, tin: Some(21_000), cached: Some(19_500), written: None, tout: Some(120) });
@@ -162,9 +161,9 @@ impl<'a> Tape<'a> {
         self.put(Ev::Tool { id: format!("{}#folder", self.who), verb: "reading".into(), arg: "this folder".into() });
     }
 
-    fn request(&mut self, hold: u64) -> String {
+    fn request(&mut self, owed: bool) -> String {
         let id = format!("{}#{}", self.who, self.out.len());
-        self.put(Ev::Request { id: id.clone(), hold, owed: hold > 0 });
+        self.put(Ev::Request { id: id.clone(), owed });
         id
     }
 
@@ -174,7 +173,7 @@ impl<'a> Tape<'a> {
 
     /// The reply appears as it is written, then counts once it is complete.
     fn stream(&mut self, cost: Cost, text: &str) {
-        let id = self.request(if cost == Cost::NotMetered { 0 } else { 6_000_000 });
+        let id = self.request(cost != Cost::NotMetered);
         self.cut = false;
         self.wait(1100);
         let words: Vec<&str> = text.split_inclusive(' ').collect();
@@ -263,7 +262,7 @@ impl<'a> Tape<'a> {
                     return Some(p);
                 }
                 None => {
-                    self.push(Ev::Heard { id: d.id.clone(), text: words.clone() });
+                    self.push(Ev::Heard { id: d.id.clone(), text: words.clone(), lead: false });
                     if ask.kind != Kind::Choice {
                         self.wait(900);
                         self.say("Noted, and I will keep it in mind. It does not decide the question: that takes one of the numbers.");
@@ -349,7 +348,7 @@ fn open(title: &str, role: &str, route: &str, reach: &str) -> Ev {
         role: role.into(),
         route: route.into(),
         reach: reach.into(),
-        question: None,
+        lead: false,
         timed: true,
     }
 }
@@ -415,7 +414,7 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
             type_out(&mut t, &turn.words);
             t.turn = t.t;
             t.put(Ev::Turn);
-            t.put(Ev::Heard { id: format!("said-{i}"), text: turn.words.clone() });
+            t.put(Ev::Heard { id: format!("said-{i}"), text: turn.words.clone(), lead: false });
         }
         let mut held = false;
         for step in &turn.steps {
@@ -435,7 +434,7 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
                 Step::Steer(words) => {
                     t.step_cost();
                     type_out(&mut t, words);
-                    t.put(Ev::Heard { id: format!("steer-{i}"), text: words.clone() });
+                    t.put(Ev::Heard { id: format!("steer-{i}"), text: words.clone(), lead: false });
                 }
                 Step::Stop(words) => {
                     t.n += 1;
@@ -451,7 +450,7 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
                         cut: 0,
                         ms: 1400,
                     });
-                    t.put(Ev::Heard { id: format!("stop-{i}"), text: words.clone() });
+                    t.put(Ev::Heard { id: format!("stop-{i}"), text: words.clone(), lead: false });
                     held = false;
                 }
                 Step::Route(route) => {
@@ -498,7 +497,6 @@ fn mock_flake(w: &Pretend) -> Vec<Event> {
     );
     t.stream(Cost::NotMetered, "Fixed, one line. Accepted sockets kept the listener's non-blocking mode, so an early read failed.\n\n- Before: 9 of 120 runs failed.\n- After: 0 of 120.\n\nThe same line already existed in the Phase 2A copy of the mock. Two copies of one test server is the real fault; I left that alone because you did not ask for it.");
     t.wait(2 * S);
-    t.put(Ev::Check { cmd: "python3 scripts/check.py".into(), ok: true });
     t.put(Ev::Done);
     t.converse()
 }
@@ -518,11 +516,6 @@ fn nas_scrub(w: &Pretend) -> Vec<Event> {
     t.put(Ev::Refused {
         what: "ssh lando2 sudo smartctl -a /dev/ada1".into(),
         why: "Outside the view: the assignment may only look, and only without root.".into(),
-    });
-    t.put(Ev::Judged {
-        what: "Used the kernel log and iostat instead of asking you for root.".into(),
-        why: "They show the same latency. Root on another machine is outside this assignment.".into(),
-        back: "nothing to undo, nothing was changed".into(),
     });
     t.tool(
         "ran",
@@ -652,11 +645,6 @@ fn release_notes(w: &Pretend) -> Vec<Event> {
         "+# Skein 0.2\n+\n+Skein can now answer questions about a folder ...\n+(38 lines)",
         0,
     );
-    t.put(Ev::Judged {
-        what: "Left out four commits that only change evidence files.".into(),
-        why: "They change nothing a reader could notice.".into(),
-        back: "they are listed at the end of notes/0.2.md, commented out".into(),
-    });
     t.wait(21 * M);
     let picked = t.ask(Ask {
         id: "release-notes/publish".into(),
@@ -700,106 +688,103 @@ fn release_notes(w: &Pretend) -> Vec<Event> {
     t.converse()
 }
 
-/// Name, assignment, position in its question, source, what it says, doubt.
-type Job = (&'static str, &'static str, usize, &'static str, &'static str, &'static str);
-
-const HOUSE: [(&str, [&str; 3], [Job; 8]); 4] = [
-    ("What does the installation cost here, after rebates?", ["$12,000 to 16,000", "$16,000 to 22,000", "more than $22,000"], [
-        ("quotes-north", "Collect published quotes from installers north of the city", 1, "three installer price lists", "Four of five published quotes for a house this size lie between $17,500 and $21,000 before rebates.", ""),
-        ("quotes-south", "Collect published quotes from installers south of the city", 1, "two installer price lists", "Quotes start at $16,800. None includes electrical work.", "Only two installers publish prices."),
-        ("state-rebate", "Find the state rebate and its conditions", 0, "state energy office, 2026 rules", "The state pays up to $4,000 for a cold-climate model, after the work is done.", ""),
-        ("utility-rebate", "Find the utility's rebate and its conditions", 0, "the utility's rebate page", "The utility pays $1,500, but only through its listed installers.", "The page does not say whether it can be combined with the state rebate."),
-        ("tax-credit", "Check which federal tax credit still applies", 1, "IRS notice, December 2026", "I found no federal credit that applies to work finished in 2027.", ""),
-        ("panel-upgrade", "Find out whether the electrical panel must be replaced", 1, "town electrical code", "A 100 amp panel is usually too small once a heat pump and an oven share it. A new one costs $2,500 to $4,000.", "I don't know the size of your panel."),
-        ("duct-work", "Find the cost of adapting old ducts", 1, "contractor survey 2025", "Sealing and resizing ducts of this age costs $1,900 to $4,500.", ""),
-        ("contract-traps", "Find what quotes commonly leave out", 2, "consumer agency complaints", "Removal of the old boiler and the oil tank is often missing from quotes and adds up to $3,000.", ""),
-    ]),
-    ("Would it get us through the coldest week without backup heat?", ["yes", "only a cold-climate model", "no"], [
-        ("coldest-week", "Find the coldest week of the last ten years here", 1, "airport weather station", "The coldest week had a mean of 11 F and a low of -4 F.", ""),
-        ("spec-sheets", "Compare rated output at 5 F across common models", 1, "manufacturers' cold-climate paper", "Cold-climate models keep 75 to 100 percent of their output at 5 F.", "The figures are the makers' own."),
-        ("field-trials", "Find independent field measurements in cold climates", 1, "national lab field study 2025", "In 23 measured homes, cold-climate units held 68 F down to -2 F.", ""),
-        ("installer-claims", "Check what installers promise about cold weather", 1, "manufacturers' cold-climate paper", "Three installers say no backup is needed, all with the same chart.", ""),
-        ("trade-press", "See what the trade press concluded", 1, "manufacturers' cold-climate paper", "Two articles recommend cold-climate models and quote the makers.", ""),
-        ("owners-forum", "Read reports from owners in this county", 2, "county owners' forum", "Five of nineteen owners used electric backup during the coldest nights.", "People with trouble write more often."),
-        ("defrost-losses", "Estimate losses from defrosting", 1, "manufacturers' cold-climate paper", "Defrosting costs 3 to 7 percent in humid cold.", ""),
-        ("house-heat-loss", "Estimate the heat loss of the house from its age and size", 1, "gas bills 2024 to 2026, in your folder", "The house needs about 38,000 BTU per hour at 5 F.", "An estimate from bills, not a measurement."),
-    ]),
-    ("What would it cost to run, next to the gas boiler?", ["cheaper than gas", "about the same", "more than gas"], [
-        ("gas-rates", "Find the current gas price with all fees", 1, "gas utility tariff", "Gas costs $1.52 per therm with all fees.", ""),
-        ("power-rates", "Find the current electricity price with all fees", 2, "power utility tariff", "Electricity costs 24.1 cents per kWh. At that price gas is cheaper below 30 F.", ""),
-        ("rate-plans", "Look for a heat pump rate plan", 0, "power utility tariff", "There is a winter heating rate of 15.8 cents per kWh. With it a heat pump is cheaper.", "You have to apply for it."),
-        ("seasonal-cop", "Find the measured seasonal efficiency", 0, "national lab field study 2025", "Measured seasonal efficiency was 2.6, not the 3.4 on the label.", ""),
-        ("maintenance", "Compare yearly maintenance costs", 1, "consumer agency survey", "Yearly maintenance costs about the same for both.", ""),
-        ("neighbours", "Find published bills from nearby owners", 0, "county owners' forum", "Seven owners report winter bills 10 to 25 percent lower.", "They report it themselves; their houses differ."),
-        ("boiler-age", "Estimate what the old boiler wastes", 0, "gas bills 2024 to 2026, in your folder", "The bills fit a boiler running at about 76 percent.", ""),
-        ("price-history", "See how both prices have moved", 1, "federal energy statistics", "Over ten years electricity rose 4.1 percent a year and gas 3.8.", ""),
-    ]),
-    ("Where may it stand, and how loud is it?", ["beside the house", "only behind the house", "not without a permit"], [
-        ("noise-spec", "Find rated noise for common outdoor units", 0, "manufacturers' data sheets", "Units of this size are rated at 54 to 58 dB at full load.", ""),
-        ("noise-tests", "Find independent noise measurements", 1, "independent lab test 2025", "Measured noise was 3 to 6 dB above the rating while defrosting.", ""),
-        ("town-code", "Read the town's rules on outdoor equipment", 1, "town code, chapter 17", "Equipment must stand ten feet from the side boundary. Your side yard is eight feet wide.", ""),
-        ("setbacks", "Check the zoning setbacks for this lot", 1, "town code, chapter 17", "The side setback is ten feet, the rear one fifteen.", ""),
-        ("permits", "Find out which permits are needed", 2, "town building office", "An electrical and a mechanical permit are needed: $185 together, about two weeks.", ""),
-        ("night-limit", "Find the noise limit at night", 1, "town code, chapter 9", "The limit at the boundary is 50 dB after ten in the evening.", ""),
-        ("vibration", "See whether wall mounting causes trouble indoors", 0, "installer training manual", "Rubber mounts on a ground stand avoid nearly all vibration indoors.", ""),
-        ("complaints", "Look for complaints to the town about units", 1, "town meeting minutes", "Three complaints since 2023, all about units in side yards.", ""),
-    ]),
-];
-
-/// What makes one worker's day different.
+/// What makes one helper's day different.
 #[derive(Clone, Copy, PartialEq)]
 enum Fate {
     Fine,
     Fails,
-    GoesSilent,
     Asks,
     LosesReply,
 }
 
-struct Work<'a> {
-    name: String,
-    fate: Fate,
-    back: Back,
-    start: Ms,
-    lead: &'a str,
-}
+/// Name, task, where it looks, what it answers.
+const HOUSE: [(&str, &str, &str, &str, Fate); 7] = [
+    (
+        "quotes",
+        "Collect published quotes for this house size from installers in the county, with what they leave out.",
+        "installers' price lists",
+        "Four of five published quotes lie between $17,500 and $21,000 before rebates. None includes electrical work.",
+        Fate::Fine,
+    ),
+    (
+        "state-rebate",
+        "Find the state rebate and its conditions.",
+        "state energy office, 2026 rules",
+        "The state pays up to $4,000 for a cold-climate model, after the work is done.",
+        Fate::Fine,
+    ),
+    (
+        "utility-rebate",
+        "Find the utility's rebate, and whether it can be combined with the state's.",
+        "the utility's rebate page",
+        "The utility pays $1,500, but only through its listed installers.",
+        Fate::Asks,
+    ),
+    (
+        "contract-traps",
+        "Find what quotes commonly leave out, from complaints to the consumer agency.",
+        "consumer agency complaints",
+        "",
+        Fate::Fails,
+    ),
+    (
+        "cold-weather",
+        "Find independent field measurements at 5 F and below. Not the makers' own figures.",
+        "national lab field study 2025",
+        "In 23 measured homes, cold-climate units held 68 F down to -2 F.",
+        Fate::LosesReply,
+    ),
+    (
+        "running-cost",
+        "Compare a winter's running cost with the gas boiler at today's tariffs.",
+        "power and gas tariffs",
+        "At 24.1 cents per kWh gas is cheaper below 30 F. On the winter heating rate of 15.8 cents the heat pump is.",
+        Fate::Fine,
+    ),
+    (
+        "town-code",
+        "Read the town's rules on where outdoor units may stand and how loud they may be.",
+        "town code, chapters 9 and 17",
+        "Ten feet from the side boundary, and 50 dB there after ten in the evening.",
+        Fate::Fine,
+    ),
+];
 
-/// Plays one worker. Returns its events, when its slot is free again, and when it is settled.
-fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
-    let mut t = Tape::new(w, &format!("{}/{}", j.lead, j.name), j.start);
-    let steps = t.rand(3, 9);
-    let mut free = None;
-    for i in 0..steps {
-        let cost = match (j.fate, i) {
-            (Fate::LosesReply, 2) => Cost::Unknown,
+/// Plays one helper. Returns its events, how it ended and when, if it did.
+fn helper(w: &Pretend, lead: &Tape, i: usize) -> (Vec<Event>, Sent, Option<Ms>) {
+    let (name, task, source, says, fate) = HOUSE[i];
+    let mut t = Tape::new(w, &format!("{}/{name}", lead.who), lead.t + 300 * i as Ms);
+    // Two of them on the plan, for judgment.
+    let paid = i % 3 != 2;
+    let route = if paid { PAID } else { PLAN };
+    t.put(Ev::Open {
+        title: task.into(),
+        role: "role research".into(),
+        route: route.into(),
+        reach: "public web pages".into(),
+        lead: true,
+        timed: true,
+    });
+    t.put(Ev::Turn);
+    let mut open = false;
+    for i in 0..t.rand(8, 12) {
+        let cost = match (paid, fate, i) {
+            (false, ..) => Cost::NotMetered,
+            (_, Fate::LosesReply, 2) => Cost::Unknown,
             _ => Cost::Settled(t.rand(700_000, 3_900_000)),
         };
         let tout = t.rand(60, 400);
         t.think(cost, 2_400 + i * 3_800, if i == 0 { 0 } else { 2_200 + (i - 1) * 3_800 }, tout);
-        if i == 2 && j.fate == Fate::Fails {
-            t.tool(
-                "fetched",
-                &format!("{} (page 1)", j.back.sources[0]),
-                3_000,
-                ("refused, 403", false),
-                "This page is only for members.",
-                0,
-            );
+        if i == 2 && fate == Fate::Fails {
+            t.tool("fetched", source, 3_000, ("refused, 403", false), "This page is only for members.", 0);
             t.put(Ev::Failed {
-                why: "The only source it was given needs a membership. It did not sign up and found no other copy."
-                    .into(),
-                way: "Try again, tell it where else to look, or leave it: the question has seven other workers.".into(),
+                why: "The only source it was given needs a membership. It found no other copy.".into(),
+                way: String::new(),
             });
             t.over = true;
+            break;
         }
-        if i == 2 && j.fate == Fate::GoesSilent {
-            t.put(Ev::Tool { id: format!("{}#hang", t.who), verb: "fetched".into(), arg: j.back.sources[0].clone() });
-            t.end_if_stopped(Ms::MAX);
-            let at = if t.over { t.t } else { Ms::MAX };
-            return (t.converse(), at, at);
-        }
-        if i == 2 && j.fate == Fate::Asks {
-            free = Some(t.t);
+        if i == 2 && fate == Fate::Asks {
             let picked = t.ask(Ask {
                 id: format!("{}/postcode", t.who),
                 kind: Kind::Reach,
@@ -812,9 +797,9 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
                 ]),
                 choices: pairs(&[
                     ("Yes, this once", "Sends the street address to that one page, one time."),
-                    ("No", "The worker reports the question as open."),
+                    ("No", "The helper reports the question as open."),
                 ]),
-                waits: "Only this worker waits. The others and the lead go on.".into(),
+                waits: "This helper waits, and its lead waits for it. The others go on.".into(),
             });
             match picked {
                 Some(0) => t.tool(
@@ -827,186 +812,93 @@ fn worker(w: &Pretend, j: &Work) -> (Vec<Event>, Ms, Ms) {
                 ),
                 Some(_) => {}
                 None => {
-                    let at = if t.over { t.t } else { Ms::MAX };
-                    return (t.converse(), free.unwrap_or(at), at);
+                    open = !t.over;
+                    break;
                 }
             }
         }
-        let src = j.back.sources[(i as usize) % j.back.sources.len()].clone();
         let (wait, cut) = (t.rand(4, 38) * S, if i % 3 == 2 { t.rand(2, 60) * 1000 } else { 0 });
-        t.tool("fetched", &src, wait, ("ok", true), "", cut);
+        t.tool("fetched", source, wait, ("ok", true), "", cut);
         let gap = t.rand(1, 14) * S;
         t.wait(gap);
     }
-    if !t.over {
-        t.put(Ev::Handed(j.back.clone()));
+    if !t.over && !open {
+        t.say(says);
         t.put(Ev::Done);
     }
-    let end = t.t;
-    (t.converse(), free.unwrap_or(end), end)
+    let state = match t.out.last().map(|e| &e.ev) {
+        Some(Ev::Done) => "finished",
+        Some(Ev::Failed { .. }) => "failed",
+        _ => "stopped",
+    };
+    let settled = t.out.iter().filter_map(|e| match e.ev {
+        Ev::Reply { cost: Cost::Settled(n), .. } => Some(n * 1000),
+        _ => None,
+    });
+    let sent = Sent {
+        name: name.into(),
+        task: task.into(),
+        state: state.into(),
+        why: (state != "finished")
+            .then(|| if fate == Fate::Fails { "its source needs a membership" } else { "the user stopped it" }.into()),
+        model: route.split(',').next().unwrap_or("").into(),
+        requests: t.out.iter().filter(|e| matches!(e.ev, Ev::Request { .. })).count() as u64,
+        cost: if paid { view::money(settled.sum()) } else { "on a plan".into() },
+    };
+    let end = (!open).then_some(t.t);
+    (t.converse(), sent, end)
 }
 
-struct Swarm<'a> {
-    name: &'a str,
-    title: &'a str,
-    start: Ms,
-    questions: Vec<Question>,
-    jobs: Vec<(String, String, usize, Fate, Back)>,
-    synthesis: String,
-}
-
-fn swarm(w: &Pretend, s: Swarm) -> Vec<Event> {
-    let mut lead = Tape::new(w, s.name, s.start);
-    lead.put(open(s.title, "research", PAID, "public web pages · your folder ~/house, read only"));
-    lead.put(Ev::Limits { warn: 1_000_000_000, stop: 5_000_000_000 });
+/// One call that sends seven helpers, and what is made of their answers. The lead waits for all.
+fn heat_pumps(w: &Pretend) -> Vec<Event> {
+    let mut lead = Tape::new(w, "heat-pumps", w.t0 + HEAD_START - 4 * M);
+    lead.put(open("What would a heat pump really cost us in this house, and would it cope with January? Check the claims against each other.", "research", PAID, "public web pages · your folder ~/house, read only"));
     lead.put(Ev::Turn);
     lead.think(Cost::Settled(4_100_000), 1_800, 0, 1_350);
-    lead.put(Ev::Plan(s.questions));
-    lead.say(&format!("I split this into questions and gave them to {} workers. Each hands back an answer, its sources and its doubts. I compare them before I answer.", s.jobs.len()));
-    // The provider lets this many requests run at once. The rest wait their turn.
-    let at_once = (s.jobs.len() * 5 / 8).max(4);
-    let mut slots: Vec<Ms> = (0..at_once as Ms).map(|i| lead.t + 400 * i).collect();
-    let (mut out, mut last, mut silent, mut asked) = (Vec::new(), lead.t, None, None);
-    for (name, title, question, fate, back) in s.jobs {
-        slots.sort();
-        let start = slots[0];
-        let who = format!("{}/{}", s.name, name);
-        let mut first = Tape::new(w, &who, lead.t);
-        if lead.over {
-            break;
-        }
-        first.put(Ev::Open {
-            title: title.clone(),
-            role: "reader".into(),
-            route: PAID.into(),
-            reach: "public web pages".into(),
-            question: Some(question),
-            timed: true,
-        });
-        if start > lead.t + 10 * S {
-            first.put(Ev::Waiting(format!("the provider allows {at_once} requests at once")));
-        }
-        first.t = start.min(Ms::MAX / 2);
-        first.put(Ev::Turn);
-        out.append(&mut first.out);
-        if first.over {
-            continue;
-        }
-        let (ev, free, end) = worker(w, &Work { name, fate, back, start, lead: s.name });
-        slots[0] = free;
-        match fate {
-            Fate::GoesSilent if end == Ms::MAX => silent = ev.last().map(|e| (who, e.at)),
-            Fate::Asks if end == Ms::MAX => asked = Some((who, None)),
-            Fate::Asks => asked = Some((who, Some(end))),
-            _ => last = last.max(end),
-        }
+    lead.say("Seven parts of this can be looked up apart from each other, so I send a helper for each and compare what they bring.");
+    let (id, began) = ("heat-pumps#helpers".to_string(), lead.t);
+    let mut all: Vec<Sent> =
+        HOUSE.iter().map(|h| Sent { name: h.0.into(), task: h.1.into(), ..Sent::default() }).collect();
+    lead.put(Ev::Tool { id: id.clone(), verb: "sent".into(), arg: view::plural(all.len(), "helper") });
+    lead.put(Ev::Sent { id: id.clone(), all: all.clone() });
+    let (mut out, mut last) = (Vec::new(), Some(lead.t));
+    for (i, one) in all.iter_mut().enumerate() {
+        let (ev, sent, end) = helper(w, &lead, i);
         out.extend(ev);
+        *one = sent;
+        last = last.zip(end).map(|(a, b)| a.max(b));
     }
+    let Some(last) = last else {
+        // One of them waits for him, and so does everything after it.
+        lead.end_if_stopped(Ms::MAX);
+        out.extend(lead.converse());
+        return out;
+    };
     lead.wait(last.saturating_sub(lead.t));
-    if let Some((who, at)) = &silent {
-        lead.wait((at + 5 * M).saturating_sub(lead.t));
-        lead.put(Ev::Judged {
-            what: format!("Went on without {}.", who.rsplit('/').next().unwrap_or(who)),
-            why: "It has been silent for five minutes, and its question has answers from others.".into(),
-            back: "it is still open; stop it, or try it again".into(),
-        });
-    }
+    let good = all.iter().filter(|s| s.state == "finished").count();
+    let text =
+        HOUSE.iter().zip(&all).flat_map(|(h, s)| [format!("{}, {}", s.name, s.state), h.3.to_string(), String::new()]);
+    let ms = lead.t - began;
+    let end = match all.len() - good {
+        0 => format!("{good} finished"),
+        n => format!("{good} finished, {n} failed"),
+    };
+    lead.put(Ev::ToolEnd { id: id.clone(), end, ok: good == all.len(), out: text.collect(), cut: 0, ms });
+    lead.put(Ev::Sent { id, all });
     lead.think(Cost::Settled(9_700_000), 41_000, 1_700, 700);
-    lead.stream(Cost::Settled(7_200_000), &s.synthesis);
+    lead.stream(Cost::Settled(7_200_000), "**Expect to pay $16,000 to $19,000 after the state rebate, and buy a cold-climate model.**\n\n\
+        1. **Installation.** Quotes are $17,500 to $21,000, less $4,000 from the state. None includes electrical work.\n\
+        2. **The coldest week.** A cold-climate model should manage: a field study of 23 homes held 68 F down to -2 F.\n\
+        3. **Running costs.** Cheaper than gas only on the winter heating rate, which you must apply for.\n\
+        4. **Place.** Ten feet from the side boundary, and quiet after ten in the evening.\n\n\
+        Not settled: what contracts commonly leave out. That helper could not read its source.");
     lead.put(Ev::Done);
-    if let Some((who, Some(end))) = asked {
-        if end > lead.t && !lead.over {
-            lead.t = end;
-            lead.turn = end;
-            lead.put(Ev::Turn);
-            lead.say(&format!(
-                "Late result from {}: both rebates can be combined. The cost above drops by $1,500.",
-                who.rsplit('/').next().unwrap_or("")
-            ));
-            lead.put(Ev::Done);
-        }
-    }
     out.extend(lead.converse());
     out
 }
 
-fn heat_pumps(w: &Pretend) -> Vec<Event> {
-    let mut jobs = Vec::new();
-    // One worker of each question at a time, so that all questions progress.
-    for i in 0..w.workers {
-        let (q, k) = (i % 4, i / 4);
-        jobs.push(match HOUSE[q].2.get(k) {
-            Some((name, title, pos, source, says, doubt)) => {
-                let fate = match *name {
-                    "contract-traps" => Fate::Fails,
-                    "trade-press" => Fate::GoesSilent,
-                    "utility-rebate" => Fate::Asks,
-                    "vibration" => Fate::LosesReply,
-                    _ => Fate::Fine,
-                };
-                let back = Back {
-                    answer: says.to_string(),
-                    position: Some(*pos),
-                    sources: vec![source.to_string()],
-                    doubt: (!doubt.is_empty()).then(|| doubt.to_string()),
-                };
-                (name.to_string(), title.to_string(), q, fate, back)
-            }
-            None => spare(i, q),
-        });
-    }
-    let questions = HOUSE
-        .iter()
-        .map(|(q, p, _)| Question { text: q.to_string(), positions: p.iter().map(|s| s.to_string()).collect() })
-        .collect();
-    swarm(w, Swarm {
-        name: "heat-pumps",
-        title: "What would a heat pump really cost us in this house, and would it cope with January? Use plenty of workers and check the claims against each other.",
-        start: w.t0 + HEAD_START - 4 * M,
-        questions,
-        jobs,
-        synthesis: "**Expect to pay $16,000 to $19,000 after the state rebate, and buy a cold-climate model.**\n\n\
-            1. **Installation.** Quotes are $17,000 to $21,000, less $4,000 from the state. Add up to $4,000 if your panel is 100 amps. Look at the label inside its door; no worker could know.\n\
-            2. **The coldest week.** A cold-climate model should manage. This is weaker than it looks: most of the workers who say so rely on one paper by the manufacturers. The best independent evidence is a field study of 23 homes, and five of nineteen local owners did use backup heat.\n\
-            3. **Running costs.** Cheaper than gas only on the winter heating rate, which you must apply for. On the normal rate, gas wins below 30 F.\n\
-            4. **Place.** Behind the house. Your side yard is eight feet wide and the town wants ten.\n\n\
-            Still open: whether the utility's $1,500 can be added to the state's money.".into(),
-    })
-}
-
-fn spare(i: usize, q: usize) -> (String, String, usize, Fate, Back) {
-    let back = Back {
-        answer: "It agrees with the others and adds nothing new.".into(),
-        position: Some((i / 4) % 5 / 2),
-        sources: vec![format!("web page {}", i % 23 + 1)],
-        doubt: None,
-    };
-    let fate = match i % 47 {
-        11 => Fate::Fails,
-        29 => Fate::LosesReply,
-        _ => Fate::Fine,
-    };
-    (format!("source-{}", i + 1), format!("Read and judge source {}", i + 1), q, fate, back)
-}
-
-/// Something the owner started himself. "Look into this with 60 workers" makes a swarm.
+/// Something the owner started himself.
 fn fresh(w: &Pretend, name: &str, text: &str, at: Ms) -> Vec<Event> {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let many = words.windows(2).find_map(|p| {
-        let n: usize = p[0].parse().ok()?;
-        (p[1].starts_with("worker") || p[1].starts_with("agent")).then_some(n.clamp(1, 400))
-    });
-    if let Some(n) = many {
-        let q = |t: &str| Question { text: t.into(), positions: vec!["yes".into(), "partly".into(), "no".into()] };
-        return swarm(w, Swarm {
-            name,
-            title: text,
-            start: at,
-            questions: vec![q("Is the claim supported?"), q("Does it hold outside the first study?"), q("Is there a simpler explanation?"), q("Would it change what we do?")],
-            jobs: (0..n).map(|i| spare(i, i % 4)).collect(),
-            synthesis: "This synthesis is scripted: there is no model behind the prototype. The workers, their states and the sums you saw were simulated too.".into(),
-        });
-    }
     let mut t = Tape::new(w, name, at);
     t.put(open(text, "look", PLAN, "this folder, read only · no network"));
     t.put(Ev::Turn);

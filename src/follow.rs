@@ -294,6 +294,21 @@ pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
     }
 }
 
+/// Stop this process as if he had asked for it once `parent`, which started it, is gone.
+pub fn end_with(parent: u32) -> Result<(), String> {
+    let queue = Queue::new()?;
+    let there = queue.add(parent as usize, EXIT, NOTE_EXIT).is_ok();
+    // If it was gone before it was watched, somebody else is the parent by now.
+    if !there || unsafe { libc::getppid() }.unsigned_abs() != parent {
+        return Err("whoever sent this helper is gone".into());
+    }
+    std::thread::spawn(move || {
+        while !queue.wait(None).is_ok_and(|got| got.iter().any(|e| e.filter == EXIT)) {}
+        unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    });
+    Ok(())
+}
+
 // ---- being woken ----
 
 #[cfg(target_os = "macos")]

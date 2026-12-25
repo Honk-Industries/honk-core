@@ -66,7 +66,14 @@ const COMMANDS: &[Command] = &[
         spare: 0,
         run: ask::fork,
     },
-    Command { name: "list", usage: "[-aj]", options: &["-a", "-j"], takes: &[], spare: 0, run: desk::list },
+    Command {
+        name: "list",
+        usage: "[-aj] [thread]",
+        options: &["-a", "-j"],
+        takes: &["a thread"],
+        spare: 1,
+        run: desk::list,
+    },
     Command {
         name: "login",
         usage: "claude | chatgpt | openrouter",
@@ -237,6 +244,8 @@ fn main() {
         None => Err(Fail::from("the application needs a terminal").hint("skein -h")),
         Some("-h" | "--help") => voice::say(&usage()).map(|()| 0).map_err(Into::into),
         Some("-V") => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),
+        // How Skein starts a helper. What it is to do comes through a pipe.
+        Some("--helper") => ask::help(),
         Some(word) => match COMMANDS.iter().find(|c| c.name == word) {
             Some(c) => command(c, &args[1..]),
             None if word.starts_with('-') => Err(Fail::from(format!("unknown option {word}")).hint("skein -h")),

@@ -31,6 +31,19 @@ pub struct SkeinConfig {
     /// When to stop spending on a remote metered route (default: warn at $1, stop at $5).
     #[serde(default)]
     pub stop: Option<StopConfig>,
+    /// The routes on which the model may send helpers. None: it is not offered to.
+    #[serde(skip)]
+    pub helpers: Vec<Offer>,
+    /// This is a helper itself.
+    #[serde(skip)]
+    pub helper: bool,
+}
+
+/// A route for helpers, as the model that sends them is told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub route: String,
+    pub words: String,
 }
 
 /// A brake per thread that goes by an estimate, not a cap. Only the provider's own key limit is one.
@@ -93,6 +106,9 @@ pub struct ViewConfig {
     /// The key files of other routes, which no command may read either.
     #[serde(skip)]
     pub keys: Vec<String>,
+    /// Whoever sent this helper keeps others from changing files here meanwhile.
+    #[serde(skip)]
+    pub held: bool,
 }
 
 fn default_command_timeout_s() -> u64 {
@@ -126,9 +142,12 @@ pub struct RunLimitsConfig {
     /// Max commands in one run (default 40; 1..=500).
     #[serde(default = "default_max_tool_calls")]
     pub max_tool_calls: u32,
-    /// Max total wall-clock seconds for the run (default 600; 1..=1800).
+    /// Max total wall-clock seconds for the run (default 600; 1..=1800). Helpers work within it.
     #[serde(default = "default_max_wall_seconds")]
     pub max_wall_seconds: u64,
+    /// Max requests of all helpers together in one run (default 40; 0..=500).
+    #[serde(default = "default_max_helper_requests")]
+    pub max_helper_requests: u32,
 }
 
 impl Default for RunLimitsConfig {
@@ -137,6 +156,7 @@ impl Default for RunLimitsConfig {
             max_requests: default_max_requests(),
             max_tool_calls: default_max_tool_calls(),
             max_wall_seconds: default_max_wall_seconds(),
+            max_helper_requests: default_max_helper_requests(),
         }
     }
 }
@@ -151,6 +171,10 @@ fn default_max_tool_calls() -> u32 {
 
 fn default_max_wall_seconds() -> u64 {
     600
+}
+
+fn default_max_helper_requests() -> u32 {
+    40
 }
 
 /// The only address a ChatGPT plan token may be sent to.
@@ -229,6 +253,12 @@ pub struct RouteConfig {
     /// How much the model takes in, in tokens. To show how full a thread is, and to warn.
     #[serde(default)]
     pub context_tokens: Option<u64>,
+    /// From here on, in tokens, older output of commands is left out by itself, between two steps.
+    #[serde(default)]
+    pub shorten_at: Option<u64>,
+    /// What this model is good for, in his words, for a model that chooses among helpers.
+    #[serde(default)]
+    pub good_for: Option<String>,
     /// What the provider asked for when somebody looked. Shown, and never used to work out a cost.
     #[serde(default)]
     pub price: Option<PriceConfig>,
@@ -393,6 +423,11 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
 }
 
 impl RouteConfig {
+    /// Whether requests can cost money at a provider.
+    pub fn spends_money(&self) -> bool {
+        self.billing == Billing::Metered && !is_loopback_base_url(&self.base_url)
+    }
+
     /// Whether an answer is from the model that was asked for. OpenRouter may name it with its date:
     /// `maker/model` and `maker/model-20261221` are one model there.
     pub fn is_model(&self, answered: &str) -> bool {
@@ -667,6 +702,9 @@ impl SkeinConfig {
         if self.route.context_tokens == Some(0) {
             return Err("route.context_tokens must be positive".to_string());
         }
+        if self.route.shorten_at.is_some_and(|n| n < 1000 || self.route.context_tokens.is_some_and(|all| n > all)) {
+            return Err("route.shorten_at must be 1000 or more, and not above route.context_tokens".to_string());
+        }
         if let Some(price) = &self.route.price {
             if self.route.billing != Billing::Metered {
                 return Err("route.price is for a metered route; this one is not paid per request".to_string());
@@ -690,6 +728,9 @@ impl SkeinConfig {
             if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 1800 {
                 return Err(format!("limits.max_wall_seconds out of bounds (1..=1800): {}", lim.max_wall_seconds));
             }
+            if lim.max_helper_requests > 500 {
+                return Err(format!("limits.max_helper_requests out of bounds (0..=500): {}", lim.max_helper_requests));
+            }
         }
 
         if let Some(view) = &self.view {
@@ -700,7 +741,7 @@ impl SkeinConfig {
 
     /// Whether requests can cost money at a provider.
     pub fn spends_money(&self) -> bool {
-        self.route.billing == Billing::Metered && !is_loopback_base_url(&self.route.base_url)
+        self.route.spends_money()
     }
 
     /// Whether the model may run anything on this computer.

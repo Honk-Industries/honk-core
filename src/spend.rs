@@ -6,23 +6,33 @@
 
 use crate::config::{Billing, StopConfig};
 use crate::context::Context;
+use crate::frame::Tail;
 use crate::http_client::ReplyStatus;
 use crate::journal::{shortened, Effect, Outcome, Record, Thread};
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::picture::TOKENS;
+use crate::{follow, helpers, journal};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Spend {
     pub settled: PicoUsd,
     /// Calls that may have cost something nobody reported.
     pub unknown: u32,
+    /// Calls of helpers that are still going on.
+    pub under_way: u32,
     largest: PicoUsd,
 }
 
 impl Spend {
     pub fn of(thread: &Thread) -> Result<Self, String> {
+        Self::of_records(&thread.records, thread)
+    }
+
+    /// Of some records of a thread.
+    pub fn of_records(records: &[Record], thread: &Thread) -> Result<Self, String> {
         let mut s = Self::default();
-        for r in &thread.records {
+        for r in records {
             match r {
                 Record::Receipt { outcome: Outcome::Model(m), .. } if m.status != ReplyStatus::NotSent => {
                     match m.billing {
@@ -42,6 +52,33 @@ impl Spend {
             }
         }
         Ok(s)
+    }
+
+    /// Of a thread together with everybody who shares its stop line: its helpers or, for a helper, its
+    /// lead and the others. What one of them has under way is not unknown yet.
+    pub fn of_all(thread: &Thread, dir: &Path) -> Result<Self, String> {
+        let mut all = Self::of(thread)?;
+        for other in helpers::family(dir).iter().filter(|d| *d != dir) {
+            let bad = |e: String| format!("what {} cost cannot be read: {e}", helpers::called(other));
+            let busy = follow::at_work(other).map_err(bad)?;
+            // One that was only just begun has nothing on record.
+            if !other.join(journal::FILE).is_file() {
+                continue;
+            }
+            let (t, tail) = journal::read(other).map_err(bad)?;
+            if let Tail::Corrupt { detail, .. } = tail {
+                return Err(bad(detail));
+            }
+            let mut s = Self::of(&t)?;
+            if busy && s.unknown > 0 && t.awaits_reply() {
+                (s.unknown, s.under_way) = (s.unknown - 1, 1);
+            }
+            all.settled = all.settled.checked_add(s.settled)?;
+            all.largest = all.largest.max(s.largest);
+            all.unknown += s.unknown;
+            all.under_way += s.under_way;
+        }
+        Ok(all)
     }
 
     /// Whether a model on this computer has answered here, and always for nothing. Something there
@@ -74,13 +111,13 @@ impl Spend {
         let placeholders = self
             .largest
             .as_picos()
-            .checked_mul(i128::from(self.unknown))
+            .checked_mul(i128::from(self.unknown) + i128::from(self.under_way))
             .ok_or("the estimated spending is too large to compute")?;
         self.settled.checked_add(PicoUsd::from_picos(placeholders)?).map(Some)
     }
 
     pub fn is_nothing(&self) -> bool {
-        self.settled.is_zero() && self.unknown == 0
+        self.settled.is_zero() && self.unknown == 0 && self.under_way == 0
     }
 
     /// Whether another request may start. `consent` is the operator's word for this run only.
@@ -134,14 +171,17 @@ impl Context {
             }
             Record::Receipt { outcome: Outcome::Tool(t), .. } => {
                 self.add(t.content.len());
-                let saved = shortened(&t.content).map_or(0, |s| t.content.len().saturating_sub(s.len())) as u64 / 4;
+                let saved =
+                    shortened(&t.content, true).map_or(0, |s| t.content.len().saturating_sub(s.len())) as u64 / 4;
                 self.outputs = self.outputs.saturating_add(saved);
                 self.rest = self.rest.saturating_sub(saved);
             }
             // What was counted holds more than can be told by length, but never less than is left.
-            Record::Shortened {} => {
+            Record::Shortened { kept } => {
                 let all = self.estimated.saturating_add(self.measured.take().unwrap_or(0));
-                self.estimated = all.saturating_sub(std::mem::take(&mut self.outputs)).max(self.rest);
+                let kept = kept.map_or(0, |k| k.tokens);
+                let gone = std::mem::replace(&mut self.outputs, kept).saturating_sub(kept);
+                self.estimated = all.saturating_sub(gone).max(self.rest.saturating_add(kept));
             }
             // With the sentence around them.
             Record::Undone { files, asked, .. } => {

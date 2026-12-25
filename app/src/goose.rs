@@ -280,7 +280,7 @@ pub fn flourish(now: Ms, until: Ms, yarn: u8) -> Look {
 
 pub const SIT_AFTER: Ms = 10_000;
 
-/// A skein of geese: one bird for each worker that is at work, in formation. They land when they
+/// A skein of geese: one bird for each helper that is at work, in formation. They land when they
 /// are done. Wings move when something arrives.
 pub fn flock(birds: usize, pulse: u32, yarn: u8, w: usize) -> Vec<Row> {
     const H: usize = 5;
@@ -297,6 +297,7 @@ pub fn flock(birds: usize, pulse: u32, yarn: u8, w: usize) -> Vec<Row> {
         let x = (deep - 1 - v) * 6 + (H / 2 - off) * 2;
         grid[row][x] = if (i as u32 * 7 + pulse / 2) % 5 < 2 { '^' } else { 'v' };
     }
+    grid.retain(|r| r.iter().any(|c| *c != ' '));
     grid.into_iter().map(|r| vec![(S::Yarn(yarn), r.into_iter().collect::<String>().trim_end().to_string())]).collect()
 }
 

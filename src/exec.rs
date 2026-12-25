@@ -40,6 +40,8 @@ pub struct View {
     keys: Vec<String>,
     timeout: Duration,
     max_output: usize,
+    /// Whoever sent this helper has the folders to himself already.
+    held: bool,
 }
 
 /// How a command ended.
@@ -151,7 +153,12 @@ impl View {
             keys,
             timeout: Duration::from_secs(cfg.timeout_seconds),
             max_output: cfg.max_output_bytes,
+            held: cfg.held,
         })
+    }
+
+    pub fn held(&self) -> bool {
+        self.held
     }
 
     /// The folders whose files a command may change.

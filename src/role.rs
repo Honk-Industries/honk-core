@@ -5,8 +5,10 @@
 //! Whatever a command can read, the route may see, so a role only works with the routes it names.
 
 use crate::config::{
-    validate_no_duplicate_json_keys, AuthorityConfig, RouteConfig, RunLimitsConfig, SkeinConfig, StopConfig, ViewConfig,
+    validate_no_duplicate_json_keys, AuthorityConfig, Billing, Offer, RouteConfig, RunLimitsConfig, SkeinConfig,
+    StopConfig, ViewConfig,
 };
+use crate::models::on_plan;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::fs;
@@ -18,6 +20,10 @@ use std::path::Path;
 struct RoleFile {
     /// Names of the routes this role may use. The first is the default.
     routes: Vec<String>,
+    /// Those of them on which the model may send helpers. Without this: the one a thread goes by, and
+    /// all that are not paid by use. An empty list: no helpers.
+    #[serde(default)]
+    helpers: Option<Vec<String>>,
     #[serde(default)]
     system_prompt: Option<String>,
     /// As in the settings. `"."` is the folder Skein is started in.
@@ -144,9 +150,43 @@ pub fn reach(reads: &[String], writes: &[String]) -> String {
     }
 }
 
+/// A route as its file has it. How much a model of a plan takes in is known without it.
+fn load_route(folder: &Path, name: &str) -> Result<RouteConfig, String> {
+    let mut route: RouteConfig = load(folder, "route", name)?;
+    if route.billing == Billing::Subscription {
+        route.context_tokens = route.context_tokens.or(on_plan(&route.model).map(|m| m.2));
+    }
+    Ok(route)
+}
+
 /// A route as its file has it now, if that can be read.
 pub fn route_file(folder: &Path, route: &str) -> Option<RouteConfig> {
-    load(folder, "route", route).ok()
+    load_route(folder, route).ok()
+}
+
+/// The routes for helpers of a thread that goes by `own`, each with what the model is told of it. One
+/// that cannot be read is left out.
+fn offers(folder: &Path, file: &RoleFile, own: &str) -> Vec<Offer> {
+    let all = file.helpers.as_ref().unwrap_or(&file.routes).iter();
+    let one = |name: &String| {
+        let r = route_file(folder, name)?;
+        // To send one on a route that is paid by use is something he says first.
+        if file.helpers.is_none() && name != own && r.spends_money() {
+            return None;
+        }
+        let known = on_plan(&r.model).filter(|_| r.billing == Billing::Subscription).map(|m| m.3);
+        let paid = match (r.billing, &r.price) {
+            (Billing::Metered, Some(p)) => Some(p.amounts()),
+            (Billing::Metered, None) => Some("paid per request".into()),
+            (Billing::Local, _) => Some("on this computer".into()),
+            (Billing::Subscription, _) => None,
+        };
+        let levels = r.levels();
+        let efforts = (!levels.is_empty()).then(|| format!("effort {}", levels.join("/")));
+        let words = [Some(r.model.clone()), r.good_for.clone().or(known.map(Into::into)), paid, efforts];
+        Some(Offer { route: name.clone(), words: words.into_iter().flatten().collect::<Vec<_>>().join("; ") })
+    };
+    all.filter_map(one).collect()
 }
 
 /// How much the model of a route takes in, if its file says so.
@@ -166,8 +206,13 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
         }
         None => first,
     };
+    if let Some(other) = file.helpers.iter().flatten().find(|h| !file.routes.contains(h)) {
+        return Err(format!("role {role:?}: helpers names {other:?}, which is not among its routes"));
+    }
     let route_name = route_name.to_string();
-    let route: RouteConfig = load(folder, "route", &route_name)?;
+    let route = load_route(folder, &route_name)?;
+    // Without a view there is one answer and no tool.
+    let helpers = if file.view.is_some() { offers(folder, &file, &route_name) } else { Vec::new() };
     if let Some(stop) = &file.stop {
         stop.amounts().map_err(|e| format!("role {role:?}: {e}"))?;
     }
@@ -185,6 +230,8 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
         authority: AuthorityConfig::default(),
         view,
         limits: file.limits,
+        helpers,
+        helper: false,
     };
     // One role may have paid and unpaid routes. The line matters only where money is spent.
     if !cfg.spends_money() {

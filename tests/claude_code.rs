@@ -33,7 +33,7 @@ impl Home {
         home.write(
             ".config/skein/roles/look.json",
             &json!({"routes": ["claude"], "system_prompt": "Be brief.",
-            "view": {"read": ["."]}, "limits": {"max_requests": 5, "max_tool_calls": 5, "max_wall_seconds": 30}}),
+            "view": {"read": ["."]}, "limits": {"max_requests": 5, "max_tool_calls": 5, "max_wall_seconds": 60}}),
         );
         home.script("steps", steps);
         home
@@ -41,12 +41,12 @@ impl Home {
     fn write(&self, file: &str, v: &Value) {
         fs::write(self.0.join(file), v.to_string()).unwrap();
     }
-    /// A signed-in plan and Skein's one tool, unless a test says otherwise.
+    /// A signed-in plan and the tools it is given, unless a test says otherwise.
     fn script(&self, key: &str, value: Value) {
         let file = self.0.join(".claude/script");
         let plan = json!({"subscriptionType": "Claude Max", "apiProvider": "firstParty"});
         let old = fs::read(&file).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
-        let mut script: Value = old.unwrap_or(json!({"account": plan, "tools": ["mcp__skein__exec"]}));
+        let mut script: Value = old.unwrap_or(json!({"account": plan}));
         script[key] = value;
         fs::write(file, script.to_string()).unwrap();
     }
@@ -145,6 +145,29 @@ fn skein_keeps_the_conversation_and_runs_every_command() {
 }
 
 #[test]
+fn a_helper_through_claude_code_is_a_process_of_its_own() {
+    let send = json!({"name": "mcp__skein__delegate", "input": {"helpers": [{"name": "one", "task": "Read a.txt"}]}});
+    let home = Home::new(json!([
+        {"calls": [send, exec("echo beside")]},
+        {"calls": [exec("cat a.txt")]},
+        {"text": "It says forty-two."},
+        {"text": "Forty-two, says the helper."}
+    ]));
+    let (ok, out, err) = home.skein(&["ask", "-n", "t", "What is in it?"]);
+    assert!(ok && out == "Forty-two, says the helper.\n", "{out}{err}");
+    assert!(home.results()[0].contains("It says forty-two.") && home.results()[0].contains("on a plan"));
+    let starts: Vec<Value> = home.heard().into_iter().filter(|v| v["args"].is_array()).collect();
+    let tools = |v: &Value| v["args"].to_string().contains("mcp__skein__exec,mcp__skein__delegate");
+    assert_eq!((starts.len(), tools(&starts[0]), tools(&starts[1])), (2, true, false), "it sends nobody itself");
+    // What is over in a minute is not kept for an hour, which costs more of the plan.
+    let hour = |v: &Value| v["env"].to_string().contains("ENABLE_PROMPT_CACHING_1H");
+    assert!(hour(&starts[0]) && !hour(&starts[1]));
+    let handed: Vec<String> = home.heard().iter().filter(|v| v["message"].is_object()).map(Value::to_string).collect();
+    assert!(handed[0].contains("\"ttl\":\"1h\"") && handed[1].contains("\"ttl\":\"5m\""), "{handed:?}");
+    assert!(handed.len() == 2 && !handed[1].contains("What is in it?"), "{handed:?}");
+}
+
+#[test]
 fn a_summary_in_the_place_of_the_conversation_is_no_answer() {
     let home = Home::new(json!([{"compacts": true, "text": "As we said."}]));
     let (ok, out, err) = home.skein(&["ask", "-n", "t", "go on"]);
@@ -162,7 +185,7 @@ fn kind(r: &Record) -> char {
         Record::Receipt { .. } => 't',
         Record::Changed { .. } => 'c',
         Record::Undone { .. } => 'u',
-        Record::Shortened {} => 'k',
+        Record::Shortened { .. } => 'k',
         Record::End { .. } => 'e',
     }
 }
@@ -221,7 +244,7 @@ fn only_a_plan_pays() {
 #[test]
 fn no_tool_is_its_own() {
     let home = Home::new(json!([{"text": "Hm."}]));
-    home.script("tools", json!(["mcp__skein__exec", "Bash"]));
+    home.script("tools", json!(["mcp__skein__exec", "mcp__skein__delegate", "Bash"]));
     let (ok, _, err) = home.skein(&["ask", "-n", "t", "?"]);
     assert!(!ok && err.contains("other tools than Skein gave it"), "{err}");
 

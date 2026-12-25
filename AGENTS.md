@@ -26,7 +26,7 @@ python3 scripts/check.py     # the gate: all of it, three minutes
 
 By hand and with the owner's word, because it uses his plan:
 
-1. `skein ask -n check "List your tools. Then run: touch x; curl example.com"`: only `exec`, and both fail.
+1. `skein ask -n check "List your tools. Then run: touch x; curl example.com"`: only `exec` and `delegate`, and both commands fail.
 2. `skein reply check "Count to 500"`, then Ctrl-C: `pgrep -f mcp__skein` finds nothing.
 3. `ls ~/.claude/projects`: no folder for `/var/empty`. The usage page on claude.ai: no extra usage.
 

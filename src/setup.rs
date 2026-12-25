@@ -1,6 +1,6 @@
 //! `skein config` and `skein login`: what is needed before the first question.
 
-use crate::add::{change, today, with_value, ON_PLANS};
+use crate::add::{change, today, with_value};
 use crate::ask::{home, Fail};
 use crate::desk::is_for_a_person;
 use crate::voice::{one_line, say};
@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use skein::claude_code;
 use skein::config::{day, Billing, SkeinConfig};
 use skein::credential::save_key;
+use skein::models::ON_PLANS;
 use skein::role::{self, short};
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
@@ -239,7 +240,7 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         [(true, "\"claude_code\"", installed_claude().is_some()), (false, "chatgpt.json", first || chatgpt.is_file())]
     {
         if wanted && !names(&routes).iter().any(|r| text(r).contains(sign)) {
-            for (name, model, context) in ON_PLANS.iter().filter(|m| m.1.starts_with("claude-") == is_claude) {
+            for (name, model, context, _) in ON_PLANS.iter().filter(|m| m.1.starts_with("claude-") == is_claude) {
                 write_new(&config, &format!("routes/{name}.json"), &plan_route(&config, model, *context, false)?)?;
             }
         }

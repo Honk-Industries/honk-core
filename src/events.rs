@@ -11,6 +11,7 @@
 use crate::changes::Change;
 use crate::config::{is_loopback_base_url, Billing};
 use crate::context::Context;
+use crate::helpers::{self, Assignment, Back};
 use crate::http_client::{ModelReply, ReplyStatus};
 use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thread, Why};
 use crate::money::{BillingOutcome, PicoUsd};
@@ -123,6 +124,9 @@ pub enum Event<'a> {
         id: &'a str,
         name: &'a str,
         argument: Option<String>,
+        /// Those that are sent to do parts of the work.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        helpers: Vec<Assignment>,
     },
     ToolEnd {
         id: &'a str,
@@ -131,6 +135,9 @@ pub enum Event<'a> {
         end: String,
         output: String,
         omitted_bytes: u64,
+        /// What came of each helper. What they answered is in `output`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        helpers: Vec<Back>,
     },
     /// What a command changed.
     Changed {
@@ -151,7 +158,11 @@ pub enum Event<'a> {
         commands: &'a [String],
     },
     /// What the commands before this printed is not sent any more.
-    Shortened,
+    Shortened {
+        /// Skein did it by itself, and about so many tokens of the newest output are still sent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept_tokens: Option<u64>,
+    },
     /// The provider was only busy, and is asked again after so many seconds.
     Busy {
         why: String,
@@ -245,6 +256,29 @@ fn trouble(m: &ModelReply) -> Option<Cow<'_, str>> {
         (None, None) if m.status == ReplyStatus::Completed => None,
         (None, None) => Some("the last request gave no usable reply".into()),
     }
+}
+
+/// How helpers ended, as in `2 finished, 1 failed`.
+fn ends(back: &[Back]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for b in back {
+        match counts.iter_mut().find(|c| c.0 == b.state) {
+            Some(c) => c.1 += 1,
+            None => counts.push((&b.state, 1)),
+        }
+    }
+    counts.iter().map(|(state, n)| format!("{n} {state}")).collect::<Vec<_>>().join(", ")
+}
+
+/// What one of them brought back, as text.
+fn said(b: &Back) -> String {
+    let why = b.why.as_ref().map_or(String::new(), |w| format!(": {w}"));
+    let words = match (&b.answer, &b.unfinished) {
+        (Some(a), _) => format!("{a}\n"),
+        (None, Some(u)) => format!("It had written, before it was done:\n{u}\n"),
+        _ => String::new(),
+    };
+    format!("{}, {}{why}\n{words}", b.name, b.state)
 }
 
 /// Turns records into events, one after the other.
@@ -389,15 +423,21 @@ impl Teller {
                     _ => "",
                 };
                 let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or_default();
-                let argument = Some(args[key].as_str().unwrap_or(&call.function.arguments).to_string());
-                out.push(Event::Tool { id, name: &call.function.name, argument });
+                let mut argument = Some(args[key].as_str().unwrap_or(&call.function.arguments).to_string());
+                let mut sent = Vec::new();
+                if call.function.name == helpers::NAME {
+                    sent = helpers::read(&call.function.arguments).unwrap_or_default();
+                    let names: Vec<&str> = sent.iter().map(|h| h.name.as_str()).collect();
+                    argument = Some(names.join(", ")).filter(|n| !n.is_empty()).or(argument);
+                }
+                out.push(Event::Tool { id, name: &call.function.name, argument, helpers: sent });
             }
             Record::Intent { effect: Effect::Renewal { .. }, .. } => {}
             Record::Changed { id, files, doubt, ignored, lost } => {
                 let files = files.iter().map(ChangedFile::of).collect();
                 out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored, lost });
             }
-            Record::Shortened {} => out.push(Event::Shortened),
+            Record::Shortened { kept } => out.push(Event::Shortened { kept_tokens: kept.map(|k| k.tokens) }),
             Record::Undone { files, asked, commands } => out.push(Event::Undone { files, asked, commands }),
             Record::Receipt { id, duration_ms, outcome } => {
                 self.open.retain(|o| o.0 != *id);
@@ -454,24 +494,31 @@ impl Teller {
                 let c: Value =
                     if self.brief { Value::Null } else { serde_json::from_str(&t.content).unwrap_or_default() };
                 let code = c["exit_code"].as_i64();
+                let back: Vec<Back> = serde_json::from_value(c["helpers"].clone()).unwrap_or_default();
                 let end = t
                     .error
                     .as_deref()
                     .map(|e| plain(e).to_string())
                     .or(code.map(|c| format!("exit {c}")))
                     .unwrap_or_else(|| "ok".into());
-                let output = ["output", "content"].iter().find_map(|k| c[*k].as_str()).unwrap_or_default().to_string();
+                let end = if back.is_empty() || t.error.is_some() { end } else { ends(&back) };
+                let mut output =
+                    ["output", "content"].iter().find_map(|k| c[*k].as_str()).unwrap_or_default().to_string();
+                output += &back.iter().map(said).collect::<Vec<_>>().join("\n");
                 // A command says how much was left out, a read only that it stopped.
                 let n = |k: &str| c[k].as_u64();
                 let unread = n("file_size").unwrap_or(0).saturating_sub(n("bytes_read").unwrap_or(0)).max(1);
-                let omitted_bytes = n("omitted_bytes").unwrap_or(if c["truncated"] == true { unread } else { 0 });
+                let of_helpers = back.iter().filter_map(|b| b.omitted_bytes).reduce(|a, b| a + b);
+                let omitted_bytes =
+                    n("omitted_bytes").or(of_helpers).unwrap_or(if c["truncated"] == true { unread } else { 0 });
                 out.push(Event::ToolEnd {
                     id,
                     ms,
-                    ok: t.error.is_none() && code.unwrap_or(0) == 0,
+                    ok: t.error.is_none() && code.unwrap_or(0) == 0 && back.iter().all(|b| b.state == "finished"),
                     end,
                     output,
                     omitted_bytes,
+                    helpers: back.into_iter().map(|b| Back { answer: None, unfinished: None, ..b }).collect(),
                 });
             }
             Outcome::Renewal { error: Some(e), .. } => {

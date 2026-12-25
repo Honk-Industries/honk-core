@@ -9,6 +9,7 @@
 
 use crate::exec::{homes, plain_path, PrivateFolder};
 use crate::follow::Live;
+use crate::helpers;
 use crate::http_client::{parse_tool_calls_value, ModelReply, ReplyStatus};
 use crate::interrupt::{is_cancelled, sleep, wake};
 use crate::journal::Turn;
@@ -25,7 +26,8 @@ use std::time::{Duration, Instant};
 pub const BASE_URL: &str = "https://api.anthropic.com";
 /// What `--effort` knows.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-const EXEC: &str = "mcp__skein__exec";
+/// How Claude Code calls the tools that Skein gives it.
+const OURS: &str = "mcp__skein__";
 const SIGN_IN: &str = "sign in with: skein login claude";
 /// The plans with an allowance, as Claude Code names them. Any other may be billed by use.
 const PLANS: [&str; 3] = ["Claude Pro", "Claude Max", "Claude Team"];
@@ -45,7 +47,7 @@ const PROFILE: &str = r#"(version 1)
 (allow file-write* (subpath "/dev"))"#;
 
 /// One request for each step, nothing left out, nothing on its own initiative.
-const SWITCHES: [&str; 18] = [
+const SWITCHES: [&str; 17] = [
     "CLAUDE_CODE_MAX_RETRIES=0",
     "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1",
     "CLAUDE_CODE_NO_MODEL_FALLBACK=1",
@@ -64,8 +66,6 @@ const SWITCHES: [&str; 18] = [
     // Otherwise a long result is cut, and the whole of it kept in a file.
     "MAX_MCP_OUTPUT_TOKENS=1000000",
     "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=100000",
-    // As the mark in `content`: a shorter one may not come before it.
-    "ENABLE_PROMPT_CACHING_1H=1",
 ];
 
 /// What does not depend on the conversation. `tools` are in the chat completions form.
@@ -85,6 +85,17 @@ pub fn params(model: &str, effort: Option<&str>, tools: &[Value]) -> Value {
     p
 }
 
+/// The names of the tools it is given, as it calls them.
+fn names(tools: &Value) -> Vec<String> {
+    let all = tools.as_array().into_iter().flatten();
+    all.filter_map(|t| Some(format!("{OURS}{}", t["name"].as_str()?))).collect()
+}
+
+/// How long the provider keeps the conversation. A helper is done soon.
+fn keeps(request: &Value) -> &str {
+    request["cache"].as_str().unwrap_or("1h")
+}
+
 /// Text that cannot close what it stands in. In JSON, `\/` still means `/`.
 fn inside(text: &str) -> String {
     ["user", "assistant", "result"]
@@ -94,7 +105,7 @@ fn inside(text: &str) -> String {
 
 /// The conversation as text, because Claude Code takes only messages of a user. What a turn adds
 /// comes after everything before it, so the provider's cache holds.
-pub fn content(turns: &[Turn]) -> Value {
+pub fn content(turns: &[Turn], params: &Value) -> Value {
     let words = |t: String| json!({"type": "text", "text": t});
     let mut blocks = vec![words(
         "This is the conversation so far. <user> is the person you work for. <assistant> is what \
@@ -128,7 +139,7 @@ pub fn content(turns: &[Turn]) -> Value {
         blocks.push(words("The work was interrupted here. Go on with it.".to_string()));
     }
     if let Some(last) = blocks.last_mut() {
-        last["cache_control"] = json!({"type": "ephemeral", "ttl": "1h"});
+        last["cache_control"] = json!({"type": "ephemeral", "ttl": keeps(params)});
     }
     Value::Array(blocks)
 }
@@ -205,7 +216,9 @@ impl Session {
         c.args([program.as_str(), "-p", "--input-format", "stream-json", "--output-format", "stream-json"]);
         c.args(["--verbose", "--include-partial-messages", "--no-session-persistence", "--restricted"]);
         c.args(["--setting-sources", "", "--disable-slash-commands", "--strict-mcp-config", "--tools", ""]);
-        c.args(["--allowedTools", EXEC, "--system-prompt", request["system"].as_str().unwrap_or("")]);
+        let tools = names(&request["tools"]).join(",");
+        let tools = if tools.is_empty() { format!("{OURS}exec") } else { tools };
+        c.args(["--allowedTools", &tools, "--system-prompt", request["system"].as_str().unwrap_or("")]);
         c.args(["--model", request["model"].as_str().unwrap_or("")]);
         if let Some(effort) = request["effort"].as_str() {
             c.args(["--effort", effort]);
@@ -214,6 +227,10 @@ impl Session {
         c.env_clear().env("HOME", home).env("TMPDIR", tmp).env("PATH", "/usr/bin:/bin").env("LANG", "en_US.UTF-8");
         c.envs(std::env::var_os("USER").map(|u| ("USER", u)));
         c.envs(SWITCHES.iter().filter_map(|s| s.split_once('=')));
+        if keeps(request) == "1h" {
+            // As the mark in `content`: a shorter one may not come before it.
+            c.env("ENABLE_PROMPT_CACHING_1H", "1");
+        }
         c.current_dir("/var/empty").process_group(0);
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = c.spawn().map_err(|e| format!("start Claude Code: {e}"))?;
@@ -368,7 +385,11 @@ pub fn step(
     let reply = reading.finish(read);
     // What it would refuse by itself, Skein answers: the next step then starts from the journal.
     let runs = |args: &str| serde_json::from_str(args).is_ok_and(|v: Value| v["command"].is_string());
-    let clean = reply.tool_calls.iter().all(|c| c.function.name == "exec" && runs(&c.function.arguments));
+    let clean = reply.tool_calls.iter().all(|c| match c.function.name.as_str() {
+        "exec" => runs(&c.function.arguments),
+        helpers::NAME => helpers::read(&c.function.arguments).is_ok(),
+        _ => false,
+    });
     if reply.status == ReplyStatus::Completed && !reply.tool_calls.is_empty() && clean && waits {
         *kept = Some(session);
     }
@@ -431,7 +452,7 @@ impl Reading {
                     let line = format!("data: {}\n", v["event"]);
                     live.hear(line.as_bytes());
                     self.raw += &line;
-                    self.event(&v["event"])?;
+                    self.event(&v["event"], &names(tools))?;
                 }
                 "control_request" => {
                     let call = &v["request"]["message"];
@@ -443,8 +464,12 @@ impl Reading {
                     session.waiting.insert(id.to_string(), (v["request_id"].clone(), call["id"].clone()));
                 }
                 "system" if v["subtype"] == "init" => {
-                    let own = if tools.is_array() { json!([EXEC]) } else { json!([]) };
-                    if v["tools"] != own {
+                    let mut has: Vec<&str> =
+                        v["tools"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    let mut own = names(tools);
+                    has.sort_unstable();
+                    own.sort_unstable();
+                    if !v["tools"].is_array() || has != own {
                         return Err(format!("Claude Code has other tools than Skein gave it: {}", v["tools"]));
                     }
                 }
@@ -490,7 +515,8 @@ impl Reading {
         Ok(())
     }
 
-    fn event(&mut self, e: &Value) -> Result<(), String> {
+    /// `tools`: those it was given.
+    fn event(&mut self, e: &Value, tools: &[String]) -> Result<(), String> {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let usage = if e["type"] == "message_start" { &e["message"]["usage"] } else { &e["usage"] };
         let counts = usage.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null());
@@ -507,8 +533,8 @@ impl Reading {
                 "text" | "thinking" | "redacted_thinking" => {}
                 "tool_use" => {
                     let name = text(&e["content_block"]["name"]);
-                    self.on_its_own |= name != EXEC;
-                    let name = name.strip_prefix("mcp__skein__").map_or(name.clone(), str::to_string);
+                    self.on_its_own |= !tools.contains(&name);
+                    let name = name.strip_prefix(OURS).map_or(name.clone(), str::to_string);
                     self.calls.insert(at, [text(&e["content_block"]["id"]), name, String::new()]);
                 }
                 other => return Err(format!("unsupported content {other:?}")),

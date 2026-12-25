@@ -15,7 +15,9 @@ use crate::durability::{
     ExclusiveLock,
 };
 use crate::frame::{self, Layout, Log, Tail};
-use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall, THOUGHT};
+use crate::http_client::{
+    request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall, ToolCallFunction, THOUGHT,
+};
 use crate::money::PicoUsd;
 use crate::picture::Picture;
 use crate::responses;
@@ -102,13 +104,25 @@ pub enum Record {
         asked: String,
         commands: Vec<String>,
     },
-    /// He made room: what the commands before this printed is not sent any more. It stays on record.
-    Shortened {},
+    /// Room was made: what the commands before this printed is not sent any more. It stays on record.
+    Shortened {
+        /// Skein did it by itself, as the route says or for a helper, and kept the newest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<Newest>,
+    },
     /// The work ended without an answer, and Skein was still there to say why.
     End {
         why: Why,
         detail: String,
     },
+}
+
+/// The outputs that are still sent: those after the first `after` records, about so many tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Newest {
+    pub after: u64,
+    pub tokens: u64,
 }
 
 impl Record {
@@ -125,6 +139,8 @@ pub enum Speaker {
     Owner,
     /// The question itself came through a pipe.
     Piped,
+    /// The model that sent this helper.
+    Lead,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,7 +305,7 @@ impl Thread {
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
             Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
-            Record::Changed { .. } | Record::Undone { .. } | Record::Shortened {} => {}
+            Record::Changed { .. } | Record::Undone { .. } | Record::Shortened { .. } => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -331,7 +347,7 @@ impl Thread {
 
     /// Whether a picture is still sent with each request.
     pub fn shows_pictures(&self) -> bool {
-        let new = self.records.iter().skip(last_shortened(&self.records).unwrap_or(0));
+        let new = self.records.iter().skip(last_shortened(&self.records).map_or(0, |s| s.1));
         new.into_iter().any(|r| matches!(r, Record::Say { pictures, .. } if !pictures.is_empty()))
     }
 
@@ -367,6 +383,15 @@ impl Thread {
         self.effects.get(id).is_some_and(|(_, done)| !done)
     }
 
+    /// Whether the last thing begun is a request that may cost something, and has no reply.
+    pub fn awaits_reply(&self) -> bool {
+        let last = self.records.iter().rev().find_map(|r| match r {
+            Record::Intent { id, effect } => Some((id, effect)),
+            _ => None,
+        });
+        last.is_some_and(|(id, e)| matches!(e, Effect::Model(m) if m.may_cost()) && self.is_open(id))
+    }
+
     pub fn has_effect(&self, id: &str) -> bool {
         self.effects.contains_key(id)
     }
@@ -388,6 +413,19 @@ impl Thread {
             Record::Intent { id, effect: Effect::Tool(_) } if self.is_open(id) => Some((id.clone(), *at)),
             _ => None,
         })
+    }
+
+    /// What the last call that has no result asks for, and when it was begun.
+    pub fn open_call(&self) -> Option<(&ToolCallFunction, Option<u64>)> {
+        self.records.iter().zip(&self.times).rev().find_map(|(r, at)| match r {
+            Record::Intent { id, effect: Effect::Tool(call) } if self.is_open(id) => Some((&call.function, *at)),
+            _ => None,
+        })
+    }
+
+    /// When the last thing happened of which that is on record.
+    pub fn last_time(&self) -> Option<u64> {
+        self.times.iter().rev().find_map(|at| *at)
     }
 
     /// Whether the latest model call was sent, or may have been, without giving a usable reply.
@@ -470,14 +508,16 @@ fn tool_answer(after: &[Record], call_id: &str) -> (Option<usize>, String) {
 }
 
 /// A result without what the command printed, or nothing if that would save little. How it ended stays.
-pub fn shortened(content: &str) -> Option<String> {
+/// `by_him`: he left it out, and not Skein by itself.
+pub fn shortened(content: &str, by_him: bool) -> Option<String> {
     let mut v: Value = serde_json::from_str(content).ok()?;
     let output = v["output"].as_str().filter(|o| o.len() > 300)?;
     let more = v["omitted_bytes"].as_u64().map_or(String::new(), |n| format!(", and {n} bytes you never saw"));
     v["output"] = json!(format!(
-        "[from Skein: {} lines, {} bytes{more}. The user has left them out to make room. Read again what you need]",
+        "[from Skein: {} lines, {} bytes{more}. {} left them out to make room. Read again what you need]",
         output.lines().count(),
-        output.len()
+        output.len(),
+        if by_him { "The user has" } else { "Skein has" }
     ));
     // It counted what was missing in the middle of that.
     v.as_object_mut()?.remove("omitted_bytes");
@@ -493,25 +533,60 @@ pub enum Turn<'a> {
     Answer(&'a ToolCall, String),
 }
 
-fn last_shortened(records: &[Record]) -> Option<usize> {
-    records.iter().rposition(|r| matches!(r, Record::Shortened {}))
+/// Where room was made last, before which record outputs are left out since, and whether he did it.
+fn last_shortened(records: &[Record]) -> Option<(usize, usize, bool)> {
+    records.iter().enumerate().rev().find_map(|(i, r)| match r {
+        Record::Shortened { kept: None } => Some((i, i, true)),
+        Record::Shortened { kept: Some(k) } => Some((i, usize::try_from(k.after).map_or(i, |a| a.min(i)), false)),
+        _ => None,
+    })
+}
+
+/// The newest outputs that take no more than `room` tokens by their length, if older ones are left
+/// to leave out. What came after its last reply is always kept, or the model would never see it.
+pub fn newest(records: &[Record], room: u64) -> Option<Newest> {
+    let before = last_shortened(records).map_or(0, |s| s.1);
+    let saves = |r: &Record| match r {
+        Record::Receipt { outcome: Outcome::Tool(t), .. } => {
+            shortened(&t.content, false).map(|s| t.content.len().saturating_sub(s.len()) as u64 / 4)
+        }
+        _ => None,
+    };
+    let replied = |r: &Record| matches!(r, Record::Receipt { outcome: Outcome::Model(_), .. });
+    let seen = records.iter().rposition(replied).unwrap_or(0);
+    let mut kept: Option<Newest> = None;
+    for (i, r) in records.iter().enumerate().skip(before).rev() {
+        let Some(n) = saves(r) else { continue };
+        match &mut kept {
+            None => kept = Some(Newest { after: i as u64, tokens: n }),
+            Some(k) if i > seen || k.tokens + n <= room => *k = Newest { after: i as u64, tokens: k.tokens + n },
+            Some(_) => return kept,
+        }
+    }
+    None
 }
 
 fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let mut out = Vec::new();
-    let short = last_shortened(records).unwrap_or(0);
+    let (short, by_him) = last_shortened(records).map_or((0, true), |s| (s.1, s.2));
     for (i, r) in records.iter().enumerate() {
         match r {
-            Record::Say { text, piped, pictures, .. } => {
+            Record::Say { text, by, piped, pictures, .. } => {
                 let mut words = Cow::Borrowed(text.as_str());
-                if let Some(p) = piped {
+                match piped {
+                    // It says itself which part is whose.
+                    Some(p) if *by == Some(Speaker::Lead) => words.to_mut().push_str(&format!("\n\n{p}")),
                     // It cannot end itself and go on in the owner's name.
-                    words.to_mut().push_str(&format!("\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/")));
+                    Some(p) => {
+                        words.to_mut().push_str(&format!("\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/")));
+                    }
+                    None => {}
                 }
                 if i < short && !pictures.is_empty() {
                     let names: Vec<&str> = pictures.iter().map(|p| p.name.as_str()).collect();
                     words.to_mut().push_str(&format!(
-                        "\n\n[from Skein: the user has left out the pictures that were here, to make room: {}]",
+                        "\n\n[from Skein: {} left out the pictures that were here, to make room: {}]",
+                        if by_him { "the user has" } else { "Skein has" },
                         names.join(", ")
                     ));
                 }
@@ -536,7 +611,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 out.extend(answers.map(|c| {
                     let (at, whole) = tool_answer(&records[i + 1..], &c.id);
                     let is_out = at.is_some_and(|at| i + 1 + at < short);
-                    Turn::Answer(c, if is_out { shortened(&whole).unwrap_or(whole) } else { whole })
+                    Turn::Answer(c, if is_out { shortened(&whole, by_him).unwrap_or(whole) } else { whole })
                 }));
             }
             _ => {}
@@ -568,7 +643,8 @@ pub fn render(base_url: &str, system: Option<&str>, params: &Value, records: &[R
     // model wrote.
     let owed = host(base_url) == "api.deepseek.com";
     let changed = turns.iter().rposition(|t| matches!(t, Turn::Reply(_, Some(r)) if bound && of_model(r) && !fits(r)));
-    let short = last_shortened(records).filter(|_| bound).and_then(|s| self::turns(&records[..s]).len().checked_sub(1));
+    let short =
+        last_shortened(records).filter(|_| bound).and_then(|s| self::turns(&records[..s.0]).len().checked_sub(1));
     let changed = changed.max(short);
     let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
     let turns = turns.into_iter().enumerate().map(|(i, turn)| match turn {
@@ -610,7 +686,7 @@ pub fn request(
         Api::ClaudeCode => {
             let mut handed = params.clone();
             handed["system"] = json!(system.unwrap_or_default());
-            request_body(&handed, "content", claude_code::content(&turns(records)))
+            request_body(&handed, "content", claude_code::content(&turns(records), params))
         }
         Api::Responses => {
             let input = responses::input(system, &params["model"], &turns(records));
@@ -872,6 +948,17 @@ impl Journal {
             let _ = fs::rename(to, dir);
             format!("write anchor: {e}")
         })
+    }
+
+    /// The same for a thread in a folder that was given another name.
+    pub fn followed(&self, to: &Path) -> Result<(), String> {
+        let (Some((anchor, _)), Some(to)) = (&self.anchor, to.to_str()) else {
+            return Err("only a stored thread with an anchor can be moved".to_string());
+        };
+        let bad = |e: std::io::Error| format!("write anchor: {e}");
+        let claim = anchor.with_extension(random_hex()?);
+        fs::write(&claim, format!("{}\n{to}", self.thread.shas.last().map_or("", |s| s))).map_err(bad)?;
+        fs::rename(&claim, anchor).map_err(bad)
     }
 
     /// Copy a thread's records into a new thread with an identity of its own. `role`: another one than

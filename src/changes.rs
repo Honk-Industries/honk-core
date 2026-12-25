@@ -14,7 +14,7 @@ use crate::durability::{durable_sync_dir, random_hex, sha256_hex, stage_blob, ve
 use crate::exec::{is_hidden, End, View, PATH};
 use crate::http_client::ReplyStatus;
 use crate::interrupt::is_cancelled;
-use crate::journal::{Journal, Outcome, Record};
+use crate::journal::{Journal, Outcome, Record, Speaker};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -199,6 +199,7 @@ fn reader(folders: &[String]) -> Result<View, String> {
         max_output_bytes: 256 << 20,
         resolved: true,
         keys: Vec::new(),
+        held: false,
     };
     View::open(&cfg, None)
 }
@@ -545,7 +546,8 @@ pub fn around<T>(
     if view.writes().is_empty() {
         return Ok((run().0, None));
     }
-    let _held = match hold(view.writes(), Some(Instant::now() + wall))? {
+    let turn = if view.held() { Ok(Some(Vec::new())) } else { hold(view.writes(), Some(Instant::now() + wall)) };
+    let _held = match turn? {
         Some(held) => held,
         // It sees that itself, and does not run.
         None if is_cancelled() => return Ok((run().0, None)),
@@ -617,6 +619,8 @@ pub fn recover(j: &mut Journal) -> Result<(), String> {
 pub struct Work {
     /// The first words of what he had asked for.
     pub asked: String,
+    /// It was not he who asked, but the thread that sent this helper.
+    pub for_lead: bool,
     /// Those of its commands that changed something.
     pub commands: Vec<String>,
     /// Each file once, from first to last.
@@ -655,6 +659,7 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
     #[derive(Default)]
     struct Turn<'a> {
         asked: &'a str,
+        for_lead: bool,
         commands: Vec<String>,
         files: BTreeMap<&'a str, Change>,
         doubt: Option<String>,
@@ -672,8 +677,8 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
                 answered = m.status == ReplyStatus::Completed && m.tool_calls.is_empty();
             }
             // What he says while it works belongs to the same turn.
-            Record::Say { note, text, .. } if note.is_none() || answered => {
-                turns.push(Turn { asked: text, ..Turn::default() });
+            Record::Say { note, text, by, .. } if note.is_none() || answered => {
+                turns.push(Turn { asked: text, for_lead: *by == Some(Speaker::Lead), ..Turn::default() });
             }
             Record::Terms(t) => writes = &t.writes,
             Record::Changed { id, files, doubt, ignored, lost } => {
@@ -721,6 +726,7 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
     let is_undone = left.is_none();
     left.or(undone).map(|t| Work {
         asked: first_words(t.asked),
+        for_lead: t.for_lead,
         commands: t.commands,
         files: t.files.into_values().collect(),
         doubt: t.doubt,
@@ -789,6 +795,8 @@ impl Work {
     }
 }
 
+pub const FOR_LEAD: &str = "what a helper changed for the thread that sent it is undone with that thread";
+
 /// Bring back the files as they were before the last turn that changed any. None is touched unless all
 /// are as that turn left them, and it is known that nobody else had a hand in them. Broken off, it can
 /// simply be done again: what is back already counts as done. So it is on record once all is.
@@ -799,6 +807,10 @@ pub fn undo(j: &mut Journal) -> Result<(Work, Vec<String>), String> {
     let folder = j.thread().terms().map_or(PathBuf::new(), |t| PathBuf::from(&t.folder));
     let work = last(&j.thread().records, &folder).filter(|w| !w.undone);
     let work = work.ok_or("no change of this thread is left to undo")?;
+    if work.for_lead {
+        // They are on record there too, and that model has to be told.
+        return Err(FOR_LEAD.into());
+    }
     let refuse = |why: String| Err(format!("nothing was undone: {why}"));
     let Some(_held) = hold(&work.writes, None)? else {
         return refuse("another thread is changing files in this folder. Try again when its command is done".into());

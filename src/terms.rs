@@ -71,7 +71,26 @@ pub struct Wish<'a> {
     pub effort: Option<&'a str>,
     /// Go on in another folder, with the role as it is now.
     pub here: bool,
+    /// The thread is a helper's.
+    pub helper: Option<Helper>,
 }
+
+/// What a helper may do with the files that whoever sent it can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    Reads,
+    /// Also change those that the role may change.
+    Changes,
+}
+
+/// What a helper is told after the words of its role.
+const HELPER: &str = "You are a helper. Another model, the lead, sent you this task and waits for you. Only your last \
+    message goes back to it, not what you read or ran: put the result there, with the evidence for it, as file and \
+    line or as a command and what it showed. Say what you could not check. Do the task and nothing beside it; if it \
+    cannot be done as it stands, say why. Nobody is there to answer questions.";
+const READS: &str = "You can read files here, not change them.";
+const CHANGES: &str =
+    "You may change files here, and nobody else does while you work. Say at the end which you changed.";
 
 /// The settings for a run, and what the thread goes by from now on.
 #[derive(Debug, Clone)]
@@ -110,8 +129,24 @@ fn resolved(folder: &Path) -> Result<String, String> {
 
 /// The settings of a role, with the folders commands may read as they really are now. The view
 /// refuses to open if one of them leads elsewhere by then.
-fn settled(config: &Path, role: &str, route: Option<&str>, here: &str) -> Result<(SkeinConfig, String), String> {
+fn settled(
+    config: &Path,
+    role: &str,
+    route: Option<&str>,
+    here: &str,
+    helper: Option<Helper>,
+) -> Result<(SkeinConfig, String), String> {
     let (mut cfg, route) = settings(config, role, route, Path::new(here))?;
+    if let Some(may) = helper {
+        // It sends no helpers of its own.
+        (cfg.helper, cfg.helpers) = (true, Vec::new());
+        if let Some(view) = cfg.view.as_mut().filter(|_| may == Helper::Reads) {
+            view.write.clear();
+        }
+        let more = if may == Helper::Reads { READS } else { CHANGES };
+        let own = cfg.system_prompt.iter().map(|p| format!("{p}\n\n")).collect::<String>();
+        cfg.system_prompt = Some(format!("{own}{HELPER} {more}"));
+    }
     if let Some(view) = &mut cfg.view {
         for folder in view.read.iter_mut().chain(&mut view.write) {
             *folder = resolved(Path::new(folder))?;
@@ -135,7 +170,7 @@ impl Terms {
     /// For a thread that begins in `here`.
     pub fn first(config: &Path, role: &str, wish: Wish, here: &Path) -> Result<Settled, String> {
         let folder = resolved(here)?;
-        let (mut cfg, route) = settled(config, role, wish.route, &folder)?;
+        let (mut cfg, route) = settled(config, role, wish.route, &folder, wish.helper)?;
         let effort = wish.effort.filter(|e| *e != UNPINNED);
         pin(&mut cfg, &route, effort)?;
         let mut terms = Self::of(&cfg, folder, route);
@@ -188,7 +223,7 @@ impl Terms {
             ));
         }
         let route = wish.route.unwrap_or(&old.route.name);
-        let (mut cfg, route) = settled(config, role, Some(route), &old.folder)?;
+        let (mut cfg, route) = settled(config, role, Some(route), &old.folder, wish.helper)?;
         let effort = effort.filter(|e| *e != UNPINNED);
         pin(&mut cfg, &route, effort).map_err(|e| match wish.effort {
             None => format!("{e}, which this thread is pinned to: choose another, or {UNPINNED}, with -e"),

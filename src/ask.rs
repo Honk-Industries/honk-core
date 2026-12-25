@@ -16,6 +16,7 @@ use skein::events::{plain, Reason, Teller};
 use skein::exec::View;
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
+use skein::helpers::{self, Errand};
 use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record, Speaker, Thread, Watch, Why};
 use skein::money::BillingOutcome;
@@ -24,7 +25,7 @@ use skein::notes::{self, Note};
 use skein::picture::{Picture, TOKENS};
 use skein::role::{self, check_name, short};
 use skein::spend::Spend;
-use skein::terms::{pin, Route, Settled, Terms, Wish, UNPINNED};
+use skein::terms::{pin, Helper, Route, Settled, Terms, Wish, UNPINNED};
 use std::cell::{OnceCell, RefCell};
 use std::fmt;
 use std::fs::DirBuilder;
@@ -113,6 +114,8 @@ struct Order {
     detach: bool,
     /// Who has not seen the thread, and what the price is now, as the application showed it to him.
     told: Vec<String>,
+    /// Another model sent it, and waits.
+    errand: Option<Errand>,
 }
 
 /// Where the work happens and what it goes by.
@@ -150,7 +153,10 @@ fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut
 /// short is removed from an old one.
 fn plan(order: &Order) -> Result<Plan, Fail> {
-    let wish = Wish { route: order.route.as_deref(), effort: order.effort.as_deref(), here: order.moves };
+    let errand = order.errand.as_ref();
+    let may = |changes| if changes { Helper::Changes } else { Helper::Reads };
+    let helper = errand.map(|e| may(e.changes));
+    let wish = Wish { route: order.route.as_deref(), effort: order.effort.as_deref(), here: order.moves, helper };
     let config = home()?.join(".config/skein");
     let say = order.say.as_deref().map(|text| (text, order.piped.as_deref(), order.pictures.as_slice()));
     let Some(name) = &order.thread else {
@@ -168,6 +174,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
             }
         })?;
         let place = match (&order.name, order.after) {
+            _ if errand.is_some() => helper_place(errand)?,
             (Some(name), after) => named_thread(role, name, after.is_some())?,
             (None, _) => fresh_thread(role, &slug(order.say.as_deref().unwrap_or(""), 24))?,
         };
@@ -205,6 +212,10 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         Some(after) => t.has_taken(after, say).map_err(refused)?,
         None => false,
     };
+    // One that was sent to do a part stays what it was, whoever speaks to it.
+    let changes = t.terms().is_some_and(|t| !t.writes.is_empty());
+    let helper = helpers::lead(&place.dir).map(|_| may(changes));
+    let wish = Wish { helper, ..wish };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(refused)?;
     let stranger = stranger(&t, &settled.terms.route);
     let dearer = new_price(&t, &settled.cfg.route);
@@ -299,6 +310,16 @@ fn make_folder(role: &str, name: &str) -> Result<(Place, bool), Fail> {
     Ok((Place { role: role.to_string(), name: name.to_string(), dir, path: None }, new))
 }
 
+/// In the folder of whoever sends it.
+fn helper_place(errand: Option<&Errand>) -> Result<Place, Fail> {
+    let e = errand.ok_or("nobody sent this helper")?;
+    check_name("name", &e.name)?;
+    let dir = helpers::place(&e.lead, &e.name);
+    let made = DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+    made.map_err(|e| format!("create {}: {e}", dir.display()))?;
+    Ok(Place { role: e.role.clone(), name: helpers::called(&dir), dir, path: None })
+}
+
 /// By the name he gave. `again`: the application may be asking the same once more, and then the
 /// thread is there already.
 fn named_thread(role: &str, name: &str, again: bool) -> Result<Place, Fail> {
@@ -379,12 +400,21 @@ fn next_question(place: &Place, live: &OnceCell<Arc<File>>) -> Result<bool, Fail
 
 /// From one question to its answer. `false`: this very request was carried out before.
 fn turn(
-    p: Plan,
+    mut p: Plan,
     order: &Order,
     live: &OnceCell<Arc<File>>,
     mut hear: impl FnMut(&Record) + 'static,
     ready: impl FnOnce() + 'static,
 ) -> Result<bool, Fail> {
+    if let Some(e) = &order.errand {
+        // What the one that sent it has left is all it gets.
+        let limits = p.settled.cfg.limits.get_or_insert_default();
+        limits.max_requests = limits.max_requests.min(e.requests);
+        limits.max_wall_seconds = limits.max_wall_seconds.min(e.seconds);
+        if let Some(view) = &mut p.settled.cfg.view {
+            view.held = true;
+        }
+    }
     let Place { role, dir, .. } = &p.place;
     let go = order.say.as_deref().map_or(Go::Resend, Go::Say);
     let began = Rc::new(RefCell::new(Some(ready)));
@@ -554,7 +584,7 @@ impl Listener for Window {
 
 /// The command that goes on with a thread as it stands, if one does without words of his.
 pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<String> {
-    let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_) | Record::Shortened {}));
+    let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_) | Record::Shortened { .. }));
     let at_the_line = matches!(last, Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
     if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }))
         || (t.next() == Next::Wait && notes::waiting(&place.dir, Some(t)).is_empty())
@@ -576,11 +606,12 @@ pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<
         return Some(format!("skein shorten {}", place.typed()));
     }
     // Without the flag the engine would refuse (`Spend::may_go_on`).
-    let flag = if t.terms()?.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) {
-        " --accept-unknown-cost"
-    } else {
-        ""
-    };
+    let flag =
+        if t.terms()?.route.spends_money() && Spend::of_all(t, &place.dir).is_ok_and(|s| s.estimate() == Ok(None)) {
+            " --accept-unknown-cost"
+        } else {
+            ""
+        };
     Some(format!("skein retry{flag} {}", place.typed()))
 }
 
@@ -759,6 +790,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
                 .iter()
                 .any(|w| w.after == Some(n) && same(&w.text, &w.piped, &w.pictures))
     });
+    let mut left = None;
     if !again {
         let (text, piped, pictures) = (text.clone(), order.piped.clone(), order.pictures.clone());
         let words = Note { id: String::new(), text, later, by: order.by, piped, pictures, after: order.after };
@@ -767,6 +799,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         if !follow::reads_notes(&place.dir) && notes::take_back(&place.dir, &id)? {
             return Ok(None);
         }
+        left = Some(id);
     }
     if order.detach || !follow::POSSIBLE {
         return say(&format!("{}\n", place.called()?)).map(|()| Some(0)).map_err(Fail::from);
@@ -774,9 +807,15 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
     let when = if later { "when it is done" } else { "before its next step" };
     note(&format!("{} is at work and reads this {when}", place.name));
     install_signal_handlers();
-    let mut window = Window { voice: Voice::new(None), dir: place.dir.clone(), asked: false };
+    let mut window = Window { voice: Voice::new(None, &place.name), dir: place.dir.clone(), asked: false };
     follow::follow(&place.dir, t.records.len() as u64, true, &mut window)?;
-    window.voice.ending.as_ref().map_or(Ok(0), |e| ended(&place, e)).map(Some)
+    let code = window.voice.ending.as_ref().map_or(Ok(0), |e| ended(&place, e))?;
+    // A helper answers whoever sent it, and begins with nothing new after that.
+    if notes::waiting(&place.dir, None).iter().any(|w| Some(&w.id) == left.as_ref()) {
+        let hint = format!("skein retry {}", place.typed());
+        return Err(Fail::failed("it was done before it read this; your words wait").hint(hint));
+    }
+    Ok(Some(code))
 }
 
 /// Take back what nobody has read yet, the last of it first, and print it with what was piped along.
@@ -802,6 +841,47 @@ pub fn unsend(g: &Given) -> Result<i32, Fail> {
     }
 }
 
+/// The process of a helper. Whoever sent it reads on record what came of it, and here only why it
+/// did not begin. It ends with whoever sent it.
+pub fn help() -> Result<i32, Fail> {
+    install_signal_handlers();
+    let mut raw = Vec::new();
+    std::io::stdin().read_to_end(&mut raw).map_err(|e| format!("standard input: {e}"))?;
+    let errand: Errand = serde_json::from_slice(&raw).map_err(|_| "only Skein starts a helper")?;
+    follow::end_with(errand.pid)?;
+    let (lead, _) = journal::read(&errand.lead)?;
+    let sender = lead.terms().ok_or("whoever sent this helper does not say what it may read")?;
+    let dir = helpers::place(&errand.lead, &errand.name);
+    let is_new = !dir.join(journal::FILE).is_file();
+    let order = Order {
+        thread: (!is_new).then(|| format!("{}:{}", errand.role, helpers::called(&dir))),
+        role: Some(errand.role.clone()),
+        route: errand.route.clone(),
+        effort: errand.effort.clone(),
+        folder: PathBuf::from(&sender.folder),
+        say: Some(errand.task.clone()),
+        by: Some(Speaker::Lead),
+        piped: errand.given.clone(),
+        accept_unknown_cost: errand.accept_unknown_cost,
+        errand: Some(errand),
+        ..Order::default()
+    };
+    let p = plan(&order)?;
+    // It never reaches further than whoever sent it, whatever the files say by now.
+    let own = &p.settled.terms;
+    if own.reads.iter().any(|r| !sender.reads.contains(r)) || own.writes.iter().any(|w| !sender.writes.contains(w)) {
+        return Err("the role reaches further now than the thread that sends this helper".into());
+    }
+    if let Some(who) = &p.stranger {
+        return Err(format!("{who} has not seen what this helper did; nothing was sent").into());
+    }
+    if let Some(what) = &p.dearer {
+        return Err(format!("{what}; nothing was sent, and only the user can go on with this helper").into());
+    }
+    // What he left for later stays there: it would keep whoever waits for this answer, and take its place.
+    turn(p, &order, &OnceCell::new(), |_| {}, || {}).map(|_| 0)
+}
+
 pub fn retry(g: &Given) -> Result<i32, Fail> {
     begin(&Order { thread: Some(g.operands[0].clone()), ..order(g)? })
 }
@@ -820,7 +900,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
     context.add(order.say.as_ref().map_or(0, String::len) + order.piped.as_ref().map_or(0, String::len));
     context.estimated += order.pictures.len() as u64 * TOKENS;
     let limit = settled.cfg.route.context_tokens;
-    let mut voice = Voice::new(limit);
+    let mut voice = Voice::new(limit, &place.name);
     voice.holds(context);
     let say_header = {
         let place = place.clone();
@@ -884,8 +964,10 @@ fn begin(order: &Order) -> Result<i32, Fail> {
 
     // Nothing to add up if nothing was begun.
     if let Ok((t, _)) = journal::read(&place.dir) {
-        let spend = Spend::of(&t).ok();
-        if let Some(line) = voice.footer(Some(&settled.terms), spend, began.elapsed().as_secs_f32()) {
+        let spend = Spend::of_all(&t, &place.dir).ok();
+        // What it cost is its own and that of its helpers. The line is for the lead as well.
+        let own = if helpers::lead(&place.dir).is_some() { Spend::of(&t).ok() } else { spend };
+        if let Some(line) = voice.footer(Some(&settled.terms), own, began.elapsed().as_secs_f32()) {
             note(&line);
         }
         if let (Some(s), true) = (spend, settled.cfg.spends_money()) {
@@ -899,6 +981,27 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         Some(error) if done.is_ok() => Err(Fail::failed(error)),
         _ => done,
     }
+}
+
+/// In another role it reaches no further than it did, nor than that role.
+fn fork_helper(from: &Path, to: &Path, role: Option<&str>) -> Result<(), String> {
+    let new = match role {
+        None => None,
+        Some(role) => {
+            let (t, _) = journal::read(from)?;
+            let old = t.terms().ok_or("it does not say what it may read")?;
+            let config = home()?.join(".config/skein");
+            let routes = role::routes(&config, role)?;
+            let route = if routes.contains(&old.route.name) { Some(&old.route.name) } else { routes.first() };
+            let helper = Some(if old.writes.is_empty() { Helper::Reads } else { Helper::Changes });
+            let wish = Wish { route: route.map(String::as_str), here: true, helper, ..Wish::default() };
+            Some((role, Terms::next(Some(old), &config, role, wish, Path::new(&old.folder))?.terms))
+        }
+    };
+    DirBuilder::new().recursive(true).mode(0o700).create(to).map_err(|e| e.to_string())?;
+    Journal::fork(from, to, new).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(to);
+    })
 }
 
 pub fn fork(g: &Given) -> Result<i32, Fail> {
@@ -947,14 +1050,22 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
         }
         None => None,
     };
+    let new_role = other.as_ref().map(|o| o.0);
     let to = fresh_thread(
-        other.as_ref().map_or(role, |o| o.0),
+        new_role.unwrap_or(role),
         &if check_name("name", &from.name).is_ok() { from.name.clone() } else { slug(&from.name, 24) },
     )?;
     Journal::fork(&from.dir, &to.dir, other).inspect_err(|_| {
         // It was not there before, and nobody has seen it.
         let _ = std::fs::remove_dir_all(&to.dir);
     })?;
+    // Its helpers go along: the copy speaks of them, and what they cost counts for its stop line.
+    for dir in helpers::of(&from.dir).iter().filter(|d| d.join(journal::FILE).is_file()) {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        if let Err(e) = fork_helper(dir, &helpers::place(&to.dir, &name), new_role) {
+            note(&format!("  helper {name} stays behind, and what it cost: {}", one_line(&e)));
+        }
+    }
     say(&format!("{}\n", clean(&to.name)))?;
     Ok(0)
 }
@@ -1112,6 +1223,9 @@ pub fn take(place: &Place) -> Result<(Arc<File>, Journal), Fail> {
 pub fn name(g: &Given) -> Result<i32, Fail> {
     let (place, new) = (desk::find(&g.operands[0])?, &g.operands[1]);
     check_name("name", new)?;
+    if helpers::lead(&place.dir).is_some() {
+        return Err("a helper keeps the name that whoever sent it knows it by".into());
+    }
     if place.path.is_some() || place.role.is_empty() {
         return Err(
             Fail::from("this thread is not where Skein keeps threads").hint(format!("skein fork {}", place.typed()))
@@ -1124,6 +1238,19 @@ pub fn name(g: &Given) -> Result<i32, Fail> {
         return Err(taken_name(new));
     }
     let (_held, j) = take(&place)?;
-    j.rename(&place.dir.with_file_name(new)).map_err(Fail::failed)?;
+    let to = place.dir.with_file_name(new);
+    // Its helpers lie in its folder, so they go along. Each is held, so that none is at work.
+    let its = helpers::of(&place.dir).into_iter().map(|dir| {
+        let name = helpers::called(&dir);
+        let held = take(&Place { role: place.role.clone(), name, dir: dir.clone(), path: None })?;
+        Ok((dir, held))
+    });
+    let its = its.collect::<Result<Vec<_>, Fail>>()?;
+    j.rename(&to).map_err(Fail::failed)?;
+    let to = to.canonicalize().map_err(|e| Fail::failed(e.to_string()))?;
+    for (dir, (_held, j)) in its {
+        j.followed(&helpers::place(&to, &dir.file_name().unwrap_or_default().to_string_lossy()))
+            .map_err(Fail::failed)?;
+    }
     Ok(0)
 }

@@ -18,13 +18,17 @@ SKEIN = BIN + "/skein"
 
 class Model(http.server.BaseHTTPRequestHandler):
     """Answers with the next of `replies`: a text, or a command it wants to run. Of a pair, the first
-    is written at once and the second when `hold` is set."""
-    replies, asked, hold, bodies, wrote, cache = [], 0, threading.Event(), [], 0, {}
+    is written at once and the second when `hold` is set. Whoever begins with a task named in `to` has
+    replies of its own, as several ask at once."""
+    replies, asked, hold, bodies, wrote, cache, to = [], 0, threading.Event(), [], 0, {}, {}
 
     def do_POST(self):
-        Model.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Model.bodies.append(body)
+        self.model = body["model"] if Model.to or body["model"] == "paid-mock" else "mock"
         Model.asked += 1
-        say = Model.replies.pop(0)
+        first = next((m["content"] for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], str)), "")
+        say = Model.to.get(first, Model.replies).pop(0)
         first = ""
         if isinstance(say, tuple):
             first, say = say
@@ -42,9 +46,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        call = {"index": 0, "id": f"c{Model.asked}", "type": "function", "function": {"name": "exec", "arguments": json.dumps(say)}}
+        call = {"index": 0, "id": f"c{Model.asked}", "type": "function", "function": {"name": "delegate" if "helpers" in say else "exec", "arguments": json.dumps(say)}}
         parts = [{"tool_calls": [call]}] if isinstance(say, dict) else [{"content": first}, {"content": say}] if first else [{"content": say}]
         usage = {"prompt_tokens": 1200, "completion_tokens": 34, "total_tokens": 1234, "prompt_tokens_details": Model.cache}
+        if self.model == "paid-mock":
+            usage["cost"] = Model.cost
         try:
             for i, d in enumerate(parts):
                 if i:
@@ -57,7 +63,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             pass
 
     def piece(self, v):
-        self.wfile.write(b"data: " + json.dumps({"model": "mock", **v}).encode() + b"\n\n")
+        self.wfile.write(b"data: " + json.dumps({"model": self.model, **v}).encode() + b"\n\n")
         self.wfile.flush()
 
     def log_message(self, *a):
@@ -159,6 +165,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}/v1"
     many(url)
+    helping(url)
     h = Home(url)
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
 
@@ -612,6 +619,108 @@ def main():
     shutil.rmtree(h.dir)
 
 
+def helping(url):
+    """A model that sends others, and what he sees of them while they work and after."""
+    h = Home(url)
+    json.dump({"base_url": url, "model": "small-mock", "billing": "local", "stream": True, "good_for": "looking things up"}, open(h.dir + "/.config/skein/routes/small.json", "w"))
+    json.dump({"routes": ["mock", "small"], "system_prompt": "Be brief.", "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/look.json", "w"))
+    open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
+    Model.hold.clear()
+    Model.to = {
+        "Find step five.": [{"command": "grep -n step_5 lib/a.rs"}, ("It is ", "at `lib/a.rs:5`, says quaggafinch.")],
+        "Count the steps.": [("Thirty", ", I think.")],
+        "Read the moon.": ["FAIL"],
+    }
+    sent = [{"name": "finder", "task": "Find step five.", "model": "small"}, {"name": "counter", "task": "Count the steps."}, {"name": "moon", "task": "Read the moon."}]
+    Model.replies[:] = [{"helpers": sent}, "Step five is at `lib/a.rs:5`, and the moon cannot be read."]
+    t = Window(h, 100, 40, desk=False)
+    t.type("Where is step five, and how many are there?")
+    t.key("Enter")
+    ok("each helper has a row while it works", t.until(r"finder +writing +small-mock.*\n.*counter +writing +mock.*\n.*moon +failed") and "waiting for 2 helpers" in t.screen(), t.screen())
+    show(t, "live")
+    t.type("/helpers")
+    t.key("Enter", wait=0.3)
+    s = t.screen()
+    ok("/helpers says what each was told and how it stands", "Count the steps." in s and s.count("moon  ") == 1 and re.search(r"finder  working", s) and re.search(r"moon  failed", s), s)
+    show(t, "page")
+    t.key("Enter", wait=0.4)
+    s = t.screen()
+    ok("Enter opens one, with what it did and is writing", "> Find step five." in s and "grep -n step_5" in s and "It is" in s, s)
+    show(t, "one")
+    t.key("Left", "Left", wait=0.4)
+    ok("← leads back to the one that sent it, which is still followed", "waiting for 2 helpers" in t.screen(), t.screen())
+    t.type("/stop counter")
+    ok("one can be stopped alone", "Enter, or Ctrl-C again, stops" in t.flat(), t.screen())
+    t.key("Enter")
+    ok("and the others go on", t.until(r"counter +stopped") and "waiting for 1 helper" in t.screen(), t.screen())
+    Model.hold.set()
+    ok("the answer comes when the last one is done", t.until("the moon cannot be read"), t.screen())
+    s = t.history()
+    ok("what came of each stays in the record", re.search(r"sent +3 helpers", s) and re.search(r"● finder +small-mock · 2 requests", s) and re.search(r"– counter +stopped: the user stopped it", s) and re.search(r"× moon +failed: ", s), s)
+    show(t, "done")
+    t.key("Right", wait=0.3)
+    for _ in range(8):
+        if re.search(r"Enter opens [\w-]+/finder", t.screen()):
+            break
+        t.key("Up", wait=0.05)
+    show(t, "turn")
+    t.key("Enter", wait=0.4)
+    ok("and its name leads to it", "says quaggafinch" in t.screen() and "Say something to finder" in t.screen(), t.screen())
+    Model.to["Find step five."].append("Sure.")
+    t.type("Are you sure?")
+    t.key("Enter")
+    ok("he can go on with a helper himself", t.until(r"% Are you sure\?") and t.until(r"  Sure\."), t.screen())
+    ok("and it still cannot send anybody", "delegate" not in json.dumps(Model.bodies[-1]["tools"]), Model.bodies[-1]["tools"])
+    t.key("Escape")
+    t.type("/list")
+    t.key("Enter", wait=0.4)
+    ok("the list has the one that he asked, and says that it had helpers", "3 helpers" in t.screen() and "/finder" not in t.screen(), t.screen())
+    show(t, "list")
+    t.type("/search quaggafinch")
+    ok("what a helper said is found", t.until(r"Enter opens [\w-]+/finder", 5), t.screen())
+    t.key("C-u")
+    t.close()
+    Model.to = {}
+    lead = os.listdir(h.state + "/threads/look")[0]
+    # Two that cost something, looked at by somebody who was not there.
+    json.dump({"base_url": url, "model": "paid-mock", "billing": "metered", "stream": True}, open(h.dir + "/.config/skein/routes/paid.json", "w"))
+    json.dump({"routes": ["mock", "paid"], "helpers": ["paid"], "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/paid.json", "w"))
+    Model.cost = 0.25
+    out = h.ask("-r", "paid", "-n", "dear", "Send two.", replies=[{"helpers": [{"name": n, "task": f"Look at {n}.", "model": "paid"} for n in ("one", "two")]}, "One.", "Two.", "Both are done."])
+    del Model.cost
+    ok("what helpers cost is in the shell's sum", out[1] == 0 and "this thread cost $0.50" in out[3], out)
+    ok("also afterwards", h.run("show", "dear")[1].rstrip().endswith("Cost: $0.50, with its helpers"), h.run("show", "dear"))
+    t = Window(h, 100, 34)
+    t.type("/show dear")
+    t.key("Enter", wait=0.4)
+    ok("and in the application's, whoever looks first", re.search(r"on this computer +\$0\.50", t.screen()), t.screen())
+    t.type("/helpers")
+    t.key("Enter", wait=0.3)
+    ok("for each of them", len(re.findall(r"paid-mock · \$0\.25", t.screen())) == 2, t.screen())
+    t.type("/cost dear")
+    t.key("Enter", wait=0.3)
+    ok("and exactly", "$0.500000000 for 4 requests" in t.flat() and "Of that, helpers $0.50" in t.flat(), t.screen())
+    t.close()
+    rows = h.run("list", lead)[1].splitlines()
+    ok("in the shell they are listed with it", rows[0].split()[0] == lead and {r.split()[0] for r in rows[1:]} == {f"{lead}/{n}" for n in ("counter", "finder", "moon")}, rows)
+    if shutil.which("zsh"):
+        z = Window(h, 110, 20, shell=True)
+        z.type(f"PATH={BIN}:$PATH PS1='> ' exec zsh -f -i")
+        z.key("Enter", wait=0.4)
+        z.type(f"fpath=({check.ROOT} $fpath); autoload -Uz compinit; compinit -u -d {h.dir}/zcompdump; clear")
+        z.key("Enter", wait=1)
+        z.type(f"skein show {lead}/f")
+        z.key("Tab", wait=0)
+        ok("and completed", z.until(f"skein show {lead}/finder"), z.screen())
+        z.close()
+
+
+def show(t, name):
+    """For looking at it: with SHOW=1 the screens are printed."""
+    if os.environ.get("SHOW"):
+        print(f"----- {name}\n{t.screen()}\n-----")
+
+
 def typing(url):
     """The line, by the keys a shell has taught; and what a role may do that sets no limits."""
     h = Home(url)
@@ -1029,9 +1138,11 @@ def editing(url):
     Model.replies[:] = ["BUSY"]
     t.type("And now?")
     t.key("Enter", wait=0)
-    t.until("busy(.|\n)*busy")
-    t.key("C-c", wait=0)
-    ok("he can stop it meanwhile", t.until("You stopped it") and Model.asked == n + 3, t.screen())
+    t.until("And now\\?(.|\n)*busy")
+    t.key("C-c", "C-c", wait=0.1)
+    stopped = t.until("And now\\?(.|\n)*You stopped it")
+    time.sleep(2.2)
+    ok("he can stop it meanwhile", stopped and Model.asked == n + 3, t.screen())
     t.type("/undo")
     ok("the one command he means is described whole", "as before" in t.flat(), t.screen())
     t.key("C-u")
@@ -1055,7 +1166,7 @@ def manual(url):
     code = open(os.path.join(check.ROOT, "src/config.rs")).read()
     fields = [f for n in ("Stop", "View", "RunLimits", "Route", "Price") for f in re.findall(r"(?m)^    pub (\w+):", re.search(rf"pub struct {n}Config \{{.*?\n\}}", code, re.S)[0])]
     told = page.split(".Sh SETTINGS")[1].split("\n.Sh ")[0]
-    missing = [f for f in fields if not re.search(rf"\b{f}\b", told) and f not in ("resolved", "keys")]
+    missing = [f for f in fields if not re.search(rf"\b{f}\b", told) and f not in ("resolved", "keys", "held")]
     ok("the manual has every setting", len(fields) > 25 and not missing, missing)
     lines = [l.replace(r"\(dq", '"').replace(r"\-", "-") for l in re.findall(r"(?m)^\.Dl \$ (.*)$", page)]
     h = Home(url)
@@ -1064,6 +1175,7 @@ def manual(url):
     env = {**h.env, "PATH": BIN + ":/usr/bin:/bin"}
     sh = lambda c: subprocess.run(["/bin/sh", "-c", c], env=env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf; printf '\\211PNG' > window.png")
+    sends = lambda line: " ask " in f" {line}" or " reply " in line or " retry " in line
     for line in lines:
         cut = " ask -d " in line
         # What is left running is still being written when it is stopped.
@@ -1071,6 +1183,8 @@ def manual(url):
         edits = " -r edit " in line
         if edits:
             Model.replies[:] = [{"command": "echo x > lib/stage"}, "Renamed."]
+        if " audit " in line and sends(line):
+            Model.replies[:] = [{"helpers": [{"name": "lib", "task": "Look at lib."}]}, "Nothing there.", "All is well."]
         if cut:
             Model.hold.clear()
         elif " stop " not in line:
@@ -1080,8 +1194,8 @@ def manual(url):
         ok(f"$ {line}", r.returncode == 0, r)
         while (cut and Model.wrote == before) or (" -d " in line and Model.asked == asked):
             time.sleep(0.01)
-        sends = " ask " in f" {line}" or " reply " in line or " retry " in line
-        ok("  asks once, or not at all", Model.asked == asked + sends + edits, (asked, Model.asked))
+        more = 2 if " audit " in line and sends(line) else edits
+        ok("  asks once, or not at all" if not more else "  asks no more than it has to", Model.asked == asked + sends(line) + more, (asked, Model.asked))
         if "git diff" in line:
             ok("  the change went along", "+timeout = 3" in json.dumps(Model.bodies[-1]["messages"]), Model.bodies[-1])
     for f in ("answer.md", "review.md"):

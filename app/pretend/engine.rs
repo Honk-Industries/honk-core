@@ -14,7 +14,6 @@ use std::path::PathBuf;
 pub struct Pretend {
     pub dir: PathBuf,
     pub t0: Ms,
-    pub workers: usize,
     pub did: Vec<Did>,
     /// Real threads shown instead of the pretend morning.
     pub recorded: Option<Vec<Event>>,
@@ -34,26 +33,21 @@ impl Pretend {
         self.dir.join(LOG)
     }
 
-    pub fn open(dir: PathBuf, workers: Option<usize>) -> Result<Self, String> {
+    pub fn open(dir: PathBuf) -> Result<Self, String> {
         let path = dir.join("world.json");
         let at = |e: std::io::Error| format!("{}: {e}", dir.display());
         if !path.exists() {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(at)?;
             // The pretend morning began three hours ago, so there is something to come back to.
             let t0 = now() - script::HEAD_START;
-            let v = json!({"t0": t0, "workers": workers.unwrap_or(32)});
+            let v = json!({"t0": t0});
             std::fs::write(&path, v.to_string()).map_err(at)?;
             std::fs::write(dir.join(LOG), "").map_err(at)?;
         }
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(at)?)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut world = Self {
-            dir,
-            t0: v["t0"].as_u64().ok_or("world.json has no start time")?,
-            workers: v["workers"].as_u64().unwrap_or(32) as usize,
-            did: Vec::new(),
-            recorded: None,
-        };
+        let mut world =
+            Self { dir, t0: v["t0"].as_u64().ok_or("world.json has no start time")?, did: Vec::new(), recorded: None };
         world.reload()?;
         Ok(world)
     }
@@ -98,10 +92,8 @@ impl Pretend {
 /// The script counts in billionths of a dollar, Skein in trillionths.
 pub fn exact(mut all: Vec<Event>) -> Vec<Event> {
     for e in &mut all {
-        match &mut e.ev {
-            Ev::Reply { cost: Cost::Settled(n), .. } | Ev::Request { hold: n, .. } => *n *= 1000,
-            Ev::Limits { warn, stop } => (*warn, *stop) = (*warn * 1000, *stop * 1000),
-            _ => {}
+        if let Ev::Reply { cost: Cost::Settled(n), .. } = &mut e.ev {
+            *n *= 1000;
         }
     }
     all
@@ -146,10 +138,6 @@ impl World for Pretend {
         let all = script::ROUTES.iter().filter(|_| !who.is_empty());
         all.map(|r| Choice { name: r.to_string(), new_provider: Some("Its provider".into()), ..Choice::default() })
             .collect()
-    }
-
-    fn since(&self) -> Ms {
-        self.t0
     }
 }
 

@@ -24,7 +24,7 @@ Usage: skein-pretend [command]          Everything here is pretend.
   afternoon                 watch three hours of one conversation in a few minutes
   ask \"WORDS\"               start something and follow it
   new \"WORDS\"               start something and leave it alone
-  open NAME                 open a conversation or a worker
+  open NAME                 open a conversation
 
   status [--json]           the desk as text. Exit code 3 if something needs you
   report                    what happened since you last left
@@ -33,7 +33,7 @@ Usage: skein-pretend [command]          Everything here is pretend.
   tell NAME \"WORDS\"         say something before its next step
   later NAME \"WORDS\"        say something once it is done
   stop | again NAME         stop it, or let it go on
-  workers | cost | all NAME
+  helpers | cost | all NAME
   refs NAME                 whether the lines its answers name still say the same. Exit code 1 if not
   put-away NAME
   name NAME NEW-NAME
@@ -42,7 +42,7 @@ Usage: skein-pretend [command]          Everything here is pretend.
   refs --file FILE          the same for a real thread
   real FILE...              open real threads in the interface
   real --play SPEED FILE... the same, played again from the start, SPEED times faster
-  reset [--workers N]       a fresh pretend morning, with N workers in the swarm";
+  reset                     a fresh pretend morning";
 
 fn main() {
     // A reader that stops reading, like head, is no error.
@@ -107,14 +107,14 @@ fn run(args: &[String]) -> Result<i32, String> {
                 all.extend(file::events(&text, &last, speed.map(|s| (now(), s))).map_err(|e| format!("{f}: {e}"))?.0);
             }
             // Its own small world, so that the pretend morning is left alone.
-            let mut world = Pretend::open(Pretend::default_dir().join("real"), None)?;
+            let mut world = Pretend::open(Pretend::default_dir().join("real"))?;
             world.recorded = Some(all);
             let one = files.len() == 1;
             app::App::new(Box::new(world), one.then_some(last))?.run()?;
             return Ok(0);
         }
         "afternoon" => {
-            let mut world = Pretend::open(Pretend::default_dir().join("afternoon"), None)?;
+            let mut world = Pretend::open(Pretend::default_dir().join("afternoon"))?;
             let _ = std::fs::write(world.file(), "");
             world.reload()?;
             world.recorded = Some(engine::exact(script::exec_limit(&world, now(), true)));
@@ -122,28 +122,21 @@ fn run(args: &[String]) -> Result<i32, String> {
             return Ok(0);
         }
         "reset" => {
-            let n = match rest.as_slice() {
-                [] => None,
-                ["--workers", n] => Some(
-                    n.parse::<usize>()
-                        .ok()
-                        .filter(|n| (1..=1000).contains(n))
-                        .ok_or("--workers takes a number from 1 to 1000")?,
-                ),
-                _ => return Err("reset takes only --workers N".into()),
-            };
+            if !rest.is_empty() {
+                return Err("reset takes nothing".into());
+            }
             let dir = Pretend::default_dir();
             // Only the two files this program makes.
             for f in ["world.json", "did.jsonl"] {
                 let _ = std::fs::remove_file(dir.join(f));
             }
-            Pretend::open(dir, n)?;
+            Pretend::open(dir)?;
             println!("A fresh morning. Start with: skein-pretend");
             return Ok(0);
         }
         _ => {}
     }
-    let mut world = Pretend::open(Pretend::default_dir(), None)?;
+    let mut world = Pretend::open(Pretend::default_dir())?;
     let interface = matches!(word, "" | "desk" | "open") || (word == "ask" && std::io::stdout().is_terminal());
     if !interface {
         code::wait();
@@ -205,9 +198,9 @@ fn run(args: &[String]) -> Result<i32, String> {
                         .map(|a| {
                             let s = m.total(&a.who);
                             json!({
-                                "name": a.name, "id": a.who, "state": a.state.word(), "since_unix_ms": a.since, "checked": a.check.as_ref().map(|c| c.1),
+                                "name": a.name, "id": a.who, "state": a.state.word(), "since_unix_ms": a.since,
                                 "needs_you": m.asks_of(&a.who).into_iter().filter_map(ask).collect::<Vec<_>>(),
-                                "workers": m.workers(&a.who).len(),
+                                "helpers": m.helpers(&a.who).len(),
                                 "settled_usd": s.settled as f64 / 1e9, "unknown_cost_requests": s.unknown, "plan_requests": s.plan, "open_requests": s.open,
                             })
                         })
@@ -218,18 +211,17 @@ fn run(args: &[String]) -> Result<i32, String> {
             }
             return Ok(if asks.is_empty() { 0 } else { 3 });
         }
-        "report" => page(view::report(&m, m.left.unwrap_or(world.t0), w)),
-        "workers" => {
+        "helpers" => {
             let a = name()?;
-            if m.workers(&a.who).is_empty() {
-                return Err(format!("{} has no workers", a.name));
+            if m.helpers(&a.who).is_empty() {
+                return Err(format!("{} has sent no helpers", a.name));
             }
-            page(view::board(&m, a, &view::Board { open: None, more: true }, w, 1000));
+            page(view::helpers(&m, a, w, 1000));
         }
         "cost" => page(view::cost_page(&m, name()?, w)),
         "all" => {
             let a = name()?;
-            page(if a.is_worker() { view::worker(&m, a, w) } else { view::all(&m, a, w) });
+            page(view::all(&m, a, w));
         }
         "refs" => {
             alone(1)?;
@@ -249,7 +241,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 if inside.is_empty() {
                     format!("{} has no open question", a.name)
                 } else {
-                    format!("{} itself asks nothing; its worker does: {}", a.name, inside.join(", "))
+                    format!("{} itself asks nothing; its helper does: {}", a.name, inside.join(", "))
                 }
             })?;
             // A decision names the text it was made on, so nobody decides unseen, or on a question
@@ -322,7 +314,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             alone(1)?;
             let a = name()?;
             if !m.is_busy(&a.who) && m.asks_of(&a.who).is_empty() {
-                return Err(format!("{} is not running: {}", a.name, a.state_words()));
+                return Err(format!("{} is not running: {}", a.name, a.state.word()));
             }
             world.act(Act::Stop { who: a.who.clone() })?;
             let m = model(&world);
@@ -340,7 +332,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "put-away" => {
             alone(1)?;
             let a = name()?;
-            if a.is_worker() || m.is_busy(&a.who) || !m.asks_of(&a.who).is_empty() {
+            if a.is_helper() || m.is_busy(&a.who) || !m.asks_of(&a.who).is_empty() {
                 return Err(format!("{} is not over yet", a.name));
             }
             world.act(Act::PutAway { who: a.who.clone() })?;
@@ -349,8 +341,8 @@ fn run(args: &[String]) -> Result<i32, String> {
         "name" => {
             let a = name()?;
             let new = name::slug(&words(1)?, 40);
-            if a.is_worker() {
-                return Err("workers keep the name their lead gave them".into());
+            if a.is_helper() {
+                return Err("helpers keep the name their lead gave them".into());
             }
             if m.agents.iter().any(|x| x.name == new || x.who == new) {
                 return Err(format!("{new} is taken"));

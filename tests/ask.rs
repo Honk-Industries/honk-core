@@ -241,7 +241,8 @@ fn every_command_explains_itself_and_does_nothing_else() {
         (&["show", "-fx", "y"], "unknown option -fx"),
         (&["ask", "two", "words"], "ask takes a question, in quotes; try: skein ask -h"),
         (&["reply", "x"], "reply takes a thread and a question; try: skein reply -h"),
-        (&["list", "x"], "list takes nothing"),
+        (&["list", "x"], "there is no thread \"x\""),
+        (&["list", "x", "y"], "list takes a thread"),
         (&["model", "x", "y", "z"], "model takes a thread and a route; try: skein model -h"),
         (&["name", "x"], "name takes a thread and a name"),
         (&["lst"], "unknown command \"lst\"; try: skein -h"),
@@ -519,7 +520,9 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     assert!(load(Some("mock")).unwrap_err().contains("only: plan, paid, near"));
     assert!(load(Some("near")).unwrap().stop.is_none(), "nor to a route on this machine");
     home.write("roles/look.json", &json!({"routes": ["plan"], "tools": {}}));
-    assert!(load(None).unwrap_err().contains("line 1: there is no setting \"tools\"; there is routes, system_prompt"));
+    assert!(load(None)
+        .unwrap_err()
+        .contains("line 1: there is no setting \"tools\"; there is routes, helpers, system_prompt"));
     // One wrong letter in a file he wrote, and what he meant is not buried under all settings there are.
     home.write("roles/look.json", &json!({"routes": ["near"]}));
     for (text, why) in [

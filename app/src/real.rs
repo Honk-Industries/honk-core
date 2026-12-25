@@ -4,7 +4,7 @@
 //! step took and leave out any pauses.
 
 use crate::context::Context;
-use crate::event::{now, Cost, Ev, Event, Ms, UNKNOWN_END};
+use crate::event::{now, Cost, Ev, Event, Ms, Sent, UNKNOWN_END};
 use crate::picture;
 use serde_json::Value;
 
@@ -40,6 +40,8 @@ pub struct Story {
     local: bool,
     /// Whether such a model has answered here, and always for nothing.
     free: Option<bool>,
+    /// The helpers of a call that has no result yet, until somebody takes them to follow them.
+    pub sent: Vec<String>,
 }
 
 /// How Skein says that it was he who ended the work.
@@ -57,6 +59,22 @@ pub fn short(path: &str) -> String {
 /// What has to be there. Left out in silence, it would be shown as something it is not.
 fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v[k].as_str().ok_or_else(|| format!("`skein` said nothing this program understands about {k:?} of an event"))
+}
+
+/// The helpers that a step names.
+fn sent(v: &Value) -> Vec<Sent> {
+    let words = |h: &Value, k: &str| h[k].as_str().unwrap_or_default().to_string();
+    let all = v["helpers"].as_array().into_iter().flatten();
+    all.map(|h| Sent {
+        name: words(h, "name"),
+        task: words(h, "task"),
+        state: words(h, "state"),
+        why: h["why"].as_str().map(str::to_string),
+        model: words(h, "model"),
+        requests: h["requests"].as_u64().unwrap_or(0),
+        cost: words(h, "cost"),
+    })
+    .collect()
 }
 
 fn number(v: &Value, k: &str) -> Result<u64, String> {
@@ -109,6 +127,7 @@ impl Story {
             failed: None,
             local: false,
             free: None,
+            sent: Vec::new(),
         }
     }
 
@@ -180,7 +199,7 @@ impl Story {
                 let payer = text(v, "payer")?;
                 self.local = payer == "local";
                 let owed = payer != "plan" && !(self.local && self.free == Some(true));
-                self.put(Ev::Request { id: text(v, "id")?.into(), hold: 0, owed })
+                self.put(Ev::Request { id: text(v, "id")?.into(), owed })
             }
             "reply" => {
                 let count = |k: &str| v[k].as_u64();
@@ -213,13 +232,21 @@ impl Story {
                 }
             }
             "tool" => {
-                let name = text(v, "name")?;
+                let (name, all) = (text(v, "name")?, sent(v));
+                let id = text(v, "id")?.to_string();
+                if !all.is_empty() {
+                    let arg = crate::view::plural(all.len(), "helper");
+                    self.sent = all.iter().map(|h| h.name.clone()).collect();
+                    self.put(Ev::Tool { id: id.clone(), verb: "sent".into(), arg });
+                    self.put(Ev::Sent { id, all });
+                    return Ok(());
+                }
                 let (verb, arg) = match name {
                     "exec" => ("ran", v["argument"].as_str().unwrap_or("?")),
                     "read" => ("read", v["argument"].as_str().unwrap_or("?")),
                     _ => ("used", name),
                 };
-                self.put(Ev::Tool { id: text(v, "id")?.into(), verb: verb.into(), arg: arg.into() });
+                self.put(Ev::Tool { id, verb: verb.into(), arg: arg.into() });
             }
             "tool_end" => {
                 let ok = v["ok"].as_bool().ok_or("`skein` did not say whether a command succeeded")?;
@@ -232,6 +259,11 @@ impl Story {
                     cut: number(v, "omitted_bytes")?,
                     ms,
                 });
+                self.sent.clear();
+                let all = sent(v);
+                if !all.is_empty() {
+                    self.put(Ev::Sent { id: text(v, "id")?.into(), all });
+                }
             }
             "changed" => {
                 // So many files of one command are steps of their own.
@@ -270,7 +302,11 @@ impl Story {
                 }
             }
             "shortened" => {
-                let now = "pictures and what the commands above printed are not sent any more. The model can read files again.";
+                // Skein says how much it kept where it did this by itself.
+                let now = match v["kept_tokens"].is_u64() {
+                    true => "older output of commands is not sent any more, to make room. The model can read files again.",
+                    false => "pictures and what the commands above printed are not sent any more. The model can read files again.",
+                };
                 self.put(Ev::Moved { what: "shorter", now: now.into(), reach: self.reach.clone() });
             }
             "busy" => {
@@ -296,6 +332,7 @@ impl Story {
             }
             "lost" => {
                 let id = text(v, "id")?.to_string();
+                self.sent.clear();
                 let what = if v["cost"].is_null() {
                     self.put(Ev::ToolEnd { id, end: UNKNOWN_END.into(), ok: false, out: Vec::new(), cut: 0, ms: 0 });
                     "a command was started"
@@ -396,8 +433,12 @@ impl Story {
 
     fn words(&mut self, v: &Value) -> Result<(), String> {
         let mut words = picture::brief(text(v, "text")?, &picture::names(&v["pictures"]));
+        let lead = v["by"] == "lead";
         if let Some(p) = v["piped"].as_str() {
-            words += &format!("\n\n[{} bytes came through a pipe with this]", p.len());
+            words += &match lead {
+                true => format!("\n\n[{} bytes were given with this, word for word]", p.len()),
+                false => format!("\n\n[{} bytes came through a pipe with this]", p.len()),
+            };
         }
         if v["by"] == "piped" {
             words += "\n\n[this came through a pipe]";
@@ -410,8 +451,12 @@ impl Story {
             }
             self.said += 1;
             let id = format!("say{}", self.said);
-            self.put(Ev::Heard { id, text: words });
+            self.put(Ev::Heard { id, text: words, lead });
         } else {
+            // What stood here until its first words were known.
+            if matches!(self.events.first().map(|e| &e.ev), Some(Ev::Open { .. })) {
+                self.events.clear();
+            }
             self.open = Some(self.events.len());
             let route = self.route.clone().unwrap_or("route not recorded yet".into());
             self.put(Ev::Open {
@@ -419,7 +464,7 @@ impl Story {
                 role: self.role.clone(),
                 route,
                 reach: self.reach.clone(),
-                question: None,
+                lead,
                 timed: v["at"].is_u64(),
             });
             self.put(Ev::Turn);

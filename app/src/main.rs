@@ -35,6 +35,7 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
     // Entries printed, and rows of the reply that is being written.
     let (mut told, mut written, mut first, mut end) = (0, 0, true, (!on).then_some(0));
     loop {
+        let sent = end.is_some() && world.with_helpers(&name)?;
         let m = Model::build(&world, &world.events(), now());
         let a = m.get(&name).ok_or("it is gone")?;
         if std::mem::take(&mut first) {
@@ -58,8 +59,9 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
                 show([vec![], vec![(S::Bold, "You said this, and nobody has read it yet:".into())]]);
                 show(a.pending.iter().map(|(_, text, _)| vec![(S::Plain, format!("  {}", text::one_line(text)))]));
             }
+            let with = if sent { ", with its helpers" } else { "" };
             let (stale, sound) = view::refs_page(a, m.now, w, false);
-            show([vec![], vec![(S::Dim, format!("Cost: {}", view::cost(&m.total(&name))))]]);
+            show([vec![], vec![(S::Dim, format!("Cost: {}{with}", view::cost(&m.total(&name))))]]);
             if !sound {
                 show([vec![], vec![(S::Bold, "Sources worth checking again:".into())]]);
                 page(stale);

@@ -14,6 +14,7 @@ use skein::context::Context;
 use skein::events::{self, Event, Line, Teller};
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
+use skein::helpers;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
 use skein::notes;
@@ -21,6 +22,7 @@ use skein::picture::Picture;
 use skein::role::{check_name, context_limit, route_file};
 use skein::spend::Spend;
 use skein::v1;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufWriter, IsTerminal, StdoutLock, Write};
 use std::os::unix::fs::DirBuilderExt;
@@ -57,7 +59,9 @@ pub struct Place {
 impl Place {
     /// What to call it. Names can be alike in two roles.
     fn called_among(&self, all: &[Place]) -> String {
-        match all.iter().filter(|o| o.name == self.name).count() {
+        // Where two leads have one name, their helpers are told apart the same way.
+        let top = self.name.split('/').next().unwrap_or("");
+        match all.iter().filter(|o| o.name == top).count() {
             0 | 1 => self.name.clone(),
             _ => format!("{}:{}", self.role, self.name),
         }
@@ -79,7 +83,8 @@ impl Place {
     }
 }
 
-/// Every thread Skein has stored. A folder without a journal holds none.
+/// Every thread Skein has stored, each with its helpers after it, which are called `lead/helper`. A
+/// folder without a journal holds none.
 pub fn places() -> Result<Vec<Place>, String> {
     let root = state_folder()?.join("threads");
     let inside = |dir: &Path| -> Result<Vec<String>, String> {
@@ -96,7 +101,11 @@ pub fn places() -> Result<Vec<Place>, String> {
         for name in inside(&root.join(&role))? {
             let dir = root.join(&role).join(&name);
             if dir.join(journal::FILE).is_file() {
+                let its = helpers::of(&dir).into_iter().filter(|d| d.join(journal::FILE).is_file());
+                let its = its.map(|d| Place { role: role.clone(), name: helpers::called(&d), dir: d, path: None });
+                let its: Vec<Place> = its.collect();
                 out.push(Place { role: role.clone(), name, dir, path: None });
+                out.extend(its);
             }
         }
     }
@@ -107,8 +116,12 @@ pub fn places() -> Result<Vec<Place>, String> {
 /// chooses.
 pub fn find(name: &str) -> Result<Place, Fail> {
     let none = || Fail::from(format!("there is no thread {name:?}")).hint("skein list");
-    let mut fits = places()?;
-    if name.contains('/') {
+    let all = places()?;
+    let mut fits = all.clone();
+    let (role, bare) = name.split_once(':').map_or((None, name), |(r, n)| (Some(r), n));
+    // The name of a helper has a slash in it, as a path has.
+    let is_helper = |p: &Place| role.is_none_or(|r| p.role == r) && p.name.contains('/') && p.name.starts_with(bare);
+    if name.contains('/') && !fits.iter().any(is_helper) {
         let dir = fs::canonicalize(name).map_err(|_| none())?;
         if let Some(i) = fits.iter().position(|p| fs::canonicalize(&p.dir).is_ok_and(|d| d == dir)) {
             return Ok(fits.swap_remove(i));
@@ -121,11 +134,11 @@ pub fn find(name: &str) -> Result<Place, Fail> {
         let name = dir.file_name().map_or_else(|| "thread".to_string(), |n| n.to_string_lossy().into_owned());
         return Ok(Place { role: role.unwrap_or_default(), name, dir, path: Some(path) });
     }
-    let (role, bare) = name.split_once(':').map_or((None, name), |(r, n)| (Some(r), n));
     if bare.is_empty() {
         return Err(none());
     }
-    fits.retain(|p| role.is_none_or(|r| p.role == r) && p.name.starts_with(bare));
+    let same_kind = |p: &Place| p.name.contains('/') == bare.contains('/');
+    fits.retain(|p| role.is_none_or(|r| p.role == r) && same_kind(p) && p.name.starts_with(bare));
     if fits.iter().any(|p| p.name == bare) {
         fits.retain(|p| p.name == bare);
     }
@@ -133,7 +146,7 @@ pub fn find(name: &str) -> Result<Place, Fail> {
         1 => Ok(fits.remove(0)),
         0 => Err(none()),
         _ => {
-            let mut some: Vec<String> = fits.iter().map(|p| p.called_among(&fits)).collect();
+            let mut some: Vec<String> = fits.iter().map(|p| p.called_among(&all)).collect();
             some.sort();
             some.truncate(6);
             Err(Fail::from(format!("{name:?} could be {}", some.join(", "))).hint("skein list"))
@@ -213,7 +226,9 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
     let needs = match t.terms() {
         _ if !idle => None,
         None => Some("folder"),
-        Some(terms) if terms.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) => {
+        Some(terms)
+            if terms.route.spends_money() && Spend::of_all(t, &p.dir).is_ok_and(|s| s.estimate() == Ok(None)) =>
+        {
             Some("cost")
         }
         Some(_) => None,
@@ -290,29 +305,50 @@ pub fn rm(g: &Given) -> Result<i32, Fail> {
     if place.path.is_some() || place.dir.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
         return Err(by_hand("this thread is not where Skein keeps threads"));
     }
+    if let Some((lead, _)) = place.typed().rsplit_once('/').filter(|_| helpers::lead(&place.dir).is_some()) {
+        // What it cost counts for the stop line of that thread.
+        let hint = format!("skein rm {lead}");
+        return Err(Fail::from("a helper is deleted with the thread that sent it").hint(hint));
+    }
     if ![&place.name, &format!("{}:{}", place.role, place.name)].contains(&&g.operands[0]) {
         // The beginning of a name is enough to read a thread and too little to delete it.
         return Err(format!("nothing was deleted: write the whole name, {}", place.typed()).into());
     }
-    let _held =
-        follow::attend_briefly(&place.dir).map_err(|e| Fail::from(e).hint(format!("skein stop {}", place.typed())))?;
-    let (t, tail) = journal::read(&place.dir).map_err(|e| by_hand(&format!("what it cost cannot be read: {e}")))?;
-    if let Tail::Corrupt { detail, .. } = tail {
-        return Err(by_hand(&format!("what it cost cannot all be read: {detail}")));
+    delete(&place).map(|()| 0)
+}
+
+fn delete(place: &Place) -> Result<(), Fail> {
+    let mut all = vec![place.clone()];
+    for dir in helpers::of(&place.dir).into_iter().filter(|d| d.join(journal::FILE).is_file()) {
+        all.push(Place { role: place.role.clone(), name: helpers::called(&dir), dir, path: None });
     }
-    crate::cost::keep(&t).map_err(Fail::failed)?;
+    // Nothing goes before it is certain that all of it can, and that what it cost is kept.
+    let (mut held, mut threads) = (Vec::new(), Vec::new());
+    for p in &all {
+        let by_hand = |why: &str| Fail::failed(format!("{why}; you can delete its folder: {}", p.dir.display()));
+        let hold = follow::attend_briefly(&p.dir);
+        held.push(hold.map_err(|e| Fail::from(e).hint(format!("skein stop {}", p.typed())))?);
+        let (t, tail) = journal::read(&p.dir).map_err(|e| by_hand(&format!("what it cost cannot be read: {e}")))?;
+        if let Tail::Corrupt { detail, .. } = tail {
+            return Err(by_hand(&format!("what it cost cannot all be read: {detail}")));
+        }
+        threads.push(t);
+    }
+    threads.iter().try_for_each(crate::cost::keep).map_err(Fail::failed)?;
     let state = state_folder()?;
-    let own = fs::canonicalize(&place.dir).map_err(|e| e.to_string())?;
-    let (anchor, draft) = (state.join("anchors").join(t.id()), state.join("drafts").join(t.id()));
-    // A copy of a thread has the same id, and these belong to the thread the anchor names.
-    let owner = fs::read_to_string(&anchor).ok().and_then(|a| Some(a.split_once('\n')?.1.to_string()));
-    if owner.is_none_or(|o| Path::new(&o) == own) {
-        for beside in [&draft, &anchor] {
-            match fs::remove_file(beside) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(Fail::failed(format!("{}: {e}", beside.display())));
+    for (p, t) in all.iter().zip(&threads) {
+        let own = fs::canonicalize(&p.dir).map_err(|e| e.to_string())?;
+        let (anchor, draft) = (state.join("anchors").join(t.id()), state.join("drafts").join(t.id()));
+        // A copy of a thread has the same id, and these belong to the thread the anchor names.
+        let owner = fs::read_to_string(&anchor).ok().and_then(|a| Some(a.split_once('\n')?.1.to_string()));
+        if owner.is_none_or(|o| Path::new(&o) == own) {
+            for beside in [&draft, &anchor] {
+                match fs::remove_file(beside) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(Fail::failed(format!("{}: {e}", beside.display())));
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
     }
@@ -324,7 +360,7 @@ pub fn rm(g: &Given) -> Result<i32, Fail> {
     for left in fs::read_dir(&deleted).map_err(bad)?.flatten() {
         fs::remove_dir_all(left.path()).map_err(bad)?;
     }
-    Ok(0)
+    Ok(())
 }
 
 // ---- skein list ----
@@ -340,7 +376,15 @@ fn all() -> Result<Vec<Value>, String> {
         let parts: Vec<_> = parts.map(|part| s.spawn(move || part.iter().map(row).collect::<Vec<_>>())).collect();
         parts.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
     });
-    rows.sort_by_cached_key(|r| (r["began_unix_ms"].as_u64(), r["name"].to_string()));
+    // Helpers after the one that sent them.
+    let began: HashMap<String, Option<u64>> =
+        rows.iter().map(|r| (r["name"].to_string(), r["began_unix_ms"].as_u64())).collect();
+    rows.sort_by_cached_key(|r| {
+        let name = r["name"].as_str().unwrap_or("");
+        let top = name.split('/').next().unwrap_or("").to_string();
+        let first = began.get(&json!(top).to_string()).copied().flatten();
+        (first, top, name.contains('/'), r["began_unix_ms"].as_u64(), name.to_string())
+    });
     Ok(rows)
 }
 
@@ -356,7 +400,15 @@ pub fn when(unix_ms: u64) -> String {
 
 pub fn list(g: &Given) -> Result<i32, Fail> {
     let mut rows = all()?;
-    rows.retain(|r| g.has("-a") || r["away"] != true);
+    // A thread by its name, with its helpers. Without one, a helper is only shown while it works.
+    let one = g.operands.first().map(|name| find(name)?.called().map_err(Fail::from)).transpose()?;
+    let lead = |r: &Value| r["name"].as_str().and_then(|n| n.split_once('/')).map(|n| n.0.to_string());
+    let everything = g.has("-a") && g.has("-j");
+    rows.retain(|r| match (&one, lead(r)) {
+        (Some(one), l) => r["name"] == **one || l.as_ref() == Some(one),
+        (None, Some(_)) => everything || r["state"] == "working",
+        (None, None) => g.has("-a") || r["away"] != true,
+    });
     if g.has("-j") {
         return say(&format!("{}\n", json!({"skein_list": events::VERSION, "threads": rows})))
             .map(|()| 0)
@@ -535,7 +587,22 @@ fn answer(place: &Place, wait: bool) -> Result<i32, Fail> {
     Ok(0)
 }
 
+/// Whoever hears that a helper is being sent may ask for it before it has begun.
+fn await_helper(name: &str) {
+    let Some((lead, helper)) = name.rsplit_once('/').filter(|n| check_name("name", n.1).is_ok()) else { return };
+    let Ok(lead) = find(lead) else { return };
+    for _ in 0..200 {
+        if !helpers::is_coming(&lead.dir, helper) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 pub fn show(g: &Given) -> Result<i32, Fail> {
+    if g.has("-f") {
+        await_helper(&g.operands[0]);
+    }
     let place = find(&g.operands[0])?;
     let (on, data) = (g.has("-f"), g.has("-j"));
     if data && g.has("-l") {
@@ -600,7 +667,10 @@ fn beside(work: &changes::Work, folder: &Path) {
 pub fn undo(g: &Given) -> Result<i32, Fail> {
     let place = find(&g.operands[0])?;
     let (_held, mut j) = take(&place)?;
-    let (work, done) = changes::undo(&mut j).map_err(Fail::failed)?;
+    let (work, done) = changes::undo(&mut j).map_err(|e| match place.typed().rsplit_once('/') {
+        Some((lead, _)) if e == changes::FOR_LEAD => Fail::from(e).hint(format!("skein undo {lead}")),
+        _ => Fail::failed(e),
+    })?;
     for what in &done {
         say(&format!("{}\n", one_line(what)))?;
     }
@@ -619,7 +689,7 @@ pub fn shorten(g: &Given) -> Result<i32, Fail> {
     if !was.can_be_shortened() && !j.thread().shows_pictures() {
         return Err(Fail::failed("commands have printed too little here for this to make room; begin a new thread"));
     }
-    j.append(Record::Shortened {}).map_err(Fail::failed)?;
+    j.append(Record::Shortened { kept: None }).map_err(Fail::failed)?;
     let route = j.thread().terms().map(|t| t.route.name.clone());
     let limit = route.and_then(|r| context_limit(&home().ok()?.join(".config/skein"), &r));
     say(&format!("{}\n", Context::of(j.thread()).words(limit)))?;
@@ -635,14 +705,20 @@ pub fn shorten(g: &Given) -> Result<i32, Fail> {
 
 // ---- skein stop ----
 
-/// Ask the work to end, and wait until it has.
+/// Ask the work to end, and wait until it has. A lead takes along those it waits for. After that there
+/// may still be helpers that he asked something himself.
 pub fn stop(g: &Given) -> Result<i32, Fail> {
     let place = find(&g.operands[0])?;
-    let Some(end) = follow::ask_to_stop(&place.dir).map_err(Fail::failed)? else {
+    let mut any = false;
+    for dir in std::iter::once(place.dir.clone()).chain(helpers::of(&place.dir)) {
+        let Some(end) = follow::ask_to_stop(&dir).map_err(Fail::failed)? else { continue };
+        any = true;
+        if !end.wait(Duration::from_secs(10)).map_err(Fail::failed)? {
+            return Err(Fail::failed("it was asked to stop and has not ended yet"));
+        }
+    }
+    if !any {
         return Err(Fail::failed("nothing was running"));
-    };
-    if !end.wait(Duration::from_secs(10)).map_err(Fail::failed)? {
-        return Err(Fail::failed("it was asked to stop and has not ended yet"));
     }
     let left = notes::waiting(&place.dir, journal::read(&place.dir).ok().map(|r| r.0).as_ref()).len();
     if left > 0 {

@@ -10,10 +10,10 @@ pub fn now() -> Ms {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ms)
 }
 
-/// What a reply cost, as recorded. In trillionths of a dollar, as Skein keeps it.
 /// How a step ended of which nothing was recorded, neither its end nor how long it took.
 pub const UNKNOWN_END: &str = "outcome unknown";
 
+/// What a reply cost, as recorded. In trillionths of a dollar, as Skein keeps it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cost {
     Settled(u64),
@@ -44,41 +44,34 @@ pub struct Ask {
     pub waits: String,
 }
 
-#[derive(Clone, Debug)]
-pub struct Question {
-    pub text: String,
-    /// Answers the lead said it would tell apart. A worker picks one or says "none of these".
-    pub positions: Vec<String>,
-}
-
-/// What a worker hands back. All of it is written by the worker itself: showing it costs no request.
-#[derive(Clone, Debug, Default)]
-pub struct Back {
-    pub answer: String,
-    pub position: Option<usize>,
-    pub sources: Vec<String>,
-    pub doubt: Option<String>,
+/// A helper, as a step of its lead tells of it. Until it is done only its name, its task and perhaps
+/// the model that was asked for are known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sent {
+    pub name: String,
+    pub task: String,
+    /// In the words of Skein. Empty while it is under way.
+    pub state: String,
+    pub why: Option<String>,
+    pub model: String,
+    pub requests: u64,
+    pub cost: String,
 }
 
 #[derive(Clone, Debug)]
 pub enum Ev {
-    /// `question` ties a worker to one of its lead's questions.
+    /// `lead`: these are the words of the model that sends it, and not his.
     /// `timed`: whether the times of what follows are when it happened.
     Open {
         title: String,
         role: String,
         route: String,
         reach: String,
-        question: Option<usize>,
+        lead: bool,
         timed: bool,
     },
     /// Begins a piece of work: `Open`, or a later message from the owner.
     Turn,
-    Plan(Vec<Question>),
-    Limits {
-        warn: u64,
-        stop: u64,
-    },
     /// The owner's words arrived at Skein. `after` waits for the end of the work.
     Queued {
         id: String,
@@ -89,6 +82,7 @@ pub enum Ev {
     Heard {
         id: String,
         text: String,
+        lead: bool,
     },
     /// Not in the journal yet. May vanish.
     Partial(String),
@@ -124,9 +118,13 @@ pub enum Ev {
         cut: u64,
         ms: Ms,
     },
+    /// Who was sent in that step or, once it is over, what came of each.
+    Sent {
+        id: String,
+        all: Vec<Sent>,
+    },
     Request {
         id: String,
-        hold: u64,
         /// Whether money may be owed for it, however it ends.
         owed: bool,
     },
@@ -141,14 +139,6 @@ pub enum Ev {
     },
     /// Sent, and nothing came back. Not repeated by Skein.
     Lost(String),
-    /// In the queue of a limit; the text says whose.
-    Waiting(String),
-    /// Decided without the owner, for later review.
-    Judged {
-        what: String,
-        why: String,
-        back: String,
-    },
     Refused {
         what: String,
         why: String,
@@ -163,11 +153,6 @@ pub enum Ev {
         id: String,
         why: String,
     },
-    Handed(Back),
-    Check {
-        cmd: String,
-        ok: bool,
-    },
     Failed {
         why: String,
         way: String,
@@ -179,7 +164,7 @@ pub enum Ev {
 #[derive(Clone, Debug)]
 pub struct Event {
     pub at: Ms,
-    /// `heat-pumps` or `heat-pumps/quotes-north`.
+    /// `heat-pumps` or `heat-pumps/quotes`.
     pub who: String,
     pub ev: Ev,
 }
@@ -428,9 +413,5 @@ pub trait World {
     }
     fn keep_draft(&self, _who: &str, _text: &str) -> Result<(), String> {
         Ok(())
-    }
-    /// From when on a report tells, if no interface was closed before.
-    fn since(&self) -> Ms {
-        0
     }
 }

@@ -26,8 +26,9 @@ A file opens at the line that was meant, and says so if that line has moved or c
 ![Source code, open at the line the answer named](art/screens/line.webp)
 
 <details>
-<summary>More: the list, work under way, help, a mistyped command, a narrow window, the dogs</summary>
+<summary>More: helpers, the list, work under way, help, a mistyped command, a narrow window, the dogs</summary>
 
+![Three helpers, what each cost, and the answer made of theirs](art/screens/helpers.webp)
 ![Every thread and how it stands](art/screens/list.webp)
 ![An answer while it is being written](art/screens/working.webp)
 ![Help, beginning with what matters here](art/screens/help.webp)
@@ -41,13 +42,14 @@ The application is real; a script stood in for the model.
 
 ## Where it is
 
-Early, on macOS (arm64), in the shell and as an application.
+Early, on macOS (arm64), in the shell and as an application. Helpers are new, and so far only tested with models that follow a script.
 
 - Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
 - See what a thread cost and how full it is, and make room in it.
 - Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
+- Let the model send helpers: small models that read a lot, or a strong one for a second opinion, side by side. You see what each does and costs, and can open, stop or question any of them.
 
 Commands get neither the network nor your home folder, so what needs those can't be built or tested. The Claude plan is new: nobody has yet seen it renew a sign-in, reach its end, or meet extra usage.
 
@@ -86,9 +88,17 @@ skein diff names      # what the last turn changed
 skein undo names      # and back to what was there, or it says why not
 ```
 
+To have parts of it done side by side, say so, or let the model decide:
+
+```sh
+skein ask -n audit "Have a small model check each folder of src for unhandled errors. Then judge what they found."
+skein list audit             # its helpers: what each does
+skein reply audit/net "Which of these can a user cause?"
+```
+
 `skein` alone opens the application, where `?` helps.
 
-The settings are small files in `~/.config/skein`. A **route** is one way to reach one model, and says who pays. A **role** says what the model is told, what it may read or change, and which routes may see it. `man skein` has every setting, and the rest.
+The settings are small files in `~/.config/skein`. A **route** is one way to reach one model, and says who pays. A **role** says what the model is told, what it may read or change, and which routes may see it. Say in a route what the model is `good_for`, and the one that sends helpers knows. `man skein` has every setting, and the rest.
 
 ## Before you point it at something
 

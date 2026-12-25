@@ -43,6 +43,7 @@
 .Nm
 .Cm list
 .Op Fl aj
+.Op Ar thread
 .Nm
 .Cm login
 .Cm claude | chatgpt | openrouter
@@ -207,9 +208,13 @@ With
 .Fl r
 the copy goes on in another role, for example one that may change files.
 This is refused if that role names a route which the thread's own does not.
+Its helpers are copied with it.
 A thread that was moved or restored continues only as a copy.
 .It Cm list
 List the threads, one per line: name, state, time and question.
+Helpers are listed below the thread that sent them while they work; with a
+.Ar thread ,
+all that it sent.
 .It Cm login
 Sign in to a plan, or save an OpenRouter key.
 For
@@ -274,6 +279,7 @@ The day, model and cost of each of its requests are kept, so that
 still counts them.
 A request whose end is not on record counts as unknown.
 A fork of the thread has a copy of its text, which stays.
+Its helpers are deleted with it, and none of them alone.
 .It Cm search
 Print the lines of all threads that contain
 .Ar string ,
@@ -297,7 +303,7 @@ Print a thread and what the provider charged, or
 .Sq unknown .
 Lines of files that an answer names are listed if they are not there any more.
 .It Cm stop
-Stop the work on a thread.
+Stop the work on a thread, and on its helpers.
 .It Cm undo
 Bring back the files that the last turn of a
 .Ar thread
@@ -391,6 +397,36 @@ Print the version.
 An argument that begins with a dash is an option unless it follows
 .Sq -- .
 An unknown option is refused and nothing is sent.
+.Ss Helpers
+In a role that reads files, the model can send up to eight helpers at a time:
+other models, or itself once more, which work side by side on parts of the
+question.
+Ask for it, or leave it to the model.
+.Pp
+A helper is a thread, called
+.Ar thread Ns / Ns Ar helper .
+.Cm show ,
+.Cm stop ,
+.Cm reply
+and
+.Cm model
+take it as they take any thread.
+It knows its task and what it was given with it, and nothing else of the
+conversation.
+Its last message goes back to the model that sent it, up to 24 KiB.
+It reads what that model may read, and sends no helpers itself.
+Only one that is sent alone can change files, and only in a role that may:
+.Cm diff
+and
+.Cm undo
+of the thread that sent it count these changes as its own.
+What a helper changes because you asked it to is undone there.
+.Pp
+When the work on a thread is stopped, or ends otherwise, so does that of its
+helpers.
+A helper answers whoever sent it and then ends: what you say to it during its
+last request waits until
+.Cm retry .
 .Sh ENVIRONMENT
 .Bl -tag -width "EDITOR, VISUAL" -compact
 .It Ev EDITOR , VISUAL
@@ -463,6 +499,15 @@ YYYY-MM-DD.
 cannot check that itself.
 .It Cm context_tokens
 How much text the model takes, so that you are warned before a thread is full.
+.It Cm shorten_at
+From how many tokens on older output of commands is left out by itself, as
+.Cm shorten
+does, but for the newest.
+If it is not given, that happens only to helpers, near 80 percent of
+.Cm context_tokens .
+.It Cm good_for
+What this model is good for, in your words.
+A model that sends helpers chooses by it.
 .It Cm efforts , reasoning_effort
 The efforts that a thread may be pinned to, and the one that is asked for
 otherwise.
@@ -527,6 +572,13 @@ A role says what a model is for:
 .It Cm routes
 The names of the routes that may see what this role reads.
 The first is used unless you choose another.
+.It Cm helpers
+Those of them on which the model may send helpers.
+If it is not given, that is the one the thread uses, and all that are not paid
+by use.
+With
+.Li []
+it sends none.
 .It Cm system_prompt
 What the model is told before your words.
 .It Cm view
@@ -555,16 +607,19 @@ When one turn ends:
 .Cm max_requests ,
 20 if it is not given;
 .Cm max_tool_calls ,
-40; and
+40;
 .Cm max_wall_seconds ,
-600.
+600; and
+.Cm max_helper_requests ,
+40 for all helpers together, each of which also keeps to the other limits and
+has to be done before the time of its lead is up.
 .It Cm stop
 For routes that are paid by use:
 .Cm warn_usd ,
 1.00 if it is not given, and
 .Cm stop_usd ,
 5.00.
-Both go by an estimate for the whole thread.
+Both go by an estimate for the whole thread and its helpers together.
 Only a limit on the provider's own key is a real cap.
 .El
 .Pp
@@ -659,6 +714,19 @@ Have something changed, look at it, and take it back:
 .Dl $ skein diff names
 .Dl $ skein undo names
 .Pp
+Have parts of it done side by side, look at one of them, and ask it something:
+.Pp
+.Dl $ skein ask -n audit \(dqHave a helper look at lib, then sum up.\(dq
+.Dl $ skein list audit
+.Dl $ skein show audit/lib
+.Dl $ skein reply audit/lib \(dqWhich one matters most?\(dq
+.Pp
+Ask two models the same, and have a third one judge:
+.Pp
+.Dl $ skein ask -d -n one \(dqWhat could time out here?\(dq
+.Dl $ skein ask -d -n two \(dqWhat could time out here?\(dq
+.Dl $ (skein show -fl one; skein show -fl two) | skein ask \(dqWho is right?\(dq
+.Pp
 Ask about something that looks like an option:
 .Pp
 .Dl $ skein ask \-\- \(dq-h\(dq
@@ -673,8 +741,8 @@ It is named before that.
 .Pp
 After a change of the folder or of what commands may print, Claude is not sent
 its earlier reasoning, which it would refuse.
-Nothing else is left out, and the requests of a thread that has become too long
-fail.
+Nothing else is left out unless you say so, and the requests of a thread that
+has become too long fail.
 From 80 percent on there is a warning.
 Text that no provider has counted yet is estimated.
 .Pp

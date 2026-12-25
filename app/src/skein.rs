@@ -1,8 +1,9 @@
 //! The real world: what `skein` prints when it is asked, and what it does when it is told. Nothing
 //! here opens a thread's files.
 //!
-//! The desk is as it was when it was looked at. Only the open conversation is followed, by one
-//! `skein show -fj` that ends with the work, with the conversation or with this program.
+//! The desk is as it was when it was looked at. Only the open conversation is followed, and the helpers
+//! it has at work: each by one `skein show -fj` that ends with the work, with the conversation or with
+//! this program.
 
 use crate::event::{now, Act, Choice, Did, Ev, Event, Fact, Ms, World};
 use crate::picture;
@@ -20,7 +21,7 @@ use std::time::Duration;
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
     "ask", "show", "list", "search", "stop", "retry", "model", "role", "effort", "cost", "diff", "undo", "refs",
-    "shorten", "copy", "name", "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
+    "shorten", "copy", "helpers", "name", "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -42,6 +43,8 @@ struct Follower {
     name: String,
     child: Child,
     heard: Receiver<Result<Value, String>>,
+    /// What has come of a helper that is still being told from its beginning.
+    told: Option<Vec<Value>>,
 }
 
 impl Drop for Follower {
@@ -60,6 +63,8 @@ pub struct Skein {
     asked_at: Ms,
     all: Vec<Assignment>,
     follower: Option<Follower>,
+    /// The same for each helper it has at work.
+    helpers: Vec<Follower>,
     coming: Option<Receiver<Coming>>,
     /// Those that could not be read for a search, with the reason.
     unread: HashMap<String, String>,
@@ -170,6 +175,7 @@ impl Skein {
             asked_at: 0,
             all: Vec::new(),
             follower: None,
+            helpers: Vec::new(),
             coming: None,
             unread: HashMap::new(),
             fresh: Ok(Vec::new()),
@@ -244,8 +250,8 @@ impl Skein {
         Ok(None)
     }
 
-    /// Everything of a conversation so far, and whoever tells what follows.
-    fn listen_to(&self, who: &str) -> Result<(Assignment, Follower), String> {
+    /// Whoever tells of a conversation from its beginning and goes on until its work is over.
+    fn hearken(&self, who: &str) -> Result<Follower, String> {
         let mut child = Command::new(&self.program)
             .args(["show", "-fj", who])
             .stdin(Stdio::null())
@@ -274,7 +280,12 @@ impl Skein {
                 term::nudge();
             });
         }
-        let mut f = Follower { name: String::new(), child, heard };
+        Ok(Follower { name: who.to_string(), child, heard, told: None })
+    }
+
+    /// Everything of a conversation so far, and whoever tells what follows.
+    fn listen_to(&self, who: &str) -> Result<(Assignment, Follower), String> {
+        let mut f = self.hearken(who)?;
         // Up to where it says how things stand, there is nothing worth showing.
         let mut told = Vec::new();
         loop {
@@ -299,7 +310,100 @@ impl Skein {
         self.unread.remove(who);
         self.follower = a.fact.live.then_some(f);
         self.put(a);
+        self.follow_helpers();
         Ok(())
+    }
+
+    /// What its helpers did and cost, as far as it is not known yet. Without that, no sum is one.
+    fn read_helpers(&mut self, who: &str) -> Result<(), String> {
+        let its = |a: &&Assignment| a.all.is_none() && a.name.strip_prefix(who).is_some_and(|n| n.starts_with('/'));
+        let names: Vec<String> = self.all.iter().filter(its).map(|a| a.name.clone()).collect();
+        for some in names.chunks(8) {
+            let program = &self.program;
+            let read: Vec<_> = std::thread::scope(|s| {
+                let all: Vec<_> = some.iter().map(|name| s.spawn(move || read(program, name))).collect();
+                all.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+            });
+            for (name, a) in some.iter().zip(read) {
+                self.put(a.map_err(|e| format!("What {name} did and cost could not be read: {e}"))?);
+            }
+        }
+        Ok(())
+    }
+
+    /// The same for one thread in the shell. Whether it has any.
+    pub fn with_helpers(&mut self, who: &str) -> Result<bool, String> {
+        // A helper has none, and a folder of his own is not on the list.
+        if who.contains('/') {
+            return Ok(false);
+        }
+        let told = ask(&self.program, &["list", "-j", who])?;
+        let all = told.first().and_then(|v| v["threads"].as_array()).ok_or(OTHER_VERSION)?;
+        let mut any = false;
+        for a in all.iter().map(assignment) {
+            let a = a?;
+            if a.name.strip_prefix(who).is_some_and(|n| n.starts_with('/')) {
+                any = true;
+                self.put(a);
+            }
+        }
+        self.read_helpers(who).map(|()| any)
+    }
+
+    /// Those that the open conversation has just sent. One of which nothing comes is spoken of in
+    /// what its lead gets back.
+    fn follow_helpers(&mut self) {
+        let Some(lead) = self.follower.as_ref().map(|f| f.name.clone()) else { return };
+        let story = self.all.iter_mut().find(|a| a.name == lead).and_then(|a| a.all.as_mut());
+        for name in story.map(|s| std::mem::take(&mut s.sent)).unwrap_or_default() {
+            let who = format!("{lead}/{name}");
+            self.helpers.retain(|f| f.name != who);
+            if let Ok(mut f) = self.hearken(&who) {
+                f.told = Some(Vec::new());
+                self.helpers.push(f);
+            }
+        }
+    }
+
+    /// What has come from them. `patience`: how long to wait for what is on its way.
+    fn hear_helpers(&mut self, patience: Duration) {
+        let until = std::time::Instant::now() + patience;
+        for mut f in std::mem::take(&mut self.helpers) {
+            let gone = loop {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                let v = match f.heard.try_recv() {
+                    Err(TryRecvError::Empty) if !left.is_zero() => match f.heard.recv_timeout(left) {
+                        Err(_) => break false,
+                        Ok(got) => got,
+                    },
+                    Err(e) => break e == TryRecvError::Disconnected,
+                    Ok(got) => got,
+                };
+                let Ok(v) = v else { break true };
+                let done = match f.told.take() {
+                    None => self.hear(&f.name, &v),
+                    Some(mut told) => {
+                        let whole = v["event"] == "state";
+                        told.push(v);
+                        if whole {
+                            conversation(told).map(|mut a| {
+                                a.fact.live = a.fact.state == "working";
+                                self.put(a);
+                            })
+                        } else {
+                            f.told = Some(told);
+                            Ok(())
+                        }
+                    }
+                };
+                if done.is_err() {
+                    break true;
+                }
+            };
+            if !gone {
+                self.helpers.push(f);
+            }
+        }
     }
 
     /// One line of the conversation that is followed.
@@ -327,6 +431,7 @@ impl Skein {
 
     /// `patience`: wait that long for each line. Without it, only what is there already.
     fn listen(&mut self, patience: Option<Duration>) -> Result<(), String> {
+        self.hear_helpers(Duration::ZERO);
         while let Some(f) = &self.follower {
             let name = f.name.clone();
             let line = match patience {
@@ -340,7 +445,10 @@ impl Skein {
                 Some(line) => line.and_then(|v| self.hear(&name, &v)).map(|()| false),
                 None => Ok(true),
             };
+            self.follow_helpers();
             if done != Ok(false) {
+                // They ended before it, and their last words are on their way.
+                self.hear_helpers(Duration::from_millis(300));
                 self.leave();
                 return done.map(|_| ());
             }
@@ -547,7 +655,7 @@ impl Assignment {
                 role: role.clone(),
                 route: String::new(),
                 reach: role,
-                question: None,
+                lead: self.name.contains('/'),
                 timed: false,
             },
             Ev::Turn,
@@ -641,6 +749,12 @@ impl World for Skein {
                     // Where it stood in the list, it stays.
                     a.name.clone_from(name);
                     self.unread.remove(who);
+                    let theirs = format!("{who}/");
+                    for h in &mut self.all {
+                        if let Some(own) = h.name.strip_prefix(&theirs) {
+                            h.name = format!("{name}/{own}");
+                        }
+                    }
                 }
                 (done, who)
             }
@@ -659,7 +773,8 @@ impl World for Skein {
             Act::Remove { who } => {
                 self.tell(&["rm", who], "")?;
                 self.leave();
-                self.all.retain(|a| a.name != *who);
+                let theirs = format!("{who}/");
+                self.all.retain(|a| a.name != *who && !a.name.starts_with(&theirs));
                 self.unread.remove(who);
                 return Ok(Did { at: now(), id: String::new(), act });
             }
@@ -692,6 +807,9 @@ impl World for Skein {
         if matches!(act, Act::Stop { .. }) && self.follower.as_ref().is_some_and(|f| f.name == who) {
             // The last words of the work are on their way.
             self.listen(Some(Duration::from_secs(1)))?;
+        } else if matches!(act, Act::Stop { .. }) && self.helpers.iter().any(|f| f.name == who) {
+            // One helper of the open conversation, which goes on.
+            self.hear_helpers(Duration::from_millis(300));
         } else {
             // It is on record. If it cannot be shown just now, looking again will say why.
             let _ = self.follow(&name);
@@ -769,17 +887,17 @@ impl World for Skein {
         self.listen(None)?;
         let followed = self.follower.as_ref().is_some_and(|f| f.name == who);
         let known = self.get(who).is_none_or(|a| a.all.is_some());
-        if followed || (known && !anew) {
-            Ok(())
-        } else {
-            self.follow(who)
+        if !followed && (!known || anew) {
+            self.follow(who)?;
         }
+        self.read_helpers(who)
     }
 
     fn leave(&mut self) {
-        let Some(f) = self.follower.take() else { return };
-        if let Some(a) = self.all.iter_mut().find(|a| a.name == f.name) {
-            (a.fact.live, a.fact.asked) = (false, now());
+        for f in self.follower.take().into_iter().chain(std::mem::take(&mut self.helpers)) {
+            if let Some(a) = self.all.iter_mut().find(|a| a.name == f.name) {
+                (a.fact.live, a.fact.asked) = (false, now());
+            }
         }
     }
 

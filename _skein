@@ -48,8 +48,10 @@ case $cmd:$#operands in
   add:0 | refresh:0 | model:1) compadd -a routes ;;
   effort:1) compadd -a efforts ;;
   login:0) compadd claude chatgpt openrouter ;;
-  (diff|effort|fork|model|name|put-away|reply|retry|rm|shorten|show|stop|undo|unsend):0)
-    threads=(${(f)"$(skein list -a 2>/dev/null | sed 's/:/\\:/g; s/  */:/')"})
+  (diff|effort|fork|list|model|name|put-away|reply|retry|rm|shorten|show|stop|undo|unsend):0)
+    # Behind a slash, the helpers of that thread.
+    [[ $PREFIX == */* ]] && word=${PREFIX%%/*} || word=-a
+    threads=(${(f)"$(skein list $word 2>/dev/null | sed 's/:/\\:/g; s/  */:/')"})
     _describe thread threads
     ;;
   # A question may name files.
