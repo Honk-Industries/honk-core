@@ -64,6 +64,7 @@ You need Rust. The tests, `python3 scripts/check.py`, also need `tmux`.
 cargo build --release --locked
 install -m 755 target/release/skein target/release/skein-app login/skein-login ~/.local/bin/
 install -d ~/.local/share/man/man1 && install -m 644 skein.1 ~/.local/share/man/man1/
+install -m 644 _skein /opt/homebrew/share/zsh/site-functions/   # Tab in zsh, or any folder of its fpath
 ```
 
 ```sh

@@ -1,0 +1,57 @@
+#compdef skein
+# Completion for zsh: commands, options, threads, routes and roles. All of it comes from skein and
+# its folders, so there is no list here to keep. Nothing is sent.
+
+local config=~/.config/skein cmd=$words[2] usage word
+local -a threads routes roles efforts flags operands
+routes=($config/routes/*.json(N:t:r))
+roles=($config/roles/*.json(N:t:r))
+efforts=(none minimal low medium high xhigh max)
+
+if (( CURRENT == 2 )); then
+  compadd -- ${(f)"$(skein -h 2>/dev/null | sed -n 's/^ *skein \([a-z][a-z-]*\).*/\1/p')"}
+  return
+fi
+
+case $words[CURRENT-1] in
+  -m) compadd -a routes; return ;;
+  -r) compadd -a roles; return ;;
+  -e) compadd -a efforts; return ;;
+  -p) _files; return ;;
+  -C) _files -/; return ;;
+  -n) return ;;
+esac
+
+if [[ $PREFIX == -* ]]; then
+  usage=$(skein $cmd -h 2>/dev/null)
+  for word in ${(M)${=${usage//[\[\]]/ }}:#-*}; do
+    case $word in
+      --*) flags+=($word) ;;
+      *) flags+=(-${^${(s::)word#-}}) ;;
+    esac
+  done
+  compadd -a flags
+  return
+fi
+
+# Which operand this is, without the options and what belongs to them.
+integer i
+for (( i = 3; i < CURRENT; i++ )); do
+  case $words[i] in
+    -[emnprC]) (( i++ )) ;;
+    -*) ;;
+    *) operands+=($words[i]) ;;
+  esac
+done
+
+case $cmd:$#operands in
+  add:0 | refresh:0 | model:1) compadd -a routes ;;
+  effort:1) compadd -a efforts ;;
+  login:0) compadd claude chatgpt openrouter ;;
+  (diff|effort|fork|model|name|put-away|reply|retry|rm|shorten|show|stop|undo|unsend):0)
+    threads=(${(f)"$(skein list -a 2>/dev/null | sed 's/:/\\:/g; s/  */:/')"})
+    _describe thread threads
+    ;;
+  # A question may name files.
+  ask:* | reply:*) _files ;;
+esac
