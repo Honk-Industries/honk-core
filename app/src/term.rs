@@ -162,6 +162,7 @@ impl Term {
             };
             term.measure();
             raw(true);
+            term.typed_ahead();
             say("\x1b[?2004h");
             Ok(term)
         }
@@ -200,6 +201,7 @@ impl Term {
         let out = other();
         self.open = true;
         raw(true);
+        self.typed_ahead();
         self.measure();
         self.out += "\x1b[?2004h";
         if alt {
@@ -207,6 +209,22 @@ impl Term {
         }
         self.flush();
         out
+    }
+
+    /// What was typed before the terminal was ours. There Enter arrives as a line feed, which is
+    /// Ctrl-J here. Several lines are something pasted, and are not sent by themselves.
+    fn typed_ahead(&mut self) {
+        let mut p = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+        if unsafe { libc::poll(&raw mut p, 1, 0) } < 1 {
+            return;
+        }
+        let mut buf = [0u8; 4096];
+        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        let typed = &mut buf[..n.max(0) as usize];
+        if typed.iter().position(|b| *b == b'\n').is_some_and(|i| i + 1 == typed.len()) {
+            typed[n as usize - 1] = b'\r';
+        }
+        self.input.extend_from_slice(typed);
     }
 
     pub fn flush(&mut self) {
