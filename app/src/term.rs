@@ -188,11 +188,16 @@ impl Term {
         raw(false);
     }
 
-    /// Ctrl-Z: give the terminal back, stop, and take it again when the shell says so.
+    /// Ctrl-Z: stop, until the shell says to go on.
     pub fn suspend(&mut self) {
+        self.lend(|| unsafe { libc::raise(libc::SIGSTOP) });
+    }
+
+    /// Give the terminal back for as long as something else needs it.
+    pub fn lend<T>(&mut self, other: impl FnOnce() -> T) -> T {
         let alt = self.alt;
         self.close();
-        unsafe { libc::raise(libc::SIGSTOP) };
+        let out = other();
         self.open = true;
         raw(true);
         self.measure();
@@ -201,6 +206,7 @@ impl Term {
             self.enter_alt();
         }
         self.flush();
+        out
     }
 
     pub fn flush(&mut self) {

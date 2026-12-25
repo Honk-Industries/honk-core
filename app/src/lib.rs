@@ -8,6 +8,7 @@ pub mod code;
 #[path = "../../src/context.rs"]
 pub mod context;
 pub mod dogs;
+pub mod edit;
 pub mod event;
 pub mod goose;
 pub mod model;

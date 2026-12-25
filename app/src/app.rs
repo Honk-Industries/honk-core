@@ -3,6 +3,7 @@
 use crate::cited::Stands;
 use crate::code;
 use crate::dogs;
+use crate::edit;
 use crate::event::{now, Act, Choice, Event, Ms, World};
 use crate::goose;
 use crate::model::{words_settle, Agent, Entry, Model, State};
@@ -938,7 +939,7 @@ impl App {
                 out.push(if a.state == State::Finished { "put-away" } else { "retry" });
                 out
             }
-            Place::Code(..) => vec!["Enter", "Tab", "│ ┊", "← →", "↑ ↓", "Ctrl-F"],
+            Place::Code(..) => vec!["Enter", "Tab", "│ ┊", "← →", "↑ ↓", "Ctrl-F", "Ctrl-G"],
             Place::Turns(_) | Place::Lines(..) | Place::Workers(_) => vec!["Enter", "← →", "↑ ↓", "Ctrl-F"],
             _ => vec!["← →", "↑ ↓", "Space", "Ctrl-F"],
         }
@@ -1102,7 +1103,8 @@ impl App {
             let hint = if after {
                 format!("{} gets this when it is done", a.short())
             } else {
-                format!("Enter: {} gets this before its next step · Tab: when it is done", a.short())
+                let tab = if self.file_start(false).is_some() { "Tab completes" } else { "Tab: when it is done" };
+                format!("Enter: {} gets this before its next step · {tab}", a.short())
             };
             (tell(after), hint)
         } else {
@@ -1164,6 +1166,7 @@ impl App {
                 }
                 let marks = self.stack.last().is_some_and(|s| s.mark.is_some());
                 t.push((MORE, if marks { "Tab unmarks".into() } else { "Tab marks from here".into() }));
+                t.push((MORE, "Ctrl-G your editor".into()));
             }
             _ if self.stack.last().is_some_and(|s| s.sel.is_some()) => t.push((MORE, "↑↓ choose".into())),
             _ => {}
@@ -1761,6 +1764,7 @@ impl App {
                 self.term.suspend();
                 self.stands = None;
             }
+            Key::Ctrl('g') => self.elsewhere(),
             Key::Ctrl('c') => {
                 // Whoever presses it twice is in a hurry, and means it.
                 if self.line().trim() == "/stop" && matches!(self.intent(false).0, Do::Act(Act::Stop { .. })) {
@@ -1948,6 +1952,25 @@ impl App {
         self.term.h.saturating_sub(self.bottom().0.len()).max(1)
     }
 
+    /// Ctrl-G: the open file at its line, or what is being written, in his own editor.
+    fn elsewhere(&mut self) {
+        let file = match self.place() {
+            Place::Code(_, path) if self.line().is_empty() => crate::code::resolve(path),
+            _ => None,
+        };
+        let (line, text) = (self.marked().map_or(1, |m| m.0), self.line().to_string());
+        let done = self.term.lend(|| match &file {
+            Some(file) => edit::open(file, line).map(|()| None),
+            None => edit::write(&text).map(Some),
+        });
+        self.stands = None;
+        match done {
+            Ok(Some(text)) => self.editor().set(&text),
+            Ok(None) => {}
+            Err(e) => self.note = Some(e),
+        }
+    }
+
     fn tab(&mut self) -> Result<(), String> {
         let line = self.line().to_string();
         if line.is_empty() && matches!(self.place(), Place::Code(..)) {
@@ -1959,8 +1982,9 @@ impl App {
             }
             return Ok(());
         }
-        if let Some((at, start)) = self.file_start() {
-            let fits = crate::code::complete(&start);
+        // While something works, Tab is also how one speaks after it, so only a path is completed then.
+        let waits = matches!(self.intent(true).0, Do::Act(Act::Tell { after: true, .. }));
+        if let Some((at, start, fits)) = self.file_start(!waits) {
             if let Some(first) = fits.first() {
                 let same = (0..first.len())
                     .take_while(|&i| {
@@ -2204,25 +2228,34 @@ impl App {
         view::jump(&self.m, self.place().who(), file, query, self.term.w.min(110))
     }
 
-    /// An `@file` being typed: where its name begins, and what there is of it.
-    fn file_start(&self) -> Option<(usize, String)> {
+    /// A file being typed: where its name begins, what there is of it, and the files it can be. It
+    /// is an `@name`, or the beginning of a path as in a shell. `any`: also of one without a slash.
+    fn file_start(&self, any: bool) -> Option<(usize, String, Vec<String>)> {
         let e = self.drafts.get(&self.draft_key())?;
+        // Elsewhere there are other files.
+        let who = self.place().who().and_then(|w| self.m.agents.iter().find(|a| a.name == w));
+        if who.and_then(|a| a.folder.as_deref()).is_some_and(|f| !crate::code::starts_in(f)) {
+            return None;
+        }
         let before = &e.text[..e.at];
-        let at = before.rfind('@')?;
-        let word = &before[at + 1..];
-        let fresh = at == 0 || before[..at].ends_with(char::is_whitespace);
-        (fresh && !word.contains(char::is_whitespace)).then(|| (at + 1, word.to_string()))
+        let last = before.rfind(char::is_whitespace);
+        let at = last.map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+        let bare = before[at..].trim_start_matches(['(', '"', '\'', '`']);
+        let (word, fits) = match before[at..].strip_prefix('@') {
+            Some(word) => (word, crate::code::complete(word)),
+            None if picture::is_command(&e.text) || bare.is_empty() || !(any || bare.contains('/')) => return None,
+            None => (bare, crate::code::begin_with(bare)),
+        };
+        // One that stands there whole leaves nothing to do but the space after it.
+        let left = !fits.is_empty() && (any || fits != [word]);
+        left.then(|| (e.at - word.len(), word.to_string(), fits))
     }
 
     // ---- drawing ----
 
     fn palette(&self) -> Vec<Row> {
         let line = self.line();
-        if let Some((_, start)) = self.file_start().filter(|f| !f.1.is_empty()) {
-            let fits = crate::code::complete(&start);
-            if fits.len() == 1 && fits[0] == start {
-                return Vec::new();
-            }
+        if let Some((.., fits)) = self.file_start(false).filter(|f| !f.1.is_empty()) {
             let mut out: Vec<Row> = fits.iter().take(6).map(|f| vec![(S::Dim, format!("  {f}"))]).collect();
             if fits.len() > 6 {
                 out.push(vec![(S::Dim, "  and more · Tab completes".into())]);

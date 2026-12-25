@@ -62,7 +62,7 @@ pub fn starts_in(folder: &str) -> bool {
 }
 
 /// Only ordinary files inside that folder, by a relative path that does not climb.
-fn resolve(path: &str) -> Option<PathBuf> {
+pub fn resolve(path: &str) -> Option<PathBuf> {
     let plain = Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_)));
     if !plain || path.split('/').any(|p| p.starts_with('.')) {
         return None;
@@ -276,6 +276,11 @@ pub fn all() -> Arc<Vec<String>> {
     root().files.get().map_or_else(Arc::default, |f| Arc::clone(&f.names))
 }
 
+/// For `src/ex` and Tab: only what goes on from there.
+pub fn begin_with(start: &str) -> Vec<String> {
+    all().iter().filter(|f| f.starts_with(start)).cloned().collect()
+}
+
 /// For `@src/ex` and Tab.
 pub fn complete(start: &str) -> Vec<String> {
     all()
@@ -283,7 +288,6 @@ pub fn complete(start: &str) -> Vec<String> {
         .filter(|f| {
             f.starts_with(start) || (!start.is_empty() && f.rsplit('/').next().is_some_and(|n| n.starts_with(start)))
         })
-        .take(200)
         .cloned()
         .collect()
 }

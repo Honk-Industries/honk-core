@@ -1914,7 +1914,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
     // What is said of a key, and what is left of it where work under way cannot be steered.
     for (k, t, without) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
-        ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines, and again unmarks them", "="),
+        ("Tab", "send, but only once the work is done. Completes a /command, a path, or a file's name after @. In a file, marks lines, and again unmarks them", "="),
         ("│ ┊", "beside a line of source: it came up in this thread. Broken: only its number did, and nothing shows that it is the same line", "="),
         ("← →", "out and in. → steps into the last answer, to choose what it names: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the list", "out and in. → steps into the last answer, to choose what it names: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the list"),
         ("↑ ↓", "choose, or scroll; in a thread, what you typed before", "="),
@@ -1927,6 +1927,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter or Ctrl-C again confirms", "="),
         ("Ctrl-D", "leave. Work goes on", "="),
         ("Ctrl-J", "a new line in your text", "="),
+        ("Ctrl-G", "your own editor, $VISUAL or $EDITOR: for what you are writing or, in a file, for that file at its line", "="),
         ("Alt-← →", "by whole words. Ctrl-W, Ctrl-U and Ctrl-K cut, and Ctrl-Y puts back what was cut, as in a shell", "="),
         ("Space", "a page down, where there is something to read", "="),
     ] {

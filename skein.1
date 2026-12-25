@@ -392,7 +392,13 @@ An argument that begins with a dash is an option unless it follows
 .Sq -- .
 An unknown option is refused and nothing is sent.
 .Sh ENVIRONMENT
-.Bl -tag -width "SKEIN_ASCII" -compact
+.Bl -tag -width "EDITOR, VISUAL" -compact
+.It Ev EDITOR , VISUAL
+What Ctrl-G opens in the application, for a file or for what you are writing.
+.Ev VISUAL
+goes first;
+without either it is
+.Cm vi .
 .It Ev NO_COLOR
 If set, do not use colour.
 .It Ev SKEIN_ASCII
