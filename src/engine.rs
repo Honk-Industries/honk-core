@@ -100,7 +100,7 @@ fn check_wall_remaining(start: Instant, max_wall: Duration) -> Result<Duration, 
     let elapsed = start.elapsed();
     if elapsed >= max_wall {
         return Err(format!(
-            "wall_time_exceeded: the role allows {} for one turn (max_wall_seconds)",
+            "wall_time_exceeded: the role allows {} for one turn (max_wall_seconds in its file)",
             counted(max_wall.as_secs(), "second")
         ));
     }
@@ -538,7 +538,7 @@ pub fn execute(
                     }
                     if requests >= max_requests {
                         return Err(limit(format!(
-                            "request_limit_exceeded: the role allows {} for one turn (max_requests)",
+                            "request_limit_exceeded: the role allows {} for one turn (max_requests in its file)",
                             counted(max_requests.into(), "request")
                         )));
                     }
@@ -587,7 +587,7 @@ pub fn execute(
                         };
                         let result = if tool_calls > limits.max_tool_calls {
                             refuse(format!(
-                                "tool_call_limit_exceeded: not run, the role allows {} for one turn (max_tool_calls)",
+                                "tool_call_limit_exceeded: not run, the role allows {} for one turn (max_tool_calls in its file)",
                                 counted(limits.max_tool_calls.into(), "command")
                             ))
                         } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {

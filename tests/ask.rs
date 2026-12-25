@@ -1337,6 +1337,12 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     home.write("roles/look.json", &json!({"routes": ["mine"]}));
     let said = text(&home.skein(&["config"]).stdout);
     assert!(said.contains("look with mine: ready") && said.contains("claude: no role names it"), "{said}");
+    // The limits that hold where none are set are small, and nobody would guess them.
+    assert!(!said.contains("a turn ends"), "it runs no commands: {said}");
+    home.write("roles/look.json", &json!({"routes": ["mine"], "view": {"read": ["."]}}));
+    let said = text(&home.skein(&["config"]).stdout);
+    let small = "look: a turn ends after 2 requests, 1 command or 30 seconds; more takes \"limits\" in ~/.config/";
+    assert!(said.contains(small), "{said}");
     // A Claude route by another name is the one the first role gets.
     fs::remove_dir_all(home.config()).unwrap();
     route["claude_code"] = json!(home.0.join(".local/bin/claude"));
