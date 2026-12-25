@@ -639,7 +639,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 });
                 // What it was told with that request stays before it: a prompt that is changed
                 // afterwards costs the provider's cache, and Claude its reasoning.
-                if asked.is_some_and(|a| a.params[LAST] == true) {
+                if asked.is_some_and(|a| !a.params[LAST].is_null()) {
                     tell_last(&mut out);
                 }
                 out.push(Turn::Reply(m, asked));
@@ -656,19 +656,21 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     out
 }
 
-/// What stands in `params` of the last request of a turn. It is not sent as such.
+/// What stands in `params` of a request for the answer of a turn: `TOLD`, or `true` where commands are
+/// forbidden as well. It is not sent as such.
 pub(crate) const LAST: &str = "last";
+pub(crate) const TOLD: &str = "told";
 
 /// Said to the model with that request. Not in the output of a command: what stands there is data,
 /// and some models rightly take an order in it for somebody else's.
 pub(crate) const ANSWER_NOW: &str =
-    "[from Skein, not from the user: this is the last request of this turn, and nothing \
+    "[from Skein, not from the user: the requests of this turn are used up, and nothing \
     more is run in it. Answer now: give the result as far as you have it, and say what is missing.]";
 
 /// The history as it goes with these parameters.
 fn sent<'a>(records: &'a [Record], params: &Value) -> Vec<Turn<'a>> {
     let mut all = turns(records);
-    if params[LAST] == true {
+    if !params[LAST].is_null() {
         tell_last(&mut all);
     }
     all
@@ -743,10 +745,10 @@ pub fn request(
     records: &[Record],
 ) -> Result<Vec<u8>, String> {
     let mut wire = params.clone();
-    let is_last = wire.as_object_mut().is_some_and(|p| p.remove(LAST).is_some());
-    // The tools stay, or the provider's cache would not hold. Where it is paid for by itself, as with
-    // Claude, it would not survive this word either, and there the message is enough.
-    if api == Api::Chat && is_last && params["tools"].is_array() && params["cache_control"].is_null() {
+    let is_last = wire.as_object_mut().and_then(|p| p.remove(LAST)).is_some_and(|l| l == true);
+    // Not at once, because it is dear: some then leave out the tools, and with them goes all that was
+    // cached. DeepSeek's template also leaves out what the model has thought so far.
+    if api == Api::Chat && is_last && params["tools"].is_array() {
         wire["tool_choice"] = json!("none");
     }
     match api {

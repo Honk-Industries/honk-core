@@ -184,7 +184,8 @@ struct Call<'a> {
     busy: Option<usize>,
     over: Option<Instant>,
     /// The last one of this turn: it is for the answer.
-    last: bool,
+    /// It is asked for its answer, and how.
+    last: Option<Value>,
 }
 
 /// Seconds before a busy provider is asked again, where it names none itself.
@@ -217,21 +218,21 @@ fn call_model(
     timeout: Duration,
     claude: &mut Option<claude_code::Session>,
 ) -> Result<Step, String> {
-    let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over, last } = *call;
+    let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over, ref last } = *call;
     let api = Api::of(&cfg.route);
     let mut params = api.params(&cfg.route, tools);
     if cfg.helper && api == Api::ClaudeCode {
         // It is done soon, and to keep a conversation for an hour costs more of the plan.
         params["cache"] = json!("5m");
     }
-    if last {
-        params[journal::LAST] = json!(true);
+    if let Some(last) = last {
+        params[journal::LAST] = last.clone();
     }
     let records = &j.thread().records;
     let body = journal::request(api, &cfg.route.base_url, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
     let mut results = if api == Api::ClaudeCode { journal::last_results(records) } else { Vec::new() };
-    if let Some((_, result)) = results.first_mut().filter(|_| last) {
+    if let Some((_, result)) = results.first_mut().filter(|_| last.is_some()) {
         // Claude Code is at work and takes nothing but results.
         *result = with_note(result);
     }
@@ -593,6 +594,10 @@ pub fn execute(
         // Kept back for the answer: commands and helpers end before that.
         let reserve = (max_wall / 5).min(RESERVE);
         let mut answer_now = false;
+        // Whether it was asked for its answer and wanted to go on. One request is kept for that: then
+        // nothing else is left to it.
+        let mut in_vain = false;
+        let spare = u32::from(max_requests > 2);
         let send = thread_dir.filter(|_| with_tools).map_or_else(Vec::new, |d| helpers::wanted(&j.thread().records, d));
         let mut by_user = (!send.is_empty()).then(|| ToolCall {
             id: "by-user".to_string(),
@@ -657,7 +662,8 @@ pub fn execute(
                     let left = check_wall_remaining(start, max_wall).map_err(limit)?;
                     let timeout = Duration::from_secs(cfg.route.timeout_seconds).min(left);
                     requests += 1;
-                    answer_now = with_tools && (requests >= max_requests || left <= reserve);
+                    answer_now = with_tools && (in_vain || requests + spare >= max_requests || left <= reserve);
+                    in_vain |= requests >= max_requests;
                     let id = model_id(requests);
                     let call = Call {
                         cfg,
@@ -668,7 +674,7 @@ pub fn execute(
                         prompt_stop: attended,
                         busy: (!with_tools || requests < max_requests).then_some(busy),
                         over: start.checked_add(max_wall),
-                        last: answer_now,
+                        last: answer_now.then(|| if in_vain { json!(true) } else { json!(journal::TOLD) }),
                     };
                     let step = call_model(&call, &id, &mut j, timeout, &mut claude).map_err(|error| Ended {
                         why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed },
@@ -777,14 +783,15 @@ pub fn execute(
                             return Err(Ended { why, error });
                         }
                     }
-                    // It was asked for its answer and wants to go on: to ask again would only cost.
-                    if answer_now && requests < max_requests {
+                    // To ask a third time would only cost.
+                    if in_vain && requests < max_requests {
                         return Err(limit(format!(
                             "wall_time_exceeded: little is left of the {} that the role allows for one turn \
                              (max_wall_seconds in its file), and it gave no answer",
                             counted(max_wall.as_secs(), "second")
                         )));
                     }
+                    in_vain |= answer_now;
                 }
             }
         }

@@ -189,8 +189,8 @@ impl View {
                     "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. {change}. $TMPDIR is writable and deleted afterwards. \
                      Output beyond {} bytes loses its middle, and omitted_bytes says how much. You have not \
                      seen that part: read it in smaller pieces before you say what it holds or lacks. One turn has \
-                     {requests} requests, and the last one is for your answer: put commands that do not depend on \
-                     each other into one reply.",
+                     {requests} requests, the last of them for your answer: put commands that do not depend on \
+                     each other into one reply. When it is time to answer, a message from Skein says so.",
                     self.folders[0], self.folders.join(", "), self.max_output
                 ),
                 "parameters": {

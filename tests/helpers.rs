@@ -416,20 +416,25 @@ fn the_last_request_of_a_turn_is_for_its_answer() {
     let (url, seen) = serve();
     let home = Home::new(&url);
     home.role("look", json!({"limits": {"max_requests": 4}}));
-    // One heeds the word, the other only that it can ask for nothing more.
+    // One heeds the word. The other wants to go on, and is asked once more, with commands forbidden.
     assert!(home.send(json!([{"name": "one", "task": "DIG"}, {"name": "two", "task": "DEAF"}])).status.success());
     for i in 0..2 {
         let one = home.back()["helpers"][i].clone();
-        assert_eq!((&one["requests"], &one["state"]), (&json!(4), &json!("finished")), "{one}");
+        assert_eq!((&one["requests"], &one["state"]), (&json!(3 + i), &json!("finished")), "{one}");
         assert_eq!(one["answer"], "what I have so far");
     }
     let all = of_helper(&seen, "DIG");
     let told = |b: &Value| b["messages"].to_string().matches("Answer now").count();
-    assert_eq!(all.iter().map(told).collect::<Vec<_>>(), [0, 0, 0, 1]);
-    let last = all[3]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(all.iter().map(told).collect::<Vec<_>>(), [0, 0, 1]);
+    let last = all[2]["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last["role"], "user", "in the output of a command it would be data, and no word to heed: {last}");
-    assert_eq!((&all[2]["tool_choice"], &all[3]["tool_choice"]), (&json!(null), &json!("none")));
-    assert_eq!(all[2]["tools"], all[3]["tools"], "or the cache would not hold");
+    // Forbidding commands empties the cache of some providers, so it is the second thing to do.
+    assert!(all.iter().all(|b| b["tool_choice"].is_null() && b["tools"] == all[0]["tools"]));
+    let deaf = of_helper(&seen, "DEAF");
+    assert_eq!(deaf.iter().map(told).collect::<Vec<_>>(), [0, 0, 1, 2]);
+    assert_eq!((&deaf[2]["tool_choice"], &deaf[3]["tool_choice"]), (&json!(null), &json!("none")));
+    let before = deaf[2]["messages"].as_array().unwrap();
+    assert_eq!(before[..], deaf[3]["messages"].as_array().unwrap()[..before.len()], "or the cache would not hold");
     let tools = all[0]["tools"].to_string();
     assert!(tools.contains("One turn has 4 requests"), "{tools}");
     let lead = seen.lock().unwrap()[0]["tools"].to_string();
@@ -452,7 +457,7 @@ fn the_last_request_of_a_turn_is_for_its_answer() {
     // It stays where it stood: Claude refuses its own reasoning after a history that was changed, and
     // what others keep in their cache holds only as far as nothing is different.
     let all = seen.lock().unwrap().clone();
-    let last = all.iter().rfind(|b| b["tool_choice"] == "none" && !b["messages"].to_string().contains("Go on"));
+    let last = all.iter().rfind(|b| told(b) == 1 && !b["messages"].to_string().contains("Go on"));
     let before = last.unwrap()["messages"].as_array().unwrap();
     assert_eq!(before[..], next["messages"].as_array().unwrap()[..before.len()]);
 
@@ -464,7 +469,7 @@ fn the_last_request_of_a_turn_is_for_its_answer() {
         .iter()
         .filter(|r| matches!(r, Record::Receipt { outcome: Outcome::Tool(t), .. } if t.ran))
         .count();
-    assert_eq!(ran, 3, "the last one was not run");
+    assert_eq!(ran, 2, "none is run once it was asked for its answer");
     let leak = home.skein(&["ask", "-n", "leak", "LEAK"]);
     assert!(!leak.status.success() && text(&leak.stderr).contains("wrote a command into its answer"), "{leak:?}");
 }
@@ -485,26 +490,25 @@ fn time_is_kept_for_the_answer() {
     let began = Instant::now();
     let own = home.skein(&["ask", "-n", "long", "RUN sleep 60"]);
     assert!(own.status.success() && began.elapsed().as_secs() < 5, "{own:?}");
-    assert_eq!(seen.lock().unwrap().last().unwrap()["tool_choice"], "none");
+    let last = seen.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(last.contains("Answer now"), "{last}");
     // Of the time of helpers it is taken off once, and not a second time for the same purpose.
     home.role("look", json!({"limits": {"max_wall_seconds": 27}}));
     assert!(home.send(json!([{"name": "one", "task": "Look"}])).status.success());
     assert_eq!(home.back()["helpers"][0]["state"], "finished");
 }
 
-/// Where a provider keeps the conversation for a price of its own, `tool_choice` would throw that away.
+/// The word itself, as it is sent the first and the second time.
 #[test]
-fn what_a_cache_is_paid_for_is_not_thrown_away_for_the_last_request() {
-    let records = [Record::say("Look")];
-    let build = |more: Value| {
-        let mut params = json!({"model": "m", "tools": [{"type": "function"}], "last": true});
-        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        let raw = journal::request(Api::Chat, "https://openrouter.ai/api/v1", None, &params, &records).unwrap();
-        serde_json::from_slice::<Value>(&raw).unwrap()
+fn it_is_asked_for_its_answer_before_commands_are_forbidden() {
+    let build = |last: Value| {
+        let params = json!({"model": "m", "tools": [{"type": "function"}], "last": last});
+        let raw = journal::request(Api::Chat, "https://openrouter.ai/api/v1", None, &params, &[Record::say("Look")]);
+        serde_json::from_slice::<Value>(&raw.unwrap()).unwrap()
     };
-    let (kept, plain) = (build(json!({"cache_control": {"type": "ephemeral"}})), build(json!({})));
-    assert_eq!((&kept["tool_choice"], &plain["tool_choice"]), (&json!(null), &json!("none")));
-    for b in [kept, plain] {
+    let (first, second) = (build(json!("told")), build(json!(true)));
+    assert_eq!((&first["tool_choice"], &second["tool_choice"]), (&json!(null), &json!("none")));
+    for b in [first, second] {
         assert!(b["last"].is_null() && b["messages"].as_array().unwrap().len() == 1, "{b}");
         assert!(b["messages"][0]["content"].as_str().unwrap().starts_with("Look\n\n[from Skein"), "{b}");
     }
