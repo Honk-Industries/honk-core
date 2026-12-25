@@ -1691,6 +1691,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter or Ctrl-C again confirms", "="),
         ("Ctrl-D", "leave. Work goes on", "="),
         ("Ctrl-J", "a new line in your text", "="),
+        ("Alt-← →", "by whole words. Ctrl-W, Ctrl-U and Ctrl-K cut, and Ctrl-Y puts back what was cut, as in a shell", "="),
         ("Space", "a page down, where there is something to read", "="),
     ] {
         let t = if steers || without == "=" { t } else { without };

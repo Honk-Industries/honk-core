@@ -476,6 +476,7 @@ def main():
     choosing(f"http://127.0.0.1:{server.server_port}/v1")
     manual(f"http://127.0.0.1:{server.server_port}/v1")
     beginning(f"http://127.0.0.1:{server.server_port}/v1")
+    typing(f"http://127.0.0.1:{server.server_port}/v1")
 
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
@@ -564,6 +565,39 @@ def main():
     ok("a failure that is out of date is forgotten", t.until("Enter opens", 3) and "not every thread" not in t.flat(), t.screen())
     t.close()
     shutil.rmtree(alone)
+    shutil.rmtree(h.dir)
+
+
+def typing(url):
+    """The line, by the keys a shell has taught; and what a role may do that sets no limits."""
+    h = Home(url)
+    r = h.ask("Look around.", replies=[{"command": "ls"}, {"command": "ls lib"}, {"command": "ls -a"}, "Three."])
+    ok("a role without limits can run more than one command", r[1] == 0 and "Three." in r[2], r)
+    t = Window(h, desk=False)
+    t.until("What shall we do")
+
+    def line():
+        """The line with the cursor in it."""
+        x, y = map(int, t.tmux("display-message", "-p", "-t", "t", "#{cursor_x} #{cursor_y}").split())
+        row = t.screen().splitlines()[y].ljust(x)
+        return (row[:x] + "|" + row[x:]).rstrip()
+
+    def then(keys, want):
+        t.key(*keys.split())
+        ok(f"{keys}: {want}", line() == want, line())
+
+    t.type("one two src/app.rs")
+    then("M-b M-b", "% one two src/|app.rs")
+    then("C-Left M-Left", "% one |two src/app.rs")
+    then("C-Right M-f", "% one two src|/app.rs")
+    then("C-k", "% one two src|")
+    then("C-y", "% one two src/app.rs|")
+    then("C-w C-w", "% one |")
+    then("C-y", "% one two src/app.rs|")
+    then("M-BSpace M-BSpace C-a", "% |one two src/")
+    then("M-d M-d C-e C-y", "%  src/one two|")
+    then("C-a C-d", "% |src/one two")
+    t.close()
     shutil.rmtree(h.dir)
 
 

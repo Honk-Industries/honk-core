@@ -51,6 +51,11 @@ pub enum Key {
     PageDown,
     Backspace,
     Delete,
+    /// By words, as a shell does it.
+    WordLeft,
+    WordRight,
+    CutWordLeft,
+    CutWordRight,
     Ctrl(char),
 }
 
@@ -329,6 +334,9 @@ impl Term {
                         self.pasting = Some(Vec::new());
                         return None;
                     }
+                    // With Alt or Ctrl held down.
+                    (b"1;3" | b"1;5", b'D') => Some(Key::WordLeft),
+                    (b"1;3" | b"1;5", b'C') => Some(Key::WordRight),
                     (_, b'A') => Some(Key::Up),
                     (_, b'B') => Some(Key::Down),
                     (_, b'C') => Some(Key::Right),
@@ -342,7 +350,11 @@ impl Term {
                 };
                 Some((key, end + 1))
             }
-            // Alt with a letter: nothing here uses it.
+            b'b' => Some((Some(Key::WordLeft), 2)),
+            b'f' => Some((Some(Key::WordRight), 2)),
+            b'd' => Some((Some(Key::CutWordRight), 2)),
+            0x7f | 0x08 => Some((Some(Key::CutWordLeft), 2)),
+            // Alt with another letter: nothing here uses it.
             _ => Some((None, 2)),
         }
     }

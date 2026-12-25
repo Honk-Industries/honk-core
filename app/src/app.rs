@@ -136,6 +136,18 @@ impl Editor {
         self.at = from;
     }
 
+    /// Where the word before the cursor begins, and where the one after it ends. A path is several.
+    fn word_left(&self) -> usize {
+        let t = self.text[..self.at].trim_end_matches(|c: char| !c.is_alphanumeric());
+        t.trim_end_matches(char::is_alphanumeric).len()
+    }
+
+    fn word_right(&self) -> usize {
+        let t = self.text[self.at..].trim_start_matches(|c: char| !c.is_alphanumeric());
+        self.text.len() - t.trim_start_matches(char::is_alphanumeric).len()
+    }
+
+    /// Back to the last space, for Ctrl-W.
     fn word_back(&self) -> usize {
         let t = self.text[..self.at].trim_end();
         t.rfind(char::is_whitespace).map_or(0, |i| i + t[i..].chars().next().map_or(1, char::len_utf8))
@@ -234,6 +246,8 @@ pub struct App {
     /// What `/cost` showed last.
     costs: String,
     history: Vec<String>,
+    /// What was cut last, and how the line stood after it. What is cut next to it joins it.
+    cut: (String, Editor),
     /// Entries of each conversation that are in the scrollback, and rows of the reply under way.
     printed: HashMap<String, usize>,
     streamed: usize,
@@ -296,6 +310,7 @@ impl App {
             kept: HashMap::new(),
             costs: String::new(),
             history: Vec::new(),
+            cut: Default::default(),
             printed: HashMap::new(),
             streamed: 0,
             unfinished: Vec::new(),
@@ -1633,20 +1648,16 @@ impl App {
             Key::End if empty => self.scroll(isize::MAX / 2),
             Key::Home | Key::Ctrl('a') => self.editor().at = self.editor().line_start(),
             Key::End | Key::Ctrl('e') => self.editor().at = self.editor().line_end(),
-            Key::Ctrl('u') => {
-                let e = self.editor();
-                let (from, to) = (e.line_start(), e.at);
-                e.delete(from, to);
-            }
-            Key::Ctrl('k') => {
-                let e = self.editor();
-                let (from, to) = (e.at, e.line_end());
-                e.delete(from, to);
-            }
-            Key::Ctrl('w') => {
-                let e = self.editor();
-                let (from, to) = (e.word_back(), e.at);
-                e.delete(from, to);
+            Key::WordLeft => self.editor().at = self.editor().word_left(),
+            Key::WordRight => self.editor().at = self.editor().word_right(),
+            Key::Ctrl('u') => self.cut(Editor::line_start),
+            Key::Ctrl('k') => self.cut(Editor::line_end),
+            Key::Ctrl('w') => self.cut(Editor::word_back),
+            Key::CutWordLeft => self.cut(Editor::word_left),
+            Key::CutWordRight => self.cut(Editor::word_right),
+            Key::Ctrl('y') => {
+                let text = self.cut.0.clone();
+                self.editor().insert(&text);
             }
             Key::Ctrl('l') => {
                 if self.world.looked().is_some() {
@@ -1679,6 +1690,10 @@ impl App {
                 }
             }
             Key::Ctrl('d') if empty => return Ok(true),
+            Key::Ctrl('d') => {
+                let e = self.editor();
+                e.delete(e.at, e.next());
+            }
             Key::Esc if self.line().starts_with('/') => *self.editor() = Editor::default(),
             Key::Esc if had_note => {}
             Key::Esc => self.back(),
@@ -2231,6 +2246,23 @@ impl App {
     fn seam(&self) -> Row {
         let a = self.model_of().filter(|_| self.winds());
         view::seam(a, &self.more, self.breadth())
+    }
+
+    /// From the cursor to there, whichever comes first.
+    fn cut(&mut self, to: fn(&Editor) -> usize) {
+        let mut e = self.editor().clone();
+        let (at, to) = (e.at, to(&e));
+        let text = e.text[at.min(to)..at.max(to)].to_string();
+        let joins = (&self.cut.1.text, self.cut.1.at) == (&e.text, at);
+        let had = std::mem::take(&mut self.cut.0);
+        self.cut.0 = match joins || text.is_empty() {
+            true if to < at => text + &had,
+            true => had + &text,
+            false => text,
+        };
+        e.delete(at.min(to), at.max(to));
+        self.cut.1 = e.clone();
+        *self.editor() = e;
     }
 
     /// What helps, if nothing can be asked: only what does.
