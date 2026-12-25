@@ -20,6 +20,7 @@ use skein::spend::Spend;
 use skein::v1;
 use std::fs;
 use std::io::{BufWriter, IsTerminal, StdoutLock, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -257,6 +258,53 @@ pub fn put_away(g: &Given) -> Result<i32, Fail> {
     }
     let file = place.dir.join(AWAY);
     fs::write(&file, t.records.len().to_string()).map_err(|e| Fail::failed(format!("{}: {e}", file.display())))?;
+    Ok(0)
+}
+
+// ---- skein rm ----
+
+/// Delete a thread for good: what was said, what commands printed and the draft of a next question.
+/// What it cost was still paid, so that goes on being counted, and a request whose end is not on
+/// record counts as unknown.
+pub fn rm(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    let by_hand = |why: &str| Fail::failed(format!("{why}; you can delete its folder: {}", place.dir.display()));
+    if place.path.is_some() || place.dir.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+        return Err(by_hand("this thread is not where Skein keeps threads"));
+    }
+    if ![&place.name, &format!("{}:{}", place.role, place.name)].contains(&&g.operands[0]) {
+        // The beginning of a name is enough to read a thread and too little to delete it.
+        return Err(format!("nothing was deleted: write the whole name, {}", place.typed()).into());
+    }
+    let _held = follow::attend(&place.dir).map_err(|e| Fail::from(e).hint(format!("skein stop {}", place.typed())))?;
+    let (t, tail) = journal::read(&place.dir).map_err(|e| by_hand(&format!("what it cost cannot be read: {e}")))?;
+    if let Tail::Corrupt { detail, .. } = tail {
+        return Err(by_hand(&format!("what it cost cannot all be read: {detail}")));
+    }
+    crate::cost::keep(&t).map_err(Fail::failed)?;
+    let state = state_folder()?;
+    let own = fs::canonicalize(&place.dir).map_err(|e| e.to_string())?;
+    let (anchor, draft) = (state.join("anchors").join(t.id()), state.join("drafts").join(t.id()));
+    // A copy of a thread has the same id, and these belong to the thread the anchor names.
+    let owner = fs::read_to_string(&anchor).ok().and_then(|a| Some(a.split_once('\n')?.1.to_string()));
+    if owner.is_none_or(|o| Path::new(&o) == own) {
+        for beside in [&draft, &anchor] {
+            match fs::remove_file(beside) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(Fail::failed(format!("{}: {e}", beside.display())));
+                }
+                _ => {}
+            }
+        }
+    }
+    // In one step it is no thread any more. Whatever then stays behind goes the next time.
+    let deleted = state.join("deleted");
+    let bad = |e: std::io::Error| Fail::failed(format!("{}: {e}", deleted.display()));
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&deleted).map_err(bad)?;
+    fs::rename(&place.dir, deleted.join(skein::durability::random_hex()?)).map_err(bad)?;
+    for left in fs::read_dir(&deleted).map_err(bad)?.flatten() {
+        fs::remove_dir_all(left.path()).map_err(bad)?;
+    }
     Ok(0)
 }
 

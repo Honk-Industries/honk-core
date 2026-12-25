@@ -329,6 +329,7 @@ def main():
     acting(h)
     choosing(f"http://127.0.0.1:{server.server_port}/v1")
     manual(f"http://127.0.0.1:{server.server_port}/v1")
+    beginning(f"http://127.0.0.1:{server.server_port}/v1")
 
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
@@ -418,6 +419,69 @@ def main():
     t.close()
     shutil.rmtree(alone)
     shutil.rmtree(h.dir)
+
+
+def beginning(url):
+    """The first minute: nothing is set up, and a Claude Code is installed that must not be started."""
+    h = Home(url)
+    conf = h.dir + "/.config/skein"
+    shutil.rmtree(conf)
+    os.makedirs(h.dir + "/.local/bin")
+    open(h.dir + "/.local/bin/claude", "w").close()
+    h.env = {**h.env, "PATH": h.dir + "/.local/bin:" + h.env["PATH"]}
+    file = conf + "/routes/claude.json"
+
+    def answer(t, word):
+        t.type(word)
+        t.key("Enter", wait=0.2)
+
+    t = Window(h, desk=False)
+    t.until("write them now")
+    answer(t, "n")
+    ok("without settings he can look around, and is told what is missing", t.until("What shall we do") and "Skein cannot ask yet" in t.flat() and "~/.config/skein/roles/look.json is" in t.flat() and "Nothing needs you" not in t.flat() and not os.path.exists(conf), t.screen())
+    t.close()
+
+    t = Window(h, desk=False)
+    t.until("write them now")
+    answer(t, "y")
+    ok("it asks what only he can know", t.until("Is extra usage off") and "claude.ai/settings/usage" in t.screen() and "credit purchases" not in t.screen(), t.screen())
+    answer(t, "")
+    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "not confirmed yet" in t.flat() and "YYYY-MM-DD" in open(file).read(), t.screen())
+    t.close()
+
+    # It is a link into a folder of his, with words of his own where the day belongs.
+    os.rename(file, h.dir + "/mine.json")
+    os.symlink(h.dir + "/mine.json", file)
+    os.chmod(h.dir + "/mine.json", 0o644)
+    before = open(file).read().replace("YYYY-MM-DD, the day you saw that extra usage or credits are off", "the day, as YYYY-MM-DD")
+    open(file, "w").write(before)
+    t = Window(h, shell=True)
+    t.type(f"sleep 1; {SKEIN} config")
+    t.key("Enter", wait=0)
+    answer(t, "y")
+    ok("what was typed before the question is no answer to it", t.until("Is extra usage off") and "look with" not in t.screen() and open(file).read() == before, t.screen())
+    open(file, "a").write(" ")
+    answer(t, "y")
+    ok("a file that changed in the meantime is left as it is", t.until("was changed just now") and open(file).read() == before + " ", t.screen())
+    open(file, "w").write(before)
+    t.type("clear")
+    t.key("Enter")
+    t.type(f"{SKEIN} config")
+    t.key("Enter")
+    t.until("Is extra usage off")
+    answer(t, "y")
+    t.until("look with claude: ready")
+    after, day = open(file).read(), time.strftime("%Y-%m-%d")
+    ok("his yes puts the day into the file, and nothing else changes", "look with claude: ready" in t.screen() and [l for l in after.split("\n") if l not in before.split("\n")] == [f'  "credits_blocked_on": "{day}",'] and os.path.islink(file) and os.stat(file).st_mode & 0o777 == 0o644 and sorted(os.listdir(conf + "/routes")) == ["claude.json", "luna.json"], (t.screen(), after))
+    open(conf + "/chatgpt.json", "w").write("{}")
+    t.type(f"clear; {SKEIN} config")
+    t.key("Enter")
+    ok("once he has signed in, it asks about the other plan too, and only about that", t.until("Are all three so") and "Is extra usage off" not in t.screen(), t.screen())
+    answer(t, "n")
+    t.close()
+    t = Window(h, desk=False)
+    ok("then he can begin", t.until("What shall we do") and "Ask something about this folder" in t.flat() and "claude-sonnet-5-6 · your Claude plan" in t.flat(), t.screen())
+    t.close()
 
 
 def manual(url):
@@ -558,6 +622,33 @@ def choosing(url):
     t.type("Back")
     t.key("Enter", wait=0)
     ok("and words bring it back", t.until("Welcome back.") and "step-five-many" in h.run("list")[1], t.screen())
+    cost = h.run("cost")[1]
+    t.type("/rm")
+    t.key("Enter", wait=0.4)
+    ok("/rm alone deletes nothing", "Write the whole name to delete it for good: /rm step-five-many" in t.flat() and "step-five-many" in h.run("list")[1], t.screen())
+    t.key("C-u")
+    t.type("/rm step-five-many")
+    t.until("Enter deletes step-five-many for good")
+    t.key("Enter", wait=0.6)
+    ok("with its name the thread is gone, here and in the shell", "step-five-many" not in t.flat() and "What shall we do" in t.screen() and h.run("list", "-a")[1] == "" and not os.listdir(h.state + "/threads/look"), t.screen())
+    ok("and what it cost is still counted", h.run("cost")[1] == cost, h.run("cost")[1])
+    Model.replies[:] = ["Hello."]
+    t.type("Only for this thread")
+    t.key("Enter", wait=0)
+    t.until("Hello.")
+    name = h.run("list")[1].split()[0]
+    t.type("and only for it")
+    asked = len(Model.bodies)
+    code = h.run("rm", name)[0]
+    t.key("Enter", wait=1.5)
+    t.key("Enter", wait=1.5)
+    ok("words for a thread that was deleted in the shell begin no other", code == 0 and len(Model.bodies) == asked and h.run("list", "-a")[1] == "", t.screen())
+    ok("which is said, and they are still there", f"{name} is not there any more" in t.flat() and "and only for it" in t.flat() and "a new thread in" not in t.flat(), t.screen())
+    t.type("!")
+    time.sleep(0.4)
+    drafts = [open(os.path.join(h.state, "drafts", f)).read() for f in os.listdir(h.state + "/drafts") if not f.startswith("new")]
+    ok("but no longer on the disk", not any("only for it" in d for d in drafts), drafts)
+    t.key("C-u")
     t.close()
 
     # For a new thread.
@@ -793,8 +884,9 @@ def acting(h):
         t.key("Enter", wait=0)
         t.until("Quiet")
         time.sleep(1)
-        name = json.loads(h.run("list", "-j")[1])["threads"][-1]["name"]
-        pids = [int(p) for p in subprocess.run(["pgrep", "-f", f"{BIN}/skein-app$|skein show -fj {name}"], capture_output=True, text=True).stdout.split()]
+        # Its own only: he may be using the same build in another window.
+        app = measure.pid_in(t)
+        pids = [app] + [int(p) for p in subprocess.run(["pgrep", "-P", str(app), "-f", "skein show -fj"], capture_output=True, text=True).stdout.split()]
         a = [measure.usage(p) for p in pids]
         time.sleep(8)
         b = [measure.usage(p) for p in pids]

@@ -19,7 +19,7 @@ use std::time::Duration;
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
     "ask", "show", "list", "search", "stop", "retry", "model", "effort", "cost", "refs", "copy", "name", "put-away",
-    "goose", "help", "quit",
+    "rm", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -543,6 +543,13 @@ impl World for Skein {
                 }
                 return Ok(Did { at: now(), id: String::new(), act });
             }
+            Act::Remove { who } => {
+                self.tell(&["rm", who], "")?;
+                self.leave();
+                self.all.retain(|a| a.name != *who);
+                self.unread.remove(who);
+                return Ok(Did { at: now(), id: String::new(), act });
+            }
             Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
             _ => return Ok(Did { at: now(), id: String::new(), act }),
         };
@@ -676,7 +683,7 @@ impl World for Skein {
     fn refuses(&self, act: &Act) -> Option<String> {
         let who = match act {
             Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
-            Act::PutAway { .. } => return None,
+            Act::PutAway { .. } | Act::Remove { .. } => return None,
             Act::Route { who, .. } | Act::Effort { who, .. } | Act::Name { who, .. } => {
                 let busy = self.fact(who).is_some_and(|f| f.state == "working");
                 return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
@@ -719,6 +726,19 @@ impl World for Skein {
         all
     }
 
+    fn lacks(&self) -> Option<String> {
+        let all = match &self.fresh {
+            Err(why) => return Some(why.clone()),
+            Ok(_) => self.routes(""),
+        };
+        let why = all.iter().find(|c| c.goes_by)?.trouble.clone()?;
+        // He has another one, and perhaps wants that.
+        Some(match all.iter().find(|c| c.trouble.is_none()) {
+            Some(c) => format!("{why}. Or choose another: /model {}", c.name),
+            None => why,
+        })
+    }
+
     fn need_routes(&mut self, who: &str) -> Result<(), String> {
         let all = choices(&self.program, who, self.pinned.as_deref().filter(|_| who.is_empty()));
         if who.is_empty() {
@@ -749,7 +769,21 @@ impl World for Skein {
     }
 
     fn keep_draft(&self, who: &str, text: &str) -> Result<(), String> {
-        keep(self.draft_file(who).ok_or("What you type here is not kept: the record cannot be read.")?, text)
+        // Words for a thread that was deleted elsewhere are deleted with it.
+        let state = drafts()?.with_file_name("");
+        let file = match self.draft_file(who) {
+            None if who.is_empty() || self.get(who).is_some() => {
+                return Err("What you type here is not kept: the record cannot be read.".into())
+            }
+            None => return Ok(()),
+            Some(id) => id,
+        };
+        let gone =
+            state.join("spent").join(format!("{file}.json")).exists() && !state.join("anchors").join(file).exists();
+        if gone {
+            return Ok(());
+        }
+        keep(file, text)
     }
 
     fn knows(&self, verb: &str) -> bool {

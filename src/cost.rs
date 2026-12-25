@@ -1,17 +1,24 @@
 //! `skein cost`: what the stored threads have used, by day and model. What was settled, what nobody
 //! reported and what went on a plan stand beside each other and are never added up.
 
-use crate::ask::Fail;
+use crate::ask::{state_folder, Fail};
 use crate::desk::{part, places, when};
 use crate::voice::{one_line, say};
 use crate::Given;
+use serde::{Deserialize, Serialize};
 use skein::config::Billing;
+use skein::durability::durable_sync_dir;
 use skein::http_client::ReplyStatus;
-use skein::journal::{self, Effect, ModelRequest, Outcome, Record};
+use skein::journal::{self, Effect, ModelRequest, Outcome, Record, Thread};
 use skein::money::{BillingOutcome, PicoUsd};
 use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 
 /// One request that was sent, or may have been.
+#[derive(Serialize, Deserialize)]
 struct Call {
     day: String,
     model: String,
@@ -60,7 +67,7 @@ impl Sum {
 
 /// A fork holds copies of requests that were made once. The number of a request is its own, and a
 /// copy that knows how it ended says more than one that does not.
-fn calls(records: &[Record], times: &[Option<u64>], all: &mut HashMap<String, Option<Call>>) {
+fn calls(records: &[Record], times: &[Option<u64>], all: &mut Calls) {
     let mut open: HashMap<&str, (&ModelRequest, String)> = HashMap::new();
     for (r, at) in records.iter().zip(times) {
         match r {
@@ -72,14 +79,14 @@ fn calls(records: &[Record], times: &[Option<u64>], all: &mut HashMap<String, Op
             Record::Receipt { id, outcome: Outcome::Model(reply), .. } => {
                 if let Some((m, day)) = open.remove(id.as_str()) {
                     let sent = reply.status != ReplyStatus::NotSent;
-                    all.insert(id.clone(), sent.then(|| call(m, day, Some(reply.billing.clone()))));
+                    count(all, id.clone(), sent.then(|| call(m, day, Some(reply.billing.clone()))));
                 }
             }
             _ => {}
         }
     }
     for (id, (m, day)) in open {
-        all.entry(id.to_string()).or_insert_with(|| Some(call(m, day, None)));
+        count(all, id.to_string(), Some(call(m, day, None)));
     }
 }
 
@@ -88,8 +95,61 @@ fn call(m: &ModelRequest, day: String, billing: Option<BillingOutcome>) -> Call 
     Call { day, model, billing, on_a_plan: !m.may_cost(), local: m.billing == Some(Billing::Local) }
 }
 
+/// Where the requests of deleted threads are: the day, the model and the cost of each, no words.
+fn spent() -> Result<PathBuf, String> {
+    Ok(state_folder()?.join("spent"))
+}
+
+type Calls = HashMap<String, Option<Call>>;
+
+/// A request that is in several places counts once, and whoever knows how it ended is believed.
+/// `None`: it was never sent.
+fn count(all: &mut Calls, id: String, call: Option<Call>) {
+    let open = |c: &Option<Call>| c.as_ref().is_some_and(|c| c.billing.is_none());
+    if all.get(&id).is_none_or(open) {
+        all.insert(id, call);
+    }
+}
+
+fn read_spent(file: &Path) -> Result<Calls, String> {
+    let text = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    serde_json::from_slice(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Before a thread is deleted. A copy of it has the same id, and may know of other requests.
+pub fn keep(t: &Thread) -> Result<(), String> {
+    let dir = spent()?;
+    let file = dir.join(format!("{}.json", t.id()));
+    let bad = |e: std::io::Error| format!("what it cost could not be kept: {}: {e}", file.display());
+    let mut all = if file.exists() { read_spent(&file)? } else { Calls::new() };
+    calls(&t.records, &t.times, &mut all);
+    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(bad)?;
+    let part = file.with_extension("part");
+    let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&part).map_err(bad)?;
+    f.write_all(serde_json::to_string(&all).map_err(|e| e.to_string())?.as_bytes()).map_err(bad)?;
+    f.sync_all().and_then(|()| fs::rename(&part, &file)).map_err(bad)?;
+    durable_sync_dir(&dir).map(|_| ()).map_err(bad)
+}
+
+/// What is missing is said, and the rest is counted.
+fn deleted(all: &mut Calls) -> Vec<String> {
+    let files = spent().map(|dir| fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()));
+    let files = match files {
+        Ok(files) => files.filter(|p| p.extension().is_some_and(|e| e == "json")),
+        Err(e) => return vec![e],
+    };
+    let mut missing = Vec::new();
+    for file in files {
+        match read_spent(&file) {
+            Ok(some) => some.into_iter().for_each(|(id, c)| count(all, id, c)),
+            Err(e) => missing.push(e),
+        }
+    }
+    missing
+}
+
 pub fn cost(_: &Given) -> Result<i32, Fail> {
-    let (mut all, mut whole) = (HashMap::new(), true);
+    let (mut all, mut whole) = (Calls::new(), true);
     let places = places()?;
     for p in &places {
         let missing = match journal::read(&p.dir) {
@@ -97,12 +157,18 @@ pub fn cost(_: &Given) -> Result<i32, Fail> {
                 calls(&t.records, &t.times, &mut all);
                 part(&tail).filter(|_| journal::in_use(&p.dir) != Ok(true))
             }
+            // It was deleted since, and is counted below.
+            Err(_) if !p.dir.exists() => None,
             Err(e) => Some(e),
         };
         if let Some(why) = missing {
             whole = false;
             eprintln!("{}", Fail::from(format!("not all of {} could be counted: {why}", p.typed())));
         }
+    }
+    for why in deleted(&mut all) {
+        whole = false;
+        eprintln!("{}", Fail::from(format!("not all of what was deleted could be counted: {why}")));
     }
     let (mut rows, mut total) = (BTreeMap::<(&str, &str), Sum>::new(), Sum::default());
     for c in all.values().flatten() {

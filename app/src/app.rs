@@ -207,6 +207,7 @@ impl Do {
                 Act::Answer { pick: Some(_), .. }
                     | Act::Stop { .. }
                     | Act::PutAway { .. }
+                    | Act::Remove { .. }
                     | Act::Route { .. }
                     | Act::Effort { .. }
             )
@@ -458,6 +459,16 @@ impl App {
             }
             Err(_) => None,
         };
+        if let Ok(Act::Remove { who }) = done.as_ref().map(|did| &did.act) {
+            self.stack.retain(|s| s.place.who().is_none_or(|w| w != who));
+            self.drafts.remove(who);
+            self.kept.remove(who);
+            self.printed.remove(who);
+            self.last_talk = self.last_talk.take().filter(|w| w != who);
+            if self.stack.is_empty() {
+                self.go(Place::Desk);
+            }
+        }
         let printed = renamed.as_ref().and_then(|(old, _)| self.printed.get(old).copied());
         self.changed();
         if let Some((old, new)) = renamed.filter(|(old, _)| self.m.get(old).is_none()) {
@@ -930,8 +941,13 @@ impl App {
             }
             _ => {}
         }
-        let Some(a) = agent else {
-            return self.start(line);
+        let a = match (agent, who) {
+            (Some(a), _) => a,
+            // What was meant for one thread never begins another, which would be paid for.
+            (None, Some(gone)) => {
+                return (Do::Nothing, format!("Not sent: {gone} is not there any more. /list shows the others."))
+            }
+            (None, None) => return self.start(line),
         };
         if let Some(q) = &a.ask {
             if line.bytes().all(|b| b.is_ascii_digit()) {
@@ -1386,6 +1402,17 @@ impl App {
                     format!("Enter takes {} off the list. /search still finds it.", a.name),
                 )
             }
+            "rm" => {
+                // Its name, written out, is the second thought.
+                let Some(a) = self.m.agents.iter().find(|a| !a.is_worker() && a.name == args) else {
+                    let which = here.map_or("NAME".into(), |a| a.name.clone());
+                    return (Do::Nothing, format!("Write the whole name to delete it for good: /rm {which}"));
+                };
+                if self.m.is_busy(&a.who) {
+                    return (Do::Nothing, format!("{} is not over yet.", a.name));
+                }
+                (Do::Act(Act::Remove { who: a.who.clone() }), format!("Enter deletes {} for good.", a.name))
+            }
             "copy" => {
                 let Some(a) = here else { return no("Open a thread first.") };
                 match view::copied(a, args) {
@@ -1817,7 +1844,7 @@ impl App {
                     }
                     _ => false,
                 };
-                let away = matches!(act, Act::PutAway { .. });
+                let away = matches!(act, Act::PutAway { .. } | Act::Remove { .. });
                 let act_kind = matches!(act, Act::Answer { pick: Some(_), .. }).then_some(true);
                 let Some(did) = self.act(act) else { return Ok(false) };
                 done(self);
@@ -2102,6 +2129,16 @@ impl App {
         if let Some(a) = self.model_of() {
             return view::standing(&self.m, a, w, rows, self.winds());
         }
+        // One that was deleted elsewhere.
+        if self.place().who().is_some() {
+            return Vec::new();
+        }
+        if self.world.lacks().is_some() {
+            return vec![vec![(
+                S::Dim,
+                cut("cannot ask yet: /model chooses another, skein config in the shell sets one up", w),
+            )]];
+        }
         let new = self.routes("").into_iter().find(|r| r.goes_by);
         let begins = |r: Choice| {
             let folder = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
@@ -2241,7 +2278,11 @@ impl App {
         let yarn = view::last_talk(&self.m).map_or(0, |a| a.yarn);
         let company = self.company(goose::COMPANY, yarn);
         let room = room && company.is_none();
-        let mut live = view::welcome(&self.m, if room { w.min(PROSE) - goose::WIDE - 3 } else { w });
+        let mut live = view::welcome(
+            &self.m,
+            self.world.lacks().as_deref(),
+            if room { w.min(PROSE) - goose::WIDE - 3 } else { w },
+        );
         if let Some(mut dogs) = company {
             dogs.push(Row::new());
             dogs.append(&mut live);
@@ -2273,7 +2314,13 @@ impl App {
         let w = self.term.w;
         let mut lines: Vec<Row> = Vec::new();
         let mut asks = None;
-        let Some(a) = self.m.get(who) else { return };
+        let Some(a) = self.m.get(who) else {
+            // It was deleted elsewhere. What was printed of it stays, and so do his words.
+            self.settle_hint();
+            let (mut bottom, cur) = self.bottom();
+            bottom.insert(0, Row::new());
+            return self.term.print(&[], &bottom, (cur.0 + 1, cur.1));
+        };
         let done = |e: &Entry| !matches!(e, Entry::Tool { end: None, .. });
         let mut from = self.printed.get(who).copied().unwrap_or(0);
         if self.last_talk.as_deref() != Some(who) {

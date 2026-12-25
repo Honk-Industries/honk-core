@@ -1,15 +1,16 @@
 //! `skein config` and `skein login`: what is needed before the first question.
 
-use crate::ask::{home, Fail};
+use crate::ask::{home, short, Fail};
+use crate::desk::{is_for_a_person, when};
 use crate::voice::{one_line, say};
 use crate::Given;
 use serde_json::{json, Value};
 use skein::claude_code;
-use skein::config::{Billing, SkeinConfig};
+use skein::config::{day, Billing, SkeinConfig};
 use skein::credential::save_key;
 use skein::role;
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,7 +40,7 @@ fn write_new(config: &Path, file: &str, content: &Value) -> Result<(), Fail> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
         opened => writeln!(opened.map_err(bad)?, "{text}").map_err(bad)?,
     }
-    say(&format!("new: {}\n", config.join(file).display())).map_err(Fail::from)
+    say(&format!("new: {}\n", short(&config.join(file)))).map_err(Fail::from)
 }
 
 /// Only he can look into it.
@@ -58,15 +59,109 @@ fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
         claude_code::refuse_if_shut()?;
     }
     match cfg.route.credential_file.as_ref().filter(gone) {
-        Some(_) if cfg.route.billing == Billing::Subscription => Err("sign in with: skein login chatgpt".to_string()),
+        Some(_) if cfg.route.billing == Billing::Subscription => Err(SIGN_IN.to_string()),
         Some(file) => Err(format!("the key's file is missing: {file}")),
         None => Ok(()),
     }
 }
 
+const SIGN_IN: &str = "sign in with: skein login chatgpt";
 const DATE: &str = "YYYY-MM-DD, the day you saw that extra usage or credits are off";
 
-/// Write the files that are missing, and say for each route whether it can be used.
+fn read_route(routes: &Path, name: &str) -> Value {
+    let text = fs::read_to_string(routes.join(format!("{name}.json"))).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Whether the file is there that a ChatGPT plan is used with. For any other route: yes.
+fn signed_in(route: &Value) -> bool {
+    let file = route["credential_file"].as_str().filter(|_| route["billing"] == "subscription");
+    file.is_none_or(|f| Path::new(f).is_file())
+}
+
+/// Only a plain yes is one, and only to a question he has seen: what was typed before it is thrown
+/// away. Without a terminal nobody is asked.
+fn agrees(question: &str) -> Result<bool, Fail> {
+    if !is_for_a_person() {
+        return Ok(false);
+    }
+    unsafe { libc::tcflush(0, libc::TCIFLUSH) };
+    say(&format!("{question} [y/N] "))?;
+    let mut line = Vec::new();
+    std::io::stdin().lock().read_until(b'\n', &mut line).map_err(|e| format!("standard input: {e}"))?;
+    Ok(matches!(line.to_ascii_lowercase().as_slice(), b"y\n" | b"yes\n"))
+}
+
+/// The same file with this day in it, and not a letter changed besides.
+fn with_day(text: &str, old: &Value, day: &str) -> Option<String> {
+    let new = format!("\"{day}\"");
+    match old {
+        Value::String(s) => {
+            let old = serde_json::to_string(s).ok()?;
+            (text.matches(&old).count() == 1).then(|| text.replace(&old, &new))
+        }
+        Value::Null if !text.contains("credits_blocked_on") => {
+            Some(text.replacen('{', &format!("{{\n  \"credits_blocked_on\": {new},"), 1))
+        }
+        _ => None,
+    }
+}
+
+/// What only he can know: that his plan cannot go on at a price. His yes puts today into the file,
+/// if no day is there.
+fn confirm_no_extra_cost(routes: &Path, name: &str) -> Result<(), Fail> {
+    let file = routes.join(format!("{name}.json"));
+    let bad = |e: std::io::Error| Fail::from(format!("{}: {e}", short(&file)));
+    let text = fs::read_to_string(&file).map_err(bad)?;
+    let route = read_route(routes, name);
+    let old = &route["credits_blocked_on"];
+    // First he signs in.
+    if route["billing"] != "subscription" || old.as_str().and_then(day).is_some() || !signed_in(&route) {
+        return Ok(());
+    }
+    let question = if route["claude_code"].is_string() {
+        "Skein uses a Claude plan only while extra usage is off, so that it can cost nothing more.\n\
+         Please look: https://claude.ai/settings/usage\n\
+         Is extra usage off?"
+    } else {
+        "Skein uses a ChatGPT plan only if it can cost nothing more.\n\
+         Please look: https://chatgpt.com/settings/usage\n\
+         \x20 1. Apps may not use credits.\n\
+         \x20 2. This app's limit is below 100%.\n\
+         \x20 3. Automatic credit purchases are off.\n\
+         Are all three so?"
+    };
+    if !agrees(&format!("\n{name}: {question}"))? {
+        return say(&format!("Then {name} stays unused. skein config asks again.\n")).map_err(Fail::from);
+    }
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
+    let new = with_day(&text, old, &when(now)[..10])
+        .ok_or_else(|| Fail::from(format!("write the day into credits_blocked_on yourself: {}", short(&file))))?;
+    // The question can stand for minutes, and he may have changed the file in the meantime.
+    if fs::read_to_string(&file).map_err(bad)? != text {
+        return Err(format!("{} was changed just now, so nothing was written; try again", short(&file)).into());
+    }
+    // In place: it may be a link into a folder of his, and its permissions are his too.
+    fs::write(&file, new).map_err(bad)
+}
+
+/// Before the application opens for the first time. He can also just look around, and nothing that
+/// goes wrong here keeps him from it.
+pub fn begin(g: &Given) -> Result<(), Fail> {
+    if !names(&home()?.join(".config/skein/roles")).is_empty() {
+        return Ok(());
+    }
+    say("Skein has no settings yet. They are a few small files in ~/.config/skein.\n")?;
+    if agrees("Shall it write them now? Nothing is sent to anyone.")? {
+        if let Err(e) = config(g) {
+            eprintln!("{e}");
+        }
+    }
+    say("\n").map_err(Fail::from)
+}
+
+/// Write the files that are missing, ask what only he can know, and say for each route whether it
+/// can be used.
 pub fn config(_: &Given) -> Result<i32, Fail> {
     let config = home()?.join(".config/skein");
     let (roles, routes) = (config.join("roles"), config.join("routes"));
@@ -83,10 +178,14 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         write_new(&config, "routes/claude.json", &route)?;
         claude = Some("claude".to_string());
     }
-    if first {
+    let chatgpt = config.join("chatgpt.json");
+    let unused = || !names(&routes).iter().any(|r| text(r).contains("chatgpt.json"));
+    if first || (chatgpt.is_file() && unused()) {
         let route = json!({"base_url": "https://api.openai.com/v1", "model": "gpt-6-luna", "billing": "subscription",
-            "stream": true, "credential_file": config.join("chatgpt.json"), "credits_blocked_on": DATE});
+            "stream": true, "credential_file": chatgpt, "credits_blocked_on": DATE});
         write_new(&config, "routes/luna.json", &route)?;
+    }
+    if first {
         let routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
         let role = json!({"routes": routes, "view": {"read": ["."]},
             "system_prompt": "Answer from the files, and name the file and line for each claim.",
@@ -94,6 +193,14 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         write_new(&config, "roles/look.json", &role)?;
     }
 
+    if is_for_a_person() {
+        for route in names(&routes) {
+            if let Err(e) = confirm_no_extra_cost(&routes, &route) {
+                eprintln!("{e}");
+            }
+        }
+        say("\n")?;
+    }
     let mut named = Vec::new();
     let mut usable = false;
     for role in names(&roles) {
@@ -108,13 +215,15 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             let settings = role::settings(&config, &role, Some(&route), Path::new("/"));
             let trouble = settings.and_then(|(cfg, _)| find_files(&cfg)).err();
             usable |= trouble.is_none();
+            // Whoever has not signed in is told that first.
+            let trouble = trouble.map(|e| if signed_in(&read_route(&routes, &route)) { e } else { SIGN_IN.into() });
             let state = trouble.map_or("ready".to_string(), |e| format!("cannot be used: {}", one_line(&e)));
             say(&format!("{role} with {route}: {state}\n"))?;
             named.push(route);
         }
     }
     for route in names(&routes).iter().filter(|r| !named.contains(r)) {
-        say(&format!("{route}: no role names it; add it to \"routes\" in {}\n", roles.join("look.json").display()))?;
+        say(&format!("{route}: no role names it; add it to \"routes\" in {}\n", short(&roles.join("look.json"))))?;
     }
     Ok(if usable { 0 } else { 1 })
 }
@@ -172,5 +281,12 @@ pub fn login(g: &Given) -> Result<i32, Fail> {
         other => return Err(format!("{other:?} is not claude, chatgpt or openrouter").into()),
     };
     let done = program.status().map_err(|e| format!("start the sign-in: {e}"))?;
-    Ok(if done.success() { 0 } else { 1 })
+    if !done.success() {
+        return Ok(1);
+    }
+    // What is still missing comes next, while he is at it.
+    if is_for_a_person() {
+        config(g)?;
+    }
+    Ok(0)
 }

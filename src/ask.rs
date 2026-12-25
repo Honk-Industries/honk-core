@@ -127,13 +127,21 @@ struct Plan {
 }
 
 /// Before the first question there may be no settings at all.
+/// A path as he would write it.
+pub fn short(path: &Path) -> String {
+    match home().ok().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
     check_name("role", role)?;
     let file = config.join("roles").join(format!("{role}.json"));
     if file.exists() {
         return Ok(());
     }
-    Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", file.display())).hint("skein config"))
+    Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", short(&file))).hint("skein config"))
 }
 
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut

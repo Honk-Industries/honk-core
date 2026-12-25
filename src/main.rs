@@ -91,6 +91,7 @@ const COMMANDS: &[Command] = &[
         spare: 0,
         run: ask::retry,
     },
+    Command { name: "rm", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::rm },
     Command { name: "search", usage: "string", options: &[], takes: &["a string"], spare: 0, run: desk::search },
     Command {
         name: "show",
@@ -185,7 +186,7 @@ fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
-        None if desk::is_for_a_person() => desk::app(&[]),
+        None if desk::is_for_a_person() => setup::begin(&Given::default()).and_then(|()| desk::app(&[])),
         None => Err(Fail::from("the application needs a terminal").hint("skein -h")),
         Some("-h" | "--help") => voice::say(&usage()).map(|()| 0).map_err(Into::into),
         Some("-V") => voice::say(concat!("skein ", env!("CARGO_PKG_VERSION"), "\n")).map(|()| 0).map_err(Into::into),

@@ -1546,7 +1546,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
     rows.push(Row::new());
     rows.push(vec![p(
         S::Dim,
-        "ask, show, list, search, stop, retry, model, effort, cost, name and put-away are in the shell too. See skein(1).",
+        "ask, show, list, search, stop, retry, model, effort, cost, name, put-away and rm are in the shell too. See skein(1).",
     )]);
     rows.push(Row::new());
     rows.push(vec![p(S::Bold, "Marks")]);
@@ -2092,9 +2092,27 @@ pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> 
     m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
 }
 
-pub fn welcome(m: &Model, w: usize) -> Vec<Row> {
+/// `lacks`: why nothing could be asked yet.
+pub fn welcome(m: &Model, lacks: Option<&str>, w: usize) -> Vec<Row> {
     let w = w.min(PROSE);
     let mut out: Vec<Row> = glance(m).iter().flat_map(|r| wrap_row(r, w)).collect();
+    if let Some(why) = lacks {
+        if m.agents.is_empty() {
+            // It would be true that nothing needs him, and no help.
+            out.clear();
+        } else {
+            out.push(Row::new());
+        }
+        out.push(vec![p(S::Need, "Skein cannot ask yet.")]);
+        let mut why = why.to_string();
+        if let Some(first) = why.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        out.extend(prose(&format!("{why}."), S::Plain, 0, w));
+    } else if m.agents.is_empty() {
+        out.truncate(1);
+        out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
+    }
     if let Some(a) = last_talk(m) {
         out.push(Row::new());
         out.extend(spread(

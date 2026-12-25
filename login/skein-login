@@ -287,10 +287,9 @@ Before Skein may use it, open https://chatgpt.com/settings/usage and make sure t
   1. apps may not use credits,
   2. this app's limit is below 100%,
   3. automatic credit purchases are off.
-Skein cannot check these. Confirm them with today's date in your route:
-
-  "route": {{"base_url": "{RESOURCE}", "model": "gpt-6-luna", "billing": "subscription", "stream": true,
-            "credential_file": "{path}", "credits_blocked_on": "YYYY-MM-DD"}}""")
+Skein cannot check these. skein config asks you for them, unless your route has a day already.
+With another account, check again and change that day ("credits_blocked_on") yourself.
+The route uses this sign-in with "credential_file": "{path}\"""")
 
 
 if __name__ == "__main__":

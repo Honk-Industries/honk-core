@@ -60,6 +60,9 @@
 .Op Fl -accept-unknown-cost
 .Ar thread
 .Nm
+.Cm rm
+.Ar thread
+.Nm
 .Cm search
 .Ar string
 .Nm
@@ -107,7 +110,9 @@ or is the question if that is
 .It Cm config
 Write the first settings where there are none, and print for each role and route
 whether it can be used, or why not.
-A file that exists is not changed.
+On a terminal it also asks whether a plan can cost anything beyond itself.
+Only a yes puts the day into the file of that route, if none is there.
+Nothing else in a file that exists is changed.
 .It Cm cost
 Print what all threads have used, by day and model:
 what the providers charged, the number of requests whose cost is unknown, and
@@ -168,6 +173,14 @@ A record cut short by a crash is removed.
 Finish a thread that failed or was stopped.
 The last request is sent again if it has no answer.
 A record cut short by a crash is removed.
+.It Cm rm
+Delete a thread for good, with its draft.
+Its name has to be written out.
+The day, model and cost of each of its requests are kept, so that
+.Cm cost
+still counts them.
+A request whose end is not on record counts as unknown.
+A fork of the thread has a copy of its text, which stays.
 .It Cm search
 Print the lines of all threads that contain
 .Ar string ,
@@ -263,6 +276,8 @@ There once extra usage was found on.
 Nothing is sent through Claude Code until you delete it.
 .It Pa ~/.local/state/skein/drafts
 What was typed in the application and not sent.
+.It Pa ~/.local/state/skein/spent
+What the deleted threads cost.
 .It Pa ~/.local/state/skein/threads
 The threads.
 .El

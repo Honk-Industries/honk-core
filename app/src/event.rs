@@ -223,6 +223,9 @@ pub enum Act {
     PutAway {
         who: String,
     },
+    Remove {
+        who: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -346,6 +349,10 @@ pub trait World {
     /// The models he can choose from, for a thread or, without a name, for a new one.
     fn routes(&self, _who: &str) -> Vec<Choice> {
         Vec::new()
+    }
+    /// Why no new thread could begin.
+    fn lacks(&self) -> Option<String> {
+        None
     }
     /// They are about to be shown.
     fn need_routes(&mut self, _who: &str) -> Result<(), String> {

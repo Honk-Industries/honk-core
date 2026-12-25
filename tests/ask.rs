@@ -1305,6 +1305,14 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let said = text(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "nothing can be used yet: {said}");
     assert!(said.contains("look with claude: cannot be used") && said.contains("extra usage is off"), "{said}");
+    assert!(said.contains("look with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
+    // Without a terminal nobody is asked, and a yes from a pipe is not his.
+    let mut config = Command::new(env!("CARGO_BIN_EXE_skein"));
+    config.arg("config").env("HOME", &home.0).stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = config.spawn().unwrap();
+    let _ = child.stdin.take().unwrap().write_all(b"y\ny\ny\n");
+    let o = child.wait_with_output().unwrap();
+    assert!(!o.status.success() && !text(&o.stdout).contains("[y/N]"), "{o:?}");
 
     // The day is his to fill in. After that it is ready, and nothing he wrote is replaced.
     let file = home.config().join("routes/claude.json");

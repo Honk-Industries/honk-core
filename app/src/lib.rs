@@ -50,6 +50,7 @@ pub const VERBS: &[Verb] = &[
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
     v("name", "WORDS", "give the thread another name"),
     v("put-away", "[NAME]", "take finished work off the list"),
+    v("rm", "NAME", "delete a thread for good. What it cost still counts"),
     v("goose", "", "send Gossamer away, or call her back"),
     v("help", "", "keys and commands"),
     v("quit", "", "leave; work goes on"),

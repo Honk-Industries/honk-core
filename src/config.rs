@@ -239,7 +239,7 @@ pub struct PriceConfig {
 const PRICE_DAYS: i64 = 30;
 
 /// The number of a day, counted from 1970-01-01. `None`: not a date.
-fn day(date: &str) -> Option<i64> {
+pub fn day(date: &str) -> Option<i64> {
     let shape = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| (b == b'-') == (i == 4 || i == 7));
     let mut parts = date.split('-').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse::<i64>().ok())?);
     let (Some(Some(y)), Some(Some(m)), Some(Some(d))) = (parts.next(), parts.next(), parts.next()) else { return None };
@@ -464,9 +464,11 @@ impl RouteConfig {
             return Err("a route through claude_code needs the full name of a model, as claude-opus-5-6".to_string());
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
-            return Err("a route through claude_code needs route.credits_blocked_on: the date (YYYY-MM-DD) you saw \
-                        in the usage settings of claude.ai that extra usage is off"
-                .to_string());
+            return Err(
+                "not confirmed yet that extra usage is off, in the usage settings of claude.ai; skein config asks \
+                        for it and notes the day (credits_blocked_on)"
+                    .to_string(),
+            );
         }
         self.validate_effort()?;
         if let Some(e) = self.efforts.iter().find(|e| !claude_code::EFFORTS.contains(&e.as_str())) {
@@ -505,10 +507,12 @@ impl RouteConfig {
             return Err("a subscription route needs route.credential_file".to_string());
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
-            return Err("a subscription route needs route.credits_blocked_on: the date (YYYY-MM-DD) \
-                        you confirmed in ChatGPT that apps may not use credits, that this app's \
-                        limit is below 100%, and that automatic credit purchases are off"
-                .to_string());
+            return Err(
+                "not confirmed yet, in the usage settings of ChatGPT, that apps may not use credits, that this \
+                        app's limit is below 100%, and that automatic credit purchases are off; skein config \
+                        asks for it and notes the day (credits_blocked_on)"
+                    .to_string(),
+            );
         }
         self.validate_effort()?;
         self.refuse_what_no_plan_takes()?;

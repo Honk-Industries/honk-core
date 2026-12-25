@@ -115,7 +115,7 @@ It only observes, or can't see:
 ### Storage
 
 - A thread is a hash-chained log with its larger contents beside it, named by digest. There is no database.
-- Stored contents are never shared between threads, so deleting a thread's folder deletes what it held.
+- Stored contents are never shared between threads, so deleting a thread's folder deletes what it held. `rm` keeps the day, model and cost of its requests: a total that shrinks would be a lie.
 - A content file is complete before a record refers to it.
 - A small anchor outside the thread holds its last known position. That is how an old copy is noticed.
 - A thread's name is its folder's. A thread that is put away holds a mark with its number of records, so whatever happens next brings it back.
@@ -135,7 +135,7 @@ It only observes, or can't see:
 - Every route states how it is paid for: `metered`, `subscription` or `local`. No route falls back to another.
 - There is no hard cap in Skein, because no provider guarantees a maximum price. The only real cap is the limit on the provider's own key.
 - In the estimate, each unknown cost counts as the largest one known in the thread.
-- A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check.
+- A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check: `config` asks, and only his yes on a terminal is one.
 - Money limits don't apply to a plan. Its brakes are the limits on requests, commands and time.
 - A Claude plan is used through the installed Claude Code and its own sign-in, which Skein never sees.
 - Signing in is a separate program, which `skein login` starts. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
@@ -161,4 +161,3 @@ Nothing enforces these yet.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, only when it needs him, and never invents activity.
 - Nothing moves under his hand: not the selection, the order or the scroll position.
-- `rm` is reserved as a command name.

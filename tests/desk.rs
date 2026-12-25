@@ -503,6 +503,124 @@ fn a_damaged_thread_is_never_quietly_half_read() {
     assert!(String::from_utf8_lossy(&o.stderr).starts_with("skein: only a part of torn could be searched: "), "{o:?}");
 }
 
+fn paid(id: &str) -> Record {
+    match answer(id, "A needle.") {
+        Record::Receipt { id, duration_ms, outcome: Outcome::Model(mut m) } => {
+            m.billing = BillingOutcome::Settled { cost_picos: PicoUsd::from_picos(120_000_000_000).unwrap() };
+            Record::Receipt { id, duration_ms, outcome: Outcome::Model(m) }
+        }
+        r => r,
+    }
+}
+
+#[test]
+fn a_deleted_thread_leaves_what_it_cost_and_nothing_else() {
+    let h = Home::new();
+    let talk =
+        || vec![say("Where is the needle?"), request("a"), paid("a"), say("And now?"), request("b"), answer("b", "")];
+    let j = h.thread("look", "first", talk());
+    let state = h.0.join(".local/state/skein");
+    fs::create_dir_all(state.join("drafts")).unwrap();
+    fs::write(state.join("drafts").join(j.thread().id()), "a needle he had begun to describe").unwrap();
+    // As in a fork: the same requests again.
+    drop((j, h.thread("look", "second", talk()), h.thread("look", "torn-off", vec![say("never asked")])));
+    let cost = || String::from_utf8(h.skein(&["cost"]).stdout).unwrap();
+    let before = cost();
+    assert!(before.contains("$0.12") && before.lines().count() == 3, "{before}");
+
+    let refused = |args: &[&str], why: &str| {
+        let (o, all) = (h.skein(args), h.everything());
+        assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains(why), "{o:?}");
+        assert_eq!(h.list().len(), 3, "{all:?}");
+    };
+    refused(&["rm", "fir"], "write the whole name, first");
+    let held = skein::follow::attend(&h.dir("look", "first")).unwrap();
+    refused(&["rm", "first"], "skein stop first");
+    drop(held);
+    let file = h.dir("look", "second").join(journal::FILE);
+    let whole = fs::read(&file).unwrap();
+    let mut bytes = whole.clone();
+    bytes[whole.len() / 2] ^= 1;
+    fs::write(&file, bytes).unwrap();
+    refused(&["rm", "second"], "you can delete its folder: ");
+    fs::write(&file, whole).unwrap();
+
+    for (name, left) in [("first", 2), ("look:second", 1), ("torn-off", 0)] {
+        let o = h.skein(&["rm", name]);
+        assert!(o.status.success() && o.stderr.is_empty(), "{o:?}");
+        assert_eq!((h.list().len(), cost()), (left, before.clone()), "{name}");
+    }
+    for (path, _) in h.everything().iter().filter(|(p, _)| p.is_file()) {
+        assert!(!String::from_utf8_lossy(&fs::read(path).unwrap()).contains("needle"), "{path:?}");
+    }
+    assert_eq!(h.skein(&["rm", "first"]).status.code(), Some(2));
+}
+
+/// Copies and forks know of the same requests, and not all of them know the same.
+#[test]
+fn deleting_copies_and_forks_changes_no_cost() {
+    let h = Home::new();
+    let state = h.0.join(".local/state/skein");
+    let cost = || {
+        let o = h.skein(&["cost"]);
+        (String::from_utf8(o.stdout).unwrap(), o.status.success())
+    };
+    // A fork from while the request was under way, several times, as files come in any order.
+    for n in 0..4 {
+        drop(h.thread("look", &format!("fork{n}"), vec![say("Where?"), request("a")]));
+    }
+    drop(h.thread("look", "whole", vec![say("Where?"), request("a"), paid("a")]));
+    // An older copy of a thread, by hand.
+    let mut j = h.thread("look", "new", vec![say("Where?"), request("b"), paid("b")]);
+    j.anchor(&state.join("anchors")).unwrap();
+    fs::create_dir_all(h.dir("look", "old")).unwrap();
+    fs::copy(h.dir("look", "new").join(journal::FILE), h.dir("look", "old").join(journal::FILE)).unwrap();
+    for r in [say("And now?"), request("c"), paid("c")] {
+        j.append(r).unwrap();
+    }
+    let id = j.thread().id().to_string();
+    drop(j);
+    fs::create_dir_all(state.join("drafts")).unwrap();
+    fs::write(state.join("drafts").join(&id), "of the new one").unwrap();
+
+    let before = cost();
+    assert!(before.0.contains("$0.36") && !before.0.contains("unknown") && before.1, "{before:?}");
+    let rm = |name: &str| {
+        let o = h.skein(&["rm", name]);
+        assert!(o.status.success(), "{o:?}");
+        assert_eq!(cost(), before, "{name}");
+    };
+    rm("old");
+    assert!(state.join("anchors").join(&id).exists() && state.join("drafts").join(&id).exists());
+    ["whole", "fork0", "fork1", "fork2", "fork3", "new"].into_iter().for_each(rm);
+    assert!(!state.join("anchors").join(&id).exists() && !state.join("drafts").join(&id).exists());
+
+    // One file that cannot be read hides nothing but itself.
+    fs::write(state.join("spent").join(format!("{id}.json")), "{").unwrap();
+    let (table, all) = cost();
+    assert!(table.contains("$0.12") && !all, "{table}");
+}
+
+/// Nothing is said to be deleted while its words are still there.
+#[test]
+fn a_thread_that_is_kept_elsewhere_is_not_half_deleted() {
+    let h = Home::new();
+    drop(h.thread("look", "t", vec![say("a needle")]));
+    let real = h.0.join("elsewhere");
+    fs::rename(h.dir("look", "t"), &real).unwrap();
+    std::os::unix::fs::symlink(&real, h.dir("look", "t")).unwrap();
+    let o = h.skein(&["rm", "t"]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("you can delete its folder") && !o.status.success(), "{o:?}");
+    assert!(real.join(journal::FILE).exists() && h.list().contains_key("t"));
+
+    // What an earlier deletion could not finish goes with the next one.
+    let left = h.0.join(".local/state/skein/deleted/1");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("log"), "a needle").unwrap();
+    drop(h.thread("look", "u", vec![say("hay")]));
+    assert!(h.skein(&["rm", "u"]).status.success() && !left.exists());
+}
+
 /// What a refused request may still cost is said in the error, with the command that goes on.
 #[test]
 fn an_error_says_whether_the_request_may_be_paid_for() {

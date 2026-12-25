@@ -47,7 +47,7 @@ Early, on macOS (arm64). In the shell and in an application, it can:
 
 **The Claude plan is new.** On 2026-12-24 it was tried on a real plan with extra usage off: a question, a command, a follow-up and stopping midway all worked. Not yet seen for real: renewing the sign-in, a used-up plan, and extra usage being on. The token count of a stopped reply is too low, because Claude Code hasn't reported the rest by then.
 
-It can't edit files, take instructions midway or delete a thread yet. After `skein rm` and better roles comes a week of daily use, which decides whether editing or helpers are next. Check the answers: on one harder question, neither of two was fully correct.
+It can't edit files or take instructions midway yet. After better roles comes a week of daily use, which decides whether editing or helpers are next. Check the answers: on one harder question, neither of two was fully correct.
 
 ## Try it
 
@@ -60,8 +60,9 @@ install -d ~/.local/share/man/man1 && install -m 644 skein.1 ~/.local/share/man/
 ```
 
 ```sh
-skein config          # writes the first settings, and says what is missing
-skein login claude    # or chatgpt, or openrouter
+skein                 # the first time, it offers to write its settings
+skein login chatgpt   # or claude, or openrouter
+skein config          # says what is ready, and asks what is missing
 ```
 
 The settings are small files in `~/.config/skein`. A **route** is one way to reach one model. This is `routes/claude.json`, for a Claude plan. It goes through your installed Claude Code; you confirm that extra usage is off:

@@ -137,6 +137,11 @@ impl World for Pretend {
             .then(|| "This is a recording of a real thread. Nothing can be sent to it.".into())
     }
 
+    /// Its story cannot do without one of its threads.
+    fn knows(&self, verb: &str) -> bool {
+        verb != "rm"
+    }
+
     fn routes(&self, who: &str) -> Vec<Choice> {
         let all = script::ROUTES.iter().filter(|_| !who.is_empty());
         all.map(|r| Choice { name: r.to_string(), new_provider: Some("Its provider".into()), ..Choice::default() })
@@ -162,6 +167,7 @@ fn encode(d: &Did) -> String {
         Act::Seen { who } => json!({"do": "seen", "who": who}),
         Act::Name { who, name } => json!({"do": "name", "who": who, "name": name}),
         Act::PutAway { who } => json!({"do": "put-away", "who": who}),
+        Act::Remove { who } => json!({"do": "rm", "who": who}),
     };
     v["at"] = json!(d.at);
     v["id"] = json!(d.id);
@@ -184,6 +190,7 @@ fn decode(line: &str) -> Option<Did> {
         "seen" => Act::Seen { who: s("who")? },
         "name" => Act::Name { who: s("who")?, name: s("name")? },
         "put-away" => Act::PutAway { who: s("who")? },
+        "rm" => Act::Remove { who: s("who")? },
         _ => return None,
     };
     Some(Did { at: v["at"].as_u64()?, id: s("id")?, act })
