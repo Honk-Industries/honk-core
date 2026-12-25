@@ -1007,6 +1007,13 @@ def editing(url):
     t.key("Tab", wait=0.4)
     ok("Tab completes a path in a sentence", "% What does (lib/a.rs" in t.screen(), t.screen())
     t.key("C-u", wait=0.2)
+    t.type("Is lib/a here")
+    for _ in " here":
+        t.key("Left", wait=0.02)
+    t.key("Tab", wait=0.4)
+    ok("in the middle of one it adds no second space", "% Is lib/a.rs here" in t.screen(), t.screen())
+    t.key("End", wait=0.1)
+    t.key("C-u", wait=0.2)
     t.type("Is it either/or")
     t.key("Tab", wait=0.4)
     ok("and leaves other words alone", re.search("% Is it either/or *$", t.screen(), re.M), t.screen())

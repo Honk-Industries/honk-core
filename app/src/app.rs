@@ -1991,9 +1991,12 @@ impl App {
                         first.is_char_boundary(i + 1) && fits.iter().all(|f| f.get(..i + 1) == first.get(..i + 1))
                     })
                     .count();
-                let text = if fits.len() == 1 { format!("{first} ") } else { first[..same].to_string() };
-                if fits.len() == 1 || same > start.len() {
+                let whole = fits.len() == 1;
+                if whole || same > start.len() {
                     let e = self.editor();
+                    // In the middle of a sentence the space is there already.
+                    let space = whole && !e.text[e.at..].starts_with(char::is_whitespace);
+                    let text = format!("{}{}", &first[..same], if space { " " } else { "" });
                     let to = e.at;
                     e.delete(at, to);
                     e.insert(&text);
