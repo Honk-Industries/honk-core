@@ -100,6 +100,7 @@ fn terms() -> Terms {
         key_file: None,
         only_from: None,
         only_as: None,
+        settings: None,
     };
     Terms { folder: "/".into(), system: None, reads: vec![], writes: vec![], route }
 }
@@ -116,6 +117,7 @@ fn request(id: &str) -> Record {
         system: None,
         params: json!({"model": "mock"}),
         request_sha256: "0".repeat(64),
+        price: None,
         reserved: PicoUsd::ZERO,
     });
     Record::Intent { id: id.into(), effect }

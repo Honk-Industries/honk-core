@@ -55,6 +55,11 @@ impl Context {
         self.percent(limit).is_some_and(|p| p >= WARN)
     }
 
+    /// What has to be said about it before the next request.
+    pub fn warning(&self, limit: Option<u64>) -> Option<&'static str> {
+        self.percent(limit).filter(|p| *p >= WARN).map(|p| if p > 100 { OVER } else { NEARLY })
+    }
+
     /// The part of the model that is used, if its route says how much it takes in.
     pub fn part(&self, limit: Option<u64>) -> Option<f64> {
         let all = self.measured.unwrap_or(0).saturating_add(self.estimated);
@@ -95,3 +100,5 @@ impl Context {
 
 /// What to say when it is nearly full.
 pub const NEARLY: &str = "When the context is full, requests fail";
+/// And when it is more than that, perhaps because another model takes in less.
+pub const OVER: &str = "That is more than this model takes in, so a request will most likely fail";

@@ -5,7 +5,7 @@
 //! (`skein::events`). A thread as text is printed by the application, `skein-app`, a program of its
 //! own beside this one, which keeps the size of an interface away from the provider's key.
 
-use crate::ask::{ended, home, kept, state_folder, stranger, take, way_on, Fail};
+use crate::ask::{ended, home, kept, new_price, state_folder, stranger, take, way_on, Fail};
 use crate::voice::{below, clean, note, one_line, say, Ending};
 use crate::Given;
 use serde_json::{json, Value};
@@ -18,7 +18,7 @@ use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
 use skein::notes;
 use skein::picture::Picture;
-use skein::role::{check_name, context_limit};
+use skein::role::{check_name, context_limit, route_file};
 use skein::spend::Spend;
 use skein::v1;
 use std::fs;
@@ -239,6 +239,7 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "resend": t.last_call_unanswered(),
         // Whoever gets the next question, if he was not sent this thread before.
         "new_provider": t.terms().and_then(|terms| stranger(t, &terms.route)),
+        "new_price": t.terms().and_then(|terms| new_price(t, &route_file(&home().ok()?.join(".config/skein"), &terms.route.name)?)),
         "effort_used": events::effort_used(t),
         "context_measured": context.measured,
         "context_estimated": context.estimated,
@@ -610,16 +611,21 @@ pub fn shorten(g: &Given) -> Result<i32, Fail> {
     let place = find(&g.operands[0])?;
     let (_held, mut j) = take(&place)?;
     let was = Context::of(j.thread());
-    // Less than this is not worth what the model forgets by it. But a model that takes no pictures
-    // cannot go on with one.
-    let too_little = was.outputs * 20 < was.measured.unwrap_or(0) + was.estimated || was.outputs == 0;
-    if too_little && !j.thread().shows_pictures() {
+    // A model that takes no pictures cannot go on with one, however small it is.
+    if !was.can_be_shortened() && !j.thread().shows_pictures() {
         return Err(Fail::failed("commands have printed too little here for this to make room; begin a new thread"));
     }
     j.append(Record::Shortened {}).map_err(Fail::failed)?;
     let route = j.thread().terms().map(|t| t.route.name.clone());
     let limit = route.and_then(|r| context_limit(&home().ok()?.join(".config/skein"), &r));
     say(&format!("{}\n", Context::of(j.thread()).words(limit)))?;
+    let cached = |r: &Record| match r {
+        Record::Receipt { outcome: Outcome::Model(m), .. } => m.cached_tokens.is_some_and(|n| n > 0),
+        _ => false,
+    };
+    if j.thread().records.iter().any(cached) {
+        note("The provider's cache holds only up to the first output left out. The next request sends the rest anew.");
+    }
     Ok(0)
 }
 

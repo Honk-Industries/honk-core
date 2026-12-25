@@ -246,6 +246,17 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
         // Otherwise a provider that does not know it may ignore it without a word.
         p["provider"]["require_parameters"] = json!(true);
     }
+    for (name, value) in &route.request {
+        match (name.as_str(), value.as_object()) {
+            ("provider", Some(more)) => more.iter().for_each(|(n, v)| p["provider"][n] = v.clone()),
+            _ => {
+                p[name] = value.clone();
+                if !route.provider_only.is_empty() {
+                    p["provider"]["require_parameters"] = json!(true);
+                }
+            }
+        }
+    }
     p
 }
 
@@ -370,6 +381,21 @@ pub fn parse_usage_and_billing(
 /// The only way Skein reaches the network: no redirect, no proxy, no retry.
 pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(false).timeout(timeout).build()
+}
+
+/// Something public, asked for without a key. `None`: there is no such thing.
+pub fn look_up(url: &str) -> Result<Option<Value>, String> {
+    let asked = agent(Duration::from_secs(20)).get(url).set("Accept", "application/json");
+    let reply = match asked.set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION"))).call() {
+        Ok(r) if (200..300).contains(&r.status()) => r,
+        Err(ureq::Error::Status(404, _)) => return Ok(None),
+        Ok(r) | Err(ureq::Error::Status(_, r)) => return Err(format!("look up {url}: HTTP {}", r.status())),
+        Err(ureq::Error::Transport(t)) => return Err(unreached(url, &t)),
+    };
+    let mut raw = Vec::new();
+    let most = 8 << 20;
+    reply.into_reader().take(most).read_to_end(&mut raw).map_err(|e| format!("look up {url}: {e}"))?;
+    serde_json::from_slice(&raw).map(Some).map_err(|e| format!("look up {url}: {e}"))
 }
 
 /// The words of a refusal, out of the form most providers put them in, with what a provider behind
@@ -870,7 +896,7 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
         response_id: p.id,
         prompt_tokens,
         cached_tokens,
-        cache_write_tokens: None,
+        cache_write_tokens: p.usage.as_ref().and_then(|u| u["prompt_tokens_details"]["cache_write_tokens"].as_u64()),
         completion_tokens,
         reasoning_tokens,
         billing,

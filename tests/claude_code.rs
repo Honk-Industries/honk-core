@@ -144,6 +144,13 @@ fn skein_keeps_the_conversation_and_runs_every_command() {
     assert!(handed.iter().flatten().all(|b| !b.starts_with('/')), "nothing can be taken for a command of its own");
 }
 
+#[test]
+fn a_summary_in_the_place_of_the_conversation_is_no_answer() {
+    let home = Home::new(json!([{"compacts": true, "text": "As we said."}]));
+    let (ok, out, err) = home.skein(&["ask", "-n", "t", "go on"]);
+    assert!(!ok && out.is_empty() && err.contains("replaced the conversation with a summary"), "{out}{err}");
+}
+
 fn kind(r: &Record) -> char {
     match r {
         Record::Open { .. } => 'o',

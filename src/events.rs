@@ -107,7 +107,9 @@ pub enum Event<'a> {
         text: &'a str,
         cost: Cost,
         tokens_in: Option<u64>,
+        /// Of these, what came out of the provider's cache, and what was put into it.
         tokens_cached: Option<u64>,
+        tokens_cache_written: Option<u64>,
         tokens_out: Option<u64>,
         /// What the thread holds now (`Context`).
         context_measured: Option<u64>,
@@ -423,6 +425,7 @@ impl Teller {
                     cost: cost(&m.billing),
                     tokens_in: count(m.prompt_tokens),
                     tokens_cached: count(m.cached_tokens),
+                    tokens_cache_written: count(m.cache_write_tokens),
                     tokens_out: count(m.completion_tokens),
                     context_measured: self.context.measured,
                     context_estimated: self.context.estimated,

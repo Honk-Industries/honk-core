@@ -19,7 +19,7 @@ SKEIN = BIN + "/skein"
 class Model(http.server.BaseHTTPRequestHandler):
     """Answers with the next of `replies`: a text, or a command it wants to run. Of a pair, the first
     is written at once and the second when `hold` is set."""
-    replies, asked, hold, bodies, wrote = [], 0, threading.Event(), [], 0
+    replies, asked, hold, bodies, wrote, cache = [], 0, threading.Event(), [], 0, {}
 
     def do_POST(self):
         Model.bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
@@ -32,12 +32,18 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.send_response(503)
             self.send_header("Content-Length", "0")
             return self.end_headers()
+        if say == "TOO LONG":
+            why = b'{"error": {"message": "maximum context length exceeded", "code": 400}}'
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(why)))
+            self.end_headers()
+            return self.wfile.write(why)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         call = {"index": 0, "id": f"c{Model.asked}", "type": "function", "function": {"name": "exec", "arguments": json.dumps(say)}}
         parts = [{"tool_calls": [call]}] if isinstance(say, dict) else [{"content": first}, {"content": say}] if first else [{"content": say}]
-        usage = {"prompt_tokens": 1200, "completion_tokens": 34, "total_tokens": 1234}
+        usage = {"prompt_tokens": 1200, "completion_tokens": 34, "total_tokens": 1234, "prompt_tokens_details": Model.cache}
         try:
             for i, d in enumerate(parts):
                 if i:
@@ -475,6 +481,7 @@ def main():
     acting(h)
     choosing(f"http://127.0.0.1:{server.server_port}/v1")
     manual(f"http://127.0.0.1:{server.server_port}/v1")
+    known(f"http://127.0.0.1:{server.server_port}/v1")
     beginning(f"http://127.0.0.1:{server.server_port}/v1")
     typing(f"http://127.0.0.1:{server.server_port}/v1")
     editing(f"http://127.0.0.1:{server.server_port}/v1")
@@ -490,7 +497,7 @@ def main():
         r = subprocess.run([alone + "/skein-app", "show", "x"], env=h.env, capture_output=True, text=True)
         ok(f"{what} is refused, not guessed at", r.returncode == 2 and not r.stdout, r)
     stands = lambda r: json.dumps({"v": 1, "thread": "0" * 32, "event": "state", **r}) + "\n"
-    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "waiting": [], "effort_used": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
+    row = {"name": "x", "role": "look", "state": "finished", "detail": None, "asked": "q", "answer": "a", "began_unix_ms": 1, "changed_unix_ms": 1, "go_on": None, "needs": None, "folder": None, "resend": False, "records": 1, "id": "", "away": False, "new_provider": None, "new_price": None, "waiting": [], "effort_used": None, "context_measured": None, "context_estimated": 0, "context_limit": None}
     for gone in ("name", "role", "state", "asked", "changed_unix_ms", "go_on", "id", "away", "new_provider", "effort_used", "context_measured", "context_limit"):
         part = {k: v for k, v in row.items() if k != gone}
         open(alone + "/skein", "w").write("#!/bin/sh\necho '" + stands(part).strip() + "'\n")
@@ -610,7 +617,7 @@ def beginning(url):
     os.makedirs(h.dir + "/.local/bin")
     open(h.dir + "/.local/bin/claude", "w").close()
     h.env = {**h.env, "PATH": h.dir + "/.local/bin:" + h.env["PATH"]}
-    file = conf + "/routes/claude.json"
+    file = conf + "/routes/sonnet.json"
 
     def answer(t, word):
         t.type(word)
@@ -654,7 +661,7 @@ def beginning(url):
     answer(t, "y")
     ok("it asks what only he can know", t.until("Is extra usage off") and "claude.ai/settings/usage" in t.screen() and "credit purchases" not in t.screen(), t.screen())
     answer(t, "")
-    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "Or sign in with: skein login chatgpt." in t.flat() and "credits_blocked_on" not in t.flat() and "nobody has confirmed yet" in t.flat().lower() and "YYYY-MM-DD" in open(file).read(), t.screen())
+    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stay unused" in t.flat() and "Or sign in with: skein login chatgpt." in t.flat() and "credits_blocked_on" not in t.flat() and "nobody has confirmed yet" in t.flat().lower() and "YYYY-MM-DD" in open(file).read(), t.screen())
     t.close()
 
     # It is a link into a folder of his, with words of his own where the day belongs.
@@ -678,9 +685,9 @@ def beginning(url):
     t.key("Enter")
     t.until("Is extra usage off")
     answer(t, "y")
-    t.until("look, talk with claude: ready")
+    t.until("look, talk with sonnet, opus, haiku, fable: ready")
     after, day = open(file).read(), time.strftime("%Y-%m-%d")
-    ok("his yes puts the day into the file, and nothing else changes", "look, talk with claude: ready" in t.screen() and [l for l in after.split("\n") if l not in before.split("\n")] == [f'  "credits_blocked_on": "{day}",'] and os.path.islink(file) and os.stat(file).st_mode & 0o777 == 0o644 and sorted(os.listdir(conf + "/routes")) == ["claude.json", "luna.json"], (t.screen(), after))
+    ok("his yes puts the day into the file, and nothing else changes", "look, talk with sonnet, opus, haiku, fable: ready" in t.screen() and [l for l in after.split("\n") if l not in before.split("\n")] == [f'  "credits_blocked_on": "{day}",'] and os.path.islink(file) and os.stat(file).st_mode & 0o777 == 0o644 and sorted(os.listdir(conf + "/routes")) == ["astra.json", "fable.json", "haiku.json", "luna.json", "opus.json", "sol.json", "sonnet.json", "terra.json"], (t.screen(), after))
     open(conf + "/chatgpt.json", "w").write("{}")
     t.type(f"clear; {SKEIN} config")
     t.key("Enter")
@@ -689,6 +696,49 @@ def beginning(url):
     t.close()
     t = Window(h, desk=False)
     ok("then he can begin", t.until("What shall we do") and "Ask something about this folder" in t.flat() and "claude-sonnet-5-6 · your Claude plan" in t.flat(), t.screen())
+    t.close()
+
+
+def known(url):
+    """What a thread holds, what of it the provider had ready, and what it costs are three things."""
+    h = Home(url)
+    route = {"base_url": url, "model": "mock", "billing": "metered", "stream": True, "provider_only": ["acme"], "context_tokens": 2000, "price": {"input_usd": "1", "output_usd": "4", "checked_on": time.strftime("%Y-%m-%d")}}
+    save = lambda: json.dump(route, open(h.dir + "/.config/skein/routes/mock.json", "w"))
+    save()
+    open(h.work + "/long.txt", "w").write("words\n" * 900)
+    t = Window(h, desk=False)
+    Model.replies[:] = ["One."]
+    t.type("First")
+    t.key("Enter", wait=0)
+    ok("nothing is said of a cache nobody reported", t.until("One.") and t.until("context 61%") and "cache" not in t.screen(), t.screen())
+    Model.cache = {"cached_tokens": 900, "cache_write_tokens": 200}
+    Model.replies[:] = ["Two."]
+    t.type("Second")
+    t.key("Enter", wait=0)
+    ok("beside how full it is stands how much of that came out of the cache", t.until("Two.") and t.until("context 61% · cache 75%"), t.screen())
+    route["price"]["input_usd"] = "3"
+    save()
+    n = Model.asked
+    t.type("Third")
+    t.key("Enter", wait=0.8)
+    ok("a new price stops what was typed before it was seen", Model.asked == n and "nothing was sent" in t.flat() and "% Third" in t.flat(), t.screen())
+    t.type(" time")
+    ok("then it is said before Enter", t.until("Third time") and "The price has changed since the last request here, from $1 in, $4 out per million tokens to $3 in, $4 out per million tokens." in t.flat(), t.screen())
+    Model.replies[:] = [{"command": "cat long.txt"}, "TOO LONG"]
+    t.key("Enter", wait=0)
+    ok("when it is too long, what helps comes first", t.until("maximum context length exceeded") and t.until("/shorten, then /retry goes on"), t.screen())
+    t.type("/shorten")
+    t.key("Enter", wait=0.5)
+    ok("after that the same turn can go on", t.until("are not sent any more") and "/shorten, then" not in t.screen() and "/retry goes on" in t.flat(), t.screen())
+    Model.replies[:] = ["Three."]
+    Model.cache = {"cached_tokens": 0, "cache_write_tokens": 1100}
+    t.type("/retry")
+    t.key("Enter", wait=0)
+    ok("and the cache begins anew, which is seen", t.until("Three.") and t.until("cache 0%") and "words\\nwords" not in json.dumps(Model.bodies[-1]), t.screen())
+    t.type("/cost first")
+    t.key("Enter", wait=0.4)
+    ok("the exact counts are on the page of what it used", "1,800 tokens read from it · at least 1,500 written to it, as the provider counted" in t.flat(), t.screen())
+    Model.cache = {}
     t.close()
 
 

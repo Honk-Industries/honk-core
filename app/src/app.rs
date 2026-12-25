@@ -967,7 +967,7 @@ impl App {
             Do::Act(act) => match self.world.refuses(act) {
                 Some(why) => (Do::Nothing, why),
                 None => {
-                    let new = self.new_provider(act).map_or(String::new(), |p| format!(". {}", unseen(p)));
+                    let new = self.disclosed(act).map_or(String::new(), |what| format!(". {what}"));
                     let along = match act {
                         Act::Start { text, .. } | Act::Tell { text, .. } => picture::named(text),
                         _ => Vec::new(),
@@ -981,12 +981,14 @@ impl App {
         }
     }
 
-    /// Who would be sent a thread for the first time by this.
-    fn new_provider(&self, act: &Act) -> Option<&str> {
-        match act {
-            Act::Tell { who, .. } | Act::Again { who } => self.m.get(who)?.new_provider.as_deref(),
-            _ => None,
-        }
+    /// What he has to know before this: who would be sent a thread for the first time, and that it
+    /// costs something else than before.
+    fn disclosed(&self, act: &Act) -> Option<String> {
+        let (Act::Tell { who, .. } | Act::Again { who }) = act else { return None };
+        let a = self.m.get(who)?;
+        let price = a.new_price.as_ref().map(|p| format!("{}{}.", p[..1].to_uppercase(), &p[1..]));
+        let all: Vec<String> = a.new_provider.as_deref().map(unseen).into_iter().chain(price).collect();
+        Some(all.join(" ")).filter(|s| !s.is_empty())
     }
 
     /// The same, whether or not this world can do it.
@@ -1137,7 +1139,10 @@ impl App {
             Place::Talk(w) => {
                 if let Some(a) = self.m.get(w).filter(|a| !a.busy()) {
                     if a.here && matches!(a.state, State::Failed | State::Stopped) {
-                        t.insert(0, (STAYS, "/retry goes on".into()));
+                        // Where it was too long, the same again would fail again.
+                        let too_long = a.go_on.as_deref().is_some_and(|way| way.starts_with("skein shorten "));
+                        let way = if too_long { "/shorten, then /retry goes on" } else { "/retry goes on" };
+                        t.insert(0, (STAYS, way.into()));
                     }
                     // What was printed is only text. This is the way to where it opens.
                     if view::leads(a) {
@@ -2011,7 +2016,7 @@ impl App {
                 return Ok(false);
             }
         }
-        let discloses = matches!(&what, Do::Act(act) if self.new_provider(act).is_some());
+        let discloses = matches!(&what, Do::Act(act) if self.disclosed(act).is_some());
         // A number and Enter that arrive together were pasted or sent, not read and decided.
         if (what.careful() || discloses)
             && (self.term.burst || hint != self.hint || (!self.by_key_since() && now() - self.hint_moved < 700))

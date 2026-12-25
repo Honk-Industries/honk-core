@@ -1,5 +1,6 @@
 //! The `skein` command. What it does is in `skein.1`; here is only how it is read.
 
+mod add;
 mod ask;
 mod cost;
 mod desk;
@@ -30,6 +31,14 @@ impl Command {
 }
 
 const COMMANDS: &[Command] = &[
+    Command {
+        name: "add",
+        usage: "[-n name] [-r role] model[@provider][:effort]",
+        options: &["-n:", "-r:"],
+        takes: &["a model or a route"],
+        spare: 0,
+        run: add::add,
+    },
     Command {
         name: "ask",
         usage: "[-d] [-e effort] [-m route] [-n name] [-p picture] [-r role] question",
@@ -83,6 +92,7 @@ const COMMANDS: &[Command] = &[
         run: ask::name,
     },
     Command { name: "put-away", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::put_away },
+    Command { name: "refresh", usage: "[route]", options: &[], takes: &["a route"], spare: 1, run: add::refresh },
     Command {
         name: "reply",
         usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [-p picture] [--accept-unknown-cost] thread question",
@@ -95,7 +105,7 @@ const COMMANDS: &[Command] = &[
             "-p+",
             "--accept-unknown-cost",
             "--after:",
-            "--told:",
+            "--told+",
             "--typed",
         ],
         takes: &["a thread", "a question"],
@@ -105,7 +115,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "retry",
         usage: "[-d] [-C dir] [-e effort] [-m route] [--accept-unknown-cost] thread",
-        options: &["-d", "-C:", "-e:", "-m:", "--accept-unknown-cost", "--after:", "--told:"],
+        options: &["-d", "-C:", "-e:", "-m:", "--accept-unknown-cost", "--after:", "--told+"],
         takes: &["a thread"],
         spare: 0,
         run: ask::retry,

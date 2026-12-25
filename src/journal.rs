@@ -9,7 +9,7 @@
 
 use crate::changes::Change;
 use crate::claude_code;
-use crate::config::Billing;
+use crate::config::{Billing, PriceConfig};
 use crate::durability::{
     durable_sync_dir, is_locked, plain_file, publish_blob, random_hex, sha256_hex, stage_blob, verify_blob_readonly,
     ExclusiveLock,
@@ -206,6 +206,9 @@ pub struct ModelRequest {
     /// The request body without its messages.
     pub params: Value,
     pub request_sha256: String,
+    /// What the route file said it costs, on the day of the request. A later price changes nothing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<PriceConfig>,
     /// What a strict cap had set aside for it. There are none any more, so this is zero in new
     /// records and stays readable in old ones.
     pub reserved: PicoUsd,

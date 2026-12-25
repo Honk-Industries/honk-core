@@ -8,6 +8,15 @@
 .Nm
 .Op Fl hV
 .Nm
+.Cm add
+.Op Fl n Ar name
+.Op Fl r Ar role
+.Sm off
+.Ar model
+.Op @ Ar provider
+.Op : Ar effort
+.Sm on
+.Nm
 .Cm ask
 .Op Fl d
 .Op Fl e Ar effort
@@ -52,6 +61,9 @@
 .Nm
 .Cm role
 .Op Fl j
+.Nm
+.Cm refresh
+.Op Ar route
 .Nm
 .Cm reply
 .Op Fl d
@@ -123,6 +135,32 @@ opens an application that shows the same threads.
 .Pp
 The commands are as follows:
 .Bl -tag -width put-away
+.It Cm add
+Write a route to a
+.Ar model .
+One of a plan is given by its short name, such as
+.Sq opus
+or
+.Sq sol ,
+and goes the way of the route you have on that plan.
+One at OpenRouter is given by its name there, with who may answer, and with the
+.Ar effort
+that is asked for.
+Without a
+.Ar provider ,
+those that serve it are listed with their prices, and nothing is written.
+The price, the efforts and how much text it takes come from OpenRouter's public
+list, which is asked without your key.
+The route asks OpenRouter to pass over providers that may store what they are
+sent; see
+.Cm request .
+With
+.Fl r ,
+that
+.Ar role
+may use the route from now on, also one you have already.
+Without it, no role gets it.
+No file that exists is replaced.
 .It Cm ask
 Begin a thread.
 Standard input is sent along with the
@@ -201,6 +239,13 @@ Nothing is sent.
 Give a thread another name.
 .It Cm put-away
 Take a thread off the list until something is said in it.
+.It Cm refresh
+Look up again what the model of a
+.Ar route
+over OpenRouter costs and how much text it takes, or those of all.
+What changed is printed, and only that is written.
+If the provider or the effort you chose is not offered any more, that is said
+and nothing is changed.
 .It Cm reply
 Continue a thread in the folder it began in.
 Standard input is treated as by
@@ -238,9 +283,15 @@ Make room when the context of a thread is nearly full: from now on, pictures and
 what its commands have printed so far are not sent to the model any more.
 It is also the way on if a model takes no pictures.
 It is told so, and can read files again.
+What you and the model said stays, and so do the commands and how they ended.
 The thread itself keeps all of it, and
 .Cm show
 still prints it.
+The provider's cache holds only up to the first output left out, so the next
+request sends the rest anew.
+A request that failed because the thread was too long goes on with
+.Cm retry
+afterwards.
 .It Cm show
 Print a thread and what the provider charged, or
 .Sq unknown .
@@ -425,7 +476,10 @@ and
 and in
 .Cm checked_on
 the day you looked.
-It is shown, and never used to work out a cost.
+.Cm also
+says in words when it asks for something else, such as for a long conversation.
+It is shown, kept with each request, and never used to work out a cost.
+If it changes, that is said before the next request.
 .It Cm provider_only , expected_response_provider
 For OpenRouter: who may answer, and the name that the answer must give.
 .Cm service_tier
@@ -447,6 +501,16 @@ Whether the provider is asked to keep the conversation at hand.
 That makes a single request dearer and a long thread cheaper.
 .It Cm disable_provider_cache
 Whether OpenRouter is told not to answer from its own cache.
+.It Cm request
+What else is sent with each request, as it stands here, such as
+.Li {"provider": {"data_collection": "deny", "quantizations": ["fp8"]}} .
+It is not for a plan.
+Names that are known to replace what
+.Nm
+sets itself, to let another model or provider answer, or to have the provider
+run tools are refused.
+A provider may know others, and some make a request dearer.
+It is kept in the thread, so never put a key into it.
 .El
 .Pp
 A role says what a model is for:

@@ -38,7 +38,8 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. A failed request to a `local` route is a zero only if such routes have answered in the thread, and never at a cost. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
 - A paid thread warns at $1 and stops at $5 unless its role says otherwise. This goes by an estimate and is never called a cap. (`src/spend.rs`, `tests/ask.rs`)
 - Totals keep what was settled, what is unknown and what went on a plan apart, and count a copied request once. (`tests/ask.rs`)
-- A price comes from the route file, with the day it was checked. No cost is worked out from it. (`tests/ask.rs`)
+- A price comes from the route file, with the day it was checked, and each metered request keeps the one that held then. No cost is worked out from it, and a new price changes no old record. (`tests/ask.rs`)
+- Three things are kept apart: how full the context is, how much of the last request came out of the provider's cache, and what was charged. What a provider reports as read from and written to its cache is on record for each request; what it does not report is unknown. (`tests/edit.rs`)
 - If an unknown cost can't be estimated, a paid thread goes on only with `--accept-unknown-cost`. (`tests/ask.rs`)
 
 ### The record
@@ -49,7 +50,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Killing Skein at any step loses no finished record and invents none. Tested with SIGKILL; nothing is claimed about power loss. (`tests/b3_b5_invariants.rs`)
 - An older or second copy of a thread is refused, and `skein fork` goes on with it. This holds within one home folder only. (`tests/ask.rs`)
 - Looking at threads asks no model and writes nothing, except that `diff` completes the record of a command during which Skein was killed. (`tests/journal_v2.rs`, `app/tests/real.py`)
-- Nothing is left out of what is sent, unless he says so. `shorten` leaves out pictures and what commands have printed so far, which is nearly all of a full context. That is a record like any other: the outputs stay in the thread, the model is told what is missing, and it can read files again. There is no summary by a model, because it would cost a request and put its words in the place of what happened. How full the context is is always in sight as one figure, with `~` if an estimate has a part in it. The exact counts, measured and estimated apart, are on the page of what the thread has used. From 80% on there is a warning. (`tests/ask.rs`, `tests/route.rs`, `app/tests/real.py`)
+- Nothing is left out of what is sent, unless he says so. `shorten` leaves out pictures and what commands have printed so far, which is nearly all of a full context. What he and the model said, the commands and how they ended stay. That is a record like any other: the outputs stay in the thread, each request can be made again from it to the letter, the model is told what is missing, and it can read files again. It costs what the cache held from the first such output on, so it is never done unasked: when a request fails because the thread is too long, Skein names it, and the same turn goes on afterwards. There is no summary by a model, because it would cost a request and put its words in the place of what happened. If Claude Code makes one all the same, the request fails. How full the context is is always in sight as one figure, with `~` if an estimate has a part in it. The exact counts, measured and estimated apart, are on the page of what the thread has used. From 80% on there is a warning. (`tests/ask.rs`, `tests/route.rs`, `app/tests/real.py`)
 - The owner's words and text from a pipe are recorded as what they are. (`tests/attended.rs`)
 - A picture goes along only if he names it: with `-p`, or by its whole path in the application, which says so before Enter. It is copied into the thread and sent as it is, with each request, to whoever answers. The model has no command that shows it one. (`tests/attended.rs`, `tests/subscription.rs`, `tests/claude_code.rs`, `app/tests/real.py`)
 - Threads in the first format can still be read, and not continued. (`tests/journal_v2.rs`)
@@ -143,7 +144,10 @@ It only observes, or can't see:
 
 ### Paying
 
-- Every route states how it is paid for: `metered`, `subscription` or `local`. No route falls back to another.
+- Routing is opinionated about correctness and flexible about configuration. A route is one pinned way to one model, in a file of its own, and says how it is paid for: `metered`, `subscription` or `local`. No route falls back to another.
+- What he chose, what is known about it, and what happened are three things. A thread keeps its route to the letter, and a changed one is used only after he accepts it. A new price or context size is no change of route: it is said before the next request. What happened never changes. Keys are in none of it, so another key needs no yes. (`tests/ask.rs`)
+- `add` writes a route from OpenRouter's public list, for the provider he names, and gives it to no role unless he says which. `refresh` changes the price, its day and the context size, and nothing he chose. Both ask without a key. (`tests/add.rs`)
+- What a provider takes beside that goes into `request` as it is. Names known to replace what Skein sets, to let another model answer or to have the provider run tools are refused, and so is what looks like a key. No list of names is complete, so what is in it is his to answer for. (`tests/ask.rs`)
 - There is no hard cap in Skein, because no provider guarantees a maximum price. The only real cap is the limit on the provider's own key.
 - In the estimate, each unknown cost counts as the largest one known in the thread.
 - A ChatGPT plan is used through Skein's own registration, never through another tool's sign-in. The owner confirms first that credits are blocked, because Skein can't check: `config` asks, and only his yes on a terminal is one.
@@ -151,7 +155,7 @@ It only observes, or can't see:
 - A Claude plan is used through the installed Claude Code and its own sign-in, which Skein never sees.
 - Signing in is a separate program, which `skein login` starts. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
 - OpenRouter takes the nearest effort for one a model lacks and does not say so. Such a route lists the efforts its model takes. A ChatGPT plan refuses the wrong one itself, and its report of the tier says nothing.
-- OpenRouter routes name their provider, and nobody else may answer. Prompt caching is off unless the route asks for it, as the one that `login` writes does. With a provider's key of the owner's own, a cost is OpenRouter's fee and the provider's charge together, or unknown. Skein gives its name, so that its requests can be told apart there. That name says nothing about the owner, and OpenRouter may count it in public.
+- Prompt caching over OpenRouter is off unless the route asks for it, as those to Claude that `login` and `add` write do. A Claude plan is asked to keep the conversation for an hour, OpenAI does so by itself. With a provider's key of the owner's own, a cost is OpenRouter's fee and the provider's charge together, or unknown. Skein gives its name, so that its requests can be told apart there. That name says nothing about the owner, and OpenRouter may count it in public.
 - Skein trusts the certificate roots compiled into it, not the system's.
 
 ### Platforms

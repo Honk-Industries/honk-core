@@ -1,7 +1,8 @@
 //! `skein config` and `skein login`: what is needed before the first question.
 
+use crate::add::{change, today, with_value, ON_PLANS};
 use crate::ask::{home, short, Fail};
-use crate::desk::{is_for_a_person, when};
+use crate::desk::is_for_a_person;
 use crate::voice::{one_line, say};
 use crate::Given;
 use serde_json::{json, Value};
@@ -23,7 +24,7 @@ fn installed_claude() -> Option<PathBuf> {
 }
 
 /// The names of the roles or routes there are.
-fn names(folder: &Path) -> Vec<String> {
+pub fn names(folder: &Path) -> Vec<String> {
     let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
     let json = files.filter(|p| p.extension().is_some_and(|e| e == "json"));
     let mut names: Vec<String> = json.filter_map(|p| Some(p.file_stem()?.to_str()?.to_string())).collect();
@@ -32,7 +33,7 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 /// Never replaces a file.
-fn write_new(config: &Path, file: &str, content: &Value) -> Result<(), Fail> {
+pub fn write_new(config: &Path, file: &str, content: &Value) -> Result<(), Fail> {
     let bad = |e: std::io::Error| Fail::from(format!("{file}: {e}"));
     let text = serde_json::to_string_pretty(content).map_err(|e| e.to_string())?;
     let opened = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(config.join(file));
@@ -44,7 +45,7 @@ fn write_new(config: &Path, file: &str, content: &Value) -> Result<(), Fail> {
 }
 
 /// Only he can look into it.
-fn private_folder(folder: &Path) -> Result<(), Fail> {
+pub fn private_folder(folder: &Path) -> Result<(), Fail> {
     let made = fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
     made.map_err(|e| format!("create {}: {e}", folder.display()).into())
 }
@@ -60,6 +61,9 @@ pub fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
     }
     match cfg.route.credential_file.as_ref().filter(gone) {
         Some(_) if cfg.route.billing == Billing::Subscription => Err(SIGN_IN.to_string()),
+        Some(file) if file.ends_with("/.config/skein/openrouter.key") => {
+            Err("save the key with: skein login openrouter".to_string())
+        }
         Some(file) => Err(format!("the key's file is missing: {file}")),
         None => Ok(()),
     }
@@ -68,7 +72,7 @@ pub fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
 const SIGN_IN: &str = "sign in with: skein login chatgpt";
 const DATE: &str = "YYYY-MM-DD, the day you saw that extra usage or credits are off";
 
-fn read_route(routes: &Path, name: &str) -> Value {
+pub fn read_route(routes: &Path, name: &str) -> Value {
     let text = fs::read_to_string(routes.join(format!("{name}.json"))).unwrap_or_default();
     serde_json::from_str(&text).unwrap_or_default()
 }
@@ -101,57 +105,96 @@ fn agrees(question: &str) -> Result<bool, Fail> {
     Ok(matches!(line.to_ascii_lowercase().as_slice(), b"y\n" | b"yes\n"))
 }
 
-/// The same file with this day in it, and not a letter changed besides.
-fn with_day(text: &str, old: &Value, day: &str) -> Option<String> {
-    let new = format!("\"{day}\"");
-    match old {
-        Value::String(s) => {
-            let old = serde_json::to_string(s).ok()?;
-            (text.matches(&old).count() == 1).then(|| text.replace(&old, &new))
-        }
-        Value::Null if !text.contains("credits_blocked_on") => {
-            Some(text.replacen('{', &format!("{{\n  \"credits_blocked_on\": {new},"), 1))
-        }
-        _ => None,
-    }
+/// The sign-in a route on a plan goes through. Two routes with the same one are on the same plan.
+fn sign_in(route: &Value) -> Option<&str> {
+    let on_a_plan = route["billing"] == "subscription";
+    route["claude_code"].as_str().or(route["credential_file"].as_str()).filter(|_| on_a_plan)
 }
 
-/// What only he can know: that his plan cannot go on at a price. His yes puts today into the file,
-/// if no day is there.
-fn confirm_no_extra_cost(routes: &Path, name: &str) -> Result<(), Fail> {
-    let file = routes.join(format!("{name}.json"));
-    let bad = |e: std::io::Error| Fail::from(format!("{}: {e}", short(&file)));
-    let text = fs::read_to_string(&file).map_err(bad)?;
-    let route = read_route(routes, name);
-    let old = &route["credits_blocked_on"];
-    // First he signs in.
-    if route["billing"] != "subscription" || old.as_str().and_then(day).is_some() || !signed_in(&route) {
-        return Ok(());
-    }
-    let question = if route["claude_code"].is_string() {
-        "Skein uses a Claude plan only while extra usage is off, so that it can cost nothing more.\n\
-         Please look: https://claude.ai/settings/usage\n\
-         Is extra usage off?"
-    } else {
-        "Skein uses a ChatGPT plan only if it can cost nothing more.\n\
-         Please look: https://chatgpt.com/settings/usage\n\
-         \x20 1. Apps may not use credits.\n\
-         \x20 2. This app's limit is below 100%.\n\
-         \x20 3. Automatic credit purchases are off.\n\
-         Are all three so?"
+/// The everyday one of each plan comes first, and what is not on a plan last.
+fn place(route: &Value) -> usize {
+    ON_PLANS.iter().position(|m| route["model"] == m.1).unwrap_or(ON_PLANS.len())
+}
+
+/// A route to a model of a plan: as the one he has on that plan if `like_his`, or as a new one begins.
+pub fn plan_route(config: &Path, model: &str, context: u64, like_his: bool) -> Result<Value, Fail> {
+    let (routes, is_claude) = (config.join("routes"), model.starts_with("claude-"));
+    let mut his: Vec<Value> = names(&routes).iter().map(|r| read_route(&routes, r)).collect();
+    his.retain(|r| like_his && sign_in(r).is_some() && r["claude_code"].is_string() == is_claude);
+    his.sort_by_key(|r| r["credits_blocked_on"].as_str().and_then(day).is_none());
+    let mut route = match his.into_iter().next() {
+        Some(mut route) => {
+            route["model"] = json!(model);
+            if let Some(all) = route.as_object_mut() {
+                ["reasoning_effort", "expected_response_model", "price"].iter().for_each(|n| drop(all.remove(*n)));
+            }
+            route
+        }
+        None if is_claude => {
+            let program = installed_claude().ok_or("Claude Code is not installed; see claude.com/claude-code")?;
+            json!({"base_url": claude_code::BASE_URL, "model": model, "billing": "subscription",
+                "claude_code": program, "timeout_seconds": 600, "credits_blocked_on": DATE})
+        }
+        None => json!({"base_url": "https://api.openai.com/v1", "model": model, "billing": "subscription",
+            "stream": true, "credential_file": config.join("chatgpt.json"), "credits_blocked_on": DATE}),
     };
-    if !agrees(&format!("\n{name}: {question}"))? {
-        return say(&format!("Then {name} stays unused. skein config asks again.\n")).map_err(Fail::from);
+    route["efforts"] = json!(claude_code::EFFORTS);
+    route["context_tokens"] = json!(context);
+    Ok(route)
+}
+
+/// What only he can know: that his plan cannot go on at a price. He is asked once for a plan, and
+/// his yes puts today into the files of its routes that have no day.
+fn confirm_no_extra_cost(routes: &Path) -> Result<(), Fail> {
+    let mut asked: Vec<(String, Vec<String>)> = Vec::new();
+    let mut all = names(routes);
+    all.sort_by_key(|r| place(&read_route(routes, r)));
+    for name in all {
+        let route = read_route(routes, &name);
+        // First he signs in.
+        if route["credits_blocked_on"].as_str().and_then(day).is_some() || !signed_in(&route) {
+            continue;
+        }
+        let Some(plan) = sign_in(&route) else { continue };
+        match asked.iter_mut().find(|(p, _)| p == plan) {
+            Some((_, its)) => its.push(name),
+            None => asked.push((plan.to_string(), vec![name])),
+        }
     }
-    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
-    let new = with_day(&text, old, &when(now)[..10])
-        .ok_or_else(|| Fail::from(format!("write the day into credits_blocked_on yourself: {}", short(&file))))?;
-    // The question can stand for minutes, and he may have changed the file in the meantime.
-    if fs::read_to_string(&file).map_err(bad)? != text {
-        return Err(format!("{} was changed just now, so nothing was written; try again", short(&file)).into());
+    for (_, its) in asked {
+        let file = |name: &String| routes.join(format!("{name}.json"));
+        let read = |name: &String| {
+            fs::read_to_string(file(name)).map_err(|e| Fail::from(format!("{}: {e}", short(&file(name)))))
+        };
+        let before = its.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+        let question = if read_route(routes, &its[0])["claude_code"].is_string() {
+            "Skein uses a Claude plan only while extra usage is off, so that it can cost nothing more.\n\
+             Please look: https://claude.ai/settings/usage\n\
+             Is extra usage off?"
+        } else {
+            "Skein uses a ChatGPT plan only if it can cost nothing more.\n\
+             Please look: https://chatgpt.com/settings/usage\n\
+             \x20 1. Apps may not use credits.\n\
+             \x20 2. This app's limit is below 100%.\n\
+             \x20 3. Automatic credit purchases are off.\n\
+             Are all three so?"
+        };
+        let all = its.join(", ");
+        if !agrees(&format!("\n{all}: {question}"))? {
+            say(&format!(
+                "Then {all} {} unused. skein config asks again.\n",
+                if its.len() > 1 { "stay" } else { "stays" }
+            ))?;
+            continue;
+        }
+        for (name, text) in its.iter().zip(before) {
+            let new = with_value(&text, "credits_blocked_on", &json!(today()));
+            if let Err(e) = change(&file(name), &text, new, "write the day into credits_blocked_on") {
+                eprintln!("{e}");
+            }
+        }
     }
-    // In place: it may be a link into a folder of his, and its permissions are his too.
-    fs::write(&file, new).map_err(bad)
+    Ok(())
 }
 
 /// Before the application opens for the first time. He can also just look around, and nothing that
@@ -188,21 +231,17 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         private_folder(folder)?;
     }
     let text = |name: &String| fs::read_to_string(routes.join(format!("{name}.json"))).unwrap_or_default();
-    let mut claude = names(&routes).into_iter().find(|r| text(r).contains("\"claude_code\""));
     let first = names(&roles).is_empty();
-    if let Some(program) = installed_claude().filter(|_| claude.is_none()) {
-        let route = json!({"base_url": claude_code::BASE_URL, "model": "claude-sonnet-5-6", "billing": "subscription",
-            "claude_code": program, "efforts": claude_code::EFFORTS, "context_tokens": 1_000_000,
-            "timeout_seconds": 600, "credits_blocked_on": DATE});
-        write_new(&config, "routes/claude.json", &route)?;
-        claude = Some("claude".to_string());
-    }
     let chatgpt = config.join("chatgpt.json");
-    let unused = || !names(&routes).iter().any(|r| text(r).contains("chatgpt.json"));
-    if first || (chatgpt.is_file() && unused()) {
-        let route = json!({"base_url": "https://api.openai.com/v1", "model": "gpt-6-luna", "billing": "subscription",
-            "stream": true, "credential_file": chatgpt, "credits_blocked_on": DATE});
-        write_new(&config, "routes/luna.json", &route)?;
+    // All the models of a plan that no route of his is on yet.
+    for (is_claude, sign, wanted) in
+        [(true, "\"claude_code\"", installed_claude().is_some()), (false, "chatgpt.json", first || chatgpt.is_file())]
+    {
+        if wanted && !names(&routes).iter().any(|r| text(r).contains(sign)) {
+            for (name, model, context) in ON_PLANS.iter().filter(|m| m.1.starts_with("claude-") == is_claude) {
+                write_new(&config, &format!("routes/{name}.json"), &plan_route(&config, model, *context, false)?)?;
+            }
+        }
     }
     let key = config.join("openrouter.key");
     let through = || names(&routes).into_iter().find(|r| text(r).contains("openrouter.ai"));
@@ -212,7 +251,8 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             "billing": "metered", "stream": true, "provider_only": ["anthropic"], "expected_response_provider": "Anthropic",
             "credential_file": key, "efforts": claude_code::EFFORTS, "context_tokens": 1_000_000, "prompt_cache": true,
             "timeout_seconds": 600, "price": {"input_usd": "2.00", "cached_input_usd": "0.10", "cache_write_usd": "2.50",
-            "output_usd": "10.00", "checked_on": "2026-12-25"}});
+            "output_usd": "10.00", "checked_on": "2026-12-25"},
+            "request": {"provider": {"data_collection": "deny"}}});
         write_new(&config, "routes/openrouter.json", &route)?;
         if through().is_none() {
             say("no route uses the OpenRouter key: routes/openrouter.json is there already, for something else\n")?;
@@ -220,11 +260,23 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     }
     if first {
         // A plan comes first. What is paid by use does so only if there is no sign-in to a plan.
-        let mut routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
-        if let Some(paid) = through().filter(|_| key.is_file()) {
-            routes.insert(routes.len() - usize::from(!chatgpt.is_file()), paid);
+        let on = |is_claude: bool| {
+            let mut its: Vec<String> = names(&routes);
+            its.retain(|r| {
+                let r = read_route(&routes, r);
+                sign_in(&r).is_some() && r["claude_code"].is_string() == is_claude
+            });
+            its.sort_by_key(|r| place(&read_route(&routes, r)));
+            its
+        };
+        let (mut all, plan) = (on(true), on(false));
+        let paid = through().filter(|_| key.is_file());
+        if chatgpt.is_file() {
+            all.extend(plan.into_iter().chain(paid));
+        } else {
+            all.extend(paid.into_iter().chain(plan));
         }
-        let role = json!({"routes": routes, "view": {"read": ["."]},
+        let role = json!({"routes": all, "view": {"read": ["."]},
             "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
             "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}});
         write_new(&config, "roles/look.json", &role)?;
@@ -249,10 +301,8 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     }
 
     if is_for_a_person() {
-        for route in names(&routes) {
-            if let Err(e) = confirm_no_extra_cost(&routes, &route) {
-                eprintln!("{e}");
-            }
+        if let Err(e) = confirm_no_extra_cost(&routes) {
+            eprintln!("{e}");
         }
         say("\n")?;
     }
@@ -283,11 +333,32 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             }
         }
     }
+    // One line for all that are alike.
+    let mut lines: Vec<(String, &str, Vec<&str>)> = Vec::new();
     for (route, state, roles) in &found {
-        say(&format!("{} with {route}: {state}\n", roles.join(", ")))?;
+        let roles = roles.join(", ");
+        match lines.iter_mut().find(|l| (&l.0, l.1) == (&roles, state)) {
+            Some(l) => l.2.push(route),
+            None => lines.push((roles, state, vec![route])),
+        }
     }
-    for route in names(&routes).iter().filter(|r| !found.iter().any(|f| f.0 == **r)) {
-        say(&format!("{route}: no role names it; add it to \"routes\" in {}\n", short(&roles.join("look.json"))))?;
+    for (roles, state, routes) in &lines {
+        say(&format!("{roles} with {}: {state}\n", routes.join(", ")))?;
+    }
+    let mut unnamed = names(&routes);
+    unnamed.retain(|r| !found.iter().any(|f| f.0 == *r));
+    if let Some(one) = unnamed.first() {
+        say(&format!("no role may use {} yet; try: skein add -r look {one}\n", unnamed.join(", ")))?;
+    }
+    for (plan, is_claude) in [("Claude", true), ("ChatGPT", false)] {
+        let his: Vec<Value> = names(&routes).iter().map(|r| read_route(&routes, r)).collect();
+        let its = his.iter().filter(|r| sign_in(r).is_some() && r["claude_code"].is_string() == is_claude);
+        let its: Vec<&Value> = its.collect();
+        let more = ON_PLANS.iter().filter(|m| m.1.starts_with("claude-") == is_claude);
+        let more: Vec<&str> = more.filter(|m| !its.iter().any(|r| r["model"] == m.1)).map(|m| m.0).collect();
+        if let Some(one) = more.first().filter(|_| !its.is_empty()) {
+            say(&format!("also on your {plan} plan: {}; try: skein add {one}\n", more.join(", ")))?;
+        }
     }
     Ok(if usable { 0 } else { 1 })
 }

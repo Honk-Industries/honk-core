@@ -137,7 +137,7 @@ impl<'a> Tape<'a> {
         let id = self.request(hold);
         let ms = self.rand(1500, 4200);
         self.wait(ms);
-        self.put(Ev::Reply { id, cost, tin: Some(tin), cached: Some(cached), tout: Some(tout) });
+        self.put(Ev::Reply { id, cost, tin: Some(tin), cached: Some(cached), written: None, tout: Some(tout) });
     }
 
     fn cost(&mut self) -> Cost {
@@ -154,7 +154,7 @@ impl<'a> Tape<'a> {
         let id = self.request(if self.paid { 6_000_000 } else { 0 });
         let ms = self.rand(900, 2600);
         self.wait(ms);
-        self.put(Ev::Reply { id, cost, tin: Some(21_000), cached: Some(19_500), tout: Some(120) });
+        self.put(Ev::Reply { id, cost, tin: Some(21_000), cached: Some(19_500), written: None, tout: Some(120) });
     }
 
     /// The folder is still being read for the first time. What follows is known after that.
@@ -184,7 +184,7 @@ impl<'a> Tape<'a> {
             if self.cut {
                 // Cut off: what it cost is not known, unless nothing is charged for it.
                 let cost = if cost == Cost::NotMetered { cost } else { Cost::Unknown };
-                self.put(Ev::Reply { id, cost, tin: Some(0), cached: Some(0), tout: Some(0) });
+                self.put(Ev::Reply { id, cost, tin: Some(0), cached: Some(0), written: None, tout: Some(0) });
                 return;
             }
             self.put(Ev::Partial(sofar.clone()));
@@ -195,6 +195,7 @@ impl<'a> Tape<'a> {
             cost,
             tin: Some(18_400),
             cached: Some(17_900),
+            written: None,
             tout: Some(words.len() as u64 * 4 / 3),
         });
         self.put(Ev::Text(text.to_string()));

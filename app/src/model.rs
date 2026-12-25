@@ -94,6 +94,7 @@ pub struct Spend {
     holds: Vec<(String, u64, bool)>,
     pub tin: Count,
     pub cached: Count,
+    pub written: Count,
     pub tout: Count,
 }
 
@@ -109,6 +110,7 @@ impl Spend {
         self.owed += o.owed;
         self.tin.join(o.tin);
         self.cached.join(o.cached);
+        self.written.join(o.written);
         self.tout.join(o.tout);
     }
 
@@ -231,9 +233,12 @@ pub struct Agent {
     pub here: bool,
     pub resend: bool,
     pub new_provider: Option<String>,
+    pub new_price: Option<String>,
     pub effort_used: Option<String>,
     /// How full its context is, and how much its model takes in, as far as Skein says so.
     pub context: Option<(Context, Option<u64>)>,
+    /// How much of the last request came out of the provider's cache, in percent.
+    pub cache: Option<u64>,
     /// What its outputs showed of which file. Read only when a reference is looked at.
     evidence: std::cell::OnceCell<Evidence>,
 }
@@ -363,6 +368,7 @@ impl Model {
                 (a.here, a.resend, a.away) = (f.here, f.resend, f.away);
                 a.effort_used.clone_from(&f.effort_used);
                 (a.new_provider, a.context) = (f.new_provider.clone(), Some((f.context, f.limit)));
+                a.new_price.clone_from(&f.new_price);
                 a.pulse += f.beats;
                 if !f.live {
                     (a.last, a.since, a.seen) = (f.changed, f.changed, f.changed);
@@ -435,8 +441,10 @@ impl Model {
                 here: false,
                 resend: false,
                 new_provider: None,
+                new_price: None,
                 effort_used: None,
                 context: None,
+                cache: None,
                 go_on: None,
                 pulse: 0,
                 evidence: Default::default(),
@@ -534,8 +542,13 @@ impl Model {
                     s.holds.push((id.clone(), *hold, *owed));
                 }
             }
-            Ev::Reply { id, cost, tin, cached, tout } => {
+            Ev::Reply { id, cost, tin, cached, written, tout } => {
                 a.partial = None;
+                // Nothing is said of a cache that has never held anything.
+                let part = tin.filter(|n| *n > 0).and_then(|n| Some((*cached)?.min(n) * 100 / n));
+                if tin.is_some() {
+                    a.cache = part.filter(|p| *p > 0 || a.cache.is_some());
+                }
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     // A request is counted once, whatever else arrives for it.
                     let Some(i) = s.holds.iter().position(|h| h.0 == *id) else { continue };
@@ -545,6 +558,7 @@ impl Model {
                     s.owed -= u64::from(owed);
                     s.tin.add(*tin);
                     s.cached.add(*cached);
+                    s.written.add(*written);
                     s.tout.add(*tout);
                     match cost {
                         Cost::Settled(n) => {

@@ -136,6 +136,7 @@ pub enum Ev {
         cost: Cost,
         tin: Option<u64>,
         cached: Option<u64>,
+        written: Option<u64>,
         tout: Option<u64>,
     },
     /// Sent, and nothing came back. Not repeated by Skein.
@@ -291,6 +292,8 @@ pub struct Fact {
     pub away: bool,
     /// Who gets the next words, if he was not sent this thread before.
     pub new_provider: Option<String>,
+    /// What to say if they cost something else than the last ones here.
+    pub new_price: Option<String>,
     /// The effort the provider says it used, where none was asked for.
     pub effort_used: Option<String>,
     /// What he said while it worked and nobody has read: its id, the words, and whether they wait

@@ -222,8 +222,8 @@ fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
     let all = text(&home.skein(&["-h"]).stdout);
     for word in [
-        "ask", "cost", "effort", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "shorten",
-        "show", "stop",
+        "add", "ask", "cost", "effort", "fork", "list", "model", "name", "put-away", "refresh", "reply", "retry",
+        "search", "shorten", "show", "stop",
     ] {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
@@ -590,12 +590,14 @@ fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
     );
     assert_eq!(all, format!("* mock  mock · {host} · local\n  {dear}"));
     assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
-    assert_eq!(text(&model(&["x"]).stdout), all);
+    // Now it also says how much of that model the thread takes.
+    let fills = |all: &str| all.trim_end().rsplit_once(" · this thread fills ").map(|(rest, _)| format!("{rest}\n"));
+    assert_eq!(fills(&text(&model(&["x"]).stdout)), Some(all.clone()));
 
     // Choosing sends nothing, and is there for whoever goes on: the shell and the application alike.
     let o = model(&["x", "dear"]);
     assert!(o.status.success() && o.stdout.is_empty() && o.stderr.is_empty(), "{o:?}");
-    assert!(text(&model(&["x"]).stdout).ends_with(&format!("* {dear}")));
+    assert!(fills(&text(&model(&["x"]).stdout)).unwrap().ends_with(&format!("* {dear}")));
     assert_eq!(sent(), 1);
     let state = |name: &str| -> Value {
         let list: Value = serde_json::from_slice(&home.skein(&["list", "-aj"]).stdout).unwrap();
@@ -765,6 +767,165 @@ fn what_a_provider_did_otherwise_is_said_and_what_it_cannot_do_is_refused() {
         route(more);
         let o = home.skein(&["ask", "?"]);
         assert!(o.status.code() == Some(2) && text(&o.stderr).contains(why), "{o:?}");
+    }
+}
+
+/// A paid route that is changed one setting at a time, and what a reply says then.
+#[test]
+fn what_was_chosen_what_is_known_and_what_happened_are_kept_apart() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let first = json!({"base_url": url, "model": "mock", "billing": "metered", "provider_only": ["acme/flex"],
+        "context_tokens": 250_000, "prompt_cache": true,
+        "request": {"provider": {"data_collection": "deny", "quantizations": ["fp8"]}, "verbosity": "low"},
+        "price": {"input_usd": "1.00", "output_usd": "4", "checked_on": "2026-12-24"}});
+    let write = |change: &dyn Fn(&mut Value)| {
+        let mut r = first.clone();
+        change(&mut r);
+        home.write("routes/mock.json", &r);
+    };
+    let reply = |more: &[&str]| {
+        let o = home.skein(&[&["reply", "--accept-unknown-cost"], more, &["x", "hi"]].concat());
+        (o.status.code().unwrap(), text(&o.stderr))
+    };
+    write(&|_| {});
+    assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
+    // Sent as it stands in the file, beside what Skein vouches for.
+    let body = seen.lock().unwrap()[0].clone();
+    assert_eq!(
+        body["provider"],
+        json!({"only": ["acme/flex"], "allow_fallbacks": false, "require_parameters": true,
+            "data_collection": "deny", "quantizations": ["fp8"]})
+    );
+    assert_eq!((&body["verbosity"], &body["cache_control"]["type"]), (&json!("low"), &json!("ephemeral")));
+
+    // Known about it: goes on, and says so once if it costs something else.
+    write(&|r| r["price"]["checked_on"] = json!("2026-12-25"));
+    let (code, err) = reply(&[]);
+    assert!(code == 0 && !err.contains("price has changed"), "looked up again, and the same: {err}");
+    write(&|r| r["price"] = json!({"input_usd": "2", "output_usd": "4.00", "checked_on": "2026-12-25"}));
+    let (code, err) = reply(&[]);
+    let (before, _) = err.split_once("1 request").unwrap();
+    assert!(
+        code == 0 && before.contains("the price has changed since the last request here, from $1.00 in, $4 out"),
+        "before it is paid for: {err}"
+    );
+    assert!(!reply(&[]).1.contains("price has changed"));
+    // What happened stays as it was.
+    let paid: Vec<String> = journal::read(&home.thread("x")).unwrap().0.records.iter().filter_map(asked_at).collect();
+    assert_eq!(paid, ["1.00", "1.00", "2", "2"]);
+    write(&|r| r["context_tokens"] = json!(100));
+    let (code, err) = reply(&[]);
+    assert!(code == 0 && err.contains("more than this model takes in"), "{err}");
+
+    // Chosen: whatever changes the request is agreed to first.
+    let count = seen.lock().unwrap().len();
+    let changes: [&dyn Fn(&mut Value); 7] = [
+        &|r| r["prompt_cache"] = json!(false),
+        &|r| r["max_tokens"] = json!(100),
+        &|r| r["disable_provider_cache"] = json!(true),
+        &|r| r["request"]["provider"]["quantizations"] = json!(["fp4"]),
+        &|r| r["request"]["verbosity"] = json!("high"),
+        &|r| r["request"]["new_next_year"] = json!({"a": [1]}),
+        &|r| r["provider_only"] = json!(["acme"]),
+    ];
+    for change in changes {
+        write(change);
+        let (code, err) = reply(&[]);
+        assert!(code == 2 && err.contains("has changed since this thread last used it"), "{err}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), count, "nothing was sent");
+    write(&|r| r["request"]["verbosity"] = json!("high"));
+    assert_eq!((reply(&["-m", "mock"]).0, reply(&[]).0), (0, 0));
+    assert_eq!(seen.lock().unwrap().last().unwrap()["verbosity"], "high");
+}
+
+fn asked_at(r: &Record) -> Option<String> {
+    match r {
+        Record::Intent { effect: Effect::Model(m), .. } => Some(m.price.as_ref()?.input_usd.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn another_key_in_the_same_file_changes_nothing_and_no_key_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (url, _) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let key = home.0.join("key");
+    let save = |words: &str| {
+        let _ = fs::remove_file(&key);
+        fs::write(&key, words).unwrap();
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    save("sk-planted-one");
+    home.write(
+        "routes/mock.json",
+        &json!({"base_url": url, "model": "mock", "billing": "metered", "credential_file": key}),
+    );
+    assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
+    save("sk-planted-two");
+    let o = home.skein(&["reply", "--accept-unknown-cost", "x", "two"]);
+    assert!(o.status.success(), "{o:?}");
+    let log = fs::read_to_string(home.thread("x").join(journal::FILE)).unwrap();
+    assert!(!log.contains("planted"), "{log}");
+}
+
+#[test]
+fn a_thread_from_before_settings_were_recorded_goes_on() {
+    let (url, _) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let route = json!({"base_url": url, "model": "mock", "billing": "local", "max_tokens": 50});
+    home.write("routes/mock.json", &route);
+    assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
+    // As an older version wrote it.
+    let mut records = journal::read(&home.thread("x")).unwrap().0.records;
+    for r in &mut records {
+        if let Record::Terms(t) = r {
+            assert!(t.route.settings.take().is_some());
+        }
+    }
+    let raw = serde_json::to_string(&records).unwrap();
+    assert!(!raw.contains("settings"), "{raw}");
+    let old: Vec<Record> = serde_json::from_str(&raw).unwrap();
+    let Some(Record::Terms(t)) = old.iter().find(|r| matches!(r, Record::Terms(_))) else { panic!() };
+    let settle = || {
+        let wish = skein::terms::Wish::default();
+        skein::terms::Terms::next(Some(t), &home.config(), "look", wish, Path::new("/"))
+    };
+    let now = settle().unwrap().terms;
+    assert_eq!(now.route.settings.unwrap()["max_tokens"], 50, "and from here on it is known");
+}
+
+#[test]
+fn a_route_adds_to_a_request_and_replaces_nothing() {
+    let load = |request: Value| {
+        let route = json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "metered",
+            "provider_only": ["acme"], "request": request});
+        skein::config::SkeinConfig::parse_strict_json(&json!({"route": route}).to_string()).map(|_| ())
+    };
+    let good = json!({"response_format": {"type": "json_object"}, "seed": 9, "provider": {"sort": "price"}});
+    assert_eq!(load(good), Ok(()));
+    for (request, why) in [
+        (json!({"model": "other"}), "is set by Skein"),
+        (json!({"messages": []}), "is set by Skein"),
+        (json!({"service_tier": "flex"}), "a field of its own"),
+        (json!({"models": ["a", "b"]}), "another model answer"),
+        (json!({"transforms": ["middle-out"]}), "could send something else"),
+        (json!({"plugins": [{"id": "web"}]}), "do more than answer"),
+        (json!({"tools": []}), "do more than answer"),
+        (json!({"max_completion_tokens": 9}), "is set by Skein"),
+        (json!({"fallbacks": ["b"]}), "another model answer"),
+        (json!({"search_parameters": {}}), "do more than answer"),
+        (json!({"token": "hf_secret"}), "held a key"),
+        (json!({"provider": {"allow_fallbacks": true}}), "provider.allow_fallbacks is set by Skein"),
+        (json!({"provider": {"order": ["b"]}}), "provider.order is set by Skein"),
+        (json!({"provider": "b"}), "must be an object"),
+        (json!({"api_key": "x"}), "held a key"),
+        (json!({"provider": {"options": {"acme": {"note": "sk-abc"}}}}), "held a key"),
+    ] {
+        let e = load(request.clone()).unwrap_err();
+        assert!(e.contains(why), "{request}: {e}");
     }
 }
 
@@ -988,6 +1149,7 @@ fn call(id: &str, api: Api, billing: Option<BillingOutcome>) -> Vec<Record> {
         system: None,
         params: json!({}),
         request_sha256: "x".into(),
+        price: None,
         reserved: PicoUsd::ZERO,
     };
     let mut out = vec![Record::Intent { id: id.into(), effect: Effect::Model(request) }];
@@ -1315,10 +1477,12 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let said = text(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "nothing can be used yet: {said}");
     assert!(
-        said.contains("edit, look, talk with claude: cannot be used") && said.contains("extra usage is off"),
+        said.contains("edit, look, talk with sonnet, opus, haiku, fable: cannot be used")
+            && said.contains("extra usage is off"),
         "{said}"
     );
-    assert!(said.contains("edit, look, talk with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
+    let plan = "edit, look, talk with sol, astra, terra, luna: cannot be used: sign in with: skein login chatgpt";
+    assert!(said.contains(plan), "{said}");
     // Without a terminal nobody is asked, and a yes from a pipe is not his.
     let mut config = Command::new(env!("CARGO_BIN_EXE_skein"));
     config.arg("config").env("HOME", &home.0).stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -1328,7 +1492,7 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     assert!(!o.status.success() && !text(&o.stdout).contains("[y/N]"), "{o:?}");
 
     // The day is his to fill in. After that it is ready, and nothing he wrote is replaced.
-    let file = home.config().join("routes/claude.json");
+    let file = home.config().join("routes/sonnet.json");
     let mut route: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     route["credits_blocked_on"] = json!("2026-12-24");
     let installed = route["claude_code"].take();
@@ -1341,7 +1505,7 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let o = home.skein(&["config"]);
     let said = text(&o.stdout);
     assert!(
-        o.status.success() && said.contains("edit, look, talk with claude: ready") && !said.contains("new:"),
+        o.status.success() && said.contains("edit, look, talk with sonnet: ready") && !said.contains("new:"),
         "{said}"
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), route.to_string());
@@ -1354,14 +1518,15 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     home.write("routes/mine.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}));
     home.write("roles/look.json", &json!({"routes": ["mine"]}));
     let said = text(&home.skein(&["config"]).stdout);
-    assert!(said.contains("edit, look with mine: ready") && said.contains("claude: no role names it"), "{said}");
+    assert!(said.contains("edit, look with mine: ready") && said.contains("no role may use astra"), "{said}");
+    assert!(said.contains("also on your Claude plan: sonnet; try: skein add sonnet"), "{said}");
     // A Claude route by another name is the one the first role gets.
     fs::remove_dir_all(home.config()).unwrap();
     route["claude_code"] = json!(home.0.join(".local/bin/claude"));
     fs::create_dir_all(home.config().join("routes")).unwrap();
     home.write("routes/opus.json", &route);
     let said = text(&home.skein(&["config"]).stdout);
-    assert!(said.contains("look, talk with opus: ready") && !said.contains("claude.json"), "{said}");
+    assert!(said.contains("look, talk with opus: ready") && !said.contains("sonnet.json"), "{said}");
     let o = home.skein(&["login", "gemini"]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
 

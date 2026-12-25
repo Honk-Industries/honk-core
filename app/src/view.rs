@@ -1625,10 +1625,13 @@ pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<
     } else {
         wrap_row(&vec![who, p(S::Dim, format!(" · {cost}"))], w)
     };
-    if let Some((c, limit)) = a.context.filter(|(c, limit)| c.is_nearly_full(*limit)) {
+    if let Some((c, limit, why)) = a.context.and_then(|(c, limit)| Some((c, limit, c.warning(limit)?))) {
         // Rather this than all of the names.
         let what = match seam {
-            true => format!("! {}. /shorten makes room.", crate::context::NEARLY),
+            true => format!("! {why}. /shorten makes room."),
+            false if why == crate::context::OVER => {
+                format!("! context {}. {why}. /shorten makes room.", c.brief(limit))
+            }
             false => format!("! context {}: when it is full, requests fail. /shorten makes room.", c.brief(limit)),
         };
         out.splice(0..0, wrap_row(&vec![p(S::Need, what)], w));
@@ -1643,9 +1646,13 @@ pub fn seam(a: Option<&Agent>, left: &str, w: usize) -> Row {
     let (context, yarn) = (a.and_then(|a| a.context), a.map_or(0, |a| a.yarn));
     let mut right = context.map_or(String::new(), |(c, limit)| format!("context {}", c.brief(limit)));
     let head = if left.is_empty() { String::new() } else { format!("{left} ") };
+    // What it holds, and how much of that the provider had ready. Neither is a cost.
+    let cache = a.and_then(|a| a.cache).filter(|_| !right.is_empty()).map(|p| format!(" · cache {p}%"));
+    let cache = cache.filter(|c| width(&head) + width(&right) + width(c) + 16 <= w).unwrap_or_default();
     if width(&head) + width(&right) + 8 > w {
         right = right.replace("context ", "");
     }
+    right += &cache;
     let room = w.saturating_sub(width(&head) + if right.is_empty() { 0 } else { width(&right) + 1 });
     let part = context.and_then(|(c, limit)| c.part(limit)).unwrap_or(0.0).clamp(0.0, 1.0);
     let full = context.is_some_and(|(c, limit)| c.is_nearly_full(limit));
@@ -1871,7 +1878,16 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
         (_, 0) => count(c.sum),
         _ => format!("at least {}", count(c.sum)),
     };
-    say("Text", format!("{} tokens in, of them {} from the cache · {} out", some(s.tin), some(s.cached), some(s.tout)));
+    say("Text", format!("{} tokens in · {} out", some(s.tin), some(s.tout)));
+    if s.cached.reported > 0 {
+        let whole = s.tin.missing + s.cached.missing == 0 && s.tin.sum > 0;
+        let part = if whole { format!(", {}% of what went in", s.cached.sum * 100 / s.tin.sum) } else { String::new() };
+        let written =
+            if s.written.reported > 0 { format!(" · {} written to it", some(s.written)) } else { String::new() };
+        let rest = s.tin.sum.checked_sub(s.cached.sum + s.written.sum).filter(|_| whole && s.written.missing == 0);
+        let rest = rest.map_or(String::new(), |n| format!(" · {} neither", count(n)));
+        say("Cache", format!("{} tokens read from it{part}{written}{rest}, as the provider counted", some(s.cached)));
+    }
     if let Some((c, limit)) = a.context {
         // Here what was counted and what is estimated stand apart.
         say("Context", c.words(limit).trim_start_matches("context ").into());

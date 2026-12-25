@@ -10,6 +10,7 @@ use crate::config::{Billing, RouteConfig, SkeinConfig};
 use crate::exec::plain_path;
 use crate::role::settings;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +55,11 @@ pub struct Route {
     pub only_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_as: Option<String>,
+    /// All else that changes what is asked for: caching, a ceiling, and what the route adds to a
+    /// request. Not a price or how much a model takes in, which are only known about it. `None`: the
+    /// thread is from before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Map<String, Value>>,
 }
 
 /// What the operator asks for this time.
@@ -150,7 +156,7 @@ impl Terms {
             let asked = wish.effort.is_some();
             let effort = if asked { new.effort.clone() } else { old.effort.clone() };
             let effort_pinned = if asked { new.effort_pinned } else { old.effort_pinned };
-            *new == Route { effort, effort_pinned, ..old.clone() }
+            new.is(&Route { effort, effort_pinned, ..old.clone() })
         };
         let same_route = |new: &Self| match old {
             Some(old) if wish.route.is_none() && !same(&new.route, &old.route) => Err(format!(
@@ -222,7 +228,30 @@ fn list(folders: &[String]) -> String {
     }
 }
 
+/// What a route file sets beside the fields that `Route` has of its own.
+fn beside(r: &RouteConfig) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (is, name) in
+        [(r.stream, "stream"), (r.prompt_cache, "prompt_cache"), (r.disable_provider_cache, "disable_provider_cache")]
+    {
+        if is {
+            out.insert(name.into(), json!(true));
+        }
+    }
+    out.extend(r.max_tokens.map(|n| ("max_tokens".into(), json!(n))));
+    if !r.request.is_empty() {
+        out.insert("request".into(), json!(r.request));
+    }
+    out
+}
+
 impl Route {
+    /// Whether nothing he would have to agree to is different.
+    pub fn is(&self, old: &Self) -> bool {
+        let settings = old.settings.clone().or(self.settings.clone());
+        *self == Self { settings, ..old.clone() }
+    }
+
     pub fn of(name: String, r: &RouteConfig) -> Self {
         Self {
             name,
@@ -236,6 +265,7 @@ impl Route {
             key_file: r.credential_file.clone(),
             only_from: r.expected_response_provider.clone(),
             only_as: r.expected_response_model.clone(),
+            settings: Some(beside(r)),
         }
     }
 
@@ -296,6 +326,9 @@ impl Route {
             if let Some(v) = value {
                 out += &format!(", {what} {v}");
             }
+        }
+        for (name, value) in self.settings.iter().flatten() {
+            out += &format!(", {name} {value}");
         }
         out + ")"
     }

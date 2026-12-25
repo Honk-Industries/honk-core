@@ -42,6 +42,9 @@ fn main() {
             return;
         }
         let model = step["model"].as_str().unwrap_or("claude-mock");
+        if step["compacts"] == true {
+            say(json!({"type": "system", "subtype": "compact_boundary"}));
+        }
         event(json!({"type": "message_start", "message": {"id": "msg", "model": model,
             "usage": {"input_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 10}}}));
         if let Some(file) = step["try"].as_str() {

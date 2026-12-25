@@ -8,7 +8,7 @@ use crate::setup;
 use crate::voice::{self, clean, header, note, one_line, say, Ending, Voice};
 use crate::Given;
 use serde_json::{json, Value};
-use skein::config::Billing;
+use skein::config::{Billing, RouteConfig};
 use skein::context::Context;
 use skein::durability::random_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
@@ -17,7 +17,7 @@ use skein::exec::View;
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
-use skein::journal::{self, Effect, Journal, Next, Record, Speaker, Thread, Watch, Why};
+use skein::journal::{self, Effect, Journal, Next, Outcome, Record, Speaker, Thread, Watch, Why};
 use skein::name::slug;
 use skein::notes::{self, Note};
 use skein::picture::{Picture, TOKENS};
@@ -110,8 +110,8 @@ struct Order {
     pictures: Vec<Picture>,
     accept_unknown_cost: bool,
     detach: bool,
-    /// Who has not seen the thread, as the application showed it to him.
-    told: Option<String>,
+    /// Who has not seen the thread, and what the price is now, as the application showed it to him.
+    told: Vec<String>,
 }
 
 /// Where the work happens and what it goes by.
@@ -127,6 +127,8 @@ struct Plan {
     taken: bool,
     /// Who is sent the thread for the first time, if others were sent it before.
     stranger: Option<String>,
+    /// What it costs now, if that is not what the last request here went out at.
+    dearer: Option<String>,
     /// What it holds without the new words.
     context: Context,
 }
@@ -172,7 +174,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         let taken = t.has_taken(0, say).map_err(|_| taken_name(&place.name))?;
         let mut context = Context::default();
         context.take(&Record::Terms(settled.terms.clone()));
-        return Ok(Plan { place, settled, seen: None, after: 0, taken, stranger: None, context });
+        return Ok(Plan { place, settled, seen: None, after: 0, taken, stranger: None, dearer: None, context });
     };
     let place = desk::find(name)?;
     if place.role.is_empty() {
@@ -202,12 +204,27 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(refused)?;
     let stranger = stranger(&t, &settled.terms.route);
-    // The application has shown who that is, or nothing is sent. The shell says it on the way.
-    if let Some(who) = stranger.as_ref().filter(|w| order.after.is_some() && !taken && order.told.as_ref() != Some(w)) {
+    let dearer = new_price(&t, &settled.cfg.route);
+    // The application has shown who that is, and what it costs, or nothing is sent. The shell says it
+    // on the way.
+    let untold = |what: &&String| order.after.is_some() && !taken && !order.told.contains(what);
+    if let Some(what) = dearer.as_ref().filter(untold) {
+        return Err(format!("{what}; nothing was sent").into());
+    }
+    if let Some(who) = stranger.as_ref().filter(untold) {
         return Err(format!("{who} has not seen this thread and would be sent all of it; nothing was sent").into());
     }
     let context = Context::of(&t);
-    Ok(Plan { settled, seen: t.terms().cloned(), after: t.records.len() as u64, place, taken, stranger, context })
+    Ok(Plan {
+        settled,
+        seen: t.terms().cloned(),
+        after: t.records.len() as u64,
+        place,
+        taken,
+        stranger,
+        dearer,
+        context,
+    })
 }
 
 /// Whoever answers from now on, if the thread was sent to others and never to him.
@@ -231,6 +248,27 @@ pub fn stranger(t: &Thread, new: &Route) -> Option<String> {
         named => named.iter().all(|p| knows.iter().any(|k| k.contains(p))),
     };
     (sent && !known).then(|| new.provider())
+}
+
+/// What to say if the route file names another price than the one that stood there when this very
+/// model was last asked here. What was paid for then is on record as it was.
+pub fn new_price(t: &Thread, new: &RouteConfig) -> Option<String> {
+    let now = new.price.as_ref()?;
+    let was = t.records.iter().rev().find_map(|r| match r {
+        Record::Intent { effect: Effect::Model(m), .. }
+            if m.base_url == new.base_url
+                && m.params["model"] == new.model
+                && m.params["provider"]["only"].as_array().map_or(0, Vec::len) == new.provider_only.len()
+                && new.provider_only.iter().enumerate().all(|(i, p)| m.params["provider"]["only"][i] == **p) =>
+        {
+            m.price.as_ref()
+        }
+        _ => None,
+    })?;
+    let differs = !was.costs_the_same(now);
+    differs.then(|| {
+        format!("the price has changed since the last request here, from {} to {}", was.amounts(), now.amounts())
+    })
 }
 
 // ---- a place for a new thread ----
@@ -329,6 +367,9 @@ fn next_question(place: &Place, live: &OnceCell<Arc<File>>) -> Result<bool, Fail
     let p = plan(&order)?;
     if let Some(who) = &p.stranger {
         return Err(format!("{who} has not seen this thread and would be sent all of it; nothing was sent").into());
+    }
+    if let Some(what) = &p.dearer {
+        return Err(format!("{what}; nothing was sent").into());
     }
     turn(p, &order, live, |_| {}, || {})
 }
@@ -519,6 +560,18 @@ pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<
     {
         return None;
     }
+    // The same again would fail again.
+    let context = Context::of(t);
+    let limit = home().ok().and_then(|h| role::context_limit(&h.join(".config/skein"), &t.terms()?.route.name));
+    let refused = t.records.iter().rev().find_map(|r| match r {
+        Record::Receipt { outcome: Outcome::Model(m), .. } => Some(matches!(m.http_status, Some(400 | 413))),
+        _ => None,
+    });
+    let too_much =
+        context.part(limit).is_some_and(|p| p > 1.0) || (refused == Some(true) && context.is_nearly_full(limit));
+    if too_much && t.next() != Next::Wait && context.can_be_shortened() {
+        return Some(format!("skein shorten {}", place.typed()));
+    }
     // Without the flag the engine would refuse (`Spend::may_go_on`).
     let flag = if t.terms()?.route.spends_money() && Spend::of(t).is_ok_and(|s| s.estimate() == Ok(None)) {
         " --accept-unknown-cost"
@@ -620,7 +673,7 @@ fn order(g: &Given) -> Result<Order, Fail> {
         moves: g.value("-C").is_some(),
         accept_unknown_cost: g.has("--accept-unknown-cost"),
         detach: g.has("-d"),
-        told: g.value("--told").map(str::to_string),
+        told: g.all("--told").to_vec(),
         pictures: g.all("-p").iter().map(|p| Picture::read(Path::new(p))).collect::<Result<_, _>>()?,
         ..Order::default()
     })
@@ -749,7 +802,8 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         return say(&format!("{}\n", place.called()?)).map(|()| 0).map_err(Fail::from);
     }
     let began = Instant::now();
-    let warned = stranger.is_some();
+    let dearer = p.dearer.clone();
+    let warned = stranger.is_some() || dearer.is_some();
     let mut context = p.context;
     context.add(order.say.as_ref().map_or(0, String::len) + order.piped.as_ref().map_or(0, String::len));
     context.estimated += order.pictures.len() as u64 * TOKENS;
@@ -768,6 +822,9 @@ fn begin(order: &Order) -> Result<i32, Fail> {
             }
             if let Some(who) = &stranger {
                 note(&format!("  {} has not seen this thread and is sent all of it", one_line(who)));
+            }
+            if let Some(what) = &dearer {
+                note(&format!("  {what}"));
             }
         }
     };
@@ -945,9 +1002,12 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
                 if route.billing == Billing::Metered {
                     about.push(cfg.route.price.as_ref().map_or("price not in its route file".into(), |p| p.words()));
                 }
+                // A thread that is short for one model can be too long for another.
+                let holds = t.as_ref().map(Context::of).filter(|c| c.warning(cfg.route.context_tokens).is_some());
+                about.extend(holds.map(|c| format!("this thread fills {} of it", c.brief(cfg.route.context_tokens))));
                 out["about"] = json!(one_line(&about.join(" · ")));
                 out["brief"] = json!(one_line(&route.brief()));
-                out["current"] = json!(terms.map_or(i == 0, |t| t.route == route));
+                out["current"] = json!(terms.map_or(i == 0, |t| route.is(&t.route)));
                 out["new_provider"] = json!(t.as_ref().and_then(|t| stranger(t, &route)));
             }
             Err(e) => out["trouble"] = json!(one_line(&e)),

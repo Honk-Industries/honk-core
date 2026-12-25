@@ -111,6 +111,12 @@ impl Context {
         c
     }
 
+    /// Whether leaving out what commands printed makes room. Less than this is not worth what the
+    /// model forgets by it.
+    pub fn can_be_shortened(&self) -> bool {
+        self.outputs > 0 && self.outputs * 20 >= self.measured.unwrap_or(0) + self.estimated
+    }
+
     pub fn take(&mut self, r: &Record) {
         match r {
             // Another model may count the same text differently.

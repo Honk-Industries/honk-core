@@ -76,12 +76,14 @@ The settings are small files in `~/.config/skein`, and `skein config` writes the
 
 ```json
 {
-  "routes": ["claude", "luna"],
+  "routes": ["sonnet", "sol"],
   "system_prompt": "Answer from the files, and name the file and line for each claim.",
   "view": {"read": ["."]},
   "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}
 }
 ```
+
+`skein add opus` writes a route to another model of your plan. For OpenRouter, `skein add google/gemini-helium` lists who serves it and at what price, and `skein add -r look google/gemini-helium@google-ai-studio/flex:high` takes that provider and that effort, and lets the role `look` use it. Without `-r` no role may. `skein refresh` looks up the prices again, and changes nothing you chose.
 
 Without a `view` it sees no files, which is right for a talk about nothing in particular. `/role` or `skein ask -r talk` chooses another one. Every setting is in `man skein`, with a route that is paid by use.
 

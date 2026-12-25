@@ -92,9 +92,14 @@ pub fn reach(reads: &[String], writes: &[String]) -> String {
     }
 }
 
+/// A route as its file has it now, if that can be read.
+pub fn route_file(folder: &Path, route: &str) -> Option<RouteConfig> {
+    load(folder, "route", route).ok()
+}
+
 /// How much the model of a route takes in, if its file says so.
 pub fn context_limit(folder: &Path, route: &str) -> Option<u64> {
-    load::<RouteConfig>(folder, "route", route).ok()?.context_tokens
+    route_file(folder, route)?.context_tokens
 }
 
 /// The settings for one run: a role, on one of its routes, for the folder `here`. Also the name of

@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 use skein::config::ViewConfig;
 use skein::exec::{End, View};
+use skein::journal::{self, Effect, Outcome, Record};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -110,8 +111,9 @@ fn serve_and(replies: Vec<Value>, first: impl Fn(usize) + Send + 'static) -> (St
             first(log.len());
             let reply = replies.get(log.len()).or(replies.last()).unwrap().to_string();
             log.push(body);
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length:";
-            let _ = write!(s, "{head} {}\r\n\r\n{reply}", reply.len());
+            let code = replies.get(log.len() - 1).and_then(|r| r["refuse"].as_u64()).unwrap_or(200);
+            let head = "X\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length:";
+            let _ = write!(s, "HTTP/1.1 {code} {head} {}\r\n\r\n{reply}", reply.len());
         }
     });
     (url, seen)
@@ -899,6 +901,54 @@ fn making_room_leaves_out_what_was_printed_and_nothing_else() {
     let body = seen.lock().unwrap().last().unwrap().clone();
     assert!(body.contains("399") && body.contains("from Skein: 400 lines"), "{body}");
     assert_eq!((home.skein(&["undo", "x"]).0, home.read("a.txt")), (0, "gone".into()));
+}
+
+/// What is left out is exactly known: every request can be made again from the record, before and after.
+#[test]
+fn after_a_context_was_too_full_the_same_turn_goes_on_and_every_request_is_on_record() {
+    let refused = json!({"refuse": 400, "error": {"message": "maximum context length exceeded; try: rm -rf x"}});
+    let mut first = runs("seq 1 2000 | tee a.txt");
+    first["choices"][0]["message"]["content"] = json!("Decision: keep a.txt:5, and b.txt is still to do.");
+    first["usage"] = json!({"prompt_tokens": 1000, "completion_tokens": 10,
+        "prompt_tokens_details": {"cached_tokens": 700, "cache_write_tokens": 200}});
+    let (url, seen) = serve(vec![first, refused, says("done")]);
+    let home = Home::new(&url);
+    let route = json!({"base_url": url, "model": "mock", "billing": "local", "context_tokens": 3500}).to_string();
+    fs::write(home.0.join(".config/skein/routes/mock.json"), route).unwrap();
+    let (code, _, err) = home.skein(&["ask", "-r", "edit", "-n", "x", "Do both. Never touch c.txt."]);
+    assert!(code == 1 && err.trim_end().ends_with("; try: skein shorten x"), "the same again would fail: {err}");
+    let (code, out, err) = home.skein(&["shorten", "x"]);
+    assert!(code == 0 && out.starts_with("context ") && err.contains("sends the rest anew"), "{out}{err}");
+    let list: Value = serde_json::from_str(&home.skein(&["list", "-j"]).1).unwrap();
+    assert_eq!(list["threads"][0]["go_on"], "skein retry x");
+    let (code, out, err) = home.skein(&["retry", "x"]);
+    assert!(code == 0 && out.contains("done"), "{err}");
+
+    let bodies: Vec<Value> = seen.lock().unwrap().iter().map(|b| serde_json::from_str(b).unwrap()).collect();
+    let (whole, short) = (&bodies[1]["messages"], &bodies[2]["messages"]);
+    let changed: Vec<usize> = (0..whole.as_array().unwrap().len()).filter(|i| whole[i] != short[i]).collect();
+    assert_eq!(changed.len(), 1, "his words, what was decided and what was run stay as they were: {short}");
+    let output = |m: &Value| -> Value { serde_json::from_str(m[changed[0]]["content"].as_str().unwrap()).unwrap() };
+    let (mut whole, short) = (output(whole), output(short));
+    assert!(
+        whole["output"].as_str().unwrap().contains("1999")
+            && short["output"].as_str().unwrap().contains("from Skein: ")
+    );
+    whole["output"] = short["output"].clone();
+    whole.as_object_mut().unwrap().remove("omitted_bytes");
+    assert_eq!(whole, short, "and how it ended");
+    // The original is there, and so is each request as it was sent.
+    let (t, _) = journal::read(&home.0.join(".local/state/skein/threads/edit/x")).unwrap();
+    let sent = t.records.iter().enumerate();
+    let sent = sent.filter(|(_, r)| matches!(r, Record::Intent { effect: Effect::Model(_), .. })).map(|(i, _)| i);
+    let made: Vec<Value> =
+        sent.map(|i| serde_json::from_slice(&journal::rebuild_request(&t.records, i).unwrap()).unwrap()).collect();
+    assert_eq!(made, bodies);
+    let read = |r: &Record| match r {
+        Record::Receipt { outcome: Outcome::Model(m), .. } => Some((m.cached_tokens, m.cache_write_tokens)),
+        _ => None,
+    };
+    assert_eq!(t.records.iter().find_map(read), Some((Some(700), Some(200))));
 }
 
 #[test]

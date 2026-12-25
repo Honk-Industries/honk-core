@@ -4,7 +4,7 @@
 //! that nothing can imitate them.
 
 use skein::config::Billing;
-use skein::context::{Context, NEARLY};
+use skein::context::Context;
 use skein::engine::counted;
 use skein::events::{ChangedFile, Event, Reason};
 use skein::role::reach;
@@ -142,8 +142,9 @@ impl Voice {
     /// Said once, before the request it matters for or as soon as it is so.
     pub fn holds(&mut self, context: Context) {
         self.context = Some(context);
-        if context.is_nearly_full(self.limit) && !std::mem::replace(&mut self.warned, true) {
-            note(&format!("  {}. {NEARLY}. skein shorten makes room", context.words(self.limit)));
+        let Some(why) = context.warning(self.limit) else { return };
+        if !std::mem::replace(&mut self.warned, true) {
+            note(&format!("  {}. {why}. skein shorten makes room", context.words(self.limit)));
         }
     }
 

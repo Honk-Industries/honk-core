@@ -191,6 +191,7 @@ fn call_model(
         system: cfg.system_prompt.clone(),
         params,
         request_sha256: request_sha256.clone(),
+        price: cfg.route.price.clone(),
         reserved: PicoUsd::ZERO,
     };
     j.append(Record::Intent { id: id.to_string(), effect: Effect::Model(request) })?;

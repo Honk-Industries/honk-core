@@ -347,9 +347,10 @@ impl Skein {
         Ok(())
     }
 
-    /// The provider he was shown, for Skein to compare with whoever would get the thread.
+    /// The provider and the new price he was shown, for Skein to compare with what holds now.
     fn told<'a>(&'a self, who: &str) -> impl Iterator<Item = &'a str> {
-        self.fact(who).and_then(|f| f.new_provider.as_deref()).into_iter().flat_map(|p| ["--told", p])
+        let shown = self.fact(who).into_iter().flat_map(|f| [f.new_provider.as_deref(), f.new_price.as_deref()]);
+        shown.flatten().flat_map(|what| ["--told", what])
     }
 
     fn draft_file<'a>(&'a self, who: &str) -> Option<&'a str> {
@@ -494,6 +495,7 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         beats: 0,
         away: v["away"].as_bool().ok_or_else(|| bad("away"))?,
         new_provider: some("new_provider")?,
+        new_price: some("new_price")?,
         effort_used: some("effort_used")?,
         waiting: waiting.collect::<Option<_>>().ok_or_else(|| bad("waiting"))?,
         context: real::context(v)?,

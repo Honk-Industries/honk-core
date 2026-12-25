@@ -448,6 +448,12 @@ impl Reading {
                         return Err(format!("Claude Code has other tools than Skein gave it: {}", v["tools"]));
                     }
                 }
+                // It is told not to. Then the model would no longer know all that the thread says it does.
+                "system" if v["subtype"] == "compact_boundary" => {
+                    return Err(
+                        "Claude Code replaced the conversation with a summary, which Skein does not allow".into()
+                    )
+                }
                 "rate_limit_event" => {
                     session.told_who_pays = true;
                     self.check_who_pays(&v["rate_limit_info"])?;

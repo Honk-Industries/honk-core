@@ -9,6 +9,7 @@ use crate::claude_code;
 use crate::money::PicoUsd;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
@@ -218,6 +219,10 @@ pub struct RouteConfig {
     /// Writing to the cache costs more than plain input, so a single request gets dearer.
     #[serde(default)]
     pub prompt_cache: bool,
+    /// Whatever else a provider takes, sent as it stands here. Skein does not know what it means,
+    /// and refuses only what it vouches for itself.
+    #[serde(default)]
+    pub request: Map<String, Value>,
     /// Per-request HTTP timeout in seconds (default 90).
     #[serde(default = "default_timeout_s")]
     pub timeout_seconds: u64,
@@ -230,16 +235,19 @@ pub struct RouteConfig {
 }
 
 /// Dollars for a million tokens.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PriceConfig {
     pub input_usd: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_input_usd: Option<String>,
     /// For input that is put into the prompt cache, where that costs more.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_usd: Option<String>,
     pub output_usd: String,
+    /// When it asks for something else, in words: for a long conversation, at some hours, by request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub also: Option<String>,
     /// The day it was looked up (`YYYY-MM-DD`).
     pub checked_on: String,
 }
@@ -266,7 +274,31 @@ pub fn day(date: &str) -> Option<i64> {
     Some(y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d - 1 - 719_468)
 }
 
+/// By its name or by how it looks. Not every key can be told, so the manual says it as well.
+fn holds_key(name: &str, value: &Value) -> bool {
+    let name = name.to_ascii_lowercase().replace('-', "_");
+    let named = ["api_key", "apikey", "authorization", "secret", "password", "credential", "access_token"];
+    named.iter().any(|n| name.contains(n))
+        || ["token", "auth", "key"].contains(&name.as_str())
+        || match value {
+            Value::String(s) => s.starts_with("sk-") || s.starts_with("Bearer "),
+            Value::Array(all) => all.iter().any(|v| holds_key("", v)),
+            Value::Object(all) => all.iter().any(|(n, v)| holds_key(n, v)),
+            _ => false,
+        }
+}
+
 impl PriceConfig {
+    /// Whether it asks for the same, whenever it was looked up.
+    pub fn costs_the_same(&self, other: &Self) -> bool {
+        let amounts = |p: &Self| {
+            let of = |a: &Option<String>| a.as_deref().map(|a| PicoUsd::parse_decimal_str(a, false).ok());
+            let plain = |a: &String| PicoUsd::parse_decimal_str(a, false).ok();
+            (plain(&p.input_usd), of(&p.cached_input_usd), of(&p.cache_write_usd), plain(&p.output_usd))
+        };
+        amounts(self) == amounts(other) && self.also == other.also
+    }
+
     fn validate(&self) -> Result<(), String> {
         for amount in
             [&self.input_usd, &self.output_usd].into_iter().chain(&self.cached_input_usd).chain(&self.cache_write_usd)
@@ -276,18 +308,18 @@ impl PriceConfig {
         day(&self.checked_on).map(|_| ()).ok_or("route.price.checked_on must be a date (YYYY-MM-DD)".to_string())
     }
 
-    pub fn words(&self) -> String {
+    /// The amounts alone.
+    pub fn amounts(&self) -> String {
         let some = |usd: &Option<String>, what| usd.as_ref().map_or(String::new(), |c| format!("${c} {what}, "));
         let cached = some(&self.cache_write_usd, "in for the cache") + &some(&self.cached_input_usd, "cached");
+        let also = self.also.as_ref().map_or(String::new(), |a| format!("; {a}"));
+        format!("${} in, {cached}${} out per million tokens{also}", self.input_usd, self.output_usd)
+    }
+
+    pub fn words(&self) -> String {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let old = day(&self.checked_on).is_none_or(|d| (now / 86_400) as i64 - d > PRICE_DAYS);
-        format!(
-            "${} in, {cached}${} out per million tokens, checked {}{}",
-            self.input_usd,
-            self.output_usd,
-            self.checked_on,
-            if old { ", may be out of date" } else { "" }
-        )
+        format!("{}, checked {}{}", self.amounts(), self.checked_on, if old { ", may be out of date" } else { "" })
     }
 }
 
@@ -314,7 +346,7 @@ fn default_true() -> bool {
 }
 
 /// The words OpenAI has for an effort. It refuses those a model does not take.
-const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Whether requests stay on this computer.
 pub fn is_loopback_base_url(base_url: &str) -> bool {
@@ -386,6 +418,7 @@ impl RouteConfig {
         if !self.base_url.bytes().all(plain) || self.base_url.split('/').any(|p| p == "..") {
             return Err("route.base_url may hold only a host, a port and a plain path".to_string());
         }
+        self.validate_request()?;
         if self.claude_code.is_some() {
             return self.validate_claude_code();
         }
@@ -436,6 +469,67 @@ impl RouteConfig {
             return Err("an OpenRouter route needs route.provider_only and \
                         route.expected_response_provider, or it could be served by anyone"
                 .to_string());
+        }
+        Ok(())
+    }
+
+    /// What a provider is sent beside Skein's own settings is his to choose. Names known to replace
+    /// them, to drop what was said, to have another model answer or the provider run something are
+    /// refused, and so is what looks like a key. A provider can know other names for the same.
+    fn validate_request(&self) -> Result<(), String> {
+        const OWN: [&str; 16] = [
+            "model",
+            "messages",
+            "input",
+            "system",
+            "instructions",
+            "stream",
+            "stream_options",
+            "max_tokens",
+            "max_completion_tokens",
+            "max_output_tokens",
+            "reasoning",
+            "reasoning_effort",
+            "service_tier",
+            "cache_control",
+            "usage",
+            "n",
+        ];
+        const ELSEWHERE: [&str; 7] =
+            ["models", "fallbacks", "route", "preset", "transforms", "context_management", "prompt"];
+        const RUNS: [&str; 8] = [
+            "tools",
+            "tool_choice",
+            "functions",
+            "function_call",
+            "plugins",
+            "web_search_options",
+            "search_parameters",
+            "enable_search",
+        ];
+        for name in self.request.keys() {
+            let why = match name.as_str() {
+                n if OWN.contains(&n) => "is set by Skein or by a field of its own",
+                n if ELSEWHERE.contains(&n) => "could send something else, or have another model answer",
+                n if RUNS.contains(&n) => "could have the provider do more than answer",
+                _ => continue,
+            };
+            return Err(format!("route.request.{name} {why}"));
+        }
+        if let Some(provider) = self.request.get("provider") {
+            let provider = provider.as_object().ok_or("route.request.provider must be an object")?;
+            for name in ["only", "order", "allow_fallbacks", "require_parameters"] {
+                if provider.contains_key(name) {
+                    return Err(format!("route.request.provider.{name} is set by Skein, from route.provider_only"));
+                }
+            }
+        }
+        if self.request.iter().any(|(name, value)| holds_key(name, value)) {
+            return Err(
+                "route.request looks as if it held a key, and it is kept with each thread; a key belongs into \
+                        the file that route.credential_file names"
+                    .to_string(),
+            );
         }
         Ok(())
     }
@@ -510,6 +604,7 @@ impl RouteConfig {
             (self.service_tier.is_some(), "service_tier"),
             (!self.provider_only.is_empty(), "provider_only"),
             (self.expected_response_provider.is_some(), "expected_response_provider"),
+            (!self.request.is_empty(), "request"),
         ] {
             if set {
                 return Err(format!("route.{name} does not apply to a subscription route"));

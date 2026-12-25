@@ -197,6 +197,7 @@ impl Story {
                     cost: cost(&v["cost"])?,
                     tin: count("tokens_in"),
                     cached: count("tokens_cached"),
+                    written: count("tokens_cache_written"),
                     tout: count("tokens_out"),
                 };
                 self.put(reply);
@@ -293,7 +294,14 @@ impl Story {
                     self.put(Ev::ToolEnd { id, end: UNKNOWN_END.into(), ok: false, out: Vec::new(), cut: 0, ms: 0 });
                     "a command was started"
                 } else {
-                    self.put(Ev::Reply { id, cost: cost(&v["cost"])?, tin: None, cached: None, tout: None });
+                    self.put(Ev::Reply {
+                        id,
+                        cost: cost(&v["cost"])?,
+                        tin: None,
+                        cached: None,
+                        written: None,
+                        tout: None,
+                    });
                     "a request was sent"
                 };
                 self.put(Ev::Lost(format!("{what}, and nothing is recorded about how it ended.")));
