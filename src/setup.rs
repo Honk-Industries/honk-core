@@ -169,6 +169,16 @@ pub fn begin(g: &Given) -> Result<(), Fail> {
     say("\n").map_err(Fail::from)
 }
 
+/// Whether a role is there that may change files.
+pub fn may_change(config: &Path) -> bool {
+    let roles = config.join("roles");
+    let role = |name: &String| -> Value {
+        let text = fs::read_to_string(roles.join(format!("{name}.json"))).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    names(&roles).iter().any(|r| role(r)["view"]["write"].as_array().is_some_and(|w| !w.is_empty()))
+}
+
 /// Write the files that are missing, ask what only he can know, and say for each route whether it
 /// can be used.
 pub fn config(_: &Given) -> Result<i32, Fail> {
@@ -222,12 +232,17 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         write_new(&config, "roles/talk.json", &role)?;
     }
 
-    let role_text = |name: &String| fs::read_to_string(roles.join(format!("{name}.json"))).unwrap_or_default();
-    if !names(&roles).iter().any(|r| role_text(r).contains("\"write\"")) {
+    if !may_change(&config) {
         // The only one that may change files. Nothing uses it unless he names it.
         if let Ok(routes) = role::routes(&config, "look") {
-            let role = json!({"routes": routes, "view": {"read": ["."], "write": ["."]},
-                "system_prompt": "Do what is asked by changing the files here, and change no more than it needs. If the folder has an AGENTS.md, read it first. Read a file before you change it, and look at the result afterwards. At the end, say what you changed and what you could not check.",
+            // Where tools that build keep their parts, if they do so in his home.
+            let mut read = vec![".".to_string()];
+            read.extend([".cargo/registry", ".local/share/mise/installs"].iter().filter_map(|f| {
+                let folder = home().ok()?.join(f);
+                folder.is_dir().then(|| folder.to_str().map(str::to_string))?
+            }));
+            let role = json!({"routes": routes, "view": {"read": read, "write": ["."], "timeout_seconds": 300},
+                "system_prompt": "Do what is asked by changing the files here, and change no more than it needs. If the folder has an AGENTS.md, read it first. Read a file before you change it, and look at the result afterwards. Build and test it if that works without a network. At the end, say what you changed and what you could not check.",
                 "limits": {"max_requests": 40, "max_tool_calls": 80, "max_wall_seconds": 1800}});
             write_new(&config, "roles/edit.json", &role)?;
         }

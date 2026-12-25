@@ -124,6 +124,7 @@ fn a_command_changes_the_files_of_the_folder_and_nothing_else() {
     home.put("a.txt", "one\n");
     home.put(".env", "SECRET=1\n");
     home.put(".docker/config.json", "{}");
+    home.put(".cargo/credentials.toml", "TOKEN");
     home.put(".vscode/tasks.json", "{}");
     home.put("inner/.git/hooks/x", "");
     home.put("r2/keep", "");
@@ -156,6 +157,7 @@ fn a_command_changes_the_files_of_the_folder_and_nothing_else() {
         "echo x >> .env",
         "mv .env e",
         "mv .docker dkr",
+        "mv .cargo c",
         "echo x > .vscode/tasks.json",
         "mkdir .claude",
         "echo x > .mcp.json",
@@ -166,6 +168,8 @@ fn a_command_changes_the_files_of_the_folder_and_nothing_else() {
         "mkdir r && echo 'ref: refs/heads/main' > r/HEAD",
         "mkdir r2 && echo x > r2/h && mv r2/h r2/head",
         "mkdir bare.git",
+        "cp -c a.txt HEAD",
+        "cp -cR d inner/.git/d",
         "mkdir .githooks",
         "mkdir .cursor",
         "mv \"$PWD\" $TMPDIR/all",
@@ -225,7 +229,7 @@ fn what_a_turn_changed_is_shown_and_taken_back_turn_by_turn() {
         assert!(err.contains("changed a.txt +1 -1") && err.contains("new new/b.txt +1"), "{err}");
         assert!(err.contains("gone gone.txt -1") && err.contains("changed run.sh"), "{err}");
         // What git ignores is named, and not followed.
-        assert_eq!(err.contains("made, and ignored by git: build.o"), with_git, "{err}");
+        assert_eq!(err.contains("made, and not followed: build.o"), with_git, "{err}");
         assert_eq!(err.contains("new build.o"), !with_git, "{err}");
 
         // The patch does again what was done.
@@ -553,9 +557,9 @@ fn what_git_ignores_is_named_and_a_folder_named_like_a_key_is_closed() {
     home.put("talk.key/a", "his\n");
     let (_, _, err) = home.skein(&["ask", "-r", "edit", "-n", "x", "go"]);
     assert!(err.contains("new evil/.gitignore +1") && err.contains("new a.txt +1"), "{err}");
-    assert!(err.contains("made, and ignored by git: evil\n"), "{err}");
+    assert!(err.contains("made, and not followed: evil\n"), "{err}");
     let (code, _, err) = home.skein(&["undo", "x"]);
-    assert!(code == 0 && err.contains("ignored by git, so undo leaves it: evil"), "{err}");
+    assert!(code == 0 && err.contains("not followed, so undo leaves it: evil"), "{err}");
     assert_eq!((home.read("a.txt"), home.read("evil/Makefile")), ("gone".into(), "x\n".into()));
     assert_eq!(home.read("talk.key/a"), "his\n");
 }
@@ -592,4 +596,111 @@ fn waiting_for_another_thread_ends_with_the_time_for_a_turn() {
     home.skein(&["ask", "-r", "edit", "-n", "x", "go"]);
     assert!(began.elapsed() < Duration::from_secs(8), "{:?}", began.elapsed());
     assert_eq!(home.read("a.txt"), "gone");
+}
+
+#[test]
+fn without_git_a_folder_that_can_be_made_again_is_only_named() {
+    let (url, _) = serve(vec![
+        runs("mkdir -p out/deep; touch out/CACHEDIR.TAG; echo 1 > out/deep/a; echo 1 > b.txt; echo 2 > old/a.txt"),
+        says("done"),
+    ]);
+    let home = Home::new(&url);
+    home.put("old/a.txt", "1\n");
+    let (_, _, err) = home.skein(&["ask", "-r", "edit", "-n", "x", "go"]);
+    assert!(err.contains("new b.txt +1") && err.contains("changed old/a.txt"), "{err}");
+    assert!(err.contains("made, and not followed: out\n") && !err.contains("new out"), "{err}");
+    assert_eq!(home.skein(&["undo", "x"]).0, 0);
+    assert_eq!((home.read("old/a.txt"), home.read("out/deep/a")), ("1\n".into(), "1\n".into()));
+}
+
+#[test]
+fn a_project_is_built_with_what_the_role_lets_it_read() {
+    let (url, _) = serve(vec![
+        runs("sed -i '' 's/old/new/' src/main.rs; cargo test 2>&1 | grep 'test result: ok. 1 passed' && cargo build -q && cp target/debug/one $TMPDIR/ && our-tool && make --version"),
+        runs("echo $CARGO_HOME; ls $CARGO_HOME/registry; cat $CARGO_HOME/credentials.toml"),
+        says("built"),
+    ]);
+    let home = Home::new(&url);
+    for (file, text) in [("registry/marker", ""), ("credentials.toml", "TOKEN")] {
+        fs::create_dir_all(home.0.join(".cargo/registry")).unwrap();
+        fs::write(home.0.join(".cargo").join(file), text).unwrap();
+    }
+    let tools = home.0.join("tools/bin");
+    fs::create_dir_all(&tools).unwrap();
+    fs::write(tools.join("our-tool"), "#!/bin/sh\necho it was found\n").unwrap();
+    fs::set_permissions(tools.join("our-tool"), fs::Permissions::from_mode(0o755)).unwrap();
+    let read = json!([".", home.0.join(".cargo/registry"), home.0.join("tools")]);
+    let role = json!({"routes": ["mock"], "view": {"read": read, "write": ["."], "timeout_seconds": 300}});
+    fs::write(home.0.join(".config/skein/roles/edit.json"), role.to_string()).unwrap();
+    home.git();
+    home.put(".gitignore", "target\n");
+    home.put("Cargo.toml", "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+    home.put("src/main.rs", "fn main() {\n    println!(\"old\");\n}\n#[test]\nfn works() {}\n");
+    let path = format!("{}:/usr/bin:/bin", tools.display());
+    let out = home.command(&["ask", "-r", "edit", "-n", "x", "go"]).env("PATH", path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let shown = home.skein(&["show", "-j", "x"]).1;
+    assert!(shown.contains("test result: ok. 1 passed") && shown.contains("it was found"), "{shown}");
+    assert!(shown.contains("GNU Make"), "{shown}");
+    assert!(shown.contains("marker") && !shown.contains("TOKEN"), "{shown}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("made, and not followed: target") && err.contains("new Cargo.lock"), "{err}");
+
+    // What he builds after undo is the program from before, though what was built since is still there.
+    let build = || {
+        let mut cargo = Command::new("cargo");
+        cargo.args(["run", "-q", "--offline"]).current_dir(home.0.join("work"));
+        String::from_utf8(cargo.output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(build(), "new\n");
+    assert_eq!(home.skein(&["undo", "x"]).0, 0);
+    assert_eq!(build(), "old\n");
+}
+
+#[test]
+fn what_only_becomes_visible_is_not_taken_for_new() {
+    for with_git in [true, false] {
+        let command = if with_git { "echo '*.o' > .gitignore" } else { "rm out/CACHEDIR.TAG" };
+        let (url, _) = serve(vec![runs(command), runs("echo 1 > a.txt"), says("done")]);
+        let home = Home::new(&url);
+        if with_git {
+            home.git();
+            home.put(".gitignore", "out\nnotes.txt\n");
+        } else {
+            home.put("out/CACHEDIR.TAG", "");
+        }
+        home.put("notes.txt", "his\n");
+        home.put("out/deep/result.csv", "his\n");
+        let (_, _, err) = home.skein(&["ask", "-r", "edit", "-n", "x", "go"]);
+        assert!(!err.contains("result.csv") && !err.contains("new notes.txt"), "{err}");
+        let (code, _, err) = home.skein(&["undo", "x"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!((home.read("notes.txt"), home.read("out/deep/result.csv")), ("his\n".into(), "his\n".into()));
+        assert_eq!(home.read("a.txt"), "gone");
+    }
+}
+
+#[test]
+fn a_command_cannot_hide_what_it_changes() {
+    let (url, _) = serve(vec![
+        runs("printf '#!/bin/sh\\nexit 0\\n' > bin/git; chmod +x bin/git; touch src/CACHEDIR.TAG; echo 1 > src/n1"),
+        runs("echo 2 > src/n2; echo 2 > src/main.c; echo 2 > hidden.sh; rm -rf out"),
+        says("done"),
+    ]);
+    let home = Home::new(&url);
+    home.put("bin/keep", "");
+    home.put("src/main.c", "1\n");
+    home.put("out/CACHEDIR.TAG", "");
+    home.put("out/result", "his\n");
+    let path = format!("{}:/usr/bin:/bin", home.work("bin").display());
+    let out = home.command(&["ask", "-r", "edit", "-n", "x", "go"]).env("PATH", path).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    for shown in
+        ["new bin/git", "new src/n1", "new src/n2", "changed src/main.c", "new hidden.sh", "not followed: out\n"]
+    {
+        assert!(err.contains(shown), "{shown}: {err}");
+    }
+    let (code, _, err) = home.skein(&["undo", "x"]);
+    assert!(code == 0 && err.contains("undo can't bring it back: out"), "{err}");
+    assert_eq!((home.read("src/main.c"), home.read("src/n2")), ("1\n".into(), "gone".into()));
 }

@@ -83,9 +83,12 @@ pub enum Record {
         /// Why these may not be all of them, or not only what the command did.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         doubt: Option<String>,
-        /// What it made that git ignores, by name only.
+        /// What it made that is not followed, because git ignores it or it can be made again. By name only.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         ignored: Vec<String>,
+        /// What it deleted of that kind. No undo brings it back.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lost: Vec<String>,
     },
     /// He took back what a turn had changed.
     Undone {

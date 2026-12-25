@@ -695,6 +695,21 @@ def beginning(url):
 def editing(url):
     """A role that may change files: what is shown, and the way back."""
     h = Home(url)
+    # Settings from a time when no role could change files.
+    t = Window(h, desk=False)
+    t.type("/role")
+    ok("who has no role that may change files is told how to get one", t.until("No role may change files yet: skein config in the shell adds one"), t.screen())
+    t.type(" edit")
+    t.key("Enter", wait=0.4)
+    ok("also if he asks for it by name", t.until("There is no role edit yet: skein config in the shell adds it"), t.screen())
+    said = subprocess.run([SKEIN, "ask", "-r", "edit", "x"], env=h.env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True).stderr
+    ok("and the shell says the same", "no role \"edit\" yet" in said and "try: skein config" in said, said)
+    subprocess.run([SKEIN, "config"], env=h.env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True)
+    for _ in range(12):
+        t.key("BSpace", wait=0.02)
+    t.type("/role edit")
+    ok("after that it is there without starting again", t.until("Enter begins the next new thread in role edit"), t.screen())
+    t.close()
     json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
     file = h.work + "/lib/a.rs"
     old = "".join(f"fn step_{n}() {{}}\n" for n in range(1, 31))
@@ -776,6 +791,16 @@ def editing(url):
     t.type("/undo")
     t.key("Enter", wait=0.6)
     ok("of a long request, only the first words are said again", t.until("undone +one is as it was before “Make a file called one, and …”\\."), t.screen())
+    t.close()
+    os.makedirs(h.dir + "/tools")
+    json.dump({"routes": ["mock"], "view": {"read": [".", h.dir + "/tools"], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
+    t = Window(h, desk=False)
+    t.type("/role edit")
+    t.key("Enter", wait=0.4)
+    Model.replies[:] = ["Done."]
+    t.type("Something else")
+    t.key("Enter", wait=0)
+    ok("a role that reads more than the folder says so, after what it can change", t.until("can change files here only · can read ~/tools too"), t.screen())
     t.close()
 
 

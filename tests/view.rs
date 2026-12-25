@@ -215,8 +215,13 @@ fn only_the_named_folders_are_readable() {
 fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let dir = Dir::new();
     let inside = dir.inside();
-    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")]
-    {
+    for (folder, file) in [
+        ("box", ".env"),
+        ("box/.docker", "config.json"),
+        ("box/.git", "config"),
+        ("box/.cargo", "credentials.toml"),
+        ("deep", "key.txt"),
+    ] {
         fs::create_dir_all(inside.join(folder)).unwrap();
         fs::write(inside.join(folder).join(file), "contents\n").unwrap();
     }
@@ -225,8 +230,13 @@ fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let view = open(&[&inside], Some(&key), 4096);
     // `clonefile` copies all of a folder, and the system asks only about the folder itself. What is
     // closed by the place it is in would have another place then.
-    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")]
-    {
+    for (folder, file) in [
+        ("box", ".env"),
+        ("box/.docker", "config.json"),
+        ("box/.git", "config"),
+        ("box/.cargo", "credentials.toml"),
+        ("deep", "key.txt"),
+    ] {
         let clone = format!(r#"my ($of, $to) = ("{folder}", "$ENV{{TMPDIR}}/c"); syscall(462, -2, $of, -2, $to, 0)"#);
         let (end, text) = sh(&view, &format!("perl -e '{clone}'; cat $TMPDIR/c/{file}"));
         assert!(end != End::Exited(0) && !text.contains("contents"), "{folder}/{file}: {end:?} {text}");
@@ -235,6 +245,14 @@ fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let m = fs::metadata(inside.join("box/.env")).unwrap();
     let (end, text) = sh(&view, &format!("cat /.vol/{}/{}", m.dev(), m.ino()));
     assert!(end != End::Exited(0) && !text.contains("contents"), "{end:?} {text}");
+    // One file is asked about like any reading of it. Many programs copy in this way and no other.
+    for file in
+        ["box/.env", "box/.docker/config.json", "box/.git/config", "box/.cargo/credentials.toml", "deep/key.txt"]
+    {
+        let (end, text) = sh(&view, &format!("cp -c {file} $TMPDIR/one; cat $TMPDIR/one"));
+        assert!(end != End::Exited(0) && !text.contains("contents"), "{file}: {end:?} {text}");
+    }
+    assert_eq!(sh(&view, "cp -c box/plain.txt $TMPDIR/one && cat $TMPDIR/one").1, "contents");
     // An ordinary copy leaves out what cannot be read, and is still possible.
     assert_eq!(
         sh(&view, "cp -R box $TMPDIR/g 2>/dev/null; cat $TMPDIR/g/plain.txt; ls $TMPDIR/g/.env 2>/dev/null").1,
@@ -385,6 +403,8 @@ fn open_files_and_the_environment_are_not_inherited() {
                 "PAGER",
                 "GIT_PAGER",
                 "GIT_OPTIONAL_LOCKS",
+                "SDKROOT",
+                "DEVELOPER_DIR",
                 "PWD",
                 "OLDPWD",
                 "SHLVL",

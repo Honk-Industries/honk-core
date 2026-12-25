@@ -133,8 +133,9 @@ pub enum Event<'a> {
         files: Vec<ChangedFile<'a>>,
         /// Why these may not be all of them, or not only what the command did.
         doubt: Option<&'a str>,
-        /// What it made that git ignores, by name only.
+        /// What it made and what it deleted that is not followed, by name only.
         ignored: &'a [String],
+        lost: &'a [String],
     },
     /// He took back what a turn had changed.
     Undone {
@@ -377,9 +378,9 @@ impl Teller {
                 out.push(Event::Tool { id, name: &call.function.name, argument });
             }
             Record::Intent { effect: Effect::Renewal { .. }, .. } => {}
-            Record::Changed { id, files, doubt, ignored } => {
+            Record::Changed { id, files, doubt, ignored, lost } => {
                 let files = files.iter().map(ChangedFile::of).collect();
-                out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored });
+                out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored, lost });
             }
             Record::Undone { files, asked, commands } => out.push(Event::Undone { files, asked, commands }),
             Record::Receipt { id, duration_ms, outcome } => {

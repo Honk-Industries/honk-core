@@ -249,6 +249,10 @@ impl Story {
                 if !more.is_empty() {
                     self.change(&at, "edited", format!("{} more files", more.len()), String::new(), more);
                 }
+                for path in v["lost"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let path = self.below(path.trim_end_matches('/'));
+                    self.change(&at, "deleted", path, "/undo can't bring it back".into(), Vec::new());
+                }
                 if let Some(doubt) = v["doubt"].as_str() {
                     self.put(Ev::Lost(format!("{doubt}. So /undo will not touch it.")));
                 }
@@ -322,12 +326,16 @@ impl Story {
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
         let route = text(v, "brief")?.to_string();
         // Usually it reads the folder it is about, and then that goes without saying.
-        let mut sees = if reads == [folder.clone()] { String::new() } else { format!(" · {sees}") };
+        let more: Vec<_> = reads.iter().filter(|r| **r != folder).cloned().collect();
+        let mut sees = if reads.contains(&folder) { String::new() } else { format!(" · {sees}") };
         // That it can change something never does.
         if writes == [folder.clone()] {
             sees += " · can change files here only";
         } else if !writes.is_empty() {
             sees += &format!(" · can change files only in {}", writes.join(", "));
+        }
+        if reads.contains(&folder) && !more.is_empty() {
+            sees += &format!(" · can read {} too", more.join(" and "));
         }
         // Of one that sees no files, the folder says nothing.
         let at = if reads.is_empty() { String::new() } else { format!("{folder} · ") };

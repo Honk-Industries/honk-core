@@ -128,7 +128,6 @@ struct Plan {
     context: Context,
 }
 
-/// Before the first question there may be no settings at all.
 /// A path as he would write it.
 pub fn short(path: &Path) -> String {
     match home().ok().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
@@ -137,13 +136,16 @@ pub fn short(path: &Path) -> String {
     }
 }
 
+/// Before the first question there may be no settings at all, or none that came with a later version.
 fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
     check_name("role", role)?;
     let file = config.join("roles").join(format!("{role}.json"));
     if file.exists() {
         return Ok(());
     }
-    let hint = if config.join("roles/look.json").exists() { "skein role" } else { "skein config" };
+    // `config` writes this one, unless another role may change files.
+    let is_ours = role == "edit" && !setup::may_change(config);
+    let hint = if config.join("roles/look.json").exists() && !is_ours { "skein role" } else { "skein config" };
     Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", short(&file))).hint(hint))
 }
 

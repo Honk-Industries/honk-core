@@ -570,7 +570,13 @@ pub fn diff(g: &Given) -> Result<i32, Fail> {
 /// What undo leaves as it is.
 fn beside(work: &changes::Work, folder: &Path) {
     if !work.ignored.is_empty() {
-        note(&format!("  ignored by git, so undo leaves it: {}", one_line(&below(&work.ignored, folder))));
+        note(&format!("  not followed, so undo leaves it: {}", one_line(&below(&work.ignored, folder))));
+    }
+    if !work.lost.is_empty() {
+        note(&format!(
+            "  deleted and not followed, so undo can't bring it back: {}",
+            one_line(&below(&work.lost, folder))
+        ));
     }
     if let Some(later) = &work.later {
         note(&format!("  about a later turn nothing is known: {}", one_line(later)));

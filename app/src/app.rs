@@ -1414,6 +1414,10 @@ impl App {
                 }
             }
             "role" => match self.roles(args).get(self.pick) {
+                // Settings of an older version have none, and nothing else would tell him.
+                Some(r) if r.current && !self.can_change() => {
+                    (Do::Nothing, "No role may change files yet: skein config in the shell adds one".into())
+                }
                 Some(r) if r.current => {
                     (Do::Nothing, format!("The next new thread is in role {} already · ↑ ↓ choose", r.name))
                 }
@@ -1423,7 +1427,10 @@ impl App {
                     (Do::Act(Act::Role { role: r.name.clone() }), hint)
                 }
                 None if self.world.roles().is_empty() => {
-                    no("There are no roles yet: skein config in the shell writes two.")
+                    no("There are no roles yet: skein config in the shell writes them.")
+                }
+                None if !self.can_change() && "edit".starts_with(args.trim()) => {
+                    no("There is no role edit yet: skein config in the shell adds it.")
                 }
                 None => no("There is no role by that name."),
             },
@@ -2075,6 +2082,10 @@ impl App {
             Some(part) => Some(self.routes(part)),
             None => line.strip_prefix("/role").map(|part| self.roles(part)),
         }
+    }
+
+    fn can_change(&self) -> bool {
+        self.world.roles().iter().any(|r| r.about.contains("can change "))
     }
 
     fn roles(&self, part: &str) -> Vec<Choice> {

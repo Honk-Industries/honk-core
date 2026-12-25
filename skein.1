@@ -436,6 +436,14 @@ Without it the model sees no files.
 lists the folders, and
 .Li \&.
 is the one you start in.
+The others are absolute paths, such as those where a tool keeps its parts.
+A folder of your
+.Ev PATH
+that is in one of them is searched for programs, and
+.Nm cargo
+finds its registry if
+.Pa .cargo/registry
+is one.
 .Cm write
 lists those of them whose files may be changed as well.
 .Cm timeout_seconds
@@ -617,10 +625,12 @@ the files of that folder can be changed, but not
 .Pa .vscode ,
 .Pa .idea ,
 .Pa .zed ,
-.Pa .devcontainer
-and
+.Pa .devcontainer ,
+the folder
+.Pa .cargo
+itself and
 .Pa .docker ,
-because other programs obey what is in them.
+because other programs obey what is in them, or because of a secret there.
 A repository without files of its own that is not called
 .Pa *.git
 is not recognized: apart from
@@ -629,16 +639,27 @@ it can be changed.
 So
 .Dq git init
 fails, also in the temporary folder.
+.Pp
+What is built in the folder stays there, also after
+.Cm undo ,
+and a later build may take it for current.
+Build from clean, as with
+.Dq cargo clean ,
+before you trust it.
+Tools work as far as they need no network, not even to this computer: nothing
+can be downloaded, and tests that open a port fail.
+.Pp
 Everything else in the folder can be, also what you run yourself later, such as
 a script or a makefile, or what an agent obeys, such as
 .Pa AGENTS.md :
 look at the changes first.
 .Cm undo
 knows the files that git knows or would add, or all of them where there is no
-repository.
+repository, except in folders that hold a
+.Pa CACHEDIR.TAG .
 It does not know those whose names say that they are secret, nor empty folders.
-Of those that git ignores, it names what is new and does not see what is
-different.
+Of those that git ignores, and of such folders, it names what is new and what is
+gone, which it cannot bring back, and does not see what is different.
 In a folder that a command moved, they stay where they were moved to.
 Commands of two threads take turns in a folder, and in one below it.
 What anybody else changes while a command runs counts as the command's.

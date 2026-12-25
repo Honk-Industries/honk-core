@@ -99,13 +99,15 @@ skein diff names      # what the last turn changed, and whether it is still in p
 skein undo names      # and back
 ```
 
-It works on the files as they are, committed or not, and undo brings back exactly those. If you have changed one of them since, or while the model was at work, undo touches nothing and says why. Files that git ignores aren't followed: new ones are named, and stay.
+It works on the files as they are, committed or not, and undo brings back exactly those. If you have changed one of them since, or while the model was at work, undo touches nothing and says why. Files that git ignores aren't followed: new and deleted ones are named, and stay as they are.
+
+It can also build and test, as far as that needs no network. After an undo, build from clean: what was built stays. `skein config` lets the role read `~/.cargo/registry` and the tools that `mise` installed, if you have them. Others you add to its `read`.
 
 `skein` alone opens the application, where `?` helps. The rest is in `man skein`.
 
 ## Before you point it at something
 
-**Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.credentials.json`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
+**Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.credentials.json`, `.cargo/credentials.toml`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
 
 **A file can try to mislead the model.** Commands have no network, and only read unless the role says otherwise, which limits what that can lead to. After a turn that changed files, look at `skein diff` before you run them. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
 

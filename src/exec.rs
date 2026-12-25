@@ -190,7 +190,8 @@ impl View {
     }
 
     /// Folder names enter as parameters, never as part of the profile's text. A clone of a folder would
-    /// take along what is closed by its place, since only the folder itself is looked at.
+    /// take along what is closed by its place, since only the folder itself is looked at. One of a file
+    /// is asked about like any reading of it, and many programs copy that way and no other.
     fn profile(&self) -> String {
         let params = |f: &dyn Fn(usize) -> String| -> String { (0..self.folders.len()).map(f).collect() };
         let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
@@ -214,7 +215,8 @@ impl View {
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
 {changes}
 (allow mach-lookup (global-name (param "MARK")))
-(deny file-write-flags file-write-setugid file-clone)
+(deny file-write-flags file-write-setugid)
+(deny file-clone (vnode-type DIRECTORY))
 {SECRETS}
 (deny file-read* file-test-existence file-write*{own}{keys})
 "#
@@ -318,11 +320,12 @@ const GIT: &str = r#"(deny (with errno ENOENT) file-read* file-test-existence
 
 /// What programs outside of the sandbox run or obey without being asked: git, hooks, editors and
 /// agents. A command that could write there would get out by it. Any folder with a `HEAD` can be a
-/// repository. `.docker` holds a secret, which another name of its folder would uncover. In the
+/// repository. `.docker` and `.cargo` hold a secret, which another name of the folder would uncover. In the
 /// temporary folder too, or it could be made there and moved.
 const ELSEWHERE: &str = r#"(deny file-write*
   (regex #"\.[gG][iI][tT](/|$)")
   (regex #"/[hH][eE][aA][dD]$")
+  (regex #"/\.[cC][aA][rR][gG][oO]$")
   (regex #"/\.([hH][uU][sS][kK][yY]|[gG][iI][tT][hH][oO][oO][kK][sS]|[cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][eE][nN][tT][sS]|[cC][uU][rR][sS][oO][rR]|[gG][eE][mM][iI][nN][iI]|[vV][sS][cC][oO][dD][eE]|[iI][dD][eE][aA]|[zZ][eE][dD]|[dD][eE][vV][cC][oO][nN][tT][aA][iI][nN][eE][rR]|[dD][oO][cC][kK][eE][rR]|[mM][cC][pP]\.[jJ][sS][oO][nN])(/|$)"))"#;
 
 /// The same names, and those of `SECRETS`, for what is not asked of the system.
@@ -378,7 +381,8 @@ fn is_secret(name: &str) -> bool {
 
 /// Whether no command can read or change this file, because of its name or of a folder it is in.
 pub fn is_hidden(path: &Path) -> bool {
-    path.iter().any(|name| is_secret(&name.to_string_lossy()))
+    let of_cargo = [".cargo/credentials", ".cargo/credentials.toml"];
+    path.iter().any(|name| is_secret(&name.to_string_lossy())) || of_cargo.iter().any(|f| path.ends_with(f))
 }
 
 /// Something in a folder that no command can have made there.
@@ -403,6 +407,7 @@ const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (regex #"/\.([nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[pP][gG][pP][aA][sS][sS]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS])(/|$)")
   (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN](/|$)")
   (regex #"/\.[dD][oO][cC][kK][eE][rR]/[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]$")
+  (regex #"/\.[cC][aA][rR][gG][oO]/[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS](\.[tT][oO][mM][lL])?$")
   (regex #"/[iI][dD]_([rR][sS][aA]|[dD][sS][aA]|[eE][cC][dD][sS][aA]|[eE][dD]25519)(/|$)")
   (regex #"\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX])(/|$)")
   (regex #"/\.[eE][nN][vV]([rR][cC])?([./]|$)")
@@ -453,11 +458,24 @@ const START: &str = "s='HUP INT QUIT ABRT PIPE ALRM TERM XCPU VTALRM PROF USR1 U
                      { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null";
 
 #[cfg(target_os = "macos")]
-const PATH: &str = "PATH=/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:\
-                    /usr/bin:/bin:/usr/sbin:/sbin";
+pub const PATH: &str = "/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+/// Where Apple's compiler and `make` look. They would ask a service, and there is none to ask.
+#[cfg(target_os = "macos")]
+const SDK: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
 
 #[cfg(target_os = "macos")]
 impl View {
+    /// The folders of the owner's `PATH` that commands may read anyway, each with a `:` behind it.
+    fn programs(&self) -> String {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let real = std::env::split_paths(&path)
+            .filter(|p| p.is_absolute())
+            .filter_map(|p| plain_path(&p.canonicalize().ok()?).ok());
+        real.filter(|p| !p.contains(':') && self.folders.iter().any(|f| Path::new(p).starts_with(f)))
+            .map(|p| p + ":")
+            .collect()
+    }
+
     /// Run one command to its end, its time limit or the operator's Ctrl-C. When this returns,
     /// everything it started has been ended, or `left` says why not.
     pub fn run(&self, command: &str, limit: Duration, cancelled: fn() -> bool) -> Result<Finished, String> {
@@ -484,8 +502,8 @@ impl View {
         argv.extend(["--", "/bin/sh", "-c", START, "sh"].map(String::from));
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
         argv.extend([(limit.as_secs().max(1) * cores).to_string(), command.to_string()]);
-        let env = [
-            PATH.to_string(),
+        let mut env = vec![
+            format!("PATH={}{PATH}", self.programs()),
             format!("HOME={tmp_path}"),
             format!("TMPDIR={tmp_path}"),
             format!("TMPPREFIX={tmp_path}/zsh"),
@@ -495,6 +513,14 @@ impl View {
             "GIT_PAGER=cat".into(),
             "GIT_OPTIONAL_LOCKS=0".into(),
         ];
+        if Path::new(SDK).is_dir() {
+            env.push(format!("SDKROOT={SDK}"));
+            env.extend(SDK.split_once("/SDKs/").map(|(tools, _)| format!("DEVELOPER_DIR={tools}")));
+        }
+        // By its real place, or everything would be built again for each command.
+        if let Some(home) = self.folders.iter().find_map(|f| Path::new(f).ancestors().find(|a| a.ends_with(".cargo"))) {
+            env.extend([format!("CARGO_HOME={}", home.display()), "CARGO_NET_OFFLINE=true".into()]);
+        }
         let mut done =
             crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled, &mark)?;
         // Something of the owner's was moved here in its folder. It would be deleted with this one.

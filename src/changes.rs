@@ -11,7 +11,7 @@
 
 use crate::config::ViewConfig;
 use crate::durability::{durable_sync_dir, random_hex, sha256_hex, stage_blob, verify_blob_readonly, ExclusiveLock};
-use crate::exec::{is_hidden, End, View};
+use crate::exec::{is_hidden, End, View, PATH};
 use crate::http_client::ReplyStatus;
 use crate::interrupt::is_cancelled;
 use crate::journal::{Journal, Outcome, Record};
@@ -169,7 +169,7 @@ struct List {
     /// Each file, and the number of its copy.
     files: BTreeMap<String, (Stamp, u64)>,
     next: u64,
-    /// What git ignores. A folder of which it ignores all is one name, with a `/` at its end.
+    /// What git ignores, or what can be made again. A folder of which that is all is one name, with a `/` at its end.
     ignored: BTreeSet<String>,
 }
 
@@ -203,11 +203,12 @@ fn never() -> bool {
     false
 }
 
-/// What a command changed, why that may not be all, and what it made that git ignores.
+/// What a command changed, why that may not be all, and what it made and deleted that is not followed.
 struct Found {
     files: Vec<Change>,
     doubt: Option<String>,
     ignored: Vec<String>,
+    lost: Vec<String>,
 }
 
 impl Before {
@@ -234,12 +235,24 @@ impl Before {
         let mut folders = self.list.folders.clone();
         while let Some(folder) = folders.pop() {
             let quoted = folder.replace('\'', "'\\''");
-            let done = self.view.run(&format!("cd -- '{quoted}' && {HOW}"), Duration::from_secs(60), never)?;
+            let done =
+                self.view.run(&format!("PATH={PATH}; cd -- '{quoted}' && {HOW}"), Duration::from_secs(60), never)?;
             if done.end != End::Exited(0) || done.output.omitted() > 0 {
                 return Err(format!("the files in {folder} could not be listed"));
             }
             let text = done.output.text();
             let (mut all, mut is_ignored, mut n) = (false, false, 0);
+            // Where there is no git, a folder can say itself that it can be made again. Not one of
+            // which something is followed already, or a command could hide what it does there.
+            let is_followed = |f: &str| {
+                let folder = format!("{folder}/{}", &f[2..]);
+                self.list.files.range(folder.clone()..).next().is_some_and(|known| known.0.starts_with(&folder))
+            };
+            let tag = |name: &str| {
+                let folder = name.strip_suffix("CACHEDIR.TAG").filter(|f| f.ends_with('/') && *f != "./");
+                folder.filter(|f| !is_followed(f)).map(str::to_string)
+            };
+            let again: Vec<String> = text.split_terminator('\0').filter_map(tag).collect();
             for name in text.split_terminator('\0') {
                 match name {
                     // Neither can be the name of a file.
@@ -247,6 +260,10 @@ impl Before {
                     "//" => is_ignored = true,
                     _ => {
                         let path = Path::new(&folder).join(name.strip_prefix("./").unwrap_or(name));
+                        if let Some(f) = again.iter().find(|f| all && name.starts_with(f.as_str())) {
+                            ignored.insert(Path::new(&folder).join(&f[2..]).to_string_lossy().into_owned());
+                            continue;
+                        }
                         // The rules themselves are followed, or one could hide itself and what else is new.
                         if is_ignored && !path.ends_with(".gitignore") {
                             ignored.insert(path.to_string_lossy().into_owned());
@@ -337,6 +354,11 @@ impl Before {
         let (files, ignored) = self.files(&mut disk)?;
         for path in files {
             let old = self.list.files.get(&path);
+            // It was there before, and only now it is no longer ignored. So it is the owner's.
+            let was_ignored = |i: &String| path == *i || i.ends_with('/') && path.starts_with(i.as_str());
+            if old.is_none() && self.list.ignored.iter().any(was_ignored) {
+                continue;
+            }
             let now = match Stamp::of(&path, &mut disk) {
                 Ok(now) => now,
                 Err(e) => {
@@ -391,7 +413,9 @@ impl Before {
         let mut new: Vec<String> =
             ignored.into_iter().filter(|i| !self.list.ignored.contains(i) && !known(i)).collect();
         new.retain(|i| !is_hidden(Path::new(i)));
-        Ok(Found { files: out, doubt, ignored: new })
+        let is_gone = |i: &&String| there(fs::symlink_metadata(i.trim_end_matches('/'))).is_ok_and(|m| m.is_none());
+        let lost = self.list.ignored.iter().filter(is_gone).cloned().collect();
+        Ok(Found { files: out, doubt, ignored: new, lost })
     }
 }
 
@@ -518,15 +542,16 @@ pub fn around<T>(
 
 fn record(b: &Before, j: &mut Journal, id: String, until: Option<i64>, doubt: Option<String>) -> Result<(), String> {
     match b.changes(until) {
-        Ok(Found { files, doubt: unsure, ignored }) => match doubt.or(unsure) {
-            None if files.is_empty() && ignored.is_empty() => Ok(()),
+        Ok(Found { files, doubt: unsure, ignored, lost }) => match doubt.or(unsure) {
+            None if files.is_empty() && ignored.is_empty() && lost.is_empty() => Ok(()),
             // After a kill, and nothing is different.
             Some(_) if until.is_some() && files.is_empty() => Ok(()),
-            doubt => j.append(Record::Changed { id, files, doubt, ignored }),
+            doubt => j.append(Record::Changed { id, files, doubt, ignored, lost }),
         },
         Err(e) => {
             let doubt = Some(format!("what a command changed could not be told: {e}"));
-            j.append(Record::Changed { id, files: Vec::new(), doubt, ignored: Vec::new() }).and(Err(e))
+            j.append(Record::Changed { id, files: Vec::new(), doubt, ignored: Vec::new(), lost: Vec::new() })
+                .and(Err(e))
         }
     }
 }
@@ -553,6 +578,7 @@ pub fn recover(j: &mut Journal) -> Result<(), String> {
                 files: Vec::new(),
                 doubt: Some(format!("{KILLED}: {e}")),
                 ignored: Vec::new(),
+                lost: Vec::new(),
             })?,
         }
     }
@@ -575,6 +601,8 @@ pub struct Work {
     pub doubt: Option<String>,
     /// What its commands made that git ignores. That stays.
     pub ignored: Vec<String>,
+    /// What they deleted of that kind. It stays away.
+    pub lost: Vec<String>,
     /// Why a later turn may have changed something as well, of which nothing is known.
     pub later: Option<String>,
     pub undone: bool,
@@ -605,6 +633,7 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
         files: BTreeMap<&'a str, Change>,
         doubt: Option<String>,
         ignored: Vec<String>,
+        lost: Vec<String>,
     }
     let is_empty = |t: &Turn| t.files.is_empty();
     let (mut turns, mut undone) = (vec![Turn::default()], None);
@@ -618,10 +647,11 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
             Record::Say { note, text, .. } if note.is_none() || answered => {
                 turns.push(Turn { asked: text, ..Turn::default() });
             }
-            Record::Changed { id, files, doubt, ignored } => {
+            Record::Changed { id, files, doubt, ignored, lost } => {
                 let Some(turn) = turns.last_mut() else { continue };
                 turn.commands.push(id.clone());
                 turn.ignored.extend_from_slice(ignored);
+                turn.lost.extend_from_slice(lost);
                 turn.doubt = turn.doubt.take().or(doubt.clone());
                 for f in files {
                     let known = turn.files.entry(&f.path).or_insert_with(|| Change {
@@ -664,6 +694,7 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
         files: t.files.into_values().collect(),
         doubt: t.doubt,
         ignored: t.ignored,
+        lost: t.lost,
         later,
         undone: is_undone,
     })

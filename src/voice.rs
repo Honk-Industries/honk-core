@@ -217,7 +217,7 @@ impl Voice {
                 self.output.add(*tokens_out);
                 self.words = text.to_string();
             }
-            Event::Changed { files, doubt, ignored, .. } => {
+            Event::Changed { files, doubt, ignored, lost, .. } => {
                 const MOST: usize = 20;
                 self.name_command();
                 let here = std::env::current_dir().unwrap_or_default();
@@ -226,7 +226,10 @@ impl Voice {
                     note(&format!("    and {} more: skein diff", counted((files.len() - MOST) as u64, "file")));
                 }
                 if !ignored.is_empty() {
-                    note(&format!("    made, and ignored by git: {}", line(&below(ignored, &here))));
+                    note(&format!("    made, and not followed: {}", line(&below(ignored, &here))));
+                }
+                if !lost.is_empty() {
+                    note(&format!("    deleted, and not followed: {}", line(&below(lost, &here))));
                 }
                 if let Some(doubt) = doubt {
                     note(&format!("  {}", one_line(doubt)));
