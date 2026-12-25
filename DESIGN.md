@@ -67,6 +67,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Waiting costs nothing: no polling, and an idle screen is still. (`tests/attended.rs`, `app/tests/real.py`)
 - Leaving loses none of his words, unsent drafts included. (`app/tests/real.py`)
 - After a failure, Skein names a command that goes on from there. (`tests/ask.rs`)
+- A conversation is printed and belongs to the terminal. Every other page is chosen from in one way: ↑↓ choose, Enter opens, ← goes back. A name is a link only where it can mean just one file. (`app/tests/real.py`)
 - What has been printed is not changed, and a moved reference says from where it moved. (`app/tests/real.py`, `app/tests/check.py`)
 - The folder he is in comes first: its threads stand next to the line to type in, and Enter goes on only with one of them. (`app/tests/real.py`)
 - The application works without colour, and in ASCII. (`app/tests/check.py`)

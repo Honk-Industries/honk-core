@@ -859,7 +859,11 @@ impl App {
     /// The lines of the file he is at, or has marked.
     fn marked(&self) -> Option<(usize, usize)> {
         let s = self.stack.last()?;
-        let Some(Target::Line(at)) = s.sel else { return None };
+        let at = match (&s.sel, &s.place) {
+            // At a name in a line he is at that line too.
+            (Some(Target::Line(at) | Target::Link(at, _)), Place::Code(..)) => *at,
+            _ => return None,
+        };
         let other = s.mark.unwrap_or(at);
         Some((at.min(other), at.max(other)))
     }
@@ -962,7 +966,7 @@ impl App {
                         Target::More => "Enter shows them all".into(),
                         Target::Folder(f) if self.unfolded.contains(f) => "Enter folds them".into(),
                         Target::Folder(_) => "Enter shows them all".into(),
-                        Target::Code(path, ..) => format!("Enter opens {path}"),
+                        Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
                         Target::Link(_, t) => match &**t {
                             Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
                             _ => "Enter opens the whole output".into(),
@@ -1083,8 +1087,9 @@ impl App {
                     if a.here && matches!(a.state, State::Failed | State::Stopped) {
                         t.insert(0, (STAYS, "/retry goes on".into()));
                     }
-                    if a.entries.len() > 2 {
-                        t.push((INTO, "→ step in".into()));
+                    // What was printed is only text. This is the way to where it opens.
+                    if view::leads(a) {
+                        t.push((INTO, "→ choose what to open".into()));
                     }
                     if a.turns().len() > 4 {
                         t.push((MORE, "Ctrl-T turns".into()));
@@ -1093,7 +1098,8 @@ impl App {
             }
             Place::Saw(_, path, ..) if code::read(path).is_some() => t.push((INTO, "→ the file as it is now".into())),
             Place::Code(w, path) => {
-                if let (Some(a), Some((n, _))) = (self.m.get(w), self.marked()) {
+                let at_line = matches!(self.stack.last().and_then(|s| s.sel.as_ref()), Some(Target::Line(_)));
+                if let (Some(a), Some((n, _))) = (self.m.get(w), self.marked().filter(|_| at_line)) {
                     if !view::about_line(a, path, n).is_empty() {
                         t.push((INTO, "→ where this came up".into()));
                     }
@@ -1101,6 +1107,7 @@ impl App {
                 let marks = self.stack.last().is_some_and(|s| s.mark.is_some());
                 t.push((MORE, if marks { "Tab unmarks".into() } else { "Tab marks from here".into() }));
             }
+            _ if self.stack.last().is_some_and(|s| s.sel.is_some()) => t.push((MORE, "↑↓ choose".into())),
             _ => {}
         }
         if !matches!(self.place(), Place::Desk) {
@@ -1550,22 +1557,8 @@ impl App {
         }
         let empty = self.line().is_empty();
         match k {
-            // As in every pager, where there is something to read and nothing to choose.
-            Key::Text(t)
-                if t == " "
-                    && empty
-                    && matches!(
-                        self.place(),
-                        Place::All(_)
-                            | Place::Detail(..)
-                            | Place::Saw(..)
-                            | Place::Help
-                            | Place::Report
-                            | Place::Costs
-                            | Place::Refs(_)
-                            | Place::Worker(_)
-                    ) =>
-            {
+            // As in every pager.
+            Key::Text(t) if t == " " && empty && !matches!(self.place(), Place::Talk(_) | Place::Start) => {
                 self.scroll(self.term.h as isize * 2 / 3)
             }
             Key::Text(t) => self.editor().insert(&t),
@@ -1763,7 +1756,7 @@ impl App {
         let Some(page) = self.page() else { return };
         let heads = Self::heads(&page);
         let h = self.body_height();
-        let reading = matches!(self.place(), Place::Turn(..));
+        let reading = matches!(self.place(), Place::Turn(..) | Place::Detail(..));
         let Some(s) = self.stack.last_mut() else { return };
         let at = heads.iter().position(|(_, t)| Some(*t) == s.sel.as_ref());
         let to = match at {
@@ -1846,7 +1839,7 @@ impl App {
         if line.is_empty() && matches!(self.place(), Place::Code(..)) {
             if let Some(s) = self.stack.last_mut() {
                 s.mark = match (&s.sel, s.mark) {
-                    (Some(Target::Line(n)), None) => Some(*n),
+                    (Some(Target::Line(n) | Target::Link(n, _)), None) => Some(*n),
                     _ => None,
                 };
             }
@@ -2268,6 +2261,7 @@ impl App {
         let Some(page) = self.page() else { return };
         let asking = self.m.asks().first().map(|a| a.who.split('/').next().unwrap_or("").to_string());
         let desk = matches!(self.place(), Place::Desk);
+        let h = self.body_height();
         let Some(s) = self.stack.last_mut() else { return };
         let heads = Self::heads(&page);
         if s.sel.is_some() && heads.iter().any(|(_, t)| Some(*t) == s.sel.as_ref()) {
@@ -2282,6 +2276,11 @@ impl App {
             heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line)))
         };
         let file = code(true).or_else(|| code(false));
+        // An output is read from its start, not from the first name in it.
+        if matches!(s.place, Place::Detail(..)) {
+            s.sel = heads.iter().find(|(i, _)| (s.scroll..s.scroll + h).contains(i)).map(|x| x.1.clone());
+            return;
+        }
         s.sel = s.sel.take().or_else(|| file.or(heads.first()).map(|x| x.1.clone()));
         self.show_selected();
     }

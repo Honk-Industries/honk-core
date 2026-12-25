@@ -29,7 +29,8 @@ pub enum Target {
     Turn(usize),
     /// A turn of a certain conversation, and the words in it that were looked for.
     At(String, usize, String),
-    /// The n-th open place on the page, so that two that lead to the same file stay two.
+    /// The n-th open place on the page, so that two that lead to the same file stay two. In a file
+    /// and in an output it is the line that names it.
     Link(usize, Box<Target>),
     /// The rest of a list that did not fit.
     More,
@@ -1329,9 +1330,22 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
             );
         }
         gap(&mut page);
-        for l in out {
+        // In another folder the same name is another file.
+        let moves = arg.split(|c: char| !(c.is_alphanumeric() || "-_".contains(c)));
+        let stays = verb == "ran"
+            && !moves.into_iter().any(|x| matches!(x, "cd" | "pushd" | "chdir" | "-C" | "--directory" | "--relative"));
+        for (n, l) in out.iter().enumerate() {
             let row = vec![p(diff_style(verb, l), crate::text::clean(l))];
-            put(&mut page, wrap_row(&row, w - 2).into_iter().map(|r| [vec![p(S::Plain, "  ")], r].concat()).collect());
+            let place = |r: &Ref| {
+                stays.then(|| {
+                    Target::Link(n, Box::new(Target::Code(r.path.clone(), r.line, r.end, (!r.file).then_some(idx))))
+                })
+            };
+            for mut line in alive(row, a, w - 2, place) {
+                line.row.insert(0, p(S::Plain, "  "));
+                line.links.iter_mut().for_each(|x| x.0 += 1);
+                page.push(line);
+            }
         }
         if *cut > 0 {
             gap(&mut page);
@@ -1350,6 +1364,16 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
         }
     }
     page
+}
+
+/// Whether the last answer names something that can be opened.
+pub fn leads(a: &Agent) -> bool {
+    let from = a.turns().last().copied().unwrap_or(0);
+    a.entries[from.min(a.entries.len())..].iter().any(|(_, e)| match e {
+        Entry::Tool { .. } => true,
+        Entry::Prose(t) => !crate::code::refs_in(t, |p| a.evidence().knows(p)).is_empty(),
+        _ => false,
+    })
 }
 
 /// What `copy` takes, exactly as it was written, and what to call it.
@@ -1642,7 +1666,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
         ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines, and again unmarks them", "="),
         ("│ ┊", "beside a line of source: it came up in this thread. Broken: only its number did, and nothing shows that it is the same line", "="),
-        ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the list", "out and in. → steps into the last answer: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the list"),
+        ("← →", "out and in. → steps into the last answer, to choose what it names: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the list", "out and in. → steps into the last answer, to choose what it names: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the list"),
         ("↑ ↓", "choose, or scroll; in a thread, what you typed before", "="),
         ("Ctrl-F", "find anything while you type: what was said, workers, files, lines of the open file", "find anything while you type: what was said, files, lines of the open file"),
         ("Ctrl-T", "the turns of a long thread, in your own words", "="),
@@ -1877,7 +1901,8 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
             }
             let words = cite_words(&c, now);
             let lines = if r.end > r.line { format!("{}-{}", r.line, r.end) } else { r.line.to_string() };
-            put(&mut page, vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]]);
+            let row = vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]];
+            link(&mut page, row, Target::Code(r.path, r.line, r.end, Some(i)));
             put(
                 &mut page,
                 prose(
@@ -2043,6 +2068,45 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
     }
 }
 
+/// A line of text that nobody wrote as an answer, wrapped, with the places it names open. They are
+/// looked for before it is wrapped: half a name is another name. `place` says what one leads to.
+fn alive(row: Row, a: &Agent, w: usize, place: impl Fn(&Ref) -> Option<Target>) -> Vec<Line> {
+    let (mut whole, mut to) = (Row::new(), Vec::new());
+    for (s, t) in row {
+        let mut done = 0;
+        if t.contains(['/', ':']) {
+            for (r, at) in crate::code::refs_at(&t, |_| false) {
+                let Some(target) = place(&r).filter(|x| !to.iter().any(|(_, y)| x == y)) else { continue };
+                whole.extend([(s, t[done..at.start].to_string()), p(S::Link(a.yarn), &t[at.clone()])]);
+                to.push((at.len(), target));
+                done = at.end;
+            }
+        }
+        whole.push((s, t[done..].to_string()));
+    }
+    let (mut to, mut left) = (to.into_iter(), 0);
+    let rows = wrap_row(&whole, w).into_iter().enumerate();
+    rows.map(|(i, row)| {
+        let mut line = Line { tail: i > 0, ..Line::default() };
+        for (n, (s, t)) in row.iter().enumerate() {
+            if !matches!(s, S::Link(_)) {
+                continue;
+            }
+            // The rest of a name that did not fit into the row above belongs to it.
+            if left == 0 {
+                if let Some((len, target)) = to.next() {
+                    left = len;
+                    line.links.push((n, target));
+                }
+            }
+            left = left.saturating_sub(t.len());
+        }
+        line.row = row;
+        line
+    })
+    .collect()
+}
+
 /// A file. The strand runs beside the lines this conversation has touched, where they stand now.
 /// It is broken where only the number says so.
 pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Option<&Cite>, now: Ms, w: usize) -> Page {
@@ -2088,18 +2152,23 @@ pub fn source(a: &Agent, path: &str, marked: Option<(usize, usize)>, cited: Opti
         let indent = (l.len() - t.len()).min(24) + 2;
         let room = w.saturating_sub(digits + 4);
         let mut first = true;
-        for r in wrap_row(
-            &vec![(style, l.clone())],
-            room.saturating_sub(indent).max(20).max(if width(l) <= room { room } else { 0 }),
-        ) {
+        // Named from the folder of the thread. Where the file's own folder has one too, nobody can tell.
+        let place = |r: &Ref| {
+            let near = path.rsplit_once('/').map(|(dir, _)| format!("{dir}/{}", r.path));
+            let sure = r.path != path && !near.is_some_and(|n| crate::code::is_here(&n));
+            sure.then(|| Target::Link(no, Box::new(Target::Code(r.path.clone(), r.line, r.end, None))))
+        };
+        let most = room.saturating_sub(indent).max(20).max(if width(l) <= room { room } else { 0 });
+        for line in alive(vec![(style, l.clone())], a, most, place) {
             let num = if first { format!(" {no:>digits$}") } else { " ".repeat(digits + 1) };
             let mut row = vec![
                 bar.clone(),
                 p(if inside { S::Here } else { S::Dim }, num),
                 p(S::Plain, if first { "  ".into() } else { " ".repeat(2 + indent) }),
             ];
-            row.extend(r);
-            page.push(Line { row, to: Some(Target::Line(no)), tail: !first, ..Line::default() });
+            let links = line.links.into_iter().map(|(i, t)| (i + row.len(), t)).collect();
+            row.extend(line.row);
+            page.push(Line { row, to: Some(Target::Line(no)), tail: !first, links });
             first = false;
         }
     }

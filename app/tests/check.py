@@ -682,7 +682,7 @@ def hints():
         t.type(typed)
         ok(f"{typed}: nothing is close, or two are, and it does not guess", "no such command. /help lists them." in t.screen(), t.screen())
         t.key("C-u")
-    ok("where there is room, every hint stands", all(x in t.screen() for x in ("← list", "→ step in", "needs you", "? help")), t.screen())
+    ok("where there is room, every hint stands", all(x in t.screen() for x in ("← list", "→ choose what to open", "needs you", "? help")), t.screen())
     below = lambda: t.screen().split("% Say something to")[1].split("\n")[1:]
     said = " ".join(" ".join(below()[1:]).split())
     for w in (60, 44):

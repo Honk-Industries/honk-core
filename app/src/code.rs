@@ -72,6 +72,25 @@ fn resolve(path: &str) -> Option<PathBuf> {
     (full.starts_with(&r.path) && full.is_file()).then_some(full)
 }
 
+/// Whether there is a file of that name that would be opened. A long file names the same few
+/// thousands of times, so an answer holds for a second.
+pub fn is_here(path: &str) -> bool {
+    type Known = (std::time::Instant, PathBuf, HashMap<String, bool>);
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let folder = root().path.clone();
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = match &mut *known {
+        Some(k) if k.0.elapsed().as_secs() == 0 && k.1 == folder => k,
+        old => old.insert((std::time::Instant::now(), folder, HashMap::new())),
+    };
+    if let Some(is) = known.2.get(path) {
+        return *is;
+    }
+    let is = resolve(path).is_some();
+    known.2.insert(path.to_string(), is);
+    is
+}
+
 /// Whether nothing stands at a path that would be opened. Of others nobody can say it.
 pub fn missing(path: &str) -> bool {
     let plain = path.split('/').all(|p| !p.is_empty() && !p.starts_with('.'));
@@ -165,10 +184,12 @@ pub fn refs_at(text: &str, known: impl Fn(&str) -> bool) -> Vec<(Ref, std::ops::
             continue;
         }
         let (path, places) = word.split_once(':').unwrap_or((word, ""));
+        // `a.rs:5:12` and `a.rs:5:text`, as compilers and searches write it.
+        let places = places.split_once(':').map_or(places, |p| p.0);
         // One name for one file, however it is written.
         let path = crate::cited::plain(path);
         // Without a line only a path counts: `foo.rs` alone could be anything.
-        if (places.is_empty() && !word.contains('/')) || !(resolve(&path).is_some() || known(&path)) {
+        if (places.is_empty() && !word.contains('/')) || !(is_here(&path) || known(&path)) {
             continue;
         }
         if places.is_empty() {
