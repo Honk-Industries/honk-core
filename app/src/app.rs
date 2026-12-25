@@ -1373,7 +1373,9 @@ impl App {
                             format!("{what} {}.{new}", r.name),
                         )
                     }
-                    None if who.is_empty() && self.routes("").is_empty() => no("Open a thread first."),
+                    None if who.is_empty() && self.world.routes("").is_empty() => {
+                        no(&format!("There is no model yet: {}", self.way_out("")))
+                    }
                     None => no("This role allows no model by that name."),
                 }
             }
@@ -1386,12 +1388,15 @@ impl App {
                     let hint = format!("Enter begins the next new thread in role {}. A thread keeps its role", r.name);
                     (Do::Act(Act::Role { role: r.name.clone() }), hint)
                 }
+                None if self.world.roles().is_empty() => {
+                    no("There are no roles yet: skein config in the shell writes two.")
+                }
                 None => no("There is no role by that name."),
             },
             "effort" => {
                 let who = self.model_of().map_or("", |a| &a.who).to_string();
                 let Some(route) = self.routes("").into_iter().find(|r| r.goes_by) else {
-                    return no("Open a thread first.");
+                    return no(&format!("There is no model yet: {}", self.way_out("")));
                 };
                 if matches!(route.levels.as_slice(), [(_, _, true)]) {
                     let name = route.name;
@@ -2228,6 +2233,16 @@ impl App {
         view::seam(a, &self.more, self.breadth())
     }
 
+    /// What helps, if nothing can be asked: only what does.
+    fn way_out(&self, why: &str) -> String {
+        if self.world.routes("").iter().any(|r| r.trouble.is_none()) {
+            return "/model chooses another".into();
+        }
+        // What he goes by comes first. That another one lacks a sign-in is not what he waits for.
+        let command = why.strip_prefix("sign in with: skein ").unwrap_or("config");
+        format!("skein {command} in the shell, then Enter here")
+    }
+
     /// Below everything: the model and the cost so far or, where a new thread would begin, its
     /// folder and the model it would begin with.
     fn standing(&self) -> Vec<Row> {
@@ -2250,11 +2265,8 @@ impl App {
         if self.place().who().is_some() && !starts {
             return Vec::new();
         }
-        if self.world.lacks().is_some() {
-            return vec![vec![(
-                S::Dim,
-                cut("cannot ask yet: /model chooses another, skein config in the shell sets one up", w),
-            )]];
+        if let Some(why) = self.world.lacks() {
+            return vec![vec![(S::Dim, cut(&format!("cannot ask yet: {}", self.way_out(&why)), w))]];
         }
         let new = self.world.routes("").into_iter().find(|r| r.goes_by);
         let begins = |r: Choice| {

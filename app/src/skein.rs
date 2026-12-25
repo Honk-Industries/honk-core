@@ -557,12 +557,16 @@ impl World for Skein {
                 let (fresh, may) = (self.begins(), self.may());
                 if (&fresh, &may) != (&self.fresh, &self.may) {
                     (self.fresh, self.may) = (fresh, may);
-                    if let Some(why) = self.lacks() {
-                        return Err(why);
+                    if self.lacks().is_none() {
+                        return Err(
+                            "Your settings have changed since. What counts now stands below. Enter again sends it."
+                                .into(),
+                        );
                     }
-                    return Err(
-                        "Your settings have changed since. What counts now stands below. Enter again sends it.".into(),
-                    );
+                }
+                // The same words as above the line. `skein ask` would name what it meets first.
+                if let Some(why) = self.lacks() {
+                    return Err(why);
                 }
                 // By name, so that it is the one he was shown.
                 let shown = self.routes("").into_iter().find(|c| c.goes_by).map(|c| c.name);
