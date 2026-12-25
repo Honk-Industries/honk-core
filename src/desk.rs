@@ -317,7 +317,14 @@ pub fn rm(g: &Given) -> Result<i32, Fail> {
 /// In the order they were begun, which never changes.
 fn all() -> Result<Vec<Value>, String> {
     let places = places()?;
-    let mut rows: Vec<Value> = places.iter().map(|p| look(p, &p.called_among(&places))).collect();
+    // Every record is read and checked as a whole, which a thousand threads would make him wait for.
+    let hands = std::thread::available_parallelism().map_or(1, usize::from);
+    let row = |p: &Place| look(p, &p.called_among(&places));
+    let mut rows: Vec<Value> = std::thread::scope(|s| {
+        let parts = places.chunks(places.len().div_ceil(hands).max(1));
+        let parts: Vec<_> = parts.map(|part| s.spawn(move || part.iter().map(row).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    });
     rows.sort_by_cached_key(|r| (r["began_unix_ms"].as_u64(), r["name"].to_string()));
     Ok(rows)
 }

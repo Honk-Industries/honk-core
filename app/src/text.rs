@@ -252,6 +252,16 @@ pub fn cut(text: &str, max: usize) -> String {
     out
 }
 
+/// The end of it, as of a path.
+pub fn cut_front(text: &str, max: usize) -> String {
+    if width(text) <= max {
+        return text.to_string();
+    }
+    let mut from = text.char_indices().map(|(i, _)| i).skip(1);
+    let rest = from.find(|&i| width(&text[i..]) < max).map_or("", |i| &text[i..]);
+    format!("…{rest}")
+}
+
 /// The last guard before the screen: a row that is too long would push everything below it down.
 /// A row that is wider than the screen, as rows that are not. The terminal must never break one by
 /// itself: what follows would begin in column 1, where only Skein's own marks stand, and would take

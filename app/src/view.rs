@@ -17,6 +17,8 @@ pub const CODE: usize = 120;
 pub enum Target {
     Talk(String),
     Worker(String),
+    /// The other threads about a folder.
+    Folder(String),
     Question(usize),
     Detail(usize),
     /// A file, the lines of interest, and the entry that names them, if one does.
@@ -667,7 +669,10 @@ pub fn glance(m: &Model) -> Vec<Row> {
 
 fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
     let asks = m.asks();
-    let failed: Vec<&Agent> = m.assignments().filter(|a| a.state == State::Failed && !m.is_earlier(a)).collect();
+    // What failed long ago is marked in the list, and is no news.
+    let news = |a: &Agent| m.looked.is_none() || m.now.saturating_sub(a.last) < 24 * 3600 * 1000;
+    let failed: Vec<&Agent> =
+        m.assignments().filter(|a| a.state == State::Failed && !m.is_earlier(a) && news(a)).collect();
     let busy = m.assignments().filter(|a| m.is_busy(&a.who)).count();
     let mut out: Vec<Row> = Vec::new();
     let mut row = vec![p(S::Plain, hello)];
@@ -757,69 +762,177 @@ fn gist(m: &Model, a: &Agent) -> (S, String) {
 
 /// How many rows at the top of the desk always stay in sight.
 pub fn pinned(m: &Model, w: usize) -> usize {
-    glance(m).iter().map(|r| wrap_row(r, w.min(110)).len()).sum()
+    glance(m).iter().map(|r| wrap_row(r, w.min(110)).len()).sum::<usize>() + 1
 }
 
-pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
+/// A thread with all there is to say about it in a list.
+fn card(m: &Model, a: &Agent, name_w: usize, w: usize) -> Vec<Row> {
+    let narrow = w < 60;
+    let workers = m.workers(&a.who);
+    let asks = m.asks_of(&a.who).len();
+    let (needs, news) = (asks > 0, a.is_new() && asks == 0);
+    let mut words = vec![match needs {
+        true if a.ask.is_none() => {
+            p(S::Need, format!("{asks} worker{} you", if asks == 1 { " needs" } else { "s need" }))
+        }
+        true => p(S::Need, "needs you"),
+        false => p(state_style(&a.state), a.state_words()),
+    }];
+    if news {
+        words.push(p(S::YarnBold(a.yarn), " · new"));
+    }
+    if !workers.is_empty() && !narrow {
+        let busy = workers.iter().filter(|x| x.busy()).count();
+        words.push(p(
+            S::Dim,
+            if busy > 0 {
+                format!(" · {busy} of {} at work", plural(workers.len(), "worker"))
+            } else {
+                format!(" · {}", plural(workers.len(), "worker"))
+            },
+        ));
+    }
+    let name_s = if a.is_new() || needs { S::YarnBold(a.yarn) } else { S::Yarn(a.yarn) };
+    let m0 = if needs { p(S::Need, "?") } else { mark(a) };
+    let mark = [p(S::Plain, "  "), m0, p(S::Plain, " ")];
+    let mut rows = if narrow {
+        spread([&mark[..], &[p(name_s, a.name.clone())]].concat(), words, w)
+    } else {
+        let left = [&mark[..], &[p(name_s, pad(&a.name, name_w)), p(S::Plain, "  ")], &words].concat();
+        spread(left, vec![p(S::Dim, clock(a.last, m.now))], w)
+    };
+    let (s, g) = gist(m, a);
+    let s = if s == S::Need { S::Plain } else { s };
+    // Until he can name them, his first words say more than the name does.
+    let title = one_line(&a.title);
+    if m.looked.is_some() && !title.is_empty() {
+        rows.push(vec![p(S::Plain, "    "), p(S::Plain, cut(&title, w.saturating_sub(4)))]);
+    }
+    if m.looked.is_none() || !(g.is_empty() || g == title) {
+        rows.push(vec![p(S::Plain, "    "), p(s, cut(&g, w.saturating_sub(4)))]);
+    }
+    rows
+}
+
+/// A thread in one row: his own words say more than its name. Its answer too, if he is at it.
+fn in_brief(m: &Model, a: &Agent, name_w: usize, w: usize, at: bool) -> Vec<Row> {
+    let asks = !m.asks_of(&a.who).is_empty();
+    let left = [
+        p(S::Plain, "  "),
+        if asks { p(S::Need, "?") } else { mark(a) },
+        p(S::Plain, " "),
+        // Two dozen names in as many colours would be noise.
+        p(S::Dim, pad(&a.name, name_w)),
+        p(S::Plain, "  "),
+    ];
+    let mut row = left.to_vec();
+    if asks {
+        row.push(p(S::Need, "needs you · "));
+    } else if a.state != State::Finished {
+        row.push(p(state_style(&a.state), format!("{} · ", a.state_words())));
+    }
+    let time = if w < 60 { String::new() } else { clock(a.last, m.now) };
+    let room = w.saturating_sub(row_width(&row) + width(&time) + 2);
+    row.push(p(S::Plain, cut(&one_line(&a.title), room)));
+    let mut rows = spread(row, vec![p(S::Dim, time)], w);
+    let (s, words) = gist(m, a);
+    if at && !words.is_empty() && words != one_line(&a.title) {
+        rows.push(vec![
+            p(S::Plain, "    "),
+            p(if s == S::Need { S::Plain } else { s }, cut(&words, w.saturating_sub(4))),
+        ]);
+    }
+    rows
+}
+
+/// The threads about one folder, the latest last.
+struct Pile<'a> {
+    folder: Option<&'a str>,
+    here: bool,
+    shown: Vec<&'a Agent>,
+    older: usize,
+}
+
+/// This folder comes last, next to the line to type in. Of another there are the latest few and
+/// whatever goes on or needs him, until he unfolds it.
+fn piles<'a>(m: &'a Model, unfolded: &[String]) -> Vec<Pile<'a>> {
+    const FEW: usize = 3;
+    let mut out: Vec<Pile> = Vec::new();
+    for a in m.assignments().filter(|a| !m.is_earlier(a)) {
+        let folder = a.folder.as_deref();
+        match out.iter_mut().find(|x| x.folder == folder) {
+            Some(x) => x.shown.push(a),
+            None => {
+                let here = folder.is_some_and(crate::code::starts_in);
+                out.push(Pile { folder, here, shown: vec![a], older: 0 });
+            }
+        }
+    }
+    // Where Skein is only asked now and then, nothing moves under his eyes.
+    if m.looked.is_some() {
+        for x in &mut out {
+            x.shown.sort_by_key(|a| a.last);
+        }
+    }
+    out.sort_by_key(|x| (x.here, x.shown.last().map(|a| a.last)));
+    if out.len() > 1 {
+        for x in out.iter_mut().filter(|x| !x.here && !unfolded.iter().any(|f| f == x.folder.unwrap_or(""))) {
+            let (n, mut i) = (x.shown.len(), 0);
+            x.shown.retain(|a| {
+                i += 1;
+                i + FEW > n || m.is_busy(&a.who) || !m.asks_of(&a.who).is_empty()
+            });
+            x.older = n - x.shown.len();
+        }
+    }
+    out
+}
+
+/// `unfolded`: the folders of which he wants to see every thread. `sel`: where he is.
+pub fn desk(m: &Model, w: usize, h: usize, goose: bool, unfolded: &[String], sel: Option<&Target>) -> Page {
     let w = w.min(110);
     let mut page = Page::new();
     let narrow = w < 60;
     for r in glance(m) {
         put(&mut page, wrap_row(&r, w));
     }
-    let shown: Vec<&Agent> = m.assignments().filter(|a| !m.is_earlier(a)).collect();
-    let name_w = shown.iter().map(|a| width(&a.name)).max().unwrap_or(0).clamp(8, 24);
-    // Air between them, as long as it costs nobody a place on the screen.
+    gap(&mut page);
+    let piles = piles(m, unfolded);
+    let headed = piles.len() > 1 || piles.iter().any(|x| !x.here && x.folder.is_some());
+    let count: usize = piles.iter().map(|x| x.shown.len()).sum();
+    let widest = piles.iter().flat_map(|x| &x.shown).map(|a| width(&a.name)).max().unwrap_or(0);
+    // Everything about each of them, with air between, as long as it costs nobody a place on the
+    // screen. Otherwise a row for each, and more about the one he is at.
     let tall = if m.looked.is_some() { 4 } else { 3 };
-    let airy = page.len() + shown.len() * tall + 5 <= h;
-    for (i, a) in shown.iter().enumerate() {
-        if i == 0 || airy {
-            gap(&mut page);
-        }
-        let workers = m.workers(&a.who);
-        let asks = m.asks_of(&a.who).len();
-        let (needs, news) = (asks > 0, a.is_new() && asks == 0);
-        let mut words = vec![match needs {
-            true if a.ask.is_none() => {
-                p(S::Need, format!("{asks} worker{} you", if asks == 1 { " needs" } else { "s need" }))
+    let airy = page.len() + count * tall + if headed { piles.len() * 3 } else { 0 } + 5 <= h;
+    let brief = !airy && m.looked.is_some();
+    let name_w = widest.clamp(8, if brief && narrow { 14 } else { 24 });
+    for (n, x) in piles.iter().enumerate() {
+        if headed {
+            if n > 0 {
+                gap(&mut page);
             }
-            true => p(S::Need, "needs you"),
-            false => p(state_style(&a.state), a.state_words()),
-        }];
-        if news {
-            words.push(p(S::YarnBold(a.yarn), " · new"));
+            let folder = x.folder.map_or("no folder on record".into(), crate::real::short);
+            let total = plural(x.shown.len() + x.older, "thread");
+            let right = vec![p(S::Dim, if narrow { String::new() } else { total })];
+            let style = if x.here { S::Bold } else { S::Plain };
+            let left = vec![p(S::Plain, "  "), p(style, crate::text::cut_front(&folder, w.saturating_sub(16)))];
+            put(&mut page, spread(left, right, w));
+            let key = x.folder.unwrap_or("");
+            let open = unfolded.iter().any(|f| f == key);
+            if x.older > 0 || open && !x.here {
+                let words = if open { "    the latest only".into() } else { format!("    {} older", x.older) };
+                link(&mut page, vec![vec![p(S::Dim, words)]], Target::Folder(key.to_string()));
+            }
         }
-        if !workers.is_empty() && !narrow {
-            let busy = workers.iter().filter(|x| x.busy()).count();
-            words.push(p(
-                S::Dim,
-                if busy > 0 {
-                    format!(" · {busy} of {} at work", plural(workers.len(), "worker"))
-                } else {
-                    format!(" · {}", plural(workers.len(), "worker"))
-                },
-            ));
+        for (i, a) in x.shown.iter().enumerate() {
+            if airy && (i > 0 || headed) {
+                gap(&mut page);
+            }
+            let to = Target::Talk(a.who.clone());
+            let rows = if brief { in_brief(m, a, name_w, w, sel == Some(&to)) } else { card(m, a, name_w, w) };
+            link(&mut page, rows, to);
         }
-        let name_s = if a.is_new() || needs { S::YarnBold(a.yarn) } else { S::Yarn(a.yarn) };
-        let m0 = if needs { p(S::Need, "?") } else { mark(a) };
-        let mark = [p(S::Plain, "  "), m0, p(S::Plain, " ")];
-        let mut rows = if narrow {
-            spread([&mark[..], &[p(name_s, a.name.clone())]].concat(), words, w)
-        } else {
-            let left = [&mark[..], &[p(name_s, pad(&a.name, name_w)), p(S::Plain, "  ")], &words].concat();
-            spread(left, vec![p(S::Dim, clock(a.last, m.now))], w)
-        };
-        let (s, g) = gist(m, a);
-        let s = if s == S::Need { S::Plain } else { s };
-        // Until he can name them, his first words say more than the name does.
-        let title = one_line(&a.title);
-        if m.looked.is_some() && !title.is_empty() {
-            rows.push(vec![p(S::Plain, "    "), p(S::Plain, cut(&title, w.saturating_sub(4)))]);
-        }
-        if m.looked.is_none() || !(g.is_empty() || g == title) {
-            rows.push(vec![p(S::Plain, "    "), p(s, cut(&g, w.saturating_sub(4)))]);
-        }
-        link(&mut page, rows, Target::Talk(a.who.clone()));
     }
     let earlier = m.assignments().filter(|a| m.is_earlier(a)).count();
     if earlier > 0 {
@@ -829,8 +942,7 @@ pub fn desk(m: &Model, w: usize, h: usize, goose: bool) -> Page {
             vec![vec![p(S::Dim, format!("    {} put away · /search finds them", plural(earlier, "thread")))]],
         );
     }
-    if shown.is_empty() {
-        gap(&mut page);
+    if piles.is_empty() {
         put(&mut page, vec![vec![p(S::Plain, "    A clear desk.")]]);
         if m.looked.is_some() {
             put(&mut page, prose("What you ask with `skein ask` in the shell is here afterwards.", S::Dim, 4, w));
@@ -2096,6 +2208,11 @@ pub fn last_talk(m: &Model) -> Option<&Agent> {
     last_talk_of(m, |_| true)
 }
 
+/// The one he would go on with where he is.
+pub fn last_talk_here(m: &Model) -> Option<&Agent> {
+    last_talk_of(m, |a| a.folder.as_deref().is_none_or(crate::code::starts_in))
+}
+
 pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> {
     let said = |a: &Agent| a.entries.iter().rev().find(|(_, e)| matches!(e, Entry::You { .. })).map_or(0, |e| e.0);
     m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
@@ -2122,7 +2239,7 @@ pub fn welcome(m: &Model, lacks: Option<&str>, w: usize) -> Vec<Row> {
         out.truncate(1);
         out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
     }
-    if let Some(a) = last_talk(m) {
+    if let Some(a) = last_talk_here(m) {
         out.push(Row::new());
         out.extend(spread(
             vec![p(S::Yarn(a.yarn), "● "), p(S::YarnBold(a.yarn), a.name.clone())],

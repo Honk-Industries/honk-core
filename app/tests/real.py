@@ -106,10 +106,53 @@ class Window(check.T):
         return " ".join(self.screen().split())
 
 
+def many(url):
+    """More threads than fit, about two folders."""
+    h = Home(url)
+    other = h.dir + "/elsewhere"
+    os.makedirs(other)
+    home = h.work
+    for n in range(8):
+        h.work = other
+        h.ask("-n", f"far-{n}", f"What is far {n}?", replies=[f"Far answer {n}."])
+        h.work = home
+        h.ask("-n", f"near-{n}", f"What is near {n}?", replies=[f"Near answer {n}."])
+    h.work = other
+    h.ask("-n", "far-last", "What came last?", replies=["Only this."])
+    h.work = home
+
+    t = Window(h, 90, 20, desk=False)
+    ok("Enter goes on with the last thread about this folder", t.until("goes on with near-7") and "far-last" not in t.screen(), t.screen())
+    t.type("/list")
+    t.key("Enter", wait=0.4)
+    s = t.screen()
+    ok("where there are many, each has one row, and the one he is at its answer too",
+       all(re.search(rf"(?m)^[› ] ● near-{n} +What is near {n}\?", s) for n in range(8)) and re.findall(r"Near answer \d", s) == ["Near answer 7"], s)
+    ok("what is out of sight is counted in threads", (n := re.search(r"(?m)^(\d) above", s)) and int(n[1]) + len(re.findall("What (?:is|came)", s)) == 11, s)
+    t.key("Up", wait=0.2)
+    ok("the answer comes along with him", re.findall(r"Near answer \d", t.screen()) == ["Near answer 6"], t.screen())
+    for _ in range(12):
+        t.key("Up", wait=0.03)
+    s = t.screen()
+    ok("of another folder there are the latest three", re.search(r"(?m)^  ~/elsewhere +9 threads\n› +6 older\n +● far-6 .*\n +● far-7 .*\n +● far-last ", s), s)
+    ok("and this folder comes after it", re.search(r"far-last.*\n\n  ~/work +8 threads\n +● near-0", s), s)
+    t.key("Enter", wait=0.3)
+    ok("Enter shows the others too", "far-0" in t.screen() and "the latest only" in t.screen(), t.screen())
+    t.key("Enter", wait=0.3)
+    ok("and folds them again", "far-0" not in t.screen() and "6 older" in t.screen(), t.screen())
+    t.close()
+
+    t = Window(h, 90, 24, desk=False, folder="/usr")
+    ok("where no thread is about the folder, none is offered", t.until("What shall we do") and "goes on with" not in t.screen(), t.screen())
+    t.close()
+
+
 def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    h = Home(f"http://127.0.0.1:{server.server_port}/v1")
+    url = f"http://127.0.0.1:{server.server_port}/v1"
+    many(url)
+    h = Home(url)
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
 
     t = Window(h, desk=False)

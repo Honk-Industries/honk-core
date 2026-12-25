@@ -194,7 +194,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "status" => {
             let asks = m.asks();
             match rest.as_slice() {
-                [] => page(view::desk(&m, w, 0, false)),
+                [] => page(view::desk(&m, w, 0, false, &[], None)),
                 ["--json"] => {
                     let ask = |a: &Agent| {
                         a.ask.as_ref().map(|q| json!({"from": a.who, "question": q.title, "choices": q.choices.iter().map(|c| &c.0).collect::<Vec<_>>()}))

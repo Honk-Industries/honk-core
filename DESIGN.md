@@ -68,6 +68,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Leaving loses none of his words, unsent drafts included. (`app/tests/real.py`)
 - After a failure, Skein names a command that goes on from there. (`tests/ask.rs`)
 - What has been printed is not changed, and a moved reference says from where it moved. (`app/tests/real.py`, `app/tests/check.py`)
+- The folder he is in comes first: its threads stand next to the line to type in, and Enter goes on only with one of them. (`app/tests/real.py`)
 - The application works without colour, and in ASCII. (`app/tests/check.py`)
 - A goose that was sent away stays away. (`app/tests/check.py`)
 - Direct dependencies are on a list, and a licence that is not permissive fails the gate. (`scripts/check.py`)

@@ -222,6 +222,8 @@ pub struct App {
     term: Term,
     stack: Vec<Screen>,
     board: Board,
+    /// Folders of which the list shows every thread.
+    unfolded: Vec<String>,
     drafts: HashMap<String, Editor>,
     /// What of them is kept for the next time, and whether a command stands over it just now.
     kept: HashMap<String, (String, bool)>,
@@ -285,6 +287,7 @@ impl App {
             term,
             stack: Vec::new(),
             board: Board { open: None, more: false },
+            unfolded: Vec::new(),
             drafts: HashMap::new(),
             kept: HashMap::new(),
             costs: String::new(),
@@ -673,6 +676,10 @@ impl App {
             Target::Worker(w) => self.go(Place::Worker(w)),
             Target::Question(i) => self.board.open = if self.board.open == Some(i) { None } else { Some(i) },
             Target::More => self.board.more = true,
+            Target::Folder(f) => match self.unfolded.iter().position(|x| *x == f) {
+                Some(i) => drop(self.unfolded.remove(i)),
+                None => self.unfolded.push(f),
+            },
             Target::Detail(i) => {
                 if let Some(w) = self.place().who().map(str::to_string) {
                     self.go(Place::Detail(w, i));
@@ -691,7 +698,7 @@ impl App {
             }
             Target::Code(path, line, end, by) => {
                 // A file opened from nowhere is looked at with the last conversation about it.
-                let last = || view::last_talk_of(&self.m, |a| a.folder.as_deref().is_none_or(code::starts_in));
+                let last = || view::last_talk_here(&self.m);
                 let Some(w) = self.place().who().map(str::to_string).or_else(|| last().map(|a| a.who.clone())) else {
                     self.note = Some("No thread is about this folder yet.".into());
                     return;
@@ -790,7 +797,14 @@ impl App {
             Place::Turns(a) => view::turns(agent(a)?, self.m.now, w, None),
             Place::Lines(a, path, n) => view::turns(agent(a)?, self.m.now, w, Some((path, *n))),
             Place::Turn(a, i) => view::one_turn(agent(a)?, *i, w),
-            Place::Desk => view::desk(&self.m, w, self.term.h, self.goose.here),
+            Place::Desk => view::desk(
+                &self.m,
+                w,
+                self.term.h,
+                self.goose.here,
+                &self.unfolded,
+                self.stack.last().and_then(|s| s.sel.as_ref()),
+            ),
             Place::Workers(a) => view::board(&self.m, agent(a)?, &self.board, w, self.term.h),
             Place::Worker(a) => view::worker(&self.m, agent(a)?, w),
             Place::All(a) => view::all(&self.m, agent(a)?, w),
@@ -909,6 +923,8 @@ impl App {
                         Target::Question(i) if self.board.open == Some(*i) => "Enter folds it".into(),
                         Target::Question(_) => "Enter shows who says what".into(),
                         Target::More => "Enter shows them all".into(),
+                        Target::Folder(f) if self.unfolded.contains(f) => "Enter folds them".into(),
+                        Target::Folder(_) => "Enter shows them all".into(),
                         Target::Code(path, ..) => format!("Enter opens {path}"),
                         Target::Link(_, t) => match &**t {
                             Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
@@ -921,7 +937,7 @@ impl App {
                     };
                     (Do::Go(t), self.legend(&what))
                 }
-                (None, _) => match view::last_talk(&self.m).filter(|_| *self.place() == Place::Start) {
+                (None, _) => match view::last_talk_here(&self.m).filter(|_| *self.place() == Place::Start) {
                     Some(a) => {
                         (Do::Go(Target::Talk(a.who.clone())), self.legend(&format!("Enter goes on with {}", a.name)))
                     }
@@ -1525,7 +1541,7 @@ impl App {
                     }
                 }
                 (Place::Start, _) => {
-                    if let Some(w) = view::last_talk(&self.m).map(|a| a.who.clone()) {
+                    if let Some(w) = view::last_talk_here(&self.m).map(|a| a.who.clone()) {
                         self.go(Place::Talk(w));
                     }
                 }
@@ -1696,7 +1712,7 @@ impl App {
                 if i == 0 {
                     s.scroll = 0;
                 }
-                self.show_selected(&page);
+                self.show_selected();
             }
             None if reading || heads.is_empty() => self.scroll(by),
             None => {}
@@ -1732,14 +1748,19 @@ impl App {
         }
     }
 
-    fn show_selected(&mut self, page: &Page) {
+    fn show_selected(&mut self) {
+        // Being chosen can make it longer.
+        let Some(page) = self.page() else { return };
         let h = self.body_height().saturating_sub(1).max(1);
         let pin = self.pin(h);
         let Some(s) = self.stack.last_mut() else { return };
-        let Some(from) = Self::heads(page).iter().find(|(_, t)| Some(*t) == s.sel.as_ref()).map(|x| x.0) else {
+        let Some(from) = Self::heads(&page).iter().find(|(_, t)| Some(*t) == s.sel.as_ref()).map(|x| x.0) else {
             return;
         };
         let to = from + page[from..].iter().take_while(|l| l.to.is_some() && l.to == s.sel).count().max(1);
+        // In the list, the folder it stands under comes along.
+        let heading = |l: &&view::Line| s.place == Place::Desk && l.to.is_none() && !l.row.is_empty();
+        let from = from - page[..from].iter().rev().take_while(heading).count();
         if from < s.scroll + pin {
             s.scroll = from.saturating_sub(pin);
             if s.scroll <= 1 {
@@ -2178,7 +2199,7 @@ impl App {
         };
         let file = code(true).or_else(|| code(false));
         s.sel = s.sel.take().or_else(|| file.or(heads.first()).map(|x| x.1.clone()));
-        self.show_selected(&page);
+        self.show_selected();
     }
 
     fn settle_hint(&mut self) {
@@ -2218,9 +2239,20 @@ impl App {
     fn paint_page(&mut self) {
         let Some(page) = self.page() else { return };
         let h = self.body_height();
+        // What stays at the top covers what is out of sight, and is not that itself.
+        let pin = self.pin(h).min(page.len());
         let Some(s) = self.stack.last_mut() else { return };
         s.scroll = s.scroll.min(page.len().saturating_sub(h));
-        let more = [(s.scroll, "above"), (page.len().saturating_sub(s.scroll + h), "below")];
+        // In the list it is threads that are out of sight, elsewhere rows.
+        let list = s.place == Place::Desk;
+        let n = |rows: &[view::Line]| match list {
+            true => rows.iter().filter(|l| !l.tail && matches!(l.to, Some(Target::Talk(_)))).count(),
+            false => rows.len(),
+        };
+        let more = [
+            (n(&page[pin..(s.scroll + pin).min(page.len())]), "above"),
+            (n(&page[(s.scroll + h).min(page.len())..]), "below"),
+        ];
         let more: Vec<String> = more.iter().filter(|m| m.0 > 0).map(|(n, side)| format!("{n} {side}")).collect();
         self.more = more.join(" · ");
         let (bottom, cur) = self.bottom();
