@@ -1335,13 +1335,21 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
         let lists = verb == "ran" && crate::cited::lists(arg);
         for (n, l) in out.iter().enumerate() {
             let row = vec![p(diff_style(verb, l), crate::text::clean(l))];
+            // Where the row itself comes from, and not what is named in its text.
+            let own = |r: &Ref| {
+                let mut at = l.splitn(3, ':');
+                let path = at.next().map(crate::cited::plain);
+                path.as_ref() == Some(&r.path)
+                    && at.next().and_then(crate::cited::number) == Some(r.line)
+                    && r.line == r.end
+            };
             let place = |r: &Ref| {
                 let near = [n.checked_sub(1), Some(n + 1)].into_iter().flatten().filter_map(|i| out.get(i));
                 let sure = match r.file {
                     true => {
                         lists && crate::cited::plain(l) == r.path && !near.into_iter().any(|l| crate::cited::is_cut(l))
                     }
-                    false => r.line == r.end && a.evidence().shown_by(idx, &r.path, r.line),
+                    false => own(r) && a.evidence().shown_by(idx, &r.path, r.line),
                 };
                 let to = Target::Code(r.path.clone(), r.line, r.end, (!r.file).then_some(idx));
                 sure.then(|| Target::Link(n, Box::new(to)))

@@ -274,6 +274,7 @@ def main():
     moves = ("cd lib; echo lib/a.rs:5", "find lib -name a.rs -execdir echo lib/a.rs:5 ';'", "grep -c 'lib/a.rs:5\\|step' lib/a.rs notes.md", "for i in 1 2 3; do echo lib/a.rs:5; done")
     listed = h.ask("Which file is it?", replies=[{"command": "grep -rl 'step_5()' lib"}, "That one."])[0]
     two = h.ask("Which of the two?", replies=["See part/src/x.md:1."])[0]
+    both = h.ask("Who names it?", replies=[{"command": "grep -rn 'fifth\\|step_5()' notes.md lib"}, "Two."])[0]
     plain = h.ask("Nothing?", replies=[{"command": "true"}, "Nothing."])[0]
     moved = [h.ask("And from in there?", replies=[{"command": c}, "The same."])[0] for c in moves]
     t = Window(h, desk=False)
@@ -286,6 +287,10 @@ def main():
     t.key("Enter", wait=0.4)
     t.key("C-o", wait=0.3)
     ok("a file that was listed opens", "Enter opens lib/a.rs" in t.flat(), t.screen())
+    t.type("/show " + both)
+    t.key("Enter", wait=0.4)
+    t.key("C-o", wait=0.3)
+    ok("a row opens where it comes from, and what its text names is only text", "Enter opens notes.md at 3" in t.flat() and "step: lib/a.rs:5." in t.tmux("capture-pane", "-p", "-e", "-t", "t"), t.screen())
     t.type("/show " + plain)
     t.key("Enter", wait=0.4)
     ok("where there is nothing to open, nothing says so", "Nothing." in t.screen() and "choose what to open" not in t.screen(), t.screen())
@@ -326,7 +331,7 @@ def main():
     t.key("Enter", wait=0.3)
     ok("a line of /refs opens too", "Enter opens notes.md at 3" in t.flat(), t.screen())
     t.close()
-    ok("(they are deleted too)", all(run("rm", x)[0] == 0 for x in (linked, two, listed, plain, *moved)))
+    ok("(they are deleted too)", all(run("rm", x)[0] == 0 for x in (linked, both, two, listed, plain, *moved)))
     os.remove(h.work + "/notes.md")
     shutil.rmtree(h.work + "/part")
     asked = Model.asked
@@ -364,6 +369,8 @@ def main():
     t.close()
 
     # Killed in the middle.
+    unknown = lambda: int(run("cost")[1].splitlines()[-1].split()[2].replace("-", "0"))
+    costs = unknown()
     Model.replies[:] = [("Too ", "late.")]
     Model.hold.clear()
     n = Model.asked
@@ -375,6 +382,7 @@ def main():
     p.wait()
     fifth = json.loads(run("list", "-j")[1])["threads"][-1]
     ok("killed: stopped, and what is unknown is named", fifth["state"] == "stopped" and "nothing is recorded about how it ended" in fifth["detail"], fifth)
+    ok("skein cost does not call it free either", unknown() == costs + 1, run("cost")[1])
     t = Window(h)
     t.key("Enter", wait=0.4)
     ok("the application shows it, and says what helps", "/retry goes on" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
@@ -674,7 +682,7 @@ def choosing(url):
     n = Model.asked
     t.type("Where is five?")
     t.key("Enter", wait=0)
-    ok("the model, the cost and the context stand below", t.until("Here.") and re.search(r"─ 1.2k tokens\n", t.screen()) and re.search(r"mock · on this computer +\$0$", t.screen()), t.screen())
+    ok("the model, the cost and the context stand below", t.until("Here.") and t.until(r"on this computer +\$0") and re.search(r"─ 1.2k tokens\n", t.screen()) and re.search(r"mock · on this computer +\$0$", t.screen()), t.screen())
     t.type("/model")
     s = t.flat()
     ok("/model shows all that belongs to the choice", about in s and "mock · answers now" in s and "already goes by this one" in s, t.screen())
@@ -950,7 +958,7 @@ def acting(h):
 
     was = said()
     # What he looks for is where he comes to, also far down in a long answer.
-    long = "\n\n".join(f"Paragraph {i}." for i in range(60)) + "\n\nA grey heron stands there.\n\n" + "\n\n".join(f"After {i}." for i in range(30))
+    long = "\n\n".join(f"Paragraph {i}." for i in range(60)) + "\n\nA grey heron stands there.\n\n" + "purple martin, " * 40 + "\n\n" + "\n\n".join(f"After {i}." for i in range(30))
     h.ask("-n", "birds", "Which birds?", replies=[{"command": "echo " + "wide " * 14 + "end; true"}, "| Bird | Where it stands all day | What it does there |\n|---|---|---|\n| Goose | " + "on the wide green lawn " * 3 + "| " + "it looks at whoever comes along " * 3 + "|\n\n" + long])
     t.type("/list")
     t.key("Enter", wait=0.4)
@@ -958,6 +966,30 @@ def acting(h):
     t.until("Enter opens")
     t.key("Enter", wait=0.4)
     ok("search leads to the words and marks them", "4mgrey heron" in t.tmux("capture-pane", "-p", "-e", "-t", "t"), t.screen())
+    t.type("/list")
+    t.key("Enter", wait=0.3)
+    t.type("/search purple martin")
+    t.until("Enter opens")
+    t.key("Enter", wait=0.4)
+    s = t.tmux("capture-pane", "-p", "-e", "-t", "t")
+    ok("also where they go on in the next row", re.search(r"purple\s*$", t.screen(), re.M) and not re.search(r"(?m)^ *martin", s) and re.search(r"(?m)^ *\x1b\[[0-9;]*4mmartin", s), repr(s))
+    h.ask("-n", "newcomer", "Who is new?", replies=["I am."])
+    t.type("/show newcomer")
+    t.key("Enter", wait=0.6)
+    ok("a thread that began elsewhere since is found by its name", "I am." in t.screen(), t.screen())
+    h.run("rm", "newcomer")
+    # One step up in an output is one step, not a way back to its start.
+    h.ask("-n", "steps", "Which steps?", replies=[{"command": "grep -rn 'fn step' lib"}, "These."])
+    t.type("/show steps")
+    t.key("Enter", wait=0.4)
+    t.key("C-o", wait=0.3)
+    t.key("End", wait=0.2)
+    for _ in range(45):
+        t.key("Up", wait=0.02)
+        if "a.rs at 1 " in t.flat():
+            break
+    ok("up to the first name in an output, and no further", "a.rs at 1 " in t.flat() and not re.search(r"(?m)^ran", t.screen()), t.screen())
+    h.run("rm", "steps")
     t.type("/show birds")
     t.key("Enter", wait=0.4)
     s = t.history()

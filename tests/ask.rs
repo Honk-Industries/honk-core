@@ -894,7 +894,7 @@ fn what_was_used_is_added_up_by_day_and_model_and_kinds_are_kept_apart() {
             sent(day, "h", "chat", "here"),
             got("h", "completed", json!({"status": "verified_zero", "reason": "local"})),
             {
-                // It broke off, and nobody was to be paid for it.
+                // It broke off. Something on this computer may have passed it on to somebody who is paid.
                 let mut r = sent(day, "i", "chat", "here");
                 r["effect"]["billing"] = json!("local");
                 r
@@ -913,8 +913,8 @@ fn what_was_used_is_added_up_by_day_and_model_and_kinds_are_kept_apart() {
 DAY         MODEL       SETTLED  UNKNOWN   PLAN
 undated     plan-model        -        -      2
 2026-12-24  big/model   $0.0215        2      -
-2026-12-24  here          $0.00        -      -
-total                   $0.0215        2      2
+2026-12-24  here          $0.00        1      -
+total                   $0.0215        3      2
 "
     );
     let o = text(&cost("America/New_York").stdout);

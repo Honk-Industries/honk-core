@@ -366,7 +366,7 @@ fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
             Some(vec![Piece::Words(words.join(" "))])
         }
         ["ls" | "find" | "pwd" | "date" | "stat" | "du", args @ ..]
-            if !args.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok"))
+            if !args.iter().any(|a| ["-exec", "-ok", "-printf", "-fprintf"].iter().any(|x| a.starts_with(x)))
                 && rest.iter().all(|r| {
                     ["sort", "wc", "uniq"].contains(&r.first().copied().unwrap_or("")) || head(r).is_some()
                 }) =>

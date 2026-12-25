@@ -6,7 +6,6 @@ use crate::desk::{part, places, when};
 use crate::voice::{one_line, say};
 use crate::Given;
 use serde::{Deserialize, Serialize};
-use skein::config::Billing;
 use skein::durability::durable_sync_dir;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, ModelRequest, Outcome, Record, Thread};
@@ -25,7 +24,6 @@ struct Call {
     /// `None`: nothing is recorded about how it ended.
     billing: Option<BillingOutcome>,
     on_a_plan: bool,
-    local: bool,
 }
 
 #[derive(Default)]
@@ -44,8 +42,6 @@ impl Sum {
                 self.plan += 1;
                 return Ok(());
             }
-            // Nobody is paid for it, however it ended.
-            None if c.local => PicoUsd::ZERO,
             None if c.on_a_plan => {
                 self.plan += 1;
                 return Ok(());
@@ -92,7 +88,7 @@ fn calls(records: &[Record], times: &[Option<u64>], all: &mut Calls) {
 
 fn call(m: &ModelRequest, day: String, billing: Option<BillingOutcome>) -> Call {
     let model = one_line(m.params["model"].as_str().unwrap_or("unknown model"));
-    Call { day, model, billing, on_a_plan: !m.may_cost(), local: m.billing == Some(Billing::Local) }
+    Call { day, model, billing, on_a_plan: !m.may_cost() }
 }
 
 /// Where the requests of deleted threads are: the day, the model and the cost of each, no words.

@@ -1890,7 +1890,19 @@ impl App {
     }
 
     fn enter(&mut self, after: bool) -> Result<bool, String> {
-        let (what, hint) = self.intent(after);
+        let (mut what, mut hint) = self.intent(after);
+        // It may have begun elsewhere since the list was read.
+        if matches!(what, Do::Nothing) && hint.starts_with(crate::model::NOBODY) && self.world.looked().is_some() {
+            let who = self.place().who().map(str::to_string);
+            self.look(None);
+            if who.is_some() {
+                self.look(who.as_deref());
+            }
+            (what, hint) = self.intent(after);
+            if matches!(what, Do::Act(_)) {
+                return Ok(false);
+            }
+        }
         let discloses = matches!(&what, Do::Act(act) if self.new_provider(act).is_some());
         // A number and Enter that arrive together were pasted or sent, not read and decided.
         if (what.careful() || discloses)
@@ -2353,15 +2365,17 @@ impl App {
         }
         let mut rows: Vec<Row> = Vec::new();
         let pin = if scroll > 0 { self.pin(h) } else { 0 };
-        for l in page[..pin].iter().chain(page.iter().skip(scroll + pin).take(h - pin)) {
+        let shown: Vec<&view::Line> = page[..pin].iter().chain(page.iter().skip(scroll + pin).take(h - pin)).collect();
+        let hits = words.as_ref().map(|w| sought(&shown, w));
+        for (n, l) in shown.into_iter().enumerate() {
             let mut row = l.row.clone();
             for (i, t) in &l.links {
                 if Some(t) == sel.as_ref() {
                     row[*i].0 = S::Here;
                 }
             }
-            if let Some(words) = &words {
-                row = found(row, words);
+            if let Some(hits) = &hits {
+                row = found(row, &hits[n]);
             }
             if l.to.is_some() && l.to == sel && !l.tail {
                 row = selected(row, matches!(sel, Some(Target::Line(_))));
@@ -2615,17 +2629,32 @@ fn beside(goose: Vec<Row>, words: Vec<Row>) -> Vec<Row> {
         .collect()
 }
 
-/// The selected row: a pointer in column 1, and its name reversed. Both, so that neither colour
-/// nor attributes are needed to find it.
-/// Where the words he looked for stand in it, they are bold and underlined.
-fn found(row: Row, words: &str) -> Row {
-    let text: String = row.iter().map(|x| x.1.as_str()).collect();
-    let small = text.to_lowercase();
-    // A few letters change their length with their size. Then the places would not agree.
-    if small.len() != text.len() || !small.contains(words) {
-        return row;
+/// Where in each row the words stand that he looked for, also where they go on in the next row.
+fn sought(rows: &[&view::Line], words: &str) -> Vec<Vec<std::ops::Range<usize>>> {
+    let small = |l: &&view::Line| {
+        let text: String = l.row.iter().map(|x| x.1.as_str()).collect();
+        // A few letters change their length with their size. Then the places would not agree.
+        Some(text.to_lowercase()).filter(|s| s.len() == text.len()).unwrap_or_default()
+    };
+    let texts: Vec<String> = rows.iter().map(small).collect();
+    let mut hits: Vec<Vec<_>> =
+        texts.iter().map(|t| t.match_indices(words).map(|(i, _)| i..i + words.len()).collect()).collect();
+    for (n, pair) in texts.windows(2).enumerate() {
+        let (above, below) = (pair[0].trim_end(), pair[1].trim_start());
+        for (i, _) in words.match_indices(' ') {
+            let (start, rest) = (&words[..i], &words[i + 1..]);
+            if !start.is_empty() && !rest.is_empty() && above.ends_with(start) && below.starts_with(rest) {
+                let at = pair[1].len() - below.len();
+                hits[n].push(above.len() - start.len()..above.len());
+                hits[n + 1].push(at..at + rest.len());
+            }
+        }
     }
-    let hits: Vec<_> = small.match_indices(words).map(|(i, _)| i..i + words.len()).collect();
+    hits
+}
+
+/// The words he looked for, bold and underlined.
+fn found(row: Row, hits: &[std::ops::Range<usize>]) -> Row {
     let (mut out, mut at) = (Row::new(), 0);
     for (s, t) in row {
         for c in t.chars() {
@@ -2640,6 +2669,8 @@ fn found(row: Row, words: &str) -> Row {
     out
 }
 
+/// The selected row: a pointer in column 1, and its name reversed. Both, so that neither colour
+/// nor attributes are needed to find it.
 fn selected(mut row: Row, source: bool) -> Row {
     if source {
         // Here the text matters more than the pointer: only the number is reversed.

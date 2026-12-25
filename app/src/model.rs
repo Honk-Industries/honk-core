@@ -6,6 +6,9 @@ pub use crate::event::Ms;
 use crate::event::{Act, Ask, Back, Cost, Did, Ev, Event, Kind, Question, World};
 use std::collections::HashMap;
 
+/// How it is said that no thread has a name.
+pub const NOBODY: &str = "nothing here is called";
+
 /// A fetch or a model call without any sign for this long is called silent.
 pub const SILENT_AFTER: Ms = 5 * 60 * 1000;
 /// Finished work the owner has seen leaves the desk after this long. Open problems never do.
@@ -696,7 +699,7 @@ impl Model {
             ([one], _, _) => Ok(one),
             ([], [one], _) => Ok(one),
             ([], [], [one]) => Ok(one),
-            ([], [], []) => Err(format!("nothing here is called {text:?}")),
+            ([], [], []) => Err(format!("{NOBODY} {text:?}")),
             _ => {
                 let all = if hits.is_empty() { &workers } else { &hits };
                 let some: Vec<&str> = all.iter().take(6).map(|a| a.name.as_str()).collect();
