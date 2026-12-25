@@ -776,6 +776,18 @@ a request that failed or was stopped may still be billed, and
 may be billed again.
 A cost is what the provider reported, or
 .Sq unknown .
+OpenRouter says that it charges nothing for a request it refused, so that one
+counts as $0.
+.Pp
+OpenRouter, or a model on this computer, can say that it is busy.
+Then
+.Nm
+asks again by itself, up to three times in a row, after as long as it was told
+to wait or after 2, 5 and 15 seconds.
+Each of these counts towards
+.Cm max_requests .
+Whoever wants more than a minute ends the turn.
+An answer that was lost is never asked for again without your word.
 .Pp
 If the reader of a pipe exits before there is an answer,
 .Cm ask ,

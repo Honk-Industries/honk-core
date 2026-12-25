@@ -5,8 +5,7 @@ use serde_json::{json, Value};
 use skein::config::SkeinConfig;
 use skein::credential::read_key;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
-use skein::http_client::Api;
-use skein::http_client::ReplyStatus;
+use skein::http_client::{refused_cost, Api, ReplyStatus};
 use skein::journal::{self, Outcome, Record};
 use skein::money::BillingOutcome;
 use std::fs;
@@ -62,6 +61,11 @@ fn serve(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>
 }
 
 fn serve_status(status: u16, replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_each(replies.into_iter().map(|(kind, body)| (format!("{status} X\r\ncontent-type: {kind}"), body)).collect())
+}
+
+/// Each with its status and its headers.
+fn serve_each(replies: Vec<(String, String)>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -84,13 +88,9 @@ fn serve_status(status: u16, replies: Vec<(&'static str, String)>) -> (String, A
                 }
             }
             let mut log = log.lock().unwrap();
-            let (kind, body) = replies.get(log.len()).or(replies.last()).unwrap();
+            let (head, body) = replies.get(log.len()).or(replies.last()).unwrap();
             log.push(String::from_utf8(buf).unwrap());
-            let _ = write!(
-                s,
-                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let _ = write!(s, "HTTP/1.1 {head}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         }
     });
     (url, seen)
@@ -547,6 +547,91 @@ fn deepseek_gets_the_reasoning_of_every_reply_back() {
     let there = journal::request(Api::Chat, "https://api.deepseek.com/v1", None, &params, &t.records).unwrap();
     let all = back(&serde_json::from_slice(&there).unwrap());
     assert_eq!(all, [json!(hello), json!(""), json!(""), json!(""), json!("again"), json!("")]);
+}
+
+/// Only a clear word that it is busy is waited out, a few times, and only where that costs nothing.
+#[test]
+fn a_busy_provider_is_asked_again_and_a_lost_answer_is_not() {
+    let dir = Dir::new();
+    let no =
+        |status: u16, more: &str| (format!("{status} X{more}"), json!({"error": {"message": "slow down"}}).to_string());
+    let soon = "\r\nretry-after: 1";
+    let yes = || ("200 OK\r\ncontent-type: application/json".to_string(), reply("mock", "ok").1);
+    let run = |name: &str, billing: &str, replies: Vec<(String, String)>| {
+        let (url, seen) = serve_each(replies);
+        let route = json!({"route": {"base_url": url, "model": "mock", "billing": billing}});
+        let thread = dir.0.join(name);
+        let done = ask(&route, "a", &thread);
+        let sent: Vec<Value> = seen.lock().unwrap().iter().map(|r| body_of(r)).collect();
+        assert!(sent.iter().all(|b| *b == sent[0]), "{name}: the same words each time");
+        let waits: Vec<Option<u64>> = (journal::read(&thread).unwrap().0.records.iter())
+            .filter_map(|r| match r {
+                Record::Receipt { outcome: Outcome::Model(m), .. } => Some(m.again_in),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waits.len(), sent.len(), "{name}: each is on record");
+        (done.map(|d| d.assistant_text), waits)
+    };
+    // Even a turn that may send one request only.
+    let (said, waits) = run("busy", "local", vec![no(503, soon), no(429, soon), yes()]);
+    assert_eq!((said.unwrap().as_str(), waits), ("ok", vec![Some(1), Some(1), None]));
+    // It names no time.
+    let (said, waits) = run("mute", "local", vec![no(503, ""), yes()]);
+    assert_eq!((said.unwrap().as_str(), waits), ("ok", vec![Some(2), None]));
+    let (said, waits) = run("always", "local", vec![no(429, soon)]);
+    assert!(said.unwrap_err().contains("HTTP 429: slow down"));
+    assert_eq!(waits, [Some(1), Some(1), Some(1), None]);
+    let (said, waits) = run("long", "local", vec![no(429, "\r\nretry-after: 3600"), yes()]);
+    let said = said.unwrap_err();
+    assert!(said.contains("slow down; it wants to be asked again in 3600 seconds"), "{said}");
+    assert_eq!(waits, [None]);
+    for (name, billing, refusal) in [
+        ("useless", "local", no(429, "\r\nx-should-retry: false")),
+        ("broken", "local", no(500, soon)),
+        ("a date", "local", no(429, "\r\nretry-after: Wed, 01 Jan 2031 00:00:00 GMT")),
+        // Nobody has said what that cost.
+        ("paid", "metered", no(429, soon)),
+    ] {
+        let (said, waits) = run(name, billing, vec![refusal, yes()]);
+        assert!(said.is_err() && waits == [None], "{name}: {waits:?}");
+    }
+}
+
+/// The brakes of a role hold for these as for any request.
+#[test]
+fn asking_a_busy_provider_again_stays_within_the_limits() {
+    let dir = Dir::new();
+    let busy = || ("503 X\r\nretry-after: 1".to_string(), String::new());
+    let run = |name: &str, timeout: u64, limits: Value| {
+        let (url, seen) = serve_each(vec![busy()]);
+        let route = json!({"base_url": url, "model": "mock", "billing": "local", "timeout_seconds": timeout});
+        let cfg = json!({"route": route, "view": {"read": [dir.0]}, "limits": limits});
+        let error = ask(&cfg, "a", &dir.0.join(name)).unwrap_err();
+        assert!(error.contains("HTTP 503"), "it says what was wrong: {error}");
+        let n = seen.lock().unwrap().len();
+        n
+    };
+    assert_eq!(run("two", 90, json!({"max_requests": 2, "max_tool_calls": 4})), 2);
+    // Too little time would be left for an answer.
+    assert_eq!(run("late", 90, json!({"max_requests": 9, "max_tool_calls": 4, "max_wall_seconds": 20})), 1);
+}
+
+#[test]
+fn a_refusal_by_openrouter_cost_nothing_and_one_by_others_is_unknown() {
+    let route = |url: &str| {
+        let r = json!({"base_url": url, "model": "m", "billing": "metered", "credential_file": "/keys/one",
+            "provider_only": ["acme"], "expected_response_provider": "Acme"});
+        SkeinConfig::parse_strict_json(&json!({"route": r}).to_string()).unwrap().route
+    };
+    let (there, elsewhere) = (route("https://openrouter.ai/api/v1"), route("https://provider.example/v1"));
+    for status in [400, 401, 402, 403, 404, 408, 429, 500, 502, 503, 504] {
+        // These may have begun with an answer.
+        let open = [408, 500, 502, 504].contains(&status);
+        let zero = matches!(refused_cost(&there, status), BillingOutcome::VerifiedZero { .. });
+        assert_eq!(zero, !open, "{status}");
+        assert!(matches!(refused_cost(&elsewhere, status), BillingOutcome::Unknown { .. }), "{status}");
+    }
 }
 
 #[test]

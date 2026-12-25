@@ -242,6 +242,9 @@ impl Voice {
             }
             Event::Undone { .. } | Event::Shortened => {}
             Event::Renewed => note("  ChatGPT sign-in renewed"),
+            Event::Busy { why, seconds } => {
+                note(&format!("  the provider is busy, {}; asking again in {seconds} s", one_line(why)))
+            }
             Event::Finished => self.settle(),
             Event::Failed { .. } | Event::Stopped { .. } => self.broke(),
             Event::Said { .. }

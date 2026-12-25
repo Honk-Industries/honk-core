@@ -1,7 +1,7 @@
 //! The run loop. It asks the journal what happens next, does it, and records it.
 //!
 //! Every model call follows the same steps: journal the intent, send once, journal the receipt.
-//! Nothing is ever sent or run twice by Skein itself.
+//! Nothing is run twice by Skein itself, or sent twice unless a provider said that it was only busy.
 //! A failure ends the run or becomes a result for the model; it never strands the thread.
 
 use crate::changes;
@@ -12,7 +12,7 @@ use crate::durability::{sha256_hex, trigger_sigkill};
 use crate::exec::{End, View};
 use crate::follow::{attend, Live};
 use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, NO_ANSWER};
-use crate::interrupt::{is_cancelled, send_and_heed};
+use crate::interrupt::{self, is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::notes;
@@ -167,6 +167,32 @@ struct Call<'a> {
     live: Option<&'a Arc<File>>,
     /// Being asked to stop does not wait for the reply.
     prompt_stop: bool,
+    /// How often it was busy just now, or `None` if it may not be asked again, and when this turn
+    /// has to be over.
+    busy: Option<usize>,
+    over: Option<Instant>,
+}
+
+/// Seconds before a busy provider is asked again, where it names none itself.
+const PAUSES: [u64; 3] = [2, 5, 15];
+/// Whoever wants to be left alone for longer than this ends the turn.
+const PATIENCE: u64 = 60;
+/// So much time has to be left for the answer after that, or a route's own limit if that is less.
+const ROOM: u64 = 30;
+
+/// Leave a busy provider alone for a while.
+fn pause(seconds: u64) -> Result<(), Ended> {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if is_cancelled() {
+            return Err(stopped("you stopped it before it asked again".to_string()));
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        interrupt::sleep(left)?;
+    }
 }
 
 /// One model call, from intent to receipt. The only way Skein sends inference.
@@ -177,7 +203,7 @@ fn call_model(
     timeout: Duration,
     claude: &mut Option<claude_code::Session>,
 ) -> Result<Step, String> {
-    let Call { cfg, api_key, tools, crash_step, live, prompt_stop } = *call;
+    let Call { cfg, api_key, tools, crash_step, live, prompt_stop, busy, over } = *call;
     let api = Api::of(&cfg.route);
     let params = api.params(&cfg.route, tools);
     let records = &j.thread().records;
@@ -257,6 +283,19 @@ fn call_model(
         }
     }
 
+    if let Some(asked) = reply.again_in.take() {
+        // What asking somebody else again may cost is for him to decide.
+        let free = cfg.route.billing == Billing::Local || matches!(reply.billing, BillingOutcome::VerifiedZero { .. });
+        let pause = busy.and_then(|n| PAUSES.get(n)).map(|p| if asked > 0 { asked } else { *p });
+        let left = over.map_or(Duration::MAX, |o| o.saturating_duration_since(Instant::now()));
+        let fits = |p: u64| Duration::from_secs(p + ROOM.min(cfg.route.timeout_seconds)) <= left;
+        reply.again_in = pause.filter(|p| free && *p <= PATIENCE && fits(*p));
+        if asked > PATIENCE {
+            let said = reply.error.take().filter(|e| !e.is_empty()).map_or(String::new(), |e| format!("{e}; "));
+            reply.error = Some(format!("{said}it wants to be asked again in {}", counted(asked, "second")));
+        }
+    }
+
     let mut errors: Vec<String> = reply.error.iter().cloned().collect();
     if let Some(http) = reply.http_status.filter(|_| reply.status == ReplyStatus::Refused) {
         errors = vec![format!("upstream HTTP {http}: {}", errors.join("; "))];
@@ -271,7 +310,7 @@ fn call_model(
     if crash_step == CrashStep::AfterReceipt {
         trigger_sigkill();
     }
-    if errors.is_empty() {
+    if errors.is_empty() || reply.again_in.is_some() {
         Ok(Step { reply, request_bytes, request_sha256 })
     } else {
         Err(errors.join("; "))
@@ -414,7 +453,7 @@ pub fn execute(
         let wall = cfg.limits.as_ref().map_or(u64::MAX, |l| l.max_wall_seconds);
         (1, Duration::from_secs(cfg.route.timeout_seconds.min(wall)))
     };
-    let model_id = |n: u32| if with_tools { format!("{op_id}-r{n}") } else { op_id.to_string() };
+    let model_id = |n: u32| if with_tools || n > 1 { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
     let mut api_key = match (cfg.route.credential_file.as_deref(), cfg.route.billing) {
         (None, _) => None,
@@ -510,6 +549,8 @@ pub fn execute(
         }
 
         let mut requests: u32 = 0;
+        // How many of the last ones a busy provider refused.
+        let mut busy = 0;
         let mut tool_calls: u32 = 0;
         let mut before = None;
         let mut settled = Some(PicoUsd::ZERO);
@@ -551,7 +592,8 @@ pub fn execute(
                             .may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost)
                             .map_err(limit)?;
                     }
-                    if requests >= max_requests {
+                    // Without a view one answer is all there can be, however often it is asked for.
+                    if requests >= max_requests && (with_tools || busy == 0) {
                         return Err(limit(format!(
                             "request_limit_exceeded: the role allows {} for one turn (max_requests in its file)",
                             counted(max_requests.into(), "request")
@@ -562,8 +604,8 @@ pub fn execute(
                         // The results it waits for are not all that is new, so it is handed everything.
                         claude = None;
                     }
-                    let timeout = Duration::from_secs(cfg.route.timeout_seconds)
-                        .min(check_wall_remaining(start, max_wall).map_err(limit)?);
+                    let left = check_wall_remaining(start, max_wall).map_err(limit)?;
+                    let timeout = Duration::from_secs(cfg.route.timeout_seconds).min(left);
                     requests += 1;
                     let id = model_id(requests);
                     let call = Call {
@@ -573,6 +615,8 @@ pub fn execute(
                         crash_step,
                         live,
                         prompt_stop: attended,
+                        busy: (!with_tools || requests < max_requests).then_some(busy),
+                        over: start.checked_add(max_wall),
                     };
                     let step = call_model(&call, &id, &mut j, timeout, &mut claude).map_err(|error| Ended {
                         why: if attended && is_cancelled() { Why::Stopped } else { Why::Failed },
@@ -583,6 +627,12 @@ pub fn execute(
                         (sum, BillingOutcome::VerifiedZero { .. }) => sum,
                         _ => None,
                     };
+                    if let Some(seconds) = step.reply.again_in {
+                        busy += 1;
+                        pause(seconds)?;
+                        continue;
+                    }
+                    busy = 0;
                     last = Some(step);
                 }
                 Next::RunTools(calls) => {

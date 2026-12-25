@@ -28,8 +28,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         first = ""
         if isinstance(say, tuple):
             first, say = say
-        if say == "FAIL":
-            self.send_response(503)
+        if say in ("FAIL", "BUSY"):
+            self.send_response(500 if say == "FAIL" else 429)
+            self.send_header("Retry-After", "2")
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if say == "TOO LONG":
@@ -184,7 +185,7 @@ def main():
     t = Window(h)
     s = t.screen()
     ok("the desk has the real assignments, in the order they were begun", 0 < s.find("● " + first) < s.find("● " + second) < s.find("× " + third), s)
-    ok("in his words, with the answer and the state", "Where is step five?" in s and "Step 5 is at" in s and re.search(third + r"\s+failed", s) and "503" in s, s)
+    ok("in his words, with the answer and the state", "Where is step five?" in s and "Step 5 is at" in s and re.search(third + r"\s+failed", s) and "500" in s, s)
     ok("what failed is not called nothing", f"1 failed: {third}" in t.flat() and "Nothing needs you" not in t.flat(), s)
     t.type("/show " + first)
     t.key("Enter", wait=0.3)
@@ -967,7 +968,20 @@ def editing(url):
     Model.replies[:] = [{"command": "echo 2 > half"}, "FAIL"]
     t.type("Again")
     t.key("Enter", wait=0)
-    ok("also where a request failed", t.until("HTTP 503\\s+1 file changed, no command since\\."), t.screen())
+    ok("also where a request failed", t.until("HTTP 500\\s+1 file changed, no command since\\."), t.screen())
+    # A model on this computer that is only busy, while it loads for one.
+    n = Model.asked
+    Model.replies[:] = ["BUSY", "Here I am."]
+    t.type("Are you there?")
+    t.key("Enter", wait=0)
+    ok("a busy provider is left alone for a while, and that is said", t.until("busy\\s+HTTP 429\\. The provider is asked again after 2 s\\.") and Model.asked == n + 1, t.screen())
+    ok("then the work goes on by itself", t.until("Here I am\\.") and Model.asked == n + 2 and "failed" not in t.flat(), t.screen())
+    Model.replies[:] = ["BUSY"]
+    t.type("And now?")
+    t.key("Enter", wait=0)
+    t.until("busy(.|\n)*busy")
+    t.key("C-c", wait=0)
+    ok("he can stop it meanwhile", t.until("You stopped it") and Model.asked == n + 3, t.screen())
     t.type("/undo")
     ok("the one command he means is described whole", "as before" in t.flat(), t.screen())
     t.key("C-u")

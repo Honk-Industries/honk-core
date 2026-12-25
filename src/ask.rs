@@ -18,6 +18,7 @@ use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record, Speaker, Thread, Watch, Why};
+use skein::money::BillingOutcome;
 use skein::name::slug;
 use skein::notes::{self, Note};
 use skein::picture::{Picture, TOKENS};
@@ -594,8 +595,17 @@ pub fn kept(place: &Place, f: Fail, begun: bool) -> Fail {
     if !begun {
         return f;
     }
-    // One that was sent and brought no answer may be paid for all the same.
-    let route = t.terms().map(|t| &t.route).filter(|_| t.last_call_unanswered());
+    // One that was sent and brought no answer may be paid for all the same, unless it is known better.
+    let last = t.records.iter().rev().find_map(|r| match r {
+        Record::Receipt { outcome: Outcome::Model(m), .. } => {
+            Some(matches!(m.billing, BillingOutcome::VerifiedZero { .. }))
+        }
+        // Nothing came back at all.
+        Record::Intent { effect: Effect::Model(_), .. } => Some(false),
+        _ => None,
+    });
+    let free = last == Some(true);
+    let route = t.terms().map(|t| &t.route).filter(|_| t.last_call_unanswered() && !free);
     let owed = match route {
         Some(r) if r.spends_money() => ", may be billed",
         Some(r) if r.billing == Billing::Subscription => ", may count on your plan",

@@ -661,11 +661,21 @@ fn an_error_says_whether_the_request_may_be_paid_for() {
     ));
     drop(h.thread("look", "first", vec![on(Billing::Metered, host), say("q"), request("a"), refused("a")]));
     drop(h.thread("look", "plan", vec![on(Billing::Subscription, host), say("q"), request("a"), refused("a")]));
+    let mut for_nothing = refused("a");
+    if let Record::Receipt { outcome: Outcome::Model(m), .. } = &mut for_nothing {
+        m.billing = BillingOutcome::VerifiedZero { reason: "openrouter_charges_no_refusal: HTTP 503".into() };
+    }
+    drop(h.thread("look", "free", vec![on(Billing::Metered, host), say("q"), request("a"), for_nothing.clone()]));
+    let lost = vec![on(Billing::Metered, host), say("q"), request("a"), for_nothing, request("b")];
+    drop(h.thread("look", "lost", lost));
     drop(h.thread("look", "local", vec![say("q"), request("a"), refused("a")]));
     for (name, says) in [
         ("paid", "HTTP 503, may be billed; try: skein retry paid"),
         // Nothing to estimate its cost by, so `retry` alone would be refused.
         ("first", "HTTP 503, may be billed; try: skein retry --accept-unknown-cost first"),
+        ("free", "HTTP 503; try: skein retry free"),
+        // It was asked again, and of that nothing is known.
+        ("lost", "a request was sent, and nothing is recorded about how it ended, may be billed; try: skein retry --accept-unknown-cost lost"),
         ("plan", "HTTP 503, may count on your plan; try: skein retry plan"),
         ("local", "HTTP 503; try: skein retry local"),
     ] {

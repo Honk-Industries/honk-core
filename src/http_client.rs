@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCallFunction {
@@ -179,6 +179,9 @@ pub struct ModelReply {
     /// The provider's id for the request, for support questions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// The provider was only busy, and Skein asks again after so many seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again_in: Option<u64>,
     /// The reply as received. Empty if there was none, or if it was discarded.
     pub raw: String,
     pub error: Option<String>,
@@ -204,6 +207,7 @@ impl ModelReply {
             tool_calls: Vec::new(),
             items: Vec::new(),
             request_id: None,
+            again_in: None,
             raw: String::new(),
             error: Some(error),
         }
@@ -442,6 +446,35 @@ pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
     }
 }
 
+/// What a refused request cost. OpenRouter says that it charges nothing where no answer began (its
+/// page "Zero Completion Insurance"). A provider that broke down or ran out of time may have begun.
+pub fn refused_cost(route: &RouteConfig, status: u16) -> BillingOutcome {
+    let turned_away = status == 503 || ((400..500).contains(&status) && status != 408);
+    match route.is_openrouter() && turned_away {
+        true => BillingOutcome::VerifiedZero { reason: format!("openrouter_charges_no_refusal: HTTP {status}") },
+        false => unknown_cost(Api::of(route), &format!("http_error_{status}")),
+    }
+}
+
+/// How many seconds a busy provider wants to be left alone, 0 if it does not say. `None`: it is not
+/// that, or it says that asking again is no use.
+fn busy(status: u16, resp: &ureq::Response) -> Option<u64> {
+    if !matches!(status, 429 | 503) || resp.header("x-should-retry") == Some("false") {
+        return None;
+    }
+    const YEAR: f64 = 31_536_000.0;
+    let read = |s: &str| s.trim().parse::<f64>().ok().filter(|n| *n >= 0.0);
+    // A date, or whatever else is not understood, is no leave to ask again.
+    let after = match resp.header("retry-after") {
+        Some(s) => Some(read(s)?.max(1.0)),
+        None => None,
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    // The one counts from now, the other is a time in milliseconds.
+    let until = || Some(read(resp.header("x-ratelimit-reset")?)? / 1000.0 - now).filter(|s| *s > 0.0);
+    Some(after.or_else(until).map_or(0, |s| s.min(YEAR).ceil() as u64))
+}
+
 /// So that he can tell Skein's requests from others in his own figures at OpenRouter. An address is
 /// needed for that, and this one leads nowhere. `hidden` asks for no public page. OpenRouter makes
 /// one all the same once several accounts use one name: it then shows how much Skein is used, by nobody in particular.
@@ -520,13 +553,14 @@ pub fn dispatch(
         }
         Err(ureq::Error::Status(status, resp)) => {
             let id = request_id(&resp);
+            let again_in = busy(status, &resp).filter(|_| api == Api::Chat);
             let (raw, _) = read_reply(resp.into_reader(), false, &mut |_| {});
             let error = match api {
                 Api::Chat => refusal(&raw).chars().take(400).collect(),
                 _ => responses::explain_http(status, &raw),
             };
-            let billing = unknown_cost(api, &format!("http_error_{status}"));
-            let mut reply = ModelReply::without_reply(ReplyStatus::Refused, billing, error);
+            let mut reply = ModelReply::without_reply(ReplyStatus::Refused, refused_cost(route, status), error);
+            reply.again_in = again_in;
             reply.http_status = Some(status);
             reply.request_id = id;
             reply.raw = raw;
@@ -924,6 +958,7 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
         tool_calls: p.tool_calls,
         items: p.reasoning,
         request_id: None,
+        again_in: None,
         raw: String::new(),
         error,
     }

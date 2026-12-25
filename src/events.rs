@@ -152,6 +152,11 @@ pub enum Event<'a> {
     },
     /// What the commands before this printed is not sent any more.
     Shortened,
+    /// The provider was only busy, and is asked again after so many seconds.
+    Busy {
+        why: String,
+        seconds: u64,
+    },
     /// The ChatGPT sign-in was renewed.
     Renewed,
     /// It was started, and nothing is recorded about how it ended. `cost` is for requests.
@@ -432,6 +437,12 @@ impl Teller {
                     effort_used: used,
                     differs,
                 });
+                if let Some(seconds) = m.again_in {
+                    let http = m.http_status.map_or(String::new(), |s| format!("HTTP {s}"));
+                    let said = m.error.as_deref().filter(|e| !e.is_empty()).map(|e| format!(": {}", plain(e)));
+                    out.push(Event::Busy { why: http + &said.unwrap_or_default(), seconds });
+                    return;
+                }
                 match trouble(m) {
                     Some(why) => out.push(Event::Failed { why }),
                     None if m.tool_calls.is_empty() => out.push(Event::Finished),

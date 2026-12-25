@@ -25,7 +25,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 ### Requests
 
-- One step sends one request: no retry, no redirect, no proxy, no hidden second call. (`src/http_client.rs`, `tests/b3_b5_invariants.rs`)
+- One step sends one request: no redirect, no proxy, no hidden second call. An answer that was lost is never asked for again. Only OpenRouter or a model on this computer is, and only if it says that it is busy (429, 503): three times in a row at most, within the limits of the role, each one shown and on record. (`src/http_client.rs`, `tests/b3_b5_invariants.rs`, `tests/route.rs`)
 - A reply from another model or provider than the route names is refused, and its cost is kept. (`tests/route.rs`)
 - Unknown settings, unknown options and missing protection are refused before anything is sent. (`src/config.rs`, `src/exec.rs`, `tests/ask.rs`)
 - An effort the model does not take is refused before anything is sent, and never turned into another. What a provider reports to have used instead is shown. (`tests/ask.rs`, `tests/subscription.rs`)
@@ -35,7 +35,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 ### Money
 
-- A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. A failed request to a `local` route is a zero only if such routes have answered in the thread, and never at a cost. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
+- A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. OpenRouter's word that it charges nothing for what it refused is such a reason. A failed request to a `local` route is a zero only if such routes have answered in the thread, and never at a cost. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
 - A paid thread warns at $1 and stops at $5 unless its role says otherwise. This goes by an estimate and is never called a cap. (`src/spend.rs`, `tests/ask.rs`)
 - Totals keep what was settled, what is unknown and what went on a plan apart, and count a copied request once. (`tests/ask.rs`)
 - A price comes from the route file, with the day it was checked, and each metered request keeps the one that held then. No cost is worked out from it, and a new price changes no old record. (`tests/ask.rs`)

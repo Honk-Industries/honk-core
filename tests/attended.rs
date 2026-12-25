@@ -51,7 +51,7 @@ impl Model {
                     log.lock().unwrap().push(body);
                     let text = last["content"].as_str().unwrap_or("").to_string();
                     if text.starts_with("FAIL") {
-                        let _ = write!(s, "HTTP/1.1 503 Busy\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                        let _ = write!(s, "HTTP/1.1 500 Broken\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
                         return;
                     }
                     if text.starts_with("ADVISE") {

@@ -273,6 +273,12 @@ impl Story {
                 let now = "pictures and what the commands above printed are not sent any more. The model can read files again.";
                 self.put(Ev::Moved { what: "shorter", now: now.into(), reach: self.reach.clone() });
             }
+            "busy" => {
+                let seconds = v["seconds"].as_u64().ok_or("`skein` did not say when it asks again")?;
+                let why = text(v, "why")?.trim_end_matches('.');
+                let now = format!("{why}. The provider is asked again after {seconds} s.");
+                self.put(Ev::Moved { what: "busy", now, reach: self.reach.clone() });
+            }
             "undone" => {
                 let files = v["files"].as_array().ok_or("`skein` did not say what was undone")?;
                 let files: Vec<String> = files.iter().filter_map(Value::as_str).map(|f| self.below(f)).collect();
