@@ -780,7 +780,6 @@ fn what_a_provider_did_otherwise_is_said_and_what_it_cannot_do_is_refused() {
         (json!({"efforts": ["low"], "reasoning_effort": "high"}), "not among route.efforts"),
         (json!({"reasoning_effort": "high"}), "needs route.efforts"),
         (json!({"efforts": ["default"]}), "plain words"),
-        (json!({"efforts": ["low"], "provider_only": []}), "need a subscription route"),
     ] {
         route(more);
         let o = home.skein(&["ask", "?"]);

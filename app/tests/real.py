@@ -656,7 +656,7 @@ def beginning(url):
     # One wrong letter in a file he wrote. `skein config` would leave that file alone.
     json.dump({"base_url": url, "model": "mock", "billing": "local", "streem": True}, open(conf + "/routes/mock.json", "w"))
     t = Window(h, desk=False)
-    ok("a mistake in a file is said in a line, with what was probably meant", t.until("Skein cannot ask yet") and 'there is no setting "streem"; perhaps it is "stream"' in t.flat() and "?." not in t.flat() and "cannot ask yet: correct that file, then Enter here" in t.flat(), t.screen())
+    ok("a mistake in a file is said in a line, with what was probably meant", t.until("Skein cannot ask yet") and 'there is no setting "streem"; perhaps it is "stream"' in t.flat() and "?." not in t.flat() and "Nothing needs you" not in t.flat() and "cannot ask yet: correct that file, then Enter here" in t.flat(), t.screen())
     t.close()
     shutil.rmtree(conf)
     shutil.rmtree(h.state)

@@ -48,6 +48,9 @@ pub struct ChatMessage {
     /// A model's reasoning as it came, for the same model (OpenRouter).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning_details: Vec<Value>,
+    /// The same in plain words, as DeepSeek and llama.cpp write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_content: Option<String>,
 }
 
 impl ChatMessage {
@@ -59,6 +62,7 @@ impl ChatMessage {
             tool_call_id: None,
             name: None,
             reasoning_details: Vec::new(),
+            reasoning_content: None,
         }
     }
 
@@ -81,6 +85,7 @@ impl ChatMessage {
             tool_call_id: None,
             name: None,
             reasoning_details: Vec::new(),
+            reasoning_content: None,
         }
     }
 
@@ -92,6 +97,7 @@ impl ChatMessage {
             tool_call_id: Some(call_id.into()),
             name: Some(name.into()),
             reasoning_details: Vec::new(),
+            reasoning_content: None,
         }
     }
 }
@@ -242,9 +248,13 @@ pub fn request_params(route: &RouteConfig, tools: &[Value]) -> Value {
         p["service_tier"] = json!(tier);
     }
     if let Some(effort) = &route.reasoning_effort {
-        p["reasoning"] = json!({"effort": effort});
-        // Otherwise a provider that does not know it may ignore it without a word.
-        p["provider"]["require_parameters"] = json!(true);
+        if route.provider_only.is_empty() {
+            p["reasoning_effort"] = json!(effort);
+        } else {
+            p["reasoning"] = json!({"effort": effort});
+            // Otherwise a provider that does not know it may ignore it without a word.
+            p["provider"]["require_parameters"] = json!(true);
+        }
     }
     for (name, value) in &route.request {
         match (name.as_str(), value.as_object()) {
@@ -691,6 +701,8 @@ struct Parts {
     text: Option<String>,
     tool_calls: Vec<ToolCall>,
     reasoning: Vec<Value>,
+    /// Reasoning in plain words, which some send beside the other.
+    thought: String,
     finish: Option<String>,
 }
 
@@ -801,6 +813,7 @@ impl Parts {
         self.finish = (!finish.is_empty()).then(|| finish.to_string());
         self.tool_calls = parse_tool_calls_value(msg.get("tool_calls"))?;
         add_reasoning(&mut self.reasoning, &msg["reasoning_details"])?;
+        self.thought = optional_str(&msg["reasoning_content"], "reasoning")?.to_string();
         self.text = match &msg["content"] {
             Value::String(s) => Some(s.clone()),
             Value::Null => None,
@@ -829,6 +842,7 @@ impl Parts {
             self.absorb(&obj)?;
             let choice = &obj["choices"][0];
             add_reasoning(&mut self.reasoning, &choice["delta"]["reasoning_details"])?;
+            self.thought.push_str(optional_str(&choice["delta"]["reasoning_content"], "reasoning")?);
             let content = &choice["delta"]["content"];
             if !content.is_null() {
                 self.text.get_or_insert_default().push_str(optional_str(content, "content")?);
@@ -852,6 +866,9 @@ impl Parts {
     }
 }
 
+/// The kind of a reply's item that holds its reasoning in plain words.
+pub(crate) const THOUGHT: &str = "reasoning_content";
+
 /// Why the cost of a local reply that is no answer is unknown.
 pub const NO_ANSWER: &str = "local_reply_is_no_answer";
 
@@ -869,11 +886,14 @@ fn parse_reply(raw: &str, sse: bool, cut: Option<String>, local: bool, max_sane_
             let why = p.finish.as_deref().unwrap_or_default();
             (ReplyStatus::Failed, Some(format!("reply was cut short: {why}")))
         }
-        (None, Ok(true)) if p.text.is_none() && p.tool_calls.is_empty() => {
+        (None, Ok(true)) if p.text.as_deref().is_none_or(|t| t.trim().is_empty()) && p.tool_calls.is_empty() => {
             (ReplyStatus::Failed, Some("the answer came back empty".into()))
         }
         (None, Ok(true)) => (ReplyStatus::Completed, None),
     };
+    if !p.thought.is_empty() {
+        p.reasoning.push(json!({"type": THOUGHT, "text": p.thought}));
+    }
     let (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, mut billing) =
         parse_usage_and_billing(p.usage.as_ref(), local, max_sane_picos);
     let named = p.usage.as_ref().is_some_and(|u| !u["cost"].is_null());

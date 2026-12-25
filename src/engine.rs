@@ -181,7 +181,7 @@ fn call_model(
     let api = Api::of(&cfg.route);
     let params = api.params(&cfg.route, tools);
     let records = &j.thread().records;
-    let body = journal::request(api, cfg.system_prompt.as_deref(), &params, records)?;
+    let body = journal::request(api, &cfg.route.base_url, cfg.system_prompt.as_deref(), &params, records)?;
     let request_sha256 = sha256_hex(&body);
     let results = if api == Api::ClaudeCode { journal::last_results(records) } else { Vec::new() };
     let request = ModelRequest {

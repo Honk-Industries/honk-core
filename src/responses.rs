@@ -2,7 +2,9 @@
 //! by the provider, the whole history in every request.
 
 use crate::config::RouteConfig;
-use crate::http_client::{keep_first, optional_str, parse_tool_calls_value, reply_object, ModelReply, ReplyStatus};
+use crate::http_client::{
+    keep_first, optional_str, parse_tool_calls_value, reply_object, Api, ModelReply, ReplyStatus,
+};
 use crate::journal::Turn;
 use crate::money::BillingOutcome;
 use serde_json::{json, Value};
@@ -51,7 +53,11 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
                 let all: Vec<Value> = shown.chain([words(text)]).collect();
                 out.push(json!({"type": "message", "role": "user", "content": all}));
             }
-            Turn::Reply(r, _) if !r.items.is_empty() && r.response_model.as_deref() == model.as_str() => {
+            Turn::Reply(r, Some(asked))
+                if asked.api == Api::Responses
+                    && !r.items.is_empty()
+                    && r.response_model.as_deref() == model.as_str() =>
+            {
                 out.extend(r.items.iter().cloned())
             }
             Turn::Reply(r, _) => {

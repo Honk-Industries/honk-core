@@ -9,13 +9,13 @@
 
 use crate::changes::Change;
 use crate::claude_code;
-use crate::config::{Billing, PriceConfig};
+use crate::config::{host, Billing, PriceConfig};
 use crate::durability::{
     durable_sync_dir, is_locked, plain_file, publish_blob, random_hex, sha256_hex, stage_blob, verify_blob_readonly,
     ExclusiveLock,
 };
 use crate::frame::{self, Layout, Log, Tail};
-use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
+use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall, THOUGHT};
 use crate::money::PicoUsd;
 use crate::picture::Picture;
 use crate::responses;
@@ -559,11 +559,14 @@ pub(crate) fn last_results(records: &[Record]) -> Vec<(String, String)> {
 /// Reasoning goes back to its model. Claude ties its own to all that was sent before it, and refuses
 /// it once the prompt, the tools or an output are different. It also takes no gaps, so all from before
 /// such a change stays out.
-pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<ChatMessage> {
+pub fn render(base_url: &str, system: Option<&str>, params: &Value, records: &[Record]) -> Vec<ChatMessage> {
     let turns = turns(records);
     let of_model = |r: &ModelRequest| r.params["model"] == params["model"];
     let fits = |r: &ModelRequest| r.system.as_deref() == system && r.params["tools"] == params["tools"];
     let bound = params["model"].as_str().is_some_and(|m| m.contains("claude"));
+    // DeepSeek itself refuses a history with tools where a reply lacks this, also one that another
+    // model wrote.
+    let owed = host(base_url) == "api.deepseek.com";
     let changed = turns.iter().rposition(|t| matches!(t, Turn::Reply(_, Some(r)) if bound && of_model(r) && !fits(r)));
     let short = last_shortened(records).filter(|_| bound).and_then(|s| self::turns(&records[..s]).len().checked_sub(1));
     let changed = changed.max(short);
@@ -580,6 +583,12 @@ pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<C
             let kept = |v: &&Value| v["type"].as_str().is_some_and(|t| t.starts_with("reasoning."));
             if asked.is_some_and(of_model) && changed.is_none_or(|c| i > c) {
                 message.reasoning_details = m.items.iter().filter(kept).cloned().collect();
+                // Some send both, and one is enough.
+                let thought = m.items.iter().find(|v| message.reasoning_details.is_empty() && v["type"] == THOUGHT);
+                message.reasoning_content = thought.and_then(|v| v["text"].as_str()).map(Into::into);
+            }
+            if owed {
+                message.reasoning_content.get_or_insert_default();
             }
             message
         }
@@ -589,9 +598,15 @@ pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<C
 }
 
 /// The exact request body for a history. The only place that builds one.
-pub fn request(api: Api, system: Option<&str>, params: &Value, records: &[Record]) -> Result<Vec<u8>, String> {
+pub fn request(
+    api: Api,
+    base_url: &str,
+    system: Option<&str>,
+    params: &Value,
+    records: &[Record],
+) -> Result<Vec<u8>, String> {
     match api {
-        Api::Chat => request_body(params, "messages", json!(render(system, params, records))),
+        Api::Chat => request_body(params, "messages", json!(render(base_url, system, params, records))),
         Api::ClaudeCode => {
             let mut handed = params.clone();
             handed["system"] = json!(system.unwrap_or_default());
@@ -608,7 +623,7 @@ pub fn request(api: Api, system: Option<&str>, params: &Value, records: &[Record
 pub fn rebuild_request(records: &[Record], index: usize) -> Result<Vec<u8>, String> {
     match records.get(index) {
         Some(Record::Intent { effect: Effect::Model(m), .. }) => {
-            request(m.api, m.system.as_deref(), &m.params, &records[..index])
+            request(m.api, &m.base_url, m.system.as_deref(), &m.params, &records[..index])
         }
         _ => Err(format!("record {index} is not a model intent")),
     }

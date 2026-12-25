@@ -274,6 +274,12 @@ pub fn day(date: &str) -> Option<i64> {
     Some(y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d - 1 - 719_468)
 }
 
+/// Whose address it is.
+pub(crate) fn host(url: &str) -> String {
+    let host = url.split('/').nth(2).unwrap_or("").split(':').next().unwrap_or("");
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
 /// By its name or by how it looks. Not every key can be told, so the manual says it as well.
 fn holds_key(name: &str, value: &Value) -> bool {
     let name = name.to_ascii_lowercase().replace('-', "_");
@@ -398,8 +404,7 @@ impl RouteConfig {
     }
 
     pub fn is_openrouter(&self) -> bool {
-        let host = self.base_url.split('/').nth(2).unwrap_or("").split(':').next().unwrap_or("");
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let host = host(&self.base_url);
         host == "openrouter.ai" || host.ends_with(".openrouter.ai")
     }
 
@@ -427,12 +432,6 @@ impl RouteConfig {
         }
         if self.credits_blocked_on.is_some() {
             return Err("credits_blocked_on is for subscription routes".into());
-        }
-        if (self.reasoning_effort.is_some() || !self.efforts.is_empty()) && self.provider_only.is_empty() {
-            return Err(
-                "reasoning_effort and efforts need a subscription route, or an OpenRouter route with route.provider_only"
-                    .into(),
-            );
         }
         self.validate_effort()?;
         if let Some(tier) = &self.service_tier {

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use skein::config::SkeinConfig;
 use skein::credential::read_key;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
+use skein::http_client::Api;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record};
 use skein::money::BillingOutcome;
@@ -203,7 +204,7 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
                 ("provider_only", Value::Null),
                 ("reasoning_effort", json!("low")),
             ],
-            "provider_only",
+            "needs route.efforts",
         ),
         (vec![("credential_file", Value::Null)], "credential_file"),
         (vec![("credential_file", json!("keys/provider"))], "absolute"),
@@ -484,6 +485,84 @@ fn an_effort_is_sent_and_reasoning_goes_back_to_its_model_only() {
     for ((i, _), body) in sent.zip(&bodies) {
         assert_eq!(&serde_json::from_slice::<Value>(&journal::rebuild_request(&t.records, i).unwrap()).unwrap(), body);
     }
+}
+
+/// DeepSeek itself: once there are tools, it refuses a history in which a reply lacks its reasoning.
+#[test]
+fn deepseek_gets_the_reasoning_of_every_reply_back() {
+    let dir = Dir::new();
+    let think = |t: &str| delta(json!({"content": null, "reasoning_content": t}), Value::Null);
+    let said = |model: &str, message: Value| {
+        let v = json!({"model": model, "choices": [{"message": message, "finish_reason": "stop"}]});
+        ("application/json", v.to_string())
+    };
+    let hello = " Let me\n think: \u{201c}x\u{201d} ";
+    let mut first = stream(&[
+        delta(json!({"role": "assistant", "content": ""}), Value::Null),
+        think(" Let me\n"),
+        think(" think: \u{201c}x\u{201d} "),
+        delta(json!({"content": "one"}), json!("stop")),
+    ]);
+    first.1 = first.1.replace("\"mock\"", "\"deepseek-flash\"");
+    let both = json!({"content": "four", "reasoning_content": "twice",
+        "reasoning_details": [{"type": "reasoning.text", "text": "twice"}]});
+    let (url, seen) = serve(vec![
+        first,
+        said("deepseek-flash", json!({"content": "two"})),
+        said("other", json!({"content": "three", "reasoning_content": "my own"})),
+        said("other", both),
+        said("deepseek-flash", json!({"content": "five", "reasoning_content": "again"})),
+        said("other", json!({"content": "six"})),
+    ]);
+    let thread = dir.0.join("t");
+    let models = ["deepseek-flash", "deepseek-flash", "other", "other", "deepseek-flash", "other"];
+    for (n, model) in models.into_iter().enumerate() {
+        let route = json!({"route": {"base_url": url, "model": model, "billing": "local", "stream": n == 0,
+            "efforts": ["low", "max"], "reasoning_effort": "max"}});
+        ask(&with_view(route, &dir.0), &format!("op{n}"), &thread).unwrap_or_else(|e| panic!("{n}: {e}"));
+    }
+    let bodies: Vec<Value> = seen.lock().unwrap().iter().map(|r| body_of(r)).collect();
+    let back = |b: &Value| -> Vec<Value> {
+        let messages = b["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant");
+        messages.map(|m| m["reasoning_content"].clone()).collect()
+    };
+    // To the letter, to its own model, and nothing made up.
+    assert_eq!(back(&bodies[1]), [json!(hello)]);
+    assert_eq!(back(&bodies[3]), [Value::Null, Value::Null, json!("my own")]);
+    assert_eq!(back(&bodies[4]), [json!(hello), Value::Null, Value::Null, Value::Null]);
+    // What came in both forms goes back in one.
+    let last = &bodies[5]["messages"];
+    let fourth = last.as_array().unwrap().iter().find(|m| m["content"] == "four").unwrap();
+    assert!(fourth["reasoning_details"].is_array() && fourth.get("reasoning_content").is_none(), "{fourth}");
+    // Outside OpenRouter an effort has this name.
+    assert!(bodies[0]["reasoning_effort"] == "max" && bodies[0].get("reasoning").is_none());
+    assert!(bodies[0].get("provider").is_none());
+    let (t, _) = journal::read(&thread).unwrap();
+    let sent = t.records.iter().enumerate().filter(|(_, r)| matches!(r, Record::Intent { .. }));
+    for ((i, _), body) in sent.zip(&bodies) {
+        assert_eq!(&serde_json::from_slice::<Value>(&journal::rebuild_request(&t.records, i).unwrap()).unwrap(), body);
+    }
+    // At DeepSeek's own address, a reply that has none says so, whoever wrote it.
+    let params = json!({"model": "deepseek-flash"});
+    let there = journal::request(Api::Chat, "https://api.deepseek.com/v1", None, &params, &t.records).unwrap();
+    let all = back(&serde_json::from_slice(&there).unwrap());
+    assert_eq!(all, [json!(hello), json!(""), json!(""), json!(""), json!("again"), json!("")]);
+}
+
+#[test]
+fn a_reply_of_reasoning_alone_is_no_answer() {
+    let dir = Dir::new();
+    let first = stream(&[
+        delta(json!({"role": "assistant", "content": ""}), Value::Null),
+        delta(json!({"reasoning_content": "Hm."}), json!("stop")),
+    ]);
+    let (url, _) = serve(vec![first]);
+    let route = json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "stream": true}});
+    let thread = dir.0.join("t");
+    assert!(ask(&route, "a", &thread).unwrap_err().contains("came back empty"));
+    // It was paid for all the same.
+    let r = last_reply(&thread);
+    assert!(matches!(r.billing, BillingOutcome::Settled { .. }), "{:?}", r.billing);
 }
 
 #[test]

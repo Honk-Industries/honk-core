@@ -120,7 +120,7 @@ It only observes, or can't see:
 - A role is chosen for a new thread, and the thread keeps it, because what was read under one may not be seen under another. So more reach, such as changing files after a talk about them, comes with a copy of the thread in another role, and only if every route which that role names at that moment is one the first role allows. What the model asked for under one reach is never run under another. (`tests/edit.rs`) A role without a view gets no tool.
 - A project's `AGENTS.md` is a file like any other. The prompt of `look` asks the model to read it first, so that it is seen on the screen and speaks with no authority of Skein's.
 - Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
-- The whole conversation is sent each time, but for outputs he has left out with `shorten`. Nothing is summarized, or dropped unasked, and OpenRouter is told not to either. Only Claude's reasoning from before a change of prompt, tools or outputs stays out, because Claude refuses it.
+- The whole conversation is sent each time, but for outputs he has left out with `shorten`. Nothing is summarized, or dropped unasked, and OpenRouter is told not to either. Reasoning in a form Skein knows goes back as it came, to the model that wrote it and no other. Only Claude's from before a change of prompt, tools or outputs stays out, because Claude refuses it. (`tests/route.rs`)
 
 ### Storage
 

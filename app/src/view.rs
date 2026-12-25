@@ -763,7 +763,7 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
     // It would be no comfort before what went wrong.
     let calm = failed.is_empty() && damaged.is_empty();
     if asks.is_empty() && calm {
-        row.push(p(S::Bold, "Nothing needs you."));
+        row.push(p(S::Bold, NOTHING));
     } else if !asks.is_empty() {
         row.push(p(
             S::Need,
@@ -2574,14 +2574,20 @@ pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> 
     m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
 }
 
+const NOTHING: &str = "Nothing needs you.";
+
 /// `lacks`: why nothing could be asked yet. `role`: the one he chose, of which more is said below the line.
 /// `writes`: whether a new thread may change files.
 pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, writes: bool, w: usize) -> Vec<Row> {
     let w = w.min(PROSE);
-    let mut out: Vec<Row> = glance(m).iter().flat_map(|r| wrap_row(r, w)).collect();
+    let mut all = glance(m);
+    if lacks.is_some() {
+        // It would be true of the threads, and no help.
+        all.iter_mut().for_each(|r| r.retain(|part| part.1 != NOTHING));
+    }
+    let mut out: Vec<Row> = all.iter().flat_map(|r| wrap_row(r, w)).collect();
     if let Some(why) = lacks {
         if m.agents.is_empty() {
-            // It would be true that nothing needs him, and no help.
             out.clear();
         } else {
             out.push(Row::new());
