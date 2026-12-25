@@ -19,7 +19,7 @@ Early, on macOS (arm64). In the shell and in an application, it can:
 - use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter;
 - change model or effort within a thread, and show what it cost and how full it is.
 
-**The Claude plan is new.** It is tested with the real Claude Code against a pretend server, not yet with a real sign-in.
+**The Claude plan is new.** On 2026-12-24 it was tried on a real plan with extra usage off: a question, a command, a follow-up and stopping midway all worked. Not yet seen for real: renewing the sign-in, a used-up plan, and extra usage being on. The token count of a stopped reply is too low, because Claude Code hasn't reported the rest by then.
 
 It can't edit files, take instructions midway or delete a thread yet. After `skein rm` and better roles comes a week of daily use, which decides whether editing or helpers are next. Check the answers: on one harder question, neither of two was fully correct.
 
