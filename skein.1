@@ -123,11 +123,12 @@ On a terminal it also asks whether a plan can cost anything beyond itself.
 Only a yes puts the day into the file of that route, if none is there.
 Nothing else in a file that exists is changed.
 .It Cm cost
-Print what all threads have used, by day and model:
+Print what all threads have used, by day, model and who was asked:
 what the providers charged, the number of requests whose cost is unknown, and
 the number of requests on a plan.
 Requests of an older version are
-.Sq undated .
+.Sq undated ,
+or do not say who was asked.
 A copied request counts once.
 .It Cm effort
 Print the efforts the model of a
@@ -159,6 +160,9 @@ does.
 The key for
 .Cm openrouter
 is not shown when it is typed, and can come through a pipe.
+.Nm
+then writes a route for it, if there is none that uses OpenRouter.
+It names one provider, and nobody else may answer.
 .It Cm model
 Print the routes a
 .Ar thread
@@ -355,6 +359,7 @@ The limit for one request, 90 if it is not given.
 .It Cm price
 What the provider asks for a million tokens:
 .Cm input_usd ,
+.Cm cache_write_usd ,
 .Cm cached_input_usd
 and
 .Cm output_usd ,
@@ -368,8 +373,10 @@ For OpenRouter: who may answer, and the name that the answer must give.
 and
 .Cm prompt_cache
 need the first.
+No other provider or model is ever tried instead.
 .It Cm expected_response_model
 The name of the model that the answer must give, if it is another.
+From OpenRouter, the same name with a date behind it is accepted too.
 .It Cm service_tier
 .Li default ,
 .Li flex

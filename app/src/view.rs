@@ -1585,7 +1585,7 @@ pub fn costs(text: &str, w: usize) -> Page {
         put(&mut page, wrap_row(&vec![p(style, crate::text::clean(l))], w));
     }
     gap(&mut page);
-    let what = "SETTLED is what providers reported. UNKNOWN counts requests whose cost nobody reported. PLAN counts requests on your plan. /cost and a name shows one thread.";
+    let what = "THROUGH is who was asked. SETTLED is what providers reported. UNKNOWN counts requests whose cost nobody reported. PLAN counts requests on your plan. /cost and a name shows one thread.";
     put(&mut page, prose(what, S::Dim, 0, w.min(PROSE)));
     page
 }

@@ -1,4 +1,4 @@
-//! `skein cost`: what the stored threads have used, by day and model. What was settled, what nobody
+//! `skein cost`: what the stored threads have used, by day, model and who was asked. What was settled, what nobody
 //! reported and what went on a plan stand beside each other and are never added up.
 
 use crate::ask::{state_folder, Fail};
@@ -6,8 +6,9 @@ use crate::desk::{part, places, when};
 use crate::voice::{one_line, say};
 use crate::Given;
 use serde::{Deserialize, Serialize};
+use skein::config::is_loopback_base_url;
 use skein::durability::durable_sync_dir;
-use skein::http_client::ReplyStatus;
+use skein::http_client::{Api, ReplyStatus};
 use skein::journal::{self, Effect, ModelRequest, Outcome, Record, Thread};
 use skein::money::{BillingOutcome, PicoUsd};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +22,9 @@ use std::path::{Path, PathBuf};
 struct Call {
     day: String,
     model: String,
+    /// Who was asked. Not kept by older versions.
+    #[serde(default)]
+    through: String,
     /// `None`: nothing is recorded about how it ended.
     billing: Option<BillingOutcome>,
     on_a_plan: bool,
@@ -88,7 +92,18 @@ fn calls(records: &[Record], times: &[Option<u64>], all: &mut Calls) {
 
 fn call(m: &ModelRequest, day: String, billing: Option<BillingOutcome>) -> Call {
     let model = one_line(m.params["model"].as_str().unwrap_or("unknown model"));
-    Call { day, model, billing, on_a_plan: !m.may_cost() }
+    let host = m.base_url.split('/').nth(2).unwrap_or(&m.base_url);
+    // Nobody else than the named ones may answer, so these also say who a lost request was for.
+    let named = m.params["provider"]["only"].as_array().into_iter().flatten().filter_map(|p| p.as_str());
+    let named = named.collect::<Vec<_>>().join(", ");
+    let through = match m.api {
+        Api::Responses => "ChatGPT plan".to_string(),
+        Api::ClaudeCode => "Claude plan".to_string(),
+        Api::Chat if is_loopback_base_url(&m.base_url) => "this computer".to_string(),
+        Api::Chat if named.is_empty() => one_line(host).to_string(),
+        Api::Chat => one_line(&format!("{named} at {host}")).to_string(),
+    };
+    Call { day, model, through, billing, on_a_plan: !m.may_cost() }
 }
 
 /// Where the requests of deleted threads are: the day, the model and the cost of each, no words.
@@ -166,26 +181,26 @@ pub fn cost(_: &Given) -> Result<i32, Fail> {
         whole = false;
         eprintln!("{}", Fail::from(format!("not all of what was deleted could be counted: {why}")));
     }
-    let (mut rows, mut total) = (BTreeMap::<(&str, &str), Sum>::new(), Sum::default());
+    let (mut rows, mut total) = (BTreeMap::<(&str, &str, &str), Sum>::new(), Sum::default());
     for c in all.values().flatten() {
-        rows.entry((&c.day, &c.model)).or_default().add(c)?;
+        rows.entry((&c.day, &c.model, &c.through)).or_default().add(c)?;
         total.add(c)?;
     }
-    let mut table = vec![["DAY", "MODEL", "SETTLED", "UNKNOWN", "PLAN"].map(str::to_string)];
-    let line = |day: &str, model: &str, sum: &Sum| {
+    let mut table = vec![["DAY", "MODEL", "THROUGH", "SETTLED", "UNKNOWN", "PLAN"].map(str::to_string)];
+    let line = |day: &str, model: &str, through: &str, sum: &Sum| {
         let [settled, unknown, plan] = sum.cells();
-        [day.to_string(), model.to_string(), settled, unknown, plan]
+        [day.to_string(), model.to_string(), through.to_string(), settled, unknown, plan]
     };
     // Those without a date are older than any that has one.
-    let (old, dated): (Vec<_>, Vec<_>) = rows.iter().partition(|((day, _), _)| *day == "undated");
-    table.extend(old.into_iter().chain(dated).map(|((day, model), sum)| line(day, model, sum)));
-    table.push(line("total", "", &total));
+    let (old, dated): (Vec<_>, Vec<_>) = rows.iter().partition(|((day, ..), _)| *day == "undated");
+    table.extend(old.into_iter().chain(dated).map(|((day, model, through), sum)| line(day, model, through, sum)));
+    table.push(line("total", "", "", &total));
     let wide = |i: usize| table.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
-    let (m, s) = (wide(1), wide(2));
+    let (m, t, s) = (wide(1), wide(2), wide(3));
     let text: String = table
         .iter()
-        .map(|[day, model, settled, unknown, plan]| {
-            format!("{day:10}  {model:m$}  {settled:>s$}  {unknown:>7}  {plan:>5}\n")
+        .map(|[day, model, through, settled, unknown, plan]| {
+            format!("{day:10}  {model:m$}  {through:t$}  {settled:>s$}  {unknown:>7}  {plan:>5}\n")
         })
         .collect();
     say(&text)?;

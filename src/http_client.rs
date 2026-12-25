@@ -263,6 +263,12 @@ pub fn parse_usage_and_billing(
     let reasoning_tokens =
         u.get("completion_tokens_details").and_then(|v| v.get("reasoning_tokens")).and_then(|v| v.as_u64());
 
+    // With a provider's key of his own, OpenRouter charges a fee and the provider the rest.
+    let own_key = u.get("is_byok") == Some(&Value::Bool(true));
+    let rest = u.get("cost_details").and_then(|d| d.get("upstream_inference_cost")).unwrap_or(&Value::Null);
+    let rest = PicoUsd::from_json_value(rest, false);
+    // It does not always say whose key it was. Then a charge by the provider could come on top.
+    let unsaid = u.get("is_byok").is_none_or(Value::is_null) && rest.as_ref().is_ok_and(|r| !r.is_zero());
     let billing = match u.get("cost") {
         None | Some(Value::Null) => {
             if local {
@@ -276,7 +282,17 @@ pub fn parse_usage_and_billing(
                 reason: format!("malformed_or_negative_usage_cost:{reason}"),
                 reported_cost_picos: None,
             },
-            Ok(picos) => {
+            Ok(fee) => {
+                let whole = match (own_key, unsaid) {
+                    (true, _) => rest.and_then(|rest| fee.checked_add(rest)),
+                    (false, true) => Err("whose key it was is not said".to_string()),
+                    (false, false) => Ok(fee),
+                };
+                let Ok(picos) = whole else {
+                    let reason = "what_the_provider_charges_beside_it_is_not_clear".to_string();
+                    let billing = BillingOutcome::Unknown { reason, reported_cost_picos: None };
+                    return (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, billing);
+                };
                 if let Some(ceiling) = max_sane_picos {
                     if picos > ceiling {
                         return (
@@ -377,6 +393,20 @@ pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
     }
 }
 
+/// So that he can tell Skein's requests from others in his own figures at OpenRouter. An address is
+/// needed for that, and this one leads nowhere. `hidden` asks for no public page. OpenRouter makes
+/// one all the same once several accounts use one name: it then shows how much Skein is used, by nobody in particular.
+pub fn attribution(route: &RouteConfig) -> &'static [(&'static str, &'static str)] {
+    match route.is_openrouter() {
+        true => &[
+            ("HTTP-Referer", "http://localhost/skein"),
+            ("X-OpenRouter-Title", "Skein"),
+            ("X-OpenRouter-App-Visibility", "hidden"),
+        ],
+        false => &[],
+    }
+}
+
 /// Send ONE request and wait for its reply: no retry, no redirect, no proxy.
 /// Every failure is a reply too, so the caller always has something to record.
 /// `line` hears each line of a stream as it comes in, before anything about it is known.
@@ -403,6 +433,9 @@ pub fn dispatch(
         .set("User-Agent", concat!("skein/", env!("CARGO_PKG_VERSION")));
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         req = req.set("Authorization", &format!("Bearer {key}"));
+    }
+    for (name, value) in attribution(route) {
+        req = req.set(name, value);
     }
     if route.disable_provider_cache {
         req = req.set("X-OpenRouter-Cache", "false");

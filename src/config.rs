@@ -230,6 +230,9 @@ pub struct PriceConfig {
     pub input_usd: String,
     #[serde(default)]
     pub cached_input_usd: Option<String>,
+    /// For input that is put into the prompt cache, where that costs more.
+    #[serde(default)]
+    pub cache_write_usd: Option<String>,
     pub output_usd: String,
     /// The day it was looked up (`YYYY-MM-DD`).
     pub checked_on: String,
@@ -259,14 +262,17 @@ pub fn day(date: &str) -> Option<i64> {
 
 impl PriceConfig {
     fn validate(&self) -> Result<(), String> {
-        for amount in [&self.input_usd, &self.output_usd].into_iter().chain(&self.cached_input_usd) {
+        for amount in
+            [&self.input_usd, &self.output_usd].into_iter().chain(&self.cached_input_usd).chain(&self.cache_write_usd)
+        {
             PicoUsd::parse_decimal_str(amount, false).map_err(|e| format!("route.price: {e}"))?;
         }
         day(&self.checked_on).map(|_| ()).ok_or("route.price.checked_on must be a date (YYYY-MM-DD)".to_string())
     }
 
     pub fn words(&self) -> String {
-        let cached = self.cached_input_usd.as_ref().map_or(String::new(), |c| format!("${c} cached, "));
+        let some = |usd: &Option<String>, what| usd.as_ref().map_or(String::new(), |c| format!("${c} {what}, "));
+        let cached = some(&self.cache_write_usd, "in for the cache") + &some(&self.cached_input_usd, "cached");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let old = day(&self.checked_on).is_none_or(|d| (now / 86_400) as i64 - d > PRICE_DAYS);
         format!(
@@ -343,6 +349,22 @@ pub fn is_loopback_base_url(base_url: &str) -> bool {
 }
 
 impl RouteConfig {
+    /// Whether an answer is from the model that was asked for. OpenRouter may name it with its date:
+    /// `maker/model` and `maker/model-20261221` are one model there.
+    pub fn is_model(&self, answered: &str) -> bool {
+        let want = self.expected_response_model.as_ref().unwrap_or(&self.model);
+        let dated = |d: &str| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit());
+        let rest = answered.strip_prefix(want.as_str());
+        let with_date = self.is_openrouter() && self.expected_response_model.is_none();
+        rest == Some("") || (with_date && rest.and_then(|r| r.strip_prefix('-')).is_some_and(dated))
+    }
+
+    pub fn is_openrouter(&self) -> bool {
+        let host = self.base_url.split('/').nth(2).unwrap_or("").split(':').next().unwrap_or("");
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        host == "openrouter.ai" || host.ends_with(".openrouter.ai")
+    }
+
     /// Where requests, and any key, may go.
     fn validate_destination(&self) -> Result<(), String> {
         if self.credential_file.as_deref().is_some_and(|p| !Path::new(p).is_absolute()) {
@@ -404,11 +426,7 @@ impl RouteConfig {
         if self.credential_file.is_none() {
             return Err("a metered route needs route.credential_file".to_string());
         }
-        let host = authority.split(':').next().unwrap_or("").trim_end_matches('.');
-        let host = host.to_ascii_lowercase();
-        if (host == "openrouter.ai" || host.ends_with(".openrouter.ai"))
-            && (self.provider_only.is_empty() || self.expected_response_provider.is_none())
-        {
+        if self.is_openrouter() && (self.provider_only.is_empty() || self.expected_response_provider.is_none()) {
             return Err("an OpenRouter route needs route.provider_only and \
                         route.expected_response_provider, or it could be served by anyone"
                 .to_string());

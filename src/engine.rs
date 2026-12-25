@@ -239,7 +239,9 @@ fn call_model(
             }
         }
         let want = cfg.route.expected_response_model.as_ref().unwrap_or(&cfg.route.model);
-        if reply.status == ReplyStatus::Completed && reply.response_model.as_ref() != Some(want) {
+        if reply.status == ReplyStatus::Completed
+            && !reply.response_model.as_deref().is_some_and(|m| cfg.route.is_model(m))
+        {
             reply.status = ReplyStatus::Failed;
             reply.error = Some(format!(
                 "model_mismatch: {} answered, and the route asks for {want}",

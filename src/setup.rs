@@ -194,8 +194,26 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             "stream": true, "credential_file": chatgpt, "credits_blocked_on": DATE});
         write_new(&config, "routes/luna.json", &route)?;
     }
+    let key = config.join("openrouter.key");
+    let through = || names(&routes).into_iter().find(|r| text(r).contains("openrouter.ai"));
+    if key.is_file() && through().is_none() {
+        // One provider by name, and nobody else instead. The price is shown, with its day.
+        let route = json!({"base_url": "https://openrouter.ai/api/v1", "model": "anthropic/claude-sonnet-5.6",
+            "billing": "metered", "stream": true, "provider_only": ["anthropic"], "expected_response_provider": "Anthropic",
+            "credential_file": key, "efforts": claude_code::EFFORTS, "context_tokens": 1_000_000, "prompt_cache": true,
+            "timeout_seconds": 600, "price": {"input_usd": "2.00", "cached_input_usd": "0.10", "cache_write_usd": "2.50",
+            "output_usd": "10.00", "checked_on": "2026-12-25"}});
+        write_new(&config, "routes/openrouter.json", &route)?;
+        if through().is_none() {
+            say("no route uses the OpenRouter key: routes/openrouter.json is there already, for something else\n")?;
+        }
+    }
     if first {
-        let routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
+        // A plan comes first. What is paid by use does so only if there is no sign-in to a plan.
+        let mut routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
+        if let Some(paid) = through().filter(|_| key.is_file()) {
+            routes.insert(routes.len() - usize::from(!chatgpt.is_file()), paid);
+        }
         let role = json!({"routes": routes, "view": {"read": ["."]},
             "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
             "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}});
@@ -225,10 +243,14 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         };
         for route in its {
             let settings = role::settings(&config, &role, Some(&route), Path::new("/"));
+            let ready = match &settings {
+                Ok((cfg, _)) if cfg.spends_money() => "ready, and paid per request",
+                _ => "ready",
+            };
             let trouble = settings.and_then(|(cfg, _)| find_files(&cfg)).err();
             usable |= trouble.is_none();
             let trouble = trouble.map(|e| one_line(&first_trouble(&routes, &route, e)).to_string());
-            let state = trouble.map_or("ready".to_string(), |e| format!("cannot be used: {e}"));
+            let state = trouble.map_or(ready.to_string(), |e| format!("cannot be used: {e}"));
             match found.iter_mut().find(|f| (&f.0, &f.1) == (&route, &state)) {
                 Some(f) => f.2.push(role.clone()),
                 None => found.push((route, state, vec![role.clone()])),
@@ -291,7 +313,9 @@ pub fn login(g: &Given) -> Result<i32, Fail> {
             let file = folder.join("openrouter.key");
             let file = file.to_str().ok_or("the home folder's path is not plain text")?;
             save_key(file, &read_secret("OpenRouter key, from openrouter.ai/settings/keys: ")?)?;
-            say(&format!("saved; a route uses it with \"credential_file\": \"{file}\"\n"))?;
+            say(&format!("saved in {}\n", short(Path::new(file))))?;
+            // It writes a route for the key, and says what is ready.
+            config(g)?;
             return Ok(0);
         }
         other => return Err(format!("{other:?} is not claude, chatgpt or openrouter").into()),

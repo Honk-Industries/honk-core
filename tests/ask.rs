@@ -914,16 +914,17 @@ fn what_was_used_is_added_up_by_day_and_model_and_kinds_are_kept_apart() {
     assert_eq!(
         text(&o.stdout),
         "\
-DAY         MODEL       SETTLED  UNKNOWN   PLAN
-undated     plan-model        -        -      2
-2026-12-24  big/model   $0.0215        2      -
-2026-12-24  here          $0.00        1      -
-total                   $0.0215        3      2
+DAY         MODEL       THROUGH       SETTLED  UNKNOWN   PLAN
+undated     plan-model  ChatGPT plan        -        -      2
+2026-12-24  big/model   x             $0.0215        2      -
+2026-12-24  here        x               $0.00        1      -
+total                                 $0.0215        3      2
 "
     );
     let o = text(&cost("America/New_York").stdout);
     assert!(
-        o.contains("2026-12-23  big/model   $0.0015        -") && o.contains("2026-12-24  big/model     $0.02"),
+        o.contains("2026-12-23  big/model   x             $0.0015        -")
+            && o.contains("2026-12-24  big/model   x               $0.02"),
         "{o}"
     );
 
@@ -1364,8 +1365,22 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     login.stdin.take().unwrap().write_all(b"sk-or-planted\n").unwrap();
     let said = text(&login.wait_with_output().unwrap().stdout);
     let file = home.config().join("openrouter.key");
-    assert!(said.contains("credential_file") && !said.contains("planted"), "{said}");
+    assert!(said.contains("saved in ~/.config/skein/openrouter.key") && !said.contains("planted"), "{said}");
     assert_eq!(skein::credential::read_key(file.to_str().unwrap()).unwrap(), "sk-or-planted");
+    // The route for it names one provider, and is paid by use. A plan would come first, and there is none.
+    assert!(said.contains("look, talk with openrouter: ready, and paid per request"), "{said}");
+    let route: Value =
+        serde_json::from_slice(&fs::read(home.config().join("routes/openrouter.json")).unwrap()).unwrap();
+    assert_eq!((&route["billing"], &route["provider_only"]), (&json!("metered"), &json!(["anthropic"])));
+    let said = text(&home.skein(&["model"]).stdout);
+    assert!(said.contains("anthropic at openrouter.ai · paid per request"), "{said}");
+    assert!(said.contains("$2.00 in, $2.50 in for the cache, $0.10 cached") && said.contains("2026-12-25"), "{said}");
+    assert!(!text(&home.skein(&["config"]).stdout).contains("new:"), "nothing is written twice");
+    // One of his own is used under its own name, and none is written beside it.
+    fs::remove_dir_all(home.config().join("roles")).unwrap();
+    fs::rename(home.config().join("routes/openrouter.json"), home.config().join("routes/opus.json")).unwrap();
+    let said = text(&home.skein(&["config"]).stdout);
+    assert!(said.contains("look, talk with opus: ready") && !said.contains("openrouter.json"), "{said}");
 }
 
 #[test]

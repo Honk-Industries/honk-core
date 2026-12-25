@@ -158,6 +158,30 @@ fn a_route_says_where_it_goes_and_how_it_is_paid() {
     };
     let other = |url: &str| ("base_url", json!(url));
     assert_eq!(change(&[]), Ok(()));
+    // OpenRouter is told what program asks, without a public page about it. Nobody else is.
+    let told = |url: &str| {
+        let mut r = pinned.clone();
+        r["base_url"] = json!(url);
+        let cfg = SkeinConfig::parse_strict_json(&json!({"route": r}).to_string()).unwrap();
+        skein::http_client::attribution(&cfg.route)
+    };
+    // It may answer with the date of the model, which is no other model. Elsewhere it would be.
+    let is = |url: &str, answered: &str| {
+        let mut r = pinned.clone();
+        r["base_url"] = json!(url);
+        SkeinConfig::parse_strict_json(&json!({"route": r}).to_string()).unwrap().route.is_model(answered)
+    };
+    let there = "https://openrouter.ai/api/v1";
+    assert!(is(there, "m") && is(there, "m-20261221") && is("https://provider.example/v1", "m"));
+    assert!(!is("https://provider.example/v1", "m-20261221"));
+    for other in ["", "m-", "m-mini", "m-2026122", "m-20261221-x", "m20261221", "n"] {
+        assert!(!is(there, other), "{other}");
+    }
+    let names = told(there);
+    assert!(
+        names.contains(&("X-OpenRouter-Title", "Skein")) && names.contains(&("X-OpenRouter-App-Visibility", "hidden"))
+    );
+    assert!(told("https://provider.example/v1").is_empty() && told("https://openrouter.ai.example/v1").is_empty());
     assert_eq!(change(&[other("https://provider.example/v1"), ("provider_only", Value::Null)]), Ok(()));
     let local = [other("http://127.0.0.1:9/v1"), ("billing", json!("local"))];
     assert_eq!(change(&local), Ok(()));

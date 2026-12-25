@@ -510,6 +510,24 @@ fn test_b5_exact_pico_usd_conservation_and_rounding() {
     assert!(PicoUsd::parse_decimal_str("-0.01", false).is_err());
     assert!(PicoUsd::parse_decimal_str("NaN", false).is_err());
 
+    // With a provider's key of his own, the cost is OpenRouter's fee and what the provider takes.
+    let own = |details: Value| {
+        let usage = json!({"prompt_tokens": 9, "completion_tokens": 9, "cost": 0.005, "is_byok": true, "cost_details": details});
+        parse_usage_and_billing(Some(&usage), false, None).4
+    };
+    let whole = PicoUsd::parse_decimal_str("0.105", false).unwrap();
+    assert_eq!(own(json!({"upstream_inference_cost": 0.1})), BillingOutcome::Settled { cost_picos: whole });
+    for missing in [json!({"upstream_inference_cost": null}), json!({}), Value::Null] {
+        assert!(matches!(own(missing), BillingOutcome::Unknown { .. }), "the fee is not the cost");
+    }
+    // If it does not say whose key it was, a charge by the provider may come on top. If it says
+    // that it was its own, that charge is in the cost.
+    let mut usage = json!({"prompt_tokens": 9, "completion_tokens": 9, "cost": 0.95,
+        "cost_details": {"upstream_inference_cost": 19}});
+    assert!(matches!(parse_usage_and_billing(Some(&usage), false, None).4, BillingOutcome::Unknown { .. }));
+    usage["is_byok"] = json!(false);
+    assert!(matches!(parse_usage_and_billing(Some(&usage), false, None).4, BillingOutcome::Settled { .. }));
+
     // Billing classification matrix.
     // VerifiedZero: free/local route.
     let (_, _, _, _, billing) = parse_usage_and_billing(None, true, None);

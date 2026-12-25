@@ -146,7 +146,7 @@ It only observes, or can't see:
 - A Claude plan is used through the installed Claude Code and its own sign-in, which Skein never sees.
 - Signing in is a separate program, which `skein login` starts. The core renews an expired token once, before a request that needs it. If the outcome is unknown, it asks for a new sign-in.
 - OpenRouter takes the nearest effort for one a model lacks and does not say so. Such a route lists the efforts its model takes. A ChatGPT plan refuses the wrong one itself, and its report of the tier says nothing.
-- OpenRouter routes name their provider. Prompt caching is off unless the route asks for it.
+- OpenRouter routes name their provider, and nobody else may answer. Prompt caching is off unless the route asks for it, as the one that `login` writes does. With a provider's key of the owner's own, a cost is OpenRouter's fee and the provider's charge together, or unknown. Skein gives its name, so that its requests can be told apart there. That name says nothing about the owner, and OpenRouter may count it in public.
 - Skein trusts the certificate roots compiled into it, not the system's.
 
 ### Platforms
