@@ -45,7 +45,7 @@ Early, on macOS (arm64), in the shell and as an application.
 
 - Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
-- See what a thread cost and how full it is.
+- See what a thread cost and how full it is, and make room in it with `/shorten`.
 - Come back to an old answer, and be told which of its sources have changed.
 
 - Have files changed, see each change where it happened, and take a whole turn back.

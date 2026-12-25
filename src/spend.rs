@@ -7,7 +7,7 @@
 use crate::config::{Billing, StopConfig};
 use crate::context::Context;
 use crate::http_client::ReplyStatus;
-use crate::journal::{Effect, Outcome, Record, Thread};
+use crate::journal::{shortened, Effect, Outcome, Record, Thread};
 use crate::money::{BillingOutcome, PicoUsd};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -120,19 +120,28 @@ impl Context {
                 self.estimated = self.estimated.saturating_add(self.measured.take().unwrap_or(0));
             }
             Record::Say { text, piped, .. } => self.add(text.len() + piped.as_ref().map_or(0, String::len)),
-            Record::Receipt { outcome: Outcome::Tool(t), .. } => self.add(t.content.len()),
+            Record::Receipt { outcome: Outcome::Tool(t), .. } => {
+                self.add(t.content.len());
+                let saved = shortened(&t.content).map_or(0, |s| t.content.len().saturating_sub(s.len())) as u64 / 4;
+                self.outputs = self.outputs.saturating_add(saved);
+                self.rest = self.rest.saturating_sub(saved);
+            }
+            // What was counted holds more than can be told by length, but never less than is left.
+            Record::Shortened {} => {
+                let all = self.estimated.saturating_add(self.measured.take().unwrap_or(0));
+                self.estimated = all.saturating_sub(std::mem::take(&mut self.outputs)).max(self.rest);
+            }
             // With the sentence around them.
             Record::Undone { files, asked, .. } => {
                 self.add(130 + asked.len() + files.iter().map(|f| f.len() + 2).sum::<usize>())
             }
             Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let calls = m.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
+                self.add(m.text.len() + calls);
                 if let Some(sent) = m.prompt_tokens {
-                    *self =
-                        Self { measured: Some(sent.saturating_add(m.completion_tokens.unwrap_or(0))), estimated: 0 };
-                }
-                if m.prompt_tokens.is_none() || m.completion_tokens.is_none() {
-                    self.add(m.text.len() + calls);
+                    self.measured = Some(sent.saturating_add(m.completion_tokens.unwrap_or(0)));
+                    self.estimated =
+                        if m.completion_tokens.is_some() { 0 } else { (m.text.len() + calls).div_ceil(4) as u64 };
                 }
             }
             _ => {}

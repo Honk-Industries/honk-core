@@ -11,6 +11,10 @@ pub struct Context {
     pub measured: Option<u64>,
     /// What came after that, or was never counted, by its length.
     pub estimated: u64,
+    /// How much of that is what commands printed, by its length. `skein shorten` leaves it out.
+    pub outputs: u64,
+    /// How much would be left then, by its length.
+    pub rest: u64,
 }
 
 fn count(n: u64) -> String {
@@ -39,6 +43,7 @@ impl Context {
     /// Text nobody has counted. Four bytes to a token is usual for English and for code.
     pub fn add(&mut self, bytes: usize) {
         self.estimated = self.estimated.saturating_add((bytes as u64).div_ceil(4));
+        self.rest = self.rest.saturating_add((bytes as u64).div_ceil(4));
     }
 
     fn percent(&self, limit: Option<u64>) -> Option<u64> {
@@ -64,7 +69,7 @@ impl Context {
             (Some(_), Some(p)) => format!("{p}%"),
             _ => format!("{} tokens", round(n)),
         };
-        let counted = self.measured.map(|m| show(&Self { measured: Some(m), estimated: 0 }, m));
+        let counted = self.measured.map(|m| show(&Self { measured: Some(m), ..Self::default() }, m));
         match show(self, all) {
             _ if all == 0 => "empty".into(),
             whole if counted.as_ref() == Some(&whole) => whole,
@@ -88,4 +93,4 @@ impl Context {
 }
 
 /// What to say when it is nearly full.
-pub const NEARLY: &str = "Skein leaves nothing out: when it is full, requests fail. Begin a new thread";
+pub const NEARLY: &str = "When the context is full, requests fail";

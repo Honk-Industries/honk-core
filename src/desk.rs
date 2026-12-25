@@ -594,6 +594,24 @@ pub fn undo(g: &Given) -> Result<i32, Fail> {
     Ok(0)
 }
 
+// ---- skein shorten ----
+
+/// Send no more of what the commands so far have printed. It stays on record and in sight.
+pub fn shorten(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    let (_held, mut j) = take(&place)?;
+    let was = Context::of(j.thread());
+    // Less than this is not worth what the model forgets by it.
+    if was.outputs * 20 < was.measured.unwrap_or(0) + was.estimated || was.outputs == 0 {
+        return Err(Fail::failed("commands have printed too little here for this to make room; begin a new thread"));
+    }
+    j.append(Record::Shortened {}).map_err(Fail::failed)?;
+    let route = j.thread().terms().map(|t| t.route.name.clone());
+    let limit = route.and_then(|r| context_limit(&home().ok()?.join(".config/skein"), &r));
+    say(&format!("{}\n", Context::of(j.thread()).words(limit)))?;
+    Ok(0)
+}
+
 // ---- skein stop ----
 
 /// Ask the work to end, and wait until it has.

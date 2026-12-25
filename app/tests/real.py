@@ -798,6 +798,21 @@ def editing(url):
     t.type("Change the long one")
     t.key("Enter", wait=0)
     ok("a small change is shown whole, where its lines differ too", t.until("Changed\\.\\s+● 1 file changed") and re.search("-x{60}.*y{30} old.*\\+x{60}.*y{30} new", re.sub("\\s+│?\\s*", " ", t.screen()), re.S), t.screen())
+    # What commands printed is most of what is sent, and he can leave it out.
+    Model.replies[:] = [{"command": "seq 1 400"}, "Counted."]
+    t.type("Count")
+    t.key("Enter", wait=0)
+    t.until("Counted\\.\\s+●")
+    ok("(it was sent)", any("399" in str(m.get("content")) for m in Model.bodies[-1]["messages"]))
+    t.type("/shorten")
+    ok("/shorten says what it does", "without what its commands printed. You still see it" in t.flat(), t.screen())
+    t.key("Enter", wait=0)
+    ok("and the thread that it was done", t.until("shorter +what the commands above printed is not sent any more"), t.screen())
+    Model.replies[:] = ["Yes."]
+    t.type("Do you know it still?")
+    t.key("Enter", wait=0)
+    ok("the model is told what is missing", t.until("Yes\\.") and not any("399" in str(m.get("content")) for m in Model.bodies[-1]["messages"]) and any("from Skein: 400 lines" in str(m.get("content")) for m in Model.bodies[-1]["messages"]), Model.bodies[-1])
+    ok("and he still has all of it", "399" in h.run("show", "-j", "rename-nine")[1])
     # Broken off in the middle of it.
     Model.replies[:] = [{"command": "echo 1 > half"}, {"command": "sleep 60"}, "Never."]
     t.type("Make half of it")
@@ -919,7 +934,7 @@ def choosing(url):
     Model.replies[:] = ["With pleasure.", "Again."]
     t.key("Enter", wait=0)
     ok("sent as chosen, once", t.until("With pleasure.") and Model.asked == n + 2 and Model.bodies[-1]["provider"]["only"] == ["acme"] and Model.bodies[-1]["reasoning"]["effort"] == "high", Model.bodies[-1])
-    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until(r"1 request at\s+unknown cost") and t.until("context 82%") and "Skein leaves nothing out" in t.flat(), t.screen())
+    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until(r"1 request at\s+unknown cost") and t.until("context 82%") and "When the context is full, requests fail. /shorten makes room" in t.flat(), t.screen())
     t.type("More")
     ok("and who has seen it is not named again", new not in t.flat().split("% More")[1], t.screen())
     t.key("C-u")

@@ -222,8 +222,8 @@ fn every_command_explains_itself_and_does_nothing_else() {
     let home = Home::new("http://127.0.0.1:9/v1");
     let all = text(&home.skein(&["-h"]).stdout);
     for word in [
-        "ask", "cost", "effort", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "show",
-        "stop",
+        "ask", "cost", "effort", "fork", "list", "model", "name", "put-away", "reply", "retry", "search", "shorten",
+        "show", "stop",
     ] {
         for help in ["-h", "--help"] {
             let o = home.skein(&[word, help]);
@@ -793,14 +793,14 @@ fn a_price_names_a_day_and_belongs_to_a_paid_route() {
 }
 
 #[test]
-fn a_full_context_is_announced_and_never_shortened() {
+fn a_full_context_is_announced_and_not_shortened_unasked() {
     let (url, seen) = serve(vec![says("ok")]);
     let home = Home::new(&url);
     two_routes(&home, &url, "2026-12-24");
     let ask = |args: &[&str]| text(&home.skein(args).stderr);
     // 205 of 250, as the provider counted it.
     let err = ask(&["ask", "-n", "x", "-m", "dear", "hi"]);
-    let warning = "Skein leaves nothing out: when it is full, requests fail.";
+    let warning = "When the context is full, requests fail. skein shorten makes room";
     assert!(err.contains("context 82% full: 205 of 250 tokens") && err.matches(warning).count() == 1, "{err}");
     // The words of the role are sent too, and belong to the first guess.
     home.write("roles/look.json", &json!({"routes": ["mock", "dear"], "system_prompt": "b".repeat(960)}));

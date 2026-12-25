@@ -102,6 +102,7 @@ const COMMANDS: &[Command] = &[
     Command { name: "role", usage: "[-j]", options: &["-j"], takes: &[], spare: 0, run: setup::roles },
     Command { name: "rm", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::rm },
     Command { name: "search", usage: "string", options: &[], takes: &["a string"], spare: 0, run: desk::search },
+    Command { name: "shorten", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::shorten },
     Command {
         name: "show",
         usage: "[-fjl] thread",

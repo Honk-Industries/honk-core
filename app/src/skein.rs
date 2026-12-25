@@ -19,7 +19,7 @@ use std::time::Duration;
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
     "ask", "show", "list", "search", "stop", "retry", "model", "role", "effort", "cost", "diff", "undo", "refs",
-    "copy", "name", "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
+    "shorten", "copy", "name", "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -649,6 +649,7 @@ impl World for Skein {
                 };
             }
             Act::Undo { who } => (self.tell(&["undo", who], "").map(|_| who.clone()), who),
+            Act::Shorten { who } => (self.tell(&["shorten", who], "").map(|_| who.clone()), who),
             Act::Stop { who } => (ask(&self.program, &["stop", who]).map(|_| who.clone()), who),
             _ => return Ok(Did { at: now(), id: String::new(), act }),
         };
@@ -786,7 +787,11 @@ impl World for Skein {
         let who = match act {
             Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
             Act::PutAway { .. } | Act::Remove { .. } | Act::Role { .. } | Act::Fork { .. } => return None,
-            Act::Undo { who } | Act::Route { who, .. } | Act::Effort { who, .. } | Act::Name { who, .. } => {
+            Act::Undo { who }
+            | Act::Shorten { who }
+            | Act::Route { who, .. }
+            | Act::Effort { who, .. }
+            | Act::Name { who, .. } => {
                 let busy = self.fact(who).is_some_and(|f| f.state == "working");
                 return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
             }

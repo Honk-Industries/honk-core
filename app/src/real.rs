@@ -68,7 +68,7 @@ pub fn context(v: &Value) -> Result<Context, String> {
         Some(Value::Null) => None,
         _ => Some(number(v, "context_measured")?),
     };
-    Ok(Context { measured, estimated: number(v, "context_estimated")? })
+    Ok(Context { measured, estimated: number(v, "context_estimated")?, ..Context::default() })
 }
 
 fn cost(v: &Value) -> Result<Cost, String> {
@@ -266,6 +266,10 @@ impl Story {
                     self.put(Ev::Lost(format!("{doubt}. So /undo will not touch it.")));
                 }
             }
+            "shortened" => {
+                let now = "what the commands above printed is not sent any more. The model can read files again.";
+                self.put(Ev::Moved { what: "shorter", now: now.into(), reach: self.reach.clone() });
+            }
             "undone" => {
                 let files = v["files"].as_array().ok_or("`skein` did not say what was undone")?;
                 let files: Vec<String> = files.iter().filter_map(Value::as_str).map(|f| self.below(f)).collect();
@@ -293,10 +297,14 @@ impl Story {
                 self.put(Ev::Lost(format!("{what}, and nothing is recorded about how it ended.")));
             }
             "failed" => {
-                // It begins inside a sentence for the shell, and stands alone here.
+                // It begins inside a sentence for the shell, and stands alone here. An address or a
+                // file stays as it is written.
                 let why = text(v, "why")?;
-                let why = why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect();
-                self.failed = Some(why);
+                let first = why.split(' ').next().unwrap_or_default().trim_end_matches([',', ':', ';']);
+                let is_word = first.chars().all(|c| c.is_alphabetic() || c == '\'');
+                let n = usize::from(is_word);
+                self.failed =
+                    Some(why.chars().take(n).flat_map(char::to_uppercase).chain(why.chars().skip(n)).collect());
             }
             "stopped" => {
                 // What he did himself is no failure, and is said once.

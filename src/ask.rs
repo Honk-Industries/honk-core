@@ -33,7 +33,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// An error, the exit code that goes with it, and a command that helps.
 #[derive(Debug)]
@@ -507,7 +507,7 @@ impl Listener for Window {
 
 /// The command that goes on with a thread as it stands, if one does without words of his.
 pub fn way_on(place: &Place, t: &Thread, tail: &Result<Tail, String>) -> Option<String> {
-    let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_)));
+    let last = t.records.iter().rev().find(|r| !matches!(r, Record::Terms(_) | Record::Shortened {}));
     let at_the_line = matches!(last, Some(Record::End { why: Why::Limit, detail }) if detail.contains("stop line"));
     if !matches!(tail, Ok(Tail::Clean | Tail::Torn { .. }))
         || (t.next() == Next::Wait && notes::waiting(&place.dir, Some(t)).is_empty())
@@ -649,9 +649,19 @@ pub fn ask(g: &Given) -> Result<i32, Fail> {
 pub fn reply(g: &Given) -> Result<i32, Fail> {
     let mut order = Order { thread: Some(g.operands[0].clone()), ..order(g)? };
     words(g, &g.operands[1], &mut order)?;
-    match say_midway(&order, g.has("--later"))? {
-        Some(code) => Ok(code),
-        None => begin(&order),
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(code) = say_midway(&order, g.has("--later"))? {
+            return Ok(code);
+        }
+        match begin(&order) {
+            // Work that ends holds the thread a moment longer than it reads notes. Nothing was
+            // recorded or sent then, so it can be asked again.
+            Err(f) if f.error == journal::OTHER_WRITER && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            done => return done,
+        }
     }
 }
 

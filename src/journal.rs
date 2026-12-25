@@ -97,6 +97,8 @@ pub enum Record {
         asked: String,
         commands: Vec<String>,
     },
+    /// He made room: what the commands before this printed is not sent any more. It stays on record.
+    Shortened {},
     /// The work ended without an answer, and Skein was still there to say why.
     End {
         why: Why,
@@ -279,7 +281,7 @@ impl Thread {
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
             Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
-            Record::Changed { .. } | Record::Undone { .. } => {}
+            Record::Changed { .. } | Record::Undone { .. } | Record::Shortened {} => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -438,18 +440,34 @@ fn tool_intent<'a>(after: &'a [Record], call_id: &str) -> Option<&'a str> {
     })
 }
 
-fn tool_answer(after: &[Record], call_id: &str) -> String {
+/// What a call is answered with, and where in `after` that is on record.
+fn tool_answer(after: &[Record], call_id: &str) -> (Option<usize>, String) {
     let Some(intent) = tool_intent(after, call_id) else {
-        return json!({"error": "not_run: the run stopped before this call"}).to_string();
+        return (None, json!({"error": "not_run: the run stopped before this call"}).to_string());
     };
-    answers(after)
-        .find_map(|r| match r {
-            Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => Some(t.content.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| {
-            json!({"error": "outcome_unknown: the run stopped during this call; it was not repeated"}).to_string()
-        })
+    let result = answers(after).enumerate().find_map(|(at, r)| match r {
+        Record::Receipt { id, outcome: Outcome::Tool(t), .. } if id == intent => Some((Some(at), t.content.clone())),
+        _ => None,
+    });
+    result.unwrap_or_else(|| {
+        let unknown = "outcome_unknown: the run stopped during this call; it was not repeated";
+        (None, json!({"error": unknown}).to_string())
+    })
+}
+
+/// A result without what the command printed, or nothing if that would save little. How it ended stays.
+pub fn shortened(content: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(content).ok()?;
+    let output = v["output"].as_str().filter(|o| o.len() > 300)?;
+    let more = v["omitted_bytes"].as_u64().map_or(String::new(), |n| format!(", and {n} bytes you never saw"));
+    v["output"] = json!(format!(
+        "[from Skein: {} lines, {} bytes{more}. The user has left them out to make room. Read again what you need]",
+        output.lines().count(),
+        output.len()
+    ));
+    // It counted what was missing in the middle of that.
+    v.as_object_mut()?.remove("omitted_bytes");
+    Some(v.to_string())
 }
 
 /// One step of the conversation as the model sees it, in no particular wire format.
@@ -460,8 +478,13 @@ pub enum Turn<'a> {
     Answer(&'a ToolCall, String),
 }
 
+fn last_shortened(records: &[Record]) -> Option<usize> {
+    records.iter().rposition(|r| matches!(r, Record::Shortened {}))
+}
+
 fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let mut out = Vec::new();
+    let short = last_shortened(records).unwrap_or(0);
     for (i, r) in records.iter().enumerate() {
         match r {
             Record::Say { text, piped, .. } => out.push(Turn::User(match piped {
@@ -482,7 +505,11 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 });
                 out.push(Turn::Reply(m, asked));
                 let answers = m.tool_calls.iter();
-                out.extend(answers.map(|c| Turn::Answer(c, tool_answer(&records[i + 1..], &c.id))));
+                out.extend(answers.map(|c| {
+                    let (at, whole) = tool_answer(&records[i + 1..], &c.id);
+                    let is_out = at.is_some_and(|at| i + 1 + at < short);
+                    Turn::Answer(c, if is_out { shortened(&whole).unwrap_or(whole) } else { whole })
+                }));
             }
             _ => {}
         }
@@ -501,14 +528,17 @@ pub(crate) fn last_results(records: &[Record]) -> Vec<(String, String)> {
 
 /// The history as chat messages. The same records always give the same bytes.
 ///
-/// Reasoning goes back to its model. Claude ties its own to the prompt and the tools, and refuses it
-/// once they are different. It also takes no gaps, so all from before such a change stays out.
+/// Reasoning goes back to its model. Claude ties its own to all that was sent before it, and refuses
+/// it once the prompt, the tools or an output are different. It also takes no gaps, so all from before
+/// such a change stays out.
 pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<ChatMessage> {
     let turns = turns(records);
     let of_model = |r: &ModelRequest| r.params["model"] == params["model"];
     let fits = |r: &ModelRequest| r.system.as_deref() == system && r.params["tools"] == params["tools"];
     let bound = params["model"].as_str().is_some_and(|m| m.contains("claude"));
     let changed = turns.iter().rposition(|t| matches!(t, Turn::Reply(_, Some(r)) if bound && of_model(r) && !fits(r)));
+    let short = last_shortened(records).filter(|_| bound).and_then(|s| self::turns(&records[..s]).len().checked_sub(1));
+    let changed = changed.max(short);
     let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
     let turns = turns.into_iter().enumerate().map(|(i, turn)| match turn {
         Turn::User(text) => ChatMessage::text("user", text.into_owned()),
@@ -625,7 +655,7 @@ pub fn in_use(dir: &Path) -> Result<bool, String> {
 /// A thread that went on elsewhere. Only a fork of it goes on.
 pub const COPY: &str = "this is a copy of the thread, or an old state of it";
 
-pub(crate) const OTHER_WRITER: &str = "writer_locked: another process is using this thread";
+pub const OTHER_WRITER: &str = "writer_locked: another process is using this thread";
 
 fn lock(dir: &Path) -> Result<ExclusiveLock, String> {
     ExclusiveLock::try_acquire(&dir.join(LOCK))

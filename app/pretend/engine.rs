@@ -171,6 +171,7 @@ fn encode(d: &Did) -> String {
         Act::PutAway { who } => json!({"do": "put-away", "who": who}),
         Act::Remove { who } => json!({"do": "rm", "who": who}),
         Act::Undo { who } => json!({"do": "undo", "who": who}),
+        Act::Shorten { who } => json!({"do": "shorten", "who": who}),
     };
     v["at"] = json!(d.at);
     v["id"] = json!(d.id);
@@ -197,6 +198,7 @@ fn decode(line: &str) -> Option<Did> {
         "put-away" => Act::PutAway { who: s("who")? },
         "rm" => Act::Remove { who: s("who")? },
         "undo" => Act::Undo { who: s("who")? },
+        "shorten" => Act::Shorten { who: s("who")? },
         _ => return None,
     };
     Some(Did { at: v["at"].as_u64()?, id: s("id")?, act })

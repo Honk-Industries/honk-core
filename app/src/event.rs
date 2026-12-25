@@ -103,7 +103,7 @@ pub enum Ev {
     },
     /// From here on another model answers.
     Route(String),
-    /// From here on it is about another folder, or may do other things there. `what` changed, and how
+    /// From here on it is about another folder, may do other things there, or sends less. `what` changed, and how
     /// it is `now`.
     Moved {
         what: &'static str,
@@ -215,6 +215,10 @@ pub enum Act {
         level: String,
     },
     Stop {
+        who: String,
+    },
+    /// Send no more of what its commands printed.
+    Shorten {
         who: String,
     },
     /// Bring back the files that its last work changed.

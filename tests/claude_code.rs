@@ -155,6 +155,7 @@ fn kind(r: &Record) -> char {
         Record::Receipt { .. } => 't',
         Record::Changed { .. } => 'c',
         Record::Undone { .. } => 'u',
+        Record::Shortened {} => 'k',
         Record::End { .. } => 'e',
     }
 }
@@ -265,7 +266,7 @@ fn a_reply_that_is_not_whole_is_no_answer() {
         (json!({"line": "{\"type\":\"stream_event\"}"}), "ended without a reply", ReplyStatus::NoReply),
         (
             json!({"text": "Hi.", "model": "claude-other"}),
-            "claude-other answered, and the route asks for claude-mock",
+            "the answer came from claude-other, and the route asks for claude-mock",
             ReplyStatus::Failed,
         ),
         (json!({"text": "Hi", "stop": "max_tokens"}), "cut short: max_tokens", ReplyStatus::Failed),

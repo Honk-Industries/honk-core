@@ -225,6 +225,7 @@ impl Do {
                 Act::Answer { pick: Some(_), .. }
                     | Act::Stop { .. }
                     | Act::Undo { .. }
+                    | Act::Shorten { .. }
                     | Act::PutAway { .. }
                     | Act::Remove { .. }
                     | Act::Fork { .. }
@@ -1529,6 +1530,16 @@ impl App {
                 (
                     Do::Act(Act::Undo { who: a.who.clone() }),
                     format!("Enter takes back the last change in {}. /diff shows it first", a.name),
+                )
+            }
+            "shorten" => {
+                let a = which!();
+                if self.m.is_busy(&a.who) {
+                    return (Do::Nothing, format!("{} is at work. Stop it first.", a.name));
+                }
+                (
+                    Do::Act(Act::Shorten { who: a.who.clone() }),
+                    format!("Enter sends {} on without what its commands printed. You still see it", a.name),
                 )
             }
             "name" => match here.filter(|a| !a.is_worker()) {

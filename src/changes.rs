@@ -302,7 +302,9 @@ impl Before {
     fn renew(&mut self) -> Result<(), String> {
         let mut disk = Disk::new(&self.list.folders);
         let (files, ignored) = self.files(&mut disk)?;
-        let mut news = self.list.ignored != ignored;
+        // Also if there is nothing yet, or after a kill nobody could tell what is new.
+        let file = self.thread.join(COPIES).join(LIST);
+        let mut news = self.list.ignored != ignored || !file.exists();
         self.list.ignored = ignored;
         for path in files {
             // What cannot be looked at now is as good as not known.
@@ -310,7 +312,6 @@ impl Before {
         }
         if news {
             let list = serde_json::to_vec(&self.list).map_err(|e| e.to_string())?;
-            let file = self.thread.join(COPIES).join(LIST);
             let new = file.with_extension("new");
             fs::write(&new, list).and_then(|()| fs::rename(&new, &file)).map_err(|e| format!("{LIST}: {e}"))?;
         }

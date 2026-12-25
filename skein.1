@@ -76,6 +76,9 @@
 .Cm search
 .Ar string
 .Nm
+.Cm shorten
+.Ar thread
+.Nm
 .Cm show
 .Op Fl fjl
 .Ar thread
@@ -228,6 +231,13 @@ A fork of the thread has a copy of its text, which stays.
 Print the lines of all threads that contain
 .Ar string ,
 in upper or lower case.
+.It Cm shorten
+Make room when the context of a thread is nearly full: from now on, what its
+commands have printed so far is not sent to the model any more.
+It is told so, and can read files again.
+The thread itself keeps all of it, and
+.Cm show
+still prints it.
 .It Cm show
 Print a thread and what the provider charged, or
 .Sq unknown .

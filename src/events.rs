@@ -144,6 +144,8 @@ pub enum Event<'a> {
         asked: &'a str,
         commands: &'a [String],
     },
+    /// What the commands before this printed is not sent any more.
+    Shortened,
     /// The ChatGPT sign-in was renewed.
     Renewed,
     /// It was started, and nothing is recorded about how it ended. `cost` is for requests.
@@ -382,6 +384,7 @@ impl Teller {
                 let files = files.iter().map(ChangedFile::of).collect();
                 out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored, lost });
             }
+            Record::Shortened {} => out.push(Event::Shortened),
             Record::Undone { files, asked, commands } => out.push(Event::Undone { files, asked, commands }),
             Record::Receipt { id, duration_ms, outcome } => {
                 self.open.retain(|o| o.0 != *id);

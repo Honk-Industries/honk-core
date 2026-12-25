@@ -143,7 +143,7 @@ impl Voice {
     pub fn holds(&mut self, context: Context) {
         self.context = Some(context);
         if context.is_nearly_full(self.limit) && !std::mem::replace(&mut self.warned, true) {
-            note(&format!("  {}. {NEARLY}", context.words(self.limit)));
+            note(&format!("  {}. {NEARLY}. skein shorten makes room", context.words(self.limit)));
         }
     }
 
@@ -210,7 +210,11 @@ impl Voice {
                     note(&format!("  {}", one_line(d)));
                 }
                 self.differs.clone_from(differs);
-                self.holds(Context { measured: *context_measured, estimated: *context_estimated });
+                self.holds(Context {
+                    measured: *context_measured,
+                    estimated: *context_estimated,
+                    ..Context::default()
+                });
                 self.requests += 1;
                 self.input.add(*tokens_in);
                 self.cached.add(*tokens_cached);
@@ -235,7 +239,7 @@ impl Voice {
                     note(&format!("  {}", one_line(doubt)));
                 }
             }
-            Event::Undone { .. } => {}
+            Event::Undone { .. } | Event::Shortened => {}
             Event::Renewed => note("  ChatGPT sign-in renewed"),
             Event::Finished => self.settle(),
             Event::Failed { .. } | Event::Stopped { .. } => self.broke(),

@@ -234,7 +234,7 @@ fn call_model(
             if !got.is_some_and(|g| g.eq_ignore_ascii_case(want)) {
                 reply.status = ReplyStatus::Failed;
                 reply.error = Some(format!(
-                    "provider_escape: {} answered, and the route accepts only {want}",
+                    "provider_escape: the answer came from {}, and the route accepts only {want}",
                     got.unwrap_or("a provider without a name")
                 ));
             }
@@ -245,7 +245,7 @@ fn call_model(
         {
             reply.status = ReplyStatus::Failed;
             reply.error = Some(format!(
-                "model_mismatch: {} answered, and the route asks for {want}",
+                "model_mismatch: the answer came from {}, and the route asks for {want}",
                 reply.response_model.as_deref().unwrap_or("a model without a name")
             ));
         }

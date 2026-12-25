@@ -865,3 +865,102 @@ fn an_effort_he_pinned_stays_pinned_in_a_copy_with_another_model() {
     assert!(code == 0 && err.contains("role edit does not have near: the copy goes on with far"), "{err}");
     assert!(home.skein(&["effort", "x-2"]).1.contains("* high  pinned"));
 }
+
+#[test]
+fn making_room_leaves_out_what_was_printed_and_nothing_else() {
+    let (url, seen) = serve(vec![
+        runs("seq 1 400; echo x > a.txt; exit 3"),
+        says("counted"),
+        says("and now"),
+        runs("seq 1 400"),
+        says("again"),
+    ]);
+    let home = Home::new(&url);
+    assert_eq!(home.skein(&["ask", "-r", "edit", "-n", "x", "count"]).0, 0);
+    let before = home.skein(&["show", "-j", "x"]).1;
+    let (code, out, err) = home.skein(&["shorten", "x"]);
+    assert!(code == 0 && out.starts_with("context about "), "{out} {err}");
+    // On record it is all there, and it can still be undone.
+    let after = home.skein(&["show", "-j", "x"]).1;
+    let old: Vec<&str> = before.lines().collect();
+    assert_eq!(after.lines().take(old.len() - 1).collect::<Vec<_>>(), old[..old.len() - 1]);
+    let (code, _, err) = home.skein(&["reply", "x", "go on"]);
+    assert_eq!(code, 0, "{err}");
+    let body = seen.lock().unwrap().last().unwrap().clone();
+    assert!(!body.contains("399") && body.contains("from Skein: 400 lines"), "{body}");
+    assert!(
+        body.contains("exit_code\\\":3") && body.contains("counted"),
+        "how it ended and what was said stay: {body}"
+    );
+    // There is nothing left to leave out, and what comes later is sent whole.
+    let (code, _, err) = home.skein(&["shorten", "x"]);
+    assert!(code == 1 && err.contains("begin a new thread"), "{err}");
+    assert_eq!(home.skein(&["reply", "x", "count again"]).0, 0);
+    let body = seen.lock().unwrap().last().unwrap().clone();
+    assert!(body.contains("399") && body.contains("from Skein: 400 lines"), "{body}");
+    assert_eq!((home.skein(&["undo", "x"]).0, home.read("a.txt")), (0, "gone".into()));
+}
+
+#[test]
+fn only_what_was_printed_before_is_left_out_and_claude_gets_no_reasoning_about_it() {
+    let think = |mut reply: Value, text: &str| {
+        reply["model"] = json!("claude");
+        reply["choices"][0]["message"]["reasoning_details"] = json!([{"type": "reasoning.text", "text": text}]);
+        reply
+    };
+    let mut two = runs("seq 1 400; echo x > there; sleep 30");
+    let mut second = runs("seq 1000 1300")["choices"][0]["message"]["tool_calls"][0].clone();
+    second["id"] = json!("d");
+    two["choices"][0]["message"]["tool_calls"].as_array_mut().unwrap().push(second);
+    let (url, seen) = serve(vec![think(two, "early"), think(says("done"), "late"), think(says("more"), "last")]);
+    let home = Home::new(&url);
+    let route = json!({"base_url": url, "model": "claude", "billing": "local"}).to_string();
+    fs::write(home.0.join(".config/skein/routes/mock.json"), route).unwrap();
+    let mut work = home.command(&["ask", "-r", "edit", "-n", "x", "go"]);
+    let mut work = work.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let began = Instant::now();
+    while home.read("there") != "x\n" {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(home.skein(&["stop", "x"]).0, 0);
+    let _ = work.wait();
+    let (code, _, err) = home.skein(&["shorten", "x"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = home.skein(&["retry", "x"]);
+    assert_eq!(code, 0, "{err}");
+    let body = seen.lock().unwrap().last().unwrap().clone();
+    assert!(body.contains("from Skein: 400 lines") && !body.contains("399"), "{body}");
+    assert!(body.contains("1299"), "the second ran only now: {body}");
+    assert!(!body.contains("early"), "{body}");
+    assert_eq!(home.skein(&["reply", "x", "go on"]).0, 0);
+    let body = seen.lock().unwrap().last().unwrap().clone();
+    assert!(body.contains("late") && !body.contains("early"), "{body}");
+}
+
+#[test]
+fn after_a_kill_the_first_files_of_an_empty_folder_are_told() {
+    let (url, _) = serve(vec![runs("echo x > first.txt; sleep 30"), says("never")]);
+    let home = Home::new(&url);
+    let mut work = home.command(&["ask", "-r", "edit", "-n", "x", "go"]);
+    let mut work = work.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let began = Instant::now();
+    while home.read("first.txt") != "x\n" {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(20));
+    }
+    let live = home.0.join(".local/state/skein/threads/edit/x/live");
+    let worker = skein::durability::holder(&live).unwrap().unwrap();
+    assert_eq!(unsafe { libc::kill(worker, libc::SIGKILL) }, 0);
+    let _ = work.wait();
+    let began = Instant::now();
+    loop {
+        let (code, out, err) = home.skein(&["diff", "x"]);
+        if code == 0 {
+            assert!(out.contains("+++ b/first.txt") && err.contains("Skein was killed"), "{out} {err}");
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(5), "{err}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}

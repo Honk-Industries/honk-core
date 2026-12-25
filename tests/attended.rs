@@ -1461,3 +1461,21 @@ fn a_later_question_that_is_stopped_ends_once() {
     assert_eq!((&s["detail"], &s["waiting"][0]["text"]), (&json!("you stopped it"), &json!("and then?")));
     assert_eq!(h.records(&name).iter().filter(|r| matches!(r, Record::End { .. })).count(), 1);
 }
+
+#[test]
+fn what_is_said_at_the_moment_the_work_ends_is_not_refused() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "hello"]);
+    h.until(&name, "finished");
+    // Work that ends looks once more whether something waits, and reads no notes any more.
+    let held = skein::follow::attend_briefly(&h.thread(&name)).unwrap();
+    let ends = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(400));
+        drop(held);
+    });
+    let o = h.skein("one", &["reply", &name, "and then?"]);
+    ends.join().unwrap();
+    assert!(o.status.success(), "{o:?}");
+    assert_eq!(asked(&m).last().unwrap(), &["hello", "and then?"]);
+}

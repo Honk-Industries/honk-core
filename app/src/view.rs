@@ -1628,8 +1628,8 @@ pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<
     if let Some((c, limit)) = a.context.filter(|(c, limit)| c.is_nearly_full(*limit)) {
         // Rather this than all of the names.
         let what = match seam {
-            true => format!("! {}.", crate::context::NEARLY),
-            false => format!("! context {}: when it is full, requests fail.", c.brief(limit)),
+            true => format!("! {}. /shorten makes room.", crate::context::NEARLY),
+            false => format!("! context {}: when it is full, requests fail. /shorten makes room.", c.brief(limit)),
         };
         out.splice(0..0, wrap_row(&vec![p(S::Need, what)], w));
     }
