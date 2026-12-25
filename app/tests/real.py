@@ -113,7 +113,8 @@ def main():
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
 
     t = Window(h, desk=False)
-    ok("it begins with the question what to do", "What shall we do?" in t.screen(), t.screen())
+    # The first start of a new build can take the system a moment.
+    ok("it begins with the question what to do", t.until(r"What shall we do\?"), t.screen())
     t.type("/list")
     t.key("Enter", wait=0.3)
     ok("an empty desk says so, and where assignments come from", "A clear desk." in t.screen() and "skein ask" in t.screen(), t.screen())

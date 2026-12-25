@@ -660,6 +660,56 @@ def typing():
     t.close()
 
 
+def hints():
+    t = T(100, 34, "open mock-flake")
+    for typed, meant in (("/modle", "/model"), ("/serach the lock", "/search"), ("/lsit", "/list")):
+        t.type(typed)
+        ok(f"{typed}: it says what may have been meant", f"Did you mean {meant}?" in t.screen(), t.screen())
+        t.key("Enter")
+        ok("and Enter does not do it", f"% {typed}" in t.screen() and f"Did you mean {meant}?" in t.screen(), t.screen())
+        t.key("C-u")
+    for typed in ("/zebra", "/cist", "/x"):
+        t.type(typed)
+        ok(f"{typed}: nothing is close, or two are, and it does not guess", "no such command. /help lists them." in t.screen(), t.screen())
+        t.key("C-u")
+    ok("where there is room, every hint stands", all(x in t.screen() for x in ("← list", "→ step in", "needs you", "? help")), t.screen())
+    below = lambda: t.screen().split("% Say something to")[1].split("\n")[1:]
+    said = " ".join(" ".join(below()[1:]).split())
+    for w in (60, 44):
+        t.size(w, 34)
+        rows = below()
+        ok(f"{w} columns: the hints take one row, and who needs you stays", "needs you" in rows[0] and "needs you" not in rows[1] and "? help" not in rows[1], t.screen())
+        ok(f"{w} columns: the model, who pays and the cost are whole", " ".join(" ".join(rows[1:]).split()) == said, (rows, said))
+    t.size(100, 34)
+    t.type("?")
+    t.key("Enter")
+    s = t.screen()
+    here = s.split("Everything else")[0]
+    ok("help begins with what matters in a finished thread", "Here" in s and "/copy" in here and "/put-away" in here and "/stop" not in here, s)
+    t.key("End")
+    ok("and the rest is below, each once", "/stop" in t.screen() and "/copy" not in t.screen(), t.screen())
+    t.close()
+    t = T(100, 34, "desk")
+    t.type("?")
+    t.key("Enter")
+    here = t.screen().split("Everything else")[0]
+    ok("on the list it begins with other things", "/put-away" in here and "/copy" not in here, t.screen())
+    t.close()
+
+
+def still():
+    t = T(90, 28, "desk")
+    time.sleep(4)
+    before, wrote = t.screen(), t.dir + "/wrote"
+    t.tmux("pipe-pane", "-t", "t", f"cat > {wrote}")
+    time.sleep(5)
+    t.tmux("pipe-pane", "-t", "t")
+    ok("what does not show on the list draws nothing", t.screen() == before and os.path.getsize(wrote) == 0, open(wrote, "rb").read()[:300])
+    t.key("Up")
+    ok("and a key still does", t.screen() != before, t.screen())
+    t.close()
+
+
 def sizes():
     t = T(100, 30, "open mock-flake")
     before = body(t.history())
@@ -845,7 +895,7 @@ if __name__ == "__main__":
     files()
     # Each has terminals of its own, and mostly waits.
     with ThreadPoolExecutor(4) as pool:
-        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, swarm)]:
+        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, hints, still, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, swarm)]:
             done.result()
     real(sys.argv[1:])
     shutil.rmtree(FILES)

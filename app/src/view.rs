@@ -1451,12 +1451,14 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
 }
 
 /// `steers`: whether words reach work that is under way, and whether work can ask back.
-pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
+/// `here`: the keys and commands that matter where he came from. They stand first.
+pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Page {
     let w = w.min(PROSE);
     let mut page = Page::new();
     let first = "Typing is always talking. The line under it says what Enter will do.";
     let mut rows = wrap_row(&vec![p(S::Bold, first)], w);
     rows.push(Row::new());
+    let (mut near, mut rest) = (Vec::new(), Vec::new());
     // What is said of a key, and what is left of it where work under way cannot be steered.
     for (k, t, without) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
@@ -1477,18 +1479,30 @@ pub fn help(verbs: &[&crate::Verb], steers: bool, w: usize) -> Page {
     ] {
         let t = if steers || without == "=" { t } else { without };
         if !t.is_empty() {
-            rows.extend(labelled(k, t, S::Plain, w));
+            if here.contains(&k) { &mut near } else { &mut rest }.extend(labelled(k, t, S::Plain, w));
         }
     }
+    rest.push(Row::new());
+    for v in verbs {
+        if here.contains(&v.name) { &mut near } else { &mut rest }.extend(labelled(
+            &format!("/{} {}", v.name, v.args),
+            v.does,
+            S::Plain,
+            w,
+        ));
+    }
+    if !near.is_empty() {
+        rows.push(vec![p(S::Bold, "Here")]);
+        rows.append(&mut near);
+        rows.push(Row::new());
+        rows.push(vec![p(S::Bold, "Everything else")]);
+    }
+    rows.append(&mut rest);
     rows.push(Row::new());
     rows.push(vec![p(
         S::Dim,
         "ask, show, list, search, stop, retry, model, effort, cost, name and put-away are in the shell too. See skein(1).",
     )]);
-    rows.push(Row::new());
-    for v in verbs {
-        rows.extend(labelled(&format!("/{} {}", v.name, v.args), v.does, S::Plain, w));
-    }
     rows.push(Row::new());
     rows.push(vec![p(S::Bold, "Marks")]);
     let marks: Vec<String> = [

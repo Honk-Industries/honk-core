@@ -386,6 +386,11 @@ impl Term {
         self.enter_alt();
         let new: Vec<String> =
             (0..self.h).map(|i| rows.get(i).map_or(String::new(), |r| self.look.paint(&fit(r, self.w)))).collect();
+        // Something happened, and none of it shows here.
+        if self.shown == new && self.cursor == cursor {
+            self.flush();
+            return;
+        }
         self.out += "\x1b[?2026h\x1b[?25l";
         for (i, line) in new.iter().enumerate() {
             if self.shown.get(i) != Some(line) {
@@ -393,6 +398,7 @@ impl Term {
             }
         }
         self.shown = new;
+        self.cursor = cursor;
         self.out += &format!("\x1b[{};{}H\x1b[?25h\x1b[?2026l", cursor.0 + 1, cursor.1 + 1);
         self.flush();
     }

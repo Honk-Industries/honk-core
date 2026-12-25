@@ -785,7 +785,7 @@ impl App {
             Place::Costs => view::costs(&self.costs, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Report => view::report(&self.m, self.since, w),
-            Place::Help => view::help(&self.verbs(), self.world.knows("later"), w),
+            Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("later"), w),
         })
     }
 
@@ -804,6 +804,28 @@ impl App {
         let Place::Code(_, path) = self.place() else { return None };
         let (from, to) = self.marked()?;
         Some(if from == to { format!("{path}:{from}") } else { format!("{path}:{from}-{to}") })
+    }
+
+    /// The keys and commands that matter where he asked for help, by the names the help gives them.
+    fn useful(&self) -> Vec<&'static str> {
+        let Some(from) = self.stack.iter().rev().nth(1).map(|s| &s.place) else { return Vec::new() };
+        match from {
+            Place::Start => vec!["Enter", "← →", "Ctrl-F", "list", "model", "effort"],
+            Place::Desk => vec!["Enter", "← →", "↑ ↓", "Ctrl-F", "Ctrl-L", "put-away"],
+            Place::Talk(w) | Place::Worker(w) => {
+                let Some(a) = self.m.get(w) else { return Vec::new() };
+                if a.busy() || a.ask.is_some() {
+                    return vec!["Enter", "Tab", "← →", "Ctrl-O", "Ctrl-C", "stop", "later", "unsend"];
+                }
+                let mut out =
+                    vec!["Enter", "← →", "Ctrl-T", "Ctrl-O", "show", "model", "effort", "refs", "copy", "name"];
+                out.push(if a.state == State::Finished { "put-away" } else { "retry" });
+                out
+            }
+            Place::Code(..) => vec!["Enter", "Tab", "│ ┊", "← →", "↑ ↓", "Ctrl-F"],
+            Place::Turns(_) | Place::Lines(..) | Place::Workers(_) => vec!["Enter", "← →", "↑ ↓", "Ctrl-F"],
+            _ => vec!["← →", "↑ ↓", "Space", "Ctrl-F"],
+        }
     }
 
     fn draft_key(&self) -> String {
@@ -966,39 +988,42 @@ impl App {
         )
     }
 
-    /// The keys worth knowing right here, and no others.
+    /// What Enter does, who needs him, and the keys worth knowing right here. Where they do not
+    /// all fit in one row, the keys go, the least needed first.
     fn legend(&self, first: &str) -> String {
-        let mut t = Vec::new();
+        const STAYS: u8 = 0;
+        const HELP: u8 = 1;
+        const BACK: u8 = 2;
+        const INTO: u8 = 3;
+        const MORE: u8 = 4;
+        let mut t: Vec<(u8, String)> = Vec::new();
         if !first.is_empty() {
-            t.push(first.to_string());
+            t.push((STAYS, first.to_string()));
         }
         if self.stack.len() > 1 {
-            t.push(if self.stack.len() == 2 { "← list".into() } else { "← back".to_string() });
+            t.push((BACK, if self.stack.len() == 2 { "← list".into() } else { "← back".to_string() }));
         }
         match self.place() {
-            Place::Talk(w) if !self.m.workers(w).is_empty() => t.push("→ workers".into()),
+            Place::Talk(w) if !self.m.workers(w).is_empty() => t.push((INTO, "→ workers".into())),
             Place::Talk(w) => {
                 if let Some(a) = self.m.get(w).filter(|a| !a.busy()) {
                     if a.entries.len() > 2 {
-                        t.push("→ step in".into());
+                        t.push((INTO, "→ step in".into()));
                     }
                     if a.turns().len() > 4 {
-                        t.push("Ctrl-T turns".into());
+                        t.push((MORE, "Ctrl-T turns".into()));
                     }
                 }
             }
-            Place::Saw(_, path, ..) if code::read(path).is_some() => t.push("→ the file as it is now".into()),
+            Place::Saw(_, path, ..) if code::read(path).is_some() => t.push((INTO, "→ the file as it is now".into())),
             Place::Code(w, path) => {
                 if let (Some(a), Some((n, _))) = (self.m.get(w), self.marked()) {
                     if !view::about_line(a, path, n).is_empty() {
-                        t.push("→ where this came up".into());
+                        t.push((INTO, "→ where this came up".into()));
                     }
                 }
-                t.push(if self.stack.last().is_some_and(|s| s.mark.is_some()) {
-                    "Tab unmarks".into()
-                } else {
-                    "Tab marks from here".into()
-                });
+                let marks = self.stack.last().is_some_and(|s| s.mark.is_some());
+                t.push((MORE, if marks { "Tab unmarks".into() } else { "Tab marks from here".into() }));
             }
             _ => {}
         }
@@ -1006,19 +1031,24 @@ impl App {
             let asks = self.asks_from_here();
             if let Some(next) = asks.first() {
                 let name = next.rsplit('/').next().unwrap_or(next);
-                t.push(format!(
-                    "Ctrl-N {name} needs you{}",
-                    if asks.len() > 1 { format!(", {} more", asks.len() - 1) } else { String::new() }
-                ));
+                let more = if asks.len() > 1 { format!(", {} more", asks.len() - 1) } else { String::new() };
+                t.push((STAYS, format!("Ctrl-N {name} needs you{more}")));
             }
         }
-        t.push("? help".into());
+        t.push((HELP, "? help".into()));
         // Nothing here changes by itself, so it says how old it is.
         let looked = self.place().who().and_then(|w| self.m.get(w)).map_or(self.m.looked, |a| a.looked);
         if let Some(at) = looked {
-            t.push(format!("as of {}", view::clock(at, self.m.now)));
+            t.push((STAYS, format!("as of {}", view::clock(at, self.m.now))));
         }
-        t.join("   ")
+        loop {
+            let line = t.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join("   ");
+            let last = t.iter().map(|x| x.0).max().unwrap_or(STAYS);
+            if last == STAYS || width(&line) <= self.room() {
+                return line;
+            }
+            t.retain(|x| x.0 != last);
+        }
     }
 
     /// What stands in the empty line, before the first letter.
@@ -1085,6 +1115,19 @@ impl App {
         self.read.get(&format!("{q:?}")).is_none_or(|&seen| seen < end)
     }
 
+    /// The one command that a mistyped word is closest to, if it is close: a slip in three letters.
+    fn meant(&self, word: &str) -> Option<&'static str> {
+        // Something long was pasted, and is no command.
+        if word.len() > 20 {
+            return None;
+        }
+        let near = |v: &Verb| crate::text::slips(word, v.name);
+        let verbs = self.verbs();
+        let least = verbs.iter().map(|v| near(v)).min().filter(|&n| n <= word.chars().count() / 3)?;
+        let mut fits = verbs.iter().filter(|v| near(v) == least);
+        fits.next().filter(|_| fits.next().is_none()).map(|v| v.name)
+    }
+
     fn command(&self, rest: &str, here: Option<&Agent>) -> (Do, String) {
         let no = |t: &str| (Do::Nothing, t.to_string());
         let (word, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
@@ -1108,7 +1151,13 @@ impl App {
         let verb = match (fits.iter().find(|v| v.name == word), fits.as_slice()) {
             (Some(v), _) => v.name,
             (None, [one]) => one.name,
-            (None, []) => return no("There is no such command. /help lists them."),
+            // Only named. What runs is what he types.
+            (None, []) => {
+                return no(&match self.meant(word) {
+                    Some(v) => format!("There is no such command. Did you mean /{v}?"),
+                    None => "There is no such command. /help lists them.".into(),
+                })
+            }
             _ => return no("Go on typing, or Tab completes."),
         };
         // Which one is meant: the one named, or the one he is in, or the one selected.
@@ -1974,6 +2023,11 @@ impl App {
         out
     }
 
+    /// How wide a row under the line may be.
+    fn room(&self) -> usize {
+        self.term.w.saturating_sub(3).min(110)
+    }
+
     /// The commands that fit, the line, and what Enter will do. The cursor is relative to them.
     fn bottom(&self) -> (Vec<Row>, (usize, usize)) {
         let mut out = self.palette();
@@ -1989,7 +2043,7 @@ impl App {
         out.extend(rows);
         let hint = self.note.clone().unwrap_or_else(|| self.intent(false).1);
         let style = if self.note.is_some() { S::Bold } else { S::Dim };
-        for r in wrap_row(&vec![(style, clean(&hint).replace('\n', " "))], self.term.w.saturating_sub(3).min(110)) {
+        for r in wrap_row(&vec![(style, clean(&hint).replace('\n', " "))], self.room()) {
             let mut row = vec![(S::Plain, "  ".to_string())];
             row.extend(r);
             out.push(row);
@@ -2002,7 +2056,7 @@ impl App {
     /// thread would begin, the model it would begin with.
     fn standing(&self) -> Vec<Row> {
         let (w, rows) = (
-            self.term.w.saturating_sub(3).min(110),
+            self.room(),
             match self.term.h {
                 20.. => 4,
                 12.. => 2,

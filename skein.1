@@ -238,9 +238,19 @@ An argument that begins with a dash is an option unless it follows
 .Sq -- .
 An unknown option is refused and nothing is sent.
 .Sh ENVIRONMENT
-.Bl -tag -width "NO_COLOR" -compact
+.Bl -tag -width "SKEIN_ASCII" -compact
 .It Ev NO_COLOR
 If set, do not use colour.
+.It Ev SKEIN_ASCII
+If set, the application's own marks are ASCII characters.
+.It Ev SKEIN_BELL
+If
+.Sq 0 ,
+the application does not ring when it needs you.
+.It Ev SKEIN_GOOSE
+If
+.Sq 0 ,
+the application starts without its goose.
 .El
 .Sh FILES
 .Bl -tag -width "~/.local/state/skein/threads" -compact
