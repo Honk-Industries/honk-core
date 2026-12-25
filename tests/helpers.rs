@@ -36,17 +36,22 @@ fn serve() -> (String, Seen) {
             thread::spawn(move || {
                 let mut s = stream.unwrap();
                 let mut r = BufReader::new(s.try_clone().unwrap());
-                let (mut len, mut line) = (0, String::new());
+                let (mut len, mut line, mut key) = (0, String::new(), String::new());
                 while r.read_line(&mut line).unwrap() > 2 {
                     if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         len = n.trim().parse().unwrap();
+                    }
+                    if line.to_ascii_lowercase().starts_with("authorization:") {
+                        key = line[14..].trim().to_string();
                     }
                     line.clear();
                 }
                 let mut body = vec![0; len];
                 r.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
-                log.lock().unwrap().push(body.clone());
+                let mut noted = body.clone();
+                noted["key"] = json!(key);
+                log.lock().unwrap().push(noted);
                 let all = body["messages"].as_array().unwrap();
                 let last = all.last().unwrap();
                 let text = last["content"].as_str().unwrap_or("").to_string();
@@ -74,7 +79,9 @@ fn serve() -> (String, Seen) {
                     return;
                 } else if text.starts_with("LONG") {
                     json!({"content": "é".repeat(40_000)})
-                } else if text.starts_with("FULL") || (last["role"] == "tool" && all[1]["content"] == "FULL") {
+                } else if text.starts_with("FULL")
+                    || (last["role"] == "tool" && all[1]["content"].as_str().unwrap().starts_with("FULL"))
+                {
                     // Command after command, each of which prints a lot.
                     match all.iter().filter(|m| m["role"] == "tool").count() {
                         8 => json!({"content": "read it all"}),
@@ -109,7 +116,11 @@ fn serve() -> (String, Seen) {
                 } else {
                     json!({"content": format!("Got {text}")})
                 };
-                let cost = if body["model"] == "paid" { json!(0.01) } else { json!(null) };
+                let cost = match body["model"].as_str() {
+                    Some("paid") => json!(0.01),
+                    Some("dear") => json!(0.02),
+                    _ => json!(null),
+                };
                 let reply = json!({"model": body["model"], "choices": [{"message": message}],
                     "usage": {"prompt_tokens": len / 4, "completion_tokens": 5, "cost": cost}})
                 .to_string();
@@ -257,6 +268,57 @@ fn helpers_work_side_by_side_and_only_their_answers_come_back() {
     let list = |args: &[&str]| text(&home.skein(args).stdout).lines().count();
     assert_eq!((list(&["list"]), list(&["list", "t"])), (1, 4), "they are out of the way until he asks");
     assert!(home.skein(&["reply", "t/one", "And you?"]).status.success(), "he can speak to one himself");
+}
+
+/// Two providers beside that of the lead, each with an address, a key, a price and a context of its own.
+#[test]
+fn helpers_at_two_providers_have_nothing_in_common() {
+    let ((url, lead), (a, at_a), (b, at_b)) = (serve(), serve(), serve());
+    let home = Home::new(&url);
+    for (name, url, model, room) in [("acme", &a, "paid", 12_000), ("beta", &b, "dear", 900_000)] {
+        let key = home.0.join(format!("key-{name}"));
+        fs::write(&key, format!("sk-of-{name}")).unwrap();
+        fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        let route = json!({"base_url": url, "model": model, "billing": "metered", "credential_file": key,
+            "context_tokens": room, "efforts": ["low", "high"]});
+        home.write(&format!("routes/{name}.json"), &route);
+    }
+    home.role("look", json!({"routes": ["strong", "acme", "beta"], "helpers": ["acme", "beta"]}));
+    let o = home.send(json!([
+        {"name": "one", "task": "FULL of a", "model": "acme", "effort": "low"},
+        {"name": "two", "task": "FULL of b", "model": "beta", "effort": "high"}
+    ]));
+    assert!(o.status.success(), "{o:?}");
+    let alone = |seen: &Seen, key: &str, model: &str, effort: &str, task: &str| {
+        let all = seen.lock().unwrap();
+        assert_eq!(all.len(), 9, "{key}");
+        for r in all.iter() {
+            assert_eq!((&r["key"], &r["model"]), (&json!(key), &json!(model)));
+            assert!(r["reasoning_effort"] == effort || r["reasoning"]["effort"] == effort, "{r}");
+            assert_eq!(r["messages"][1]["content"], task);
+        }
+    };
+    alone(&at_a, "Bearer sk-of-acme", "paid", "low", "FULL of a");
+    alone(&at_b, "Bearer sk-of-beta", "dear", "high", "FULL of b");
+    assert!(lead.lock().unwrap().iter().all(|r| r["key"] == "" && r["model"] == "strong"));
+    // The same work makes room in the small context, and not in the large one.
+    let made_room = |name: &str| home.records(name).iter().any(|r| matches!(r, Record::Shortened { kept: Some(_) }));
+    assert_eq!((made_room("t/one"), made_room("t/two")), (true, false));
+    // Each has its own cost, and he is told both.
+    let said = text(&o.stderr);
+    for line in ["t/one finished · paid · 9 requests · $0.09", "t/two finished · dear · 9 requests · $0.18"] {
+        assert!(said.contains(line), "{said}");
+    }
+
+    // The same from the shell, whatever the lead would do.
+    at_a.lock().unwrap().clear();
+    at_b.lock().unwrap().clear();
+    let o = home.skein(&["ask", "-n", "u", "-w", "acme:MEET 1", "-w", "beta:Look at b.", "So?"]);
+    assert!(o.status.success(), "{o:?}");
+    for (seen, key, task) in [(&at_a, "Bearer sk-of-acme", "MEET 1"), (&at_b, "Bearer sk-of-beta", "Look at b.")] {
+        let all = seen.lock().unwrap();
+        assert_eq!((all.len(), &all[0]["key"], &all[0]["messages"][1]["content"]), (1, &json!(key), &json!(task)));
+    }
 }
 
 #[test]

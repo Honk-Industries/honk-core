@@ -20,11 +20,12 @@ class Model(http.server.BaseHTTPRequestHandler):
     """Answers with the next of `replies`: a text, or a command it wants to run. Of a pair, the first
     is written at once and the second when `hold` is set. Whoever begins with a task named in `to` has
     replies of its own, as several ask at once."""
-    replies, asked, hold, bodies, wrote, cache, to = [], 0, threading.Event(), [], 0, {}, {}
+    replies, asked, hold, bodies, wrote, cache, to, where = [], 0, threading.Event(), [], 0, {}, {}, []
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         Model.bodies.append(body)
+        Model.where.append((self.server.server_port, body["model"], body.get("reasoning_effort")))
         self.model = body["model"] if Model.to or body["model"] == "paid-mock" else "mock"
         Model.asked += 1
         first = next((m["content"] for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], str)), "")
@@ -622,7 +623,9 @@ def main():
 def helping(url):
     """A model that sends others, and what he sees of them while they work and after."""
     h = Home(url)
-    json.dump({"base_url": url, "model": "small-mock", "billing": "local", "stream": True, "good_for": "looking things up"}, open(h.dir + "/.config/skein/routes/small.json", "w"))
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    json.dump({"base_url": f"http://127.0.0.1:{other.server_port}/v1", "model": "small-mock", "billing": "local", "stream": True, "efforts": ["low", "high"], "good_for": "looking things up"}, open(h.dir + "/.config/skein/routes/small.json", "w"))
     json.dump({"routes": ["mock", "small"], "system_prompt": "Be brief.", "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/look.json", "w"))
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
     Model.hold.clear()
@@ -631,12 +634,14 @@ def helping(url):
         "Count the steps.": [("Thirty", ", I think.")],
         "Read the moon.": ["FAIL"],
     }
-    sent = [{"name": "finder", "task": "Find step five.", "model": "small"}, {"name": "counter", "task": "Count the steps."}, {"name": "moon", "task": "Read the moon."}]
+    sent = [{"name": "finder", "task": "Find step five.", "model": "small", "effort": "low"}, {"name": "counter", "task": "Count the steps."}, {"name": "moon", "task": "Read the moon."}]
     Model.replies[:] = [{"helpers": sent}, "Step five is at `lib/a.rs:5`, and the moon cannot be read."]
     t = Window(h, 100, 40, desk=False)
     t.type("Where is step five, and how many are there?")
     t.key("Enter")
     ok("each helper has a row while it works", t.until(r"finder +writing +small-mock.*\n.*counter +writing +mock.*\n.*moon +failed") and "waiting for 2 helpers" in t.screen(), t.screen())
+    here = int(re.search(r":(\d+)", url)[1])
+    ok("each at its own provider, with its own model and effort", {w for w in Model.where if w[1] == "small-mock"} == {(other.server_port, "small-mock", "low")} and (here, "mock", None) in Model.where and other.server_port != here, Model.where)
     show(t, "live")
     t.type("/helpers")
     t.key("Enter", wait=0.3)
@@ -695,6 +700,7 @@ def helping(url):
     Model.replies[:] = ["The roof and the door."]
     t.key("Enter")
     ok("their answers are there before it is asked", t.until(r"The roof and the door\."), t.screen())
+    ok("and /with, too, asks two providers", sorted(p for p, *_ in Model.where[-3:]) == sorted([here, here, other.server_port]), Model.where[-3:])
     asked = Model.bodies[-1]["messages"][-1]["content"]
     ok("and it reads them with his question", all(w in asked for w in ("What is new?", '<helper name="small">', '<helper name="mock">', "The roof.", "The door.")), asked)
     ok("he sees whom he sent, and not what Skein adds for the model", re.search(r"sent +2 helpers", t.screen()) and "from Skein" not in t.screen(), t.screen())
