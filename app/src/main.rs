@@ -61,7 +61,7 @@ fn thread(name: &str, on: bool) -> Result<i32, String> {
             let (stale, sound) = view::refs_page(a, m.now, w, false);
             show([vec![], vec![(S::Dim, format!("Cost: {}", view::cost(&m.total(&name))))]]);
             if !sound {
-                show([vec![], vec![(S::Bold, "Not as it was when the answer named it:".into())]]);
+                show([vec![], vec![(S::Bold, "Sources worth checking again:".into())]]);
                 page(stale);
             }
             return Ok(code);

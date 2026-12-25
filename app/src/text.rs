@@ -20,6 +20,8 @@ pub enum S {
     Good,
     /// Where the keyboard is.
     Here,
+    /// Words he looked for.
+    Found,
     /// The colour of one assignment, wherever it appears. Says nothing its name does not.
     Yarn(u8),
     YarnBold(u8),
@@ -119,6 +121,7 @@ impl Look {
                 S::Good if self.color => "32",
                 S::Bad | S::Good => "",
                 S::Here => "7",
+                S::Found => "1;4",
             };
             if code.is_empty() || !self.attrs {
                 out += &text;
@@ -456,7 +459,7 @@ pub fn prose(text: &str, base: S, indent: usize, max: usize) -> Vec<Row> {
     prose_and_code(text, base, indent, max, max)
 }
 
-/// The same, with more room for code, which suffers from being wrapped.
+/// The same, with more room for code and tables, which suffer from being wrapped.
 pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: usize) -> Vec<Row> {
     let mut out = Vec::new();
     let mut code = false;
@@ -471,7 +474,7 @@ pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: 
             while let Some(l) = lines.next_if(|l| l.trim_start().starts_with('|')) {
                 t.push(cells(l.trim_start()));
             }
-            for r in table(t, base, room) {
+            for r in table(t, base, code_max.saturating_sub(indent).max(room)) {
                 let mut line = vec![(S::Plain, " ".repeat(indent))];
                 line.extend(r);
                 out.push(line);
@@ -543,33 +546,47 @@ fn cells(line: &str) -> Vec<String> {
     line.replace("\\|", "\u{1}").split('|').map(|c| c.trim().replace('\u{1}', "|")).collect()
 }
 
-/// Columns if they fit, with a last column that wraps. Otherwise one block for each row, so that
-/// a narrow terminal loses nothing.
+/// Columns if they fit, the widest of them wrapped where they must be. Otherwise one block for each
+/// row, so that a narrow terminal loses nothing.
 fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
     let rule = |r: &Vec<String>| r.iter().all(|c| !c.is_empty() && c.chars().all(|x| matches!(x, '-' | ':' | ' ')));
     let headed = t.len() > 1 && rule(&t[1]);
     t.retain(|r| !rule(r));
     let n = t.iter().map(Vec::len).max().unwrap_or(0);
     let seen = |c: &str| row_width(&inline(c, base));
-    let wide: Vec<usize> =
+    let mut wide: Vec<usize> =
         (0..n).map(|i| t.iter().filter_map(|r| r.get(i)).map(|c| seen(c)).max().unwrap_or(0)).collect();
-    let before: usize = wide.iter().rev().skip(1).map(|w| w + 2).sum();
+    // No column gets so narrow that it breaks an ordinary word, or that it is hard to read.
+    let least = |i: usize| {
+        let word = |c: &String| inline(c, base).iter().flat_map(|x| x.1.split_whitespace()).map(width).max();
+        t.iter().filter_map(|r| r.get(i)).filter_map(word).max().unwrap_or(0).clamp(wide[i].min(14), wide[i].min(28))
+    };
+    let least: Vec<usize> = (0..n).map(least).collect();
+    let gaps = 2 * n.saturating_sub(1);
+    while wide.iter().sum::<usize>() + gaps > room {
+        let Some(i) = (0..n).filter(|&i| wide[i] > least[i]).max_by_key(|&i| wide[i]) else { break };
+        wide[i] -= 1;
+    }
     let mut out: Vec<Row> = Vec::new();
-    if n > 0 && before + wide[n - 1].min(28) <= room {
+    if n > 0 && wide.iter().sum::<usize>() + gaps <= room {
         for (i, r) in t.iter().enumerate() {
             let s = if headed && i == 0 { S::Bold } else { base };
-            let mut row = Row::new();
-            for (j, w) in wide.iter().enumerate().take(n - 1) {
-                let c = r.get(j).map_or("", String::as_str);
-                row.extend(inline(c, s));
-                row.push((S::Plain, " ".repeat(w - seen(c) + 2)));
-            }
-            for (k, l) in
-                wrap_row(&inline(r.get(n - 1).map_or("", String::as_str), s), room - before).into_iter().enumerate()
-            {
-                let mut whole = if k == 0 { std::mem::take(&mut row) } else { vec![(S::Plain, " ".repeat(before))] };
-                whole.extend(l);
-                out.push(whole);
+            let cell = |j: usize| wrap_row(&inline(r.get(j).map_or("", String::as_str), s), wide[j]);
+            let cells: Vec<Vec<Row>> = (0..n).map(cell).collect();
+            for k in 0..cells.iter().map(Vec::len).max().unwrap_or(0) {
+                let (mut row, mut gap) = (Row::new(), 0);
+                for (c, w) in cells.iter().zip(&wide) {
+                    let Some(l) = c.get(k).filter(|l| row_width(l) > 0) else {
+                        gap += w + 2;
+                        continue;
+                    };
+                    if gap > 0 {
+                        row.push((S::Plain, " ".repeat(gap)));
+                    }
+                    row.extend(l.iter().cloned());
+                    gap = (w + 2).saturating_sub(row_width(l));
+                }
+                out.push(row);
             }
         }
         return out;
@@ -620,4 +637,20 @@ pub fn spread(left: Row, right: Row, max: usize) -> Vec<Row> {
     let mut below = vec![(S::Plain, " ".repeat(max.saturating_sub(r).max(4)))];
     below.extend(right);
     vec![left, below]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_keeps_its_columns_where_one_has_no_place_to_break() {
+        for long in ["这".repeat(75), format!("https://example.com/{}", "a".repeat(90))] {
+            let text = format!("| What | Where |\n|---|---|\n| one | {long} |\n");
+            let rows: Vec<String> =
+                prose(&text, S::Plain, 2, 80).iter().map(|r| r.iter().map(|x| x.1.as_str()).collect()).collect();
+            assert!(rows[0].starts_with("  What  Where"), "{rows:?}");
+            assert!(rows.len() > 2 && rows.iter().all(|r| width(r) <= 80), "{rows:?}");
+        }
+    }
 }

@@ -219,6 +219,14 @@ fn call_model(
         trigger_sigkill();
     }
 
+    // No reply from a model that has only ever answered for nothing: no cost either.
+    let bare = reply.status == ReplyStatus::Refused || reply.raw.is_empty();
+    if let BillingOutcome::Unknown { reason, reported_cost_picos: None } = &reply.billing {
+        if bare && cfg.route.billing == Billing::Local && Spend::local_is_free(j.thread()) {
+            reply.billing = BillingOutcome::VerifiedZero { reason: format!("local_route: {reason}") };
+        }
+    }
+
     if reply.is_2xx() || reply.status == ReplyStatus::Completed {
         if let Some(want) = &cfg.route.expected_response_provider {
             let got = reply.response_provider.as_deref();

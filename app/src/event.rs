@@ -120,6 +120,8 @@ pub enum Ev {
     Request {
         id: String,
         hold: u64,
+        /// Whether money may be owed for it, however it ends.
+        owed: bool,
     },
     /// `None`: nobody reported how much text it was.
     Reply {

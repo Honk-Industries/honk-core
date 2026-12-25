@@ -343,6 +343,25 @@ pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(false).timeout(timeout).build()
 }
 
+/// The words of a refusal, out of the form most providers put them in, with what a provider behind
+/// the first one said. Where anything else is said, all of it is shown as it came.
+fn refusal(raw: &str) -> String {
+    let body: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+    let only = |v: &Value, known: &[&str]| {
+        v.as_object().is_none_or(|o| o.iter().all(|(k, v)| v.is_null() || known.contains(&k.as_str())))
+    };
+    let error = &body["error"];
+    let alone = only(&body, &["error", "user_id"])
+        && only(error, &["message", "type", "code", "metadata"])
+        && only(&error["metadata"], &["raw", "provider_name"]);
+    let said = error["message"].as_str().or(error.as_str()).filter(|s| alone && !s.trim().is_empty());
+    match (said, &error["metadata"]["raw"]) {
+        (Some(said), Value::Null) => said.to_string(),
+        (Some(said), Value::String(more)) => format!("{said}: {more}"),
+        _ => raw.to_string(),
+    }
+}
+
 /// The cost of a request nobody reported anything about.
 pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
     match api {
@@ -414,7 +433,7 @@ pub fn dispatch(
             let id = request_id(&resp);
             let (raw, _) = read_reply(resp.into_reader(), false, &mut |_| {});
             let error = match api {
-                Api::Chat => raw.chars().take(400).collect(),
+                Api::Chat => refusal(&raw).chars().take(400).collect(),
                 _ => responses::explain_http(status, &raw),
             };
             let billing = unknown_cost(api, &format!("http_error_{status}"));

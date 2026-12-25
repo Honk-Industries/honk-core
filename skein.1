@@ -416,7 +416,13 @@ and
 are closed to the commands by name only.
 The list is partial: a secret in any other file is sent.
 .Pp
-A request that failed or was stopped may still be billed, and
+What a command started ends with it, except a process that has put itself in a
+group or session of its own.
+That one stays confined, and may go on after the work is stopped.
+.Pp
+Except with a model on this computer that has answered in the thread for
+nothing,
+a request that failed or was stopped may still be billed, and
 .Cm retry
 may be billed again.
 A cost is what the provider reported, or

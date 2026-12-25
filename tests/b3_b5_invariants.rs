@@ -802,6 +802,82 @@ fn a_lost_connection_is_a_receipt_with_an_unknown_cost() {
     assert_eq!(spend(&thread).unknown, 2);
 }
 
+/// A refusal has a cost nobody knows where money is paid, and none on this computer. Its words are
+/// taken out of the form they come in, and what came stays on record as it was.
+#[test]
+fn a_refusal_is_told_in_its_words_and_its_cost_is_unknown() {
+    let root = TestDir::new("refused");
+    let bodies = [
+        (r#"{"error": {"message": "No such model."}}"#, "No such model."),
+        (r#"{"error": {"message": "Provider error", "metadata": {"raw": "too busy"}}}"#, "Provider error: too busy"),
+        (r#"{"error": "model is loading"}"#, "model is loading"),
+        (r#"{"error": "Bad Request", "message": "load it first"}"#, r#""message": "load it first"}"#),
+        (r#"{"error": {"message": "", "code": "too_long"}}"#, r#""code": "too_long"}}"#),
+        (r#"{"error": {"message": "No.", "metadata": {"raw": {"error": "why"}}}}"#, r#"{"error": "why"}}}}"#),
+        ("<html>gone</html>", "<html>gone</html>"),
+        (r#"{"error": {"message": "Invalid value", "param": "effort"}}"#, r#""param": "effort"}}"#),
+        (r#"{"error": {"message": "Flagged", "metadata": {"reasons": ["why"]}}}"#, r#"["why"]}}}"#),
+        (r#"{"error": {"message": "Too long", "param": null, "code": 400}}"#, "Too long"),
+    ];
+    for (i, (body, words)) in bodies.into_iter().enumerate() {
+        for local in [true, false] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut v = metered(&format!("http://{}/v1", server.local_addr().unwrap()));
+            if local {
+                v["route"]["billing"] = json!("local");
+            }
+            let answers = thread::spawn(move || {
+                let mut s = server.accept().unwrap().0;
+                read_http_request(&mut s).unwrap();
+                write!(s, "HTTP/1.1 500 No\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    .unwrap();
+            });
+            let cfg = SkeinConfig::parse_strict_json(&v.to_string()).unwrap();
+            let thread = root.join(&format!("{i}-{local}"));
+            let e = execute_run(&cfg, "one", "hi", Some(&thread), skein::engine::CrashStep::None).unwrap_err();
+            answers.join().unwrap();
+            assert!(e.ends_with(words), "{e}");
+            assert_eq!(spend(&thread).unknown, 1);
+            let (t, _) = journal::read(&thread).unwrap();
+            assert!(
+                matches!(t.records.last(), Some(Record::Receipt { outcome: Outcome::Model(m), .. }) if m.raw == body)
+            );
+        }
+    }
+}
+
+/// Something on this computer may pass requests on to somebody who is paid. What fails there costs
+/// nothing only once it has answered for nothing, and not after it has named a price.
+#[test]
+fn a_local_route_is_free_when_it_fails_only_if_its_answers_were() {
+    let root = TestDir::new("proxy");
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut v = metered(&format!("http://{}/v1", server.local_addr().unwrap()));
+    v["route"]["billing"] = json!("local");
+    let answers = thread::spawn(move || {
+        let priced = json!({"model": "mock-model", "choices": [{"message": {"content": "Hi."}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, "cost": 0.5}});
+        let mut free = priced.clone();
+        free["usage"]["cost"] = Value::Null;
+        for answer in [None, Some(free), None, Some(priced), None] {
+            let (status, body) = answer.map_or(("500 No", "no".into()), |a| ("200 OK", a.to_string()));
+            let mut s = server.accept().unwrap().0;
+            read_http_request(&mut s).unwrap();
+            write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let cfg = SkeinConfig::parse_strict_json(&v.to_string()).unwrap();
+    let thread = root.join("thread");
+    let mut unknown = Vec::new();
+    for op in ["one", "two", "three", "four", "five"] {
+        let done = execute_run(&cfg, op, "hi", Some(&thread), skein::engine::CrashStep::None);
+        assert_eq!(done.is_ok(), ["two", "four"].contains(&op), "{done:?}");
+        unknown.push(spend(&thread).unknown);
+    }
+    answers.join().unwrap();
+    assert_eq!(unknown, [1, 1, 1, 1, 2]);
+}
+
 /// A header cut off in the middle of writing is an unfinished record: reported, repaired
 /// only by whoever goes on with the thread, and never mistaken for damage.
 #[test]
@@ -809,17 +885,29 @@ fn a_header_cut_off_is_repaired_on_request_only() {
     let dir = TestDir::new("torn-header");
     for (i, torn) in ["H", "HJNL2", "HJNL2 ", "HJNL2 3", "HJNL2 3 12", "HJNL2 3 120 "].iter().enumerate() {
         let thread = dir.join(&format!("case-{i}"));
-        Journal::open(&thread).unwrap().append(Record::say("hello")).unwrap();
+        unlocked(|| Journal::open(&thread)).unwrap().append(Record::say("hello")).unwrap();
         let mut f = fs::OpenOptions::new().append(true).open(thread.join("journal.hlog")).unwrap();
         f.write_all(torn.as_bytes()).unwrap();
         let (t, tail) = journal::read(&thread).unwrap();
         assert!(t.records.len() == 2 && matches!(tail, Tail::Torn { .. }), "{torn:?}: {tail:?}");
         assert!(Journal::open(&thread).is_err(), "{torn:?}: a writer needs an explicit repair");
-        assert_eq!(journal::recover(&thread), Ok(torn.len() as u64), "{torn:?}");
+        assert_eq!(unlocked(|| journal::recover(&thread)), Ok(torn.len() as u64), "{torn:?}");
         let (t, tail) = journal::read(&thread).unwrap();
         assert!(t.records.len() == 2 && t.open_effects().is_empty() && tail == Tail::Clean, "{torn:?}");
-        assert!(Journal::open(&thread).is_ok(), "{torn:?}");
+        assert!(unlocked(|| Journal::open(&thread)).is_ok(), "{torn:?}");
     }
+}
+
+/// Another test may start a program at this moment, and until that has begun it holds every lock
+/// of this process too.
+fn unlocked<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for _ in 0..200 {
+        match f() {
+            Err(e) if e.starts_with("writer_locked") => thread::sleep(Duration::from_millis(10)),
+            done => return done,
+        }
+    }
+    f()
 }
 
 /// What was sent before is sent again byte for byte, which is what a cache is paid for.

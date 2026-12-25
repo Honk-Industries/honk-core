@@ -34,10 +34,10 @@ const fn v(name: &'static str, args: &'static str, does: &'static str) -> Verb {
 
 pub const VERBS: &[Verb] = &[
     v("ask", "WORDS", "begin a thread"),
-    v("show", "[NAME]", "open a thread or a worker. The one that is open: all of it, from the start"),
+    v("show", "[NAME]", "open a thread. The one that is open: all of it, from the start"),
     v("list", "", "every thread and how it stands"),
     v("search", "TEXT", "find a text in all threads and in file names"),
-    v("stop", "[NAME]", "stop the work, and its workers"),
+    v("stop", "[NAME]", "stop the work"),
     v("retry", "[NAME]", "finish what failed or was stopped"),
     v("workers", "[NAME]", "the workers of a thread, by question"),
     v("later", "WORDS", "say something that is read only when the work is done"),

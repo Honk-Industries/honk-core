@@ -86,7 +86,9 @@ pub struct Spend {
     /// Requests on their way, and what was set aside for each.
     pub open: u64,
     pub held: u64,
-    holds: Vec<(String, u64)>,
+    /// How many of them may have to be paid for, however they end.
+    pub owed: u64,
+    holds: Vec<(String, u64, bool)>,
     pub tin: Count,
     pub cached: Count,
     pub tout: Count,
@@ -101,6 +103,7 @@ impl Spend {
         self.plan += o.plan;
         self.open += o.open;
         self.held += o.held;
+        self.owed += o.owed;
         self.tin.join(o.tin);
         self.cached.join(o.cached);
         self.tout.join(o.tout);
@@ -515,11 +518,12 @@ impl Model {
                     *m = *ms;
                 }
             }
-            Ev::Request { id, hold } => {
+            Ev::Request { id, hold, owed } => {
                 for s in [&mut a.spend, &mut a.turn_spend] {
                     s.open += 1;
                     s.held += hold;
-                    s.holds.push((id.clone(), *hold));
+                    s.owed += u64::from(*owed);
+                    s.holds.push((id.clone(), *hold, *owed));
                 }
             }
             Ev::Reply { id, cost, tin, cached, tout } => {
@@ -528,7 +532,9 @@ impl Model {
                     // A request is counted once, whatever else arrives for it.
                     let Some(i) = s.holds.iter().position(|h| h.0 == *id) else { continue };
                     s.open -= 1;
-                    s.held -= s.holds.remove(i).1;
+                    let (_, hold, owed) = s.holds.remove(i);
+                    s.held -= hold;
+                    s.owed -= u64::from(owed);
                     s.tin.add(*tin);
                     s.cached.add(*cached);
                     s.tout.add(*tout);
@@ -577,7 +583,7 @@ impl Model {
             Ev::Stopped(by) => {
                 // What was sent has no receipt now, so its cost is unknown, each of them.
                 for s in [&mut a.spend, &mut a.turn_spend] {
-                    for (_, hold) in std::mem::take(&mut s.holds) {
+                    for (_, hold, _) in std::mem::take(&mut s.holds) {
                         if hold > 0 {
                             s.unknown += 1
                         } else {
@@ -586,6 +592,7 @@ impl Model {
                     }
                     s.open = 0;
                     s.held = 0;
+                    s.owed = 0;
                 }
                 a.partial = None;
                 for (_, x) in &mut a.entries {

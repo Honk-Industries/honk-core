@@ -79,6 +79,15 @@ fn signed_in(route: &Value) -> bool {
     file.is_none_or(|f| Path::new(f).is_file())
 }
 
+/// Why a route cannot be used. Whoever has not signed in is told that first.
+pub fn first_trouble(routes: &Path, route: &str, why: String) -> String {
+    if signed_in(&read_route(routes, route)) {
+        why
+    } else {
+        SIGN_IN.into()
+    }
+}
+
 /// Only a plain yes is one, and only to a question he has seen: what was typed before it is thrown
 /// away. Without a terminal nobody is asked.
 fn agrees(question: &str) -> Result<bool, Fail> {
@@ -218,9 +227,8 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             let settings = role::settings(&config, &role, Some(&route), Path::new("/"));
             let trouble = settings.and_then(|(cfg, _)| find_files(&cfg)).err();
             usable |= trouble.is_none();
-            // Whoever has not signed in is told that first.
-            let trouble = trouble.map(|e| if signed_in(&read_route(&routes, &route)) { e } else { SIGN_IN.into() });
-            let state = trouble.map_or("ready".to_string(), |e| format!("cannot be used: {}", one_line(&e)));
+            let trouble = trouble.map(|e| one_line(&first_trouble(&routes, &route, e)).to_string());
+            let state = trouble.map_or("ready".to_string(), |e| format!("cannot be used: {e}"));
             match found.iter_mut().find(|f| (&f.0, &f.1) == (&route, &state)) {
                 Some(f) => f.2.push(role.clone()),
                 None => found.push((route, state, vec![role.clone()])),

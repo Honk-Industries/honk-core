@@ -179,6 +179,7 @@ def main():
     s = t.screen()
     ok("the desk has the real assignments, in the order they were begun", 0 < s.find("● " + first) < s.find("● " + second) < s.find("× " + third), s)
     ok("in his words, with the answer and the state", "Where is step five?" in s and "Step 5 is at" in s and re.search(third + r"\s+failed", s) and "503" in s, s)
+    ok("what failed is not called nothing", f"1 failed: {third}" in t.flat() and "Nothing needs you" not in t.flat(), s)
     t.type("/show " + first)
     t.key("Enter", wait=0.3)
     s = t.screen()
@@ -220,7 +221,7 @@ def main():
     ok("and as data", [a["name"] for a in data] == [first, second, third] and data[0]["answer"].strip() == said.strip(), data)
     code, text, err = run("show", first)
     ok("a thread as text: what was asked, done and said", code == 0 and not err and "% Where is step five?" in text and "nl -ba lib/a.rs" in text and "Step 5 is at" in text, text + err)
-    ok("and what it cost, and nothing about lines that still say the same", text.rstrip().endswith("Cost: $0") and "Not as it was" not in text, text)
+    ok("and what it cost, and nothing about lines that still say the same", text.rstrip().endswith("Cost: $0") and "Sources worth" not in text, text)
     ok("a beginning is enough for a name", run("show", first[:6])[1] == text)
     ok("on a screen it says the same", "Step 5 is at" in (t := Window(h, args="show " + first, desk=False)).screen() and "EXIT 0" in t.screen(), t.screen())
     t.close()
@@ -234,10 +235,35 @@ def main():
     for args in (["show", "nobody"], ["show"], ["show", "-x", first]):
         code, out, err = run(*args)
         ok(f"{' '.join(args)}: refused", code == 2 and not out and err.startswith("skein: "), (code, out, err))
+    t = Window(h, desk=False)
+    t.type("/show " + first)
+    t.key("Enter", wait=0.4)
+    ok("(what still says the same is not mentioned)", "Step 5 is at" in t.screen() and "has changed" not in t.flat(), t.screen())
+    t.close()
     os.rename(h.work + "/lib/a.rs", h.work + "/lib/b.rs")
+    t = Window(h, desk=False)
+    t.type("/show " + first)
+    t.key("Enter", wait=0.4)
+    ok("an old answer says itself what is no longer so", "This source has changed since it was cited: lib/a.rs:5. See /refs." in t.flat(), t.screen())
+    t.close()
     text = run("show", first)[1]
-    ok("a line that is not there any more is named", "Not as it was when the answer named it:\nlib/a.rs:5" in text, text)
+    ok("a line that is not there any more is named", "Sources worth checking again:\nlib/a.rs:5" in text, text)
     os.rename(h.work + "/lib/b.rs", h.work + "/lib/a.rs")
+
+    # What the application does not open is not called changed.
+    os.makedirs(h.work + "/.hidden")
+    shutil.copy(h.work + "/lib/a.rs", h.work + "/.hidden/a.rs")
+    closed = h.ask("And the hidden one?", replies=[{"command": "nl -ba .hidden/a.rs"}, "It is at .hidden/a.rs:5."])[0]
+    t = Window(h, desk=False)
+    t.type("/show " + closed)
+    t.key("Enter", wait=0.4)
+    ok("a file that is only closed to the application is not called changed", "It is at .hidden/a.rs:5" in t.flat() and "has changed" not in t.flat(), t.screen())
+    t.close()
+    text = run("show", closed)[1]
+    ok("and it says that it cannot tell", "Skein does not open this file itself, so it cannot tell" in " ".join(text.split()) and "not here" not in text, text)
+    ok("(it is deleted)", run("rm", closed)[0] == 0)
+    shutil.rmtree(h.work + "/.hidden")
+    asked = Model.asked
 
     # Work that goes on elsewhere while he looks.
     Model.replies[:] = [{"command": "ls lib"}, ("Late, ", "but here.")]
@@ -285,7 +311,10 @@ def main():
     ok("killed: stopped, and what is unknown is named", fifth["state"] == "stopped" and "nothing is recorded about how it ended" in fifth["detail"], fifth)
     t = Window(h)
     t.key("Enter", wait=0.4)
-    ok("the application shows it, and says what helps", "/retry sends the last request once more, which may already count" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
+    ok("the application shows it, and says what helps", "/retry goes on" in t.flat() and "nothing is recorded" in t.flat(), t.screen())
+    t.type("/retry")
+    ok("and before he does, that it may cost twice", "sends the last request once more, which may already count" in t.flat(), t.screen())
+    t.key("C-u")
     go_on = fifth["go_on"].split()
     Model.replies[:] = ["Found again."]
     Model.hold.set()
@@ -323,7 +352,7 @@ def main():
     h.ask(name, "And then?", replies=["Newer words."], word="reply")
     t.type("/show")
     t.key("Enter", wait=0.4)
-    ok("every page of a conversation is asked for anew, and says when", "Newer words." in t.screen() and re.search(r"as of \d\d:\d\d", t.screen()), t.screen())
+    ok("every page of a conversation is asked for anew, and says when", "Newer words." in t.screen() and re.search(r"last checked \d\d:\d\d", t.screen()), t.screen())
     t.close()
 
     journal = f"{h.state}/threads/look/{second}/journal.hlog"
@@ -489,7 +518,7 @@ def beginning(url):
     answer(t, "y")
     ok("it asks what only he can know", t.until("Is extra usage off") and "claude.ai/settings/usage" in t.screen() and "credit purchases" not in t.screen(), t.screen())
     answer(t, "")
-    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "nobody has confirmed yet" in t.flat().lower() and "YYYY-MM-DD" in open(file).read(), t.screen())
+    ok("without a plain yes the plan stays unused", t.until("What shall we do") and "stays unused" in t.flat() and "Or sign in with: skein login chatgpt." in t.flat() and "credits_blocked_on" not in t.flat() and "nobody has confirmed yet" in t.flat().lower() and "YYYY-MM-DD" in open(file).read(), t.screen())
     t.close()
 
     # It is a link into a folder of his, with words of his own where the day belongs.
@@ -613,9 +642,10 @@ def choosing(url):
 
     t.type("/cost")
     t.key("Enter", wait=0.4)
+    # Around midnight it is two days.
     table = [" ".join(l.split()) for l in h.run("cost")[1].splitlines()]
     s = [" ".join(l.split()) for l in t.screen().splitlines()]
-    ok("/cost shows what skein cost prints", len(table) == 3 and all(l in s for l in table) and table[-1] == "total $0.00 1 -", (table, t.screen()))
+    ok("/cost shows what skein cost prints", len(table) in (3, 4) and all(l in s for l in table) and table[-1] == "total $0.00 1 -", (table, t.screen()))
     t.key("Escape", wait=0.3)
 
     for w, h_ in ((100, 11), (30, 34)):
@@ -791,7 +821,7 @@ def pinning(h, conf, url):
     ok("until the pin comes off", marked("pinned-question") == "* default  not set" and "effort" not in t.flat().split("% Say")[1], t.screen())
     t.close()
     t = Window(h, desk=False)
-    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("as of")[-1], t.screen())
+    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("last checked")[-1], t.screen())
     t.close()
     open(conf + "roles/look.json", "w").write(old)
 
@@ -810,7 +840,7 @@ def acting(h):
     ok("the first words stand there while the rest is written", t.until("See `?lib/a.rs:5"), t.screen())
     late = time.time() - Model.wrote
     ok(f"and soon: {late * 1000:.0f} ms after the model wrote them", late < 0.2, late)
-    ok("nothing pretends to be older than it is", t.until("writing .*since") and "as of" not in t.screen(), t.screen())
+    ok("nothing pretends to be older than it is", t.until("writing .*since") and "last checked" not in t.screen(), t.screen())
     t.type("Thanks!")
     ok("while it works, words can wait for its next step or for the end", "Enter: five gets this before its next step · Tab: when it is done" in t.flat(), t.screen())
     t.key("Enter", wait=0.4)
@@ -842,10 +872,9 @@ def acting(h):
     t.key("Enter", wait=0)
     ok("(it works)", t.until("Going"), t.screen())
     t.key("C-c")
-    ok("Ctrl-C offers to stop, and says what may be paid for", "Enter stops five" in t.flat() and "1 request already sent may still be paid for" in t.flat(), t.screen())
-    time.sleep(0.8)
-    t.key("Enter", wait=0)
-    ok("stopped", t.until("Stopped: you stopped it") and row("five")["state"] == "stopped", t.screen())
+    ok("Ctrl-C offers to stop, and on this computer nothing is owed", "Enter, or Ctrl-C again, stops five" in t.flat() and "paid for" not in t.flat(), t.screen())
+    t.key("C-c")
+    ok("stopped", t.until("You stopped it. Everything up to here is kept.") and t.history().lower().count("stopped it") == 1 and t.until("/retry goes on") and row("five")["state"] == "stopped", t.screen())
     ok("what had come is kept, and marked", "Going" in t.history(), t.history())
     t.type("/retry")
     ok("again says that it sends something twice", "may already count" in t.flat(), t.screen())
@@ -853,13 +882,63 @@ def acting(h):
     t.key("Enter", wait=0)
     ok("and goes on", t.until("Here again."), t.screen())
 
+    was = said()
+    # What he looks for is where he comes to, also far down in a long answer.
+    long = "\n\n".join(f"Paragraph {i}." for i in range(60)) + "\n\nA grey heron stands there.\n\n" + "\n\n".join(f"After {i}." for i in range(30))
+    h.ask("-n", "birds", "Which birds?", replies=[{"command": "echo " + "wide " * 14 + "end; true"}, "| Bird | Where it stands all day | What it does there |\n|---|---|---|\n| Goose | " + "on the wide green lawn " * 3 + "| " + "it looks at whoever comes along " * 3 + "|\n\n" + long])
+    t.type("/list")
+    t.key("Enter", wait=0.4)
+    t.type("/search grey HERON")
+    t.until("Enter opens")
+    t.key("Enter", wait=0.4)
+    ok("search leads to the words and marks them", "4mgrey heron" in t.tmux("capture-pane", "-p", "-e", "-t", "t"), t.screen())
+    t.type("/show birds")
+    t.key("Enter", wait=0.4)
+    s = t.history()
+    ok("a table that is too wide wraps inside its columns", re.search(r"(?m)^  Bird +Where it stands all day +What it does there$", s) and re.search(r"(?m)^  Goose  on the wide.*  it looks at", s), s)
+    before, t = t, Window(h, 150, desk=False)
+    t.type("/")
+    t.key("C-u")
+    t.type("/list")
+    t.key("Enter", "Escape", wait=0.3)
+    ok("what was drawn below leaves no copies above", t.history().count("What shall we do") == 1, t.history())
+    t.type("/show birds")
+    t.key("Enter", wait=0.4)
+    ok("in a wide window a long command stands there whole", re.search(r"\$ echo (wide ){14}end; true +1 line", t.history()), t.history())
+    t.close()
+    t = before
+    t.type("/show five")
+    t.key("Enter", wait=0.4)
+
+    # Where money is paid, stopping says so.
+    conf = h.dir + "/.config/skein/"
+    json.dump({**json.load(open(conf + "routes/mock.json")), "billing": "metered"}, open(conf + "routes/paid.json", "w"))
+    json.dump({"routes": ["paid"], "system_prompt": "Talk."}, open(conf + "roles/paid.json", "w"))
+    Model.hold.clear()
+    Model.replies[:] = [("Dear ", "words.")]
+    p = h.run("ask", "-r", "paid", "-n", "paid", "Is it dear?", wait=False)
+    before, t = t, Window(h, desk=False)
+    t.type("/show paid")
+    t.key("Enter", wait=0)
+    t.until("Dear")
+    ok("while it works, how to stop it stands below", t.until("Ctrl-C stop"), t.screen())
+    t.key("C-c")
+    ok("a request that was paid for is not forgotten", "1 request already sent may still be paid for" in t.flat(), t.screen())
+    t.key("C-c")
+    ok("and its cost stays unknown", t.until("1 request at unknown cost"), t.screen())
+    Model.hold.set()
+    p.communicate()
+    t.close()
+    t = before
+    os.remove(conf + "routes/paid.json")
+    os.remove(conf + "roles/paid.json")
+
     # A copy, to go on another way.
     t.type("/fork")
     ok("/fork says what stays", "goes on in a copy of five. It stays as it is" in t.flat(), t.screen())
     t.key("Enter", wait=0)
     ok("the copy is open", t.until("Say something to five-2"), t.screen())
     Model.replies[:] = ["The other way."]
-    was = said()
     t.type("Another way?")
     t.key("Enter", wait=0)
     ok("it knows all that was said, and goes on by itself", t.until("The other way.") and said() == was + ["Another way?"] and "Another way?" not in h.run("show", "five")[1], (was, said()))
@@ -901,6 +980,26 @@ def acting(h):
     t.close()
     os.remove(roles + "talk.json")
     t = before
+
+    # A stop whose last record was never written still says how it ended.
+    show = h.run("show", "-j", "five")[1].splitlines()
+    alone = tempfile.mkdtemp(prefix="skein-cut-")
+    cut = [l for l in show if json.loads(l)["event"] != "stopped"]
+    ok("(it was stopped once)", len(cut) == len(show) - 1)
+    open(alone + "/five", "w").write("\n".join(cut) + "\n")
+    open(alone + "/list", "w").write(h.run("list", "-aj")[1])
+    open(alone + "/skein", "w").write(f"#!/bin/sh\n[ $1 = list ] && exec cat {alone}/list\n[ $1 = model -o $1 = role ] && exit 1\nexec cat {alone}/five\n")
+    os.chmod(alone + "/skein", 0o755)
+    shutil.copy(BIN + "/skein-app", alone)
+    before, t = t, Window(h, shell=True)
+    t.type(f"{alone}/skein-app")
+    t.key("Enter", wait=0.6)
+    t.type("/show five")
+    t.key("Enter", wait=0.4)
+    ok("so it is in the application", "You stopped it while" in t.history(), t.history())
+    t.close()
+    t = before
+    shutil.rmtree(alone)
 
     # What waits when he stops it.
     Model.hold.clear()

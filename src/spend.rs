@@ -4,7 +4,7 @@
 //! estimate that exists only to decide whether to go on. The stop line is not a cap. A request
 //! already sent, or a cost nobody reported, can take the real total past it by any amount.
 
-use crate::config::StopConfig;
+use crate::config::{Billing, StopConfig};
 use crate::context::Context;
 use crate::http_client::ReplyStatus;
 use crate::journal::{Effect, Outcome, Record, Thread};
@@ -41,6 +41,27 @@ impl Spend {
             }
         }
         Ok(s)
+    }
+
+    /// Whether a model on this computer has answered here, and always for nothing. Something there
+    /// may pass requests on to somebody who is paid, and only its answers tell.
+    pub fn local_is_free(thread: &Thread) -> bool {
+        let (mut local, mut free) = (false, false);
+        for r in &thread.records {
+            match r {
+                Record::Intent { effect: Effect::Model(m), .. } => local = m.billing == Some(Billing::Local),
+                Record::Receipt { outcome: Outcome::Model(m), .. } if local => {
+                    let answered = m.status == ReplyStatus::Completed;
+                    match &m.billing {
+                        BillingOutcome::VerifiedZero { .. } => free |= answered,
+                        BillingOutcome::Unknown { reported_cost_picos: None, .. } if !answered => {}
+                        _ => return false,
+                    }
+                }
+                _ => {}
+            }
+        }
+        free
     }
 
     /// Settled cost, plus the largest known cost for each unknown one. `None` if nothing is known

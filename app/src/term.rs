@@ -415,7 +415,8 @@ impl Term {
     pub fn erase_live(&mut self) {
         if !self.live.is_empty() {
             self.go_to_live_top();
-            self.out += "\x1b[J";
+            // From the very first corner tmux takes it for a cleared screen, and keeps a copy of it.
+            self.out += " \x1b[J\r\x1b[K";
             self.live.clear();
             self.live_text.clear();
             self.live_at = 0;

@@ -29,7 +29,16 @@ pub struct Story {
     said: usize,
     /// What the provider did otherwise, as last told.
     differs: Option<String>,
+    /// How the last request failed, until what follows says whether he stopped it.
+    failed: Option<String>,
+    /// Whether the last request went to a model on this computer.
+    local: bool,
+    /// Whether such a model has answered here, and always for nothing.
+    free: Option<bool>,
 }
+
+/// How Skein says that it was he who ended the work.
+pub const STOPPED: &str = "you stopped it";
 
 /// A home folder is written as `~`.
 pub fn short(path: &str) -> String {
@@ -90,11 +99,21 @@ impl Story {
             answers: None,
             said: 0,
             differs: None,
+            failed: None,
+            local: false,
+            free: None,
         }
     }
 
     pub fn put(&mut self, ev: Ev) {
         self.events.push(Event { at: self.at, who: self.name.clone(), ev });
+    }
+
+    /// A failure stands there once it is known that it was not he who stopped the work.
+    pub fn settle(&mut self) {
+        if let Some(why) = self.failed.take() {
+            self.put(Ev::Failed { why, way: String::new() });
+        }
     }
 
     /// Everything so far, with what is being written at the end.
@@ -121,6 +140,9 @@ impl Story {
         let ms = v["ms"].as_u64().unwrap_or(0);
         // A clock that was set back does not turn the conversation round.
         self.at = v["at"].as_u64().map_or(self.at.saturating_add(ms), |at| at.max(self.at));
+        if v["event"] != "stopped" {
+            self.settle();
+        }
         match text(v, "event")? {
             "began" => {
                 self.role = v["role"].as_str().map_or("no role recorded".into(), |r| format!("role {r}"));
@@ -144,9 +166,22 @@ impl Story {
                 }
             }
             "said" => self.words(v)?,
-            "request" => self.put(Ev::Request { id: text(v, "id")?.into(), hold: 0 }),
+            "request" => {
+                let payer = text(v, "payer")?;
+                self.local = payer == "local";
+                let owed = payer != "plan" && !(self.local && self.free == Some(true));
+                self.put(Ev::Request { id: text(v, "id")?.into(), hold: 0, owed })
+            }
             "reply" => {
                 let count = |k: &str| v[k].as_u64();
+                let answered = count("tokens_out").is_some() || !text(v, "text")?.is_empty();
+                match cost(&v["cost"])? {
+                    _ if !self.local => {}
+                    Cost::Settled(0) if answered => self.free = self.free.or(Some(true)),
+                    Cost::Settled(1..) => self.free = Some(false),
+                    _ if answered => self.free = Some(false),
+                    _ => {}
+                }
                 let reply = Ev::Reply {
                     id: text(v, "id")?.into(),
                     cost: cost(&v["cost"])?,
@@ -201,9 +236,14 @@ impl Story {
                 // It begins inside a sentence for the shell, and stands alone here.
                 let why = text(v, "why")?;
                 let why = why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect();
-                self.put(Ev::Failed { why, way: "The thread is kept.".into() });
+                self.failed = Some(why);
             }
-            "stopped" => self.put(Ev::Stopped(text(v, "why")?.into())),
+            "stopped" => {
+                // What he did himself is no failure, and is said once.
+                self.failed = self.failed.take().filter(|w: &String| !w.to_lowercase().starts_with(STOPPED));
+                self.settle();
+                self.put(Ev::Stopped(text(v, "why")?.into()));
+            }
             "finished" => self.put(Ev::Done),
             "renewed" => {}
             other => return Err(format!("this `skein` tells of {other:?}, which its application does not know")),

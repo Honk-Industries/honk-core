@@ -35,7 +35,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 ### Money
 
-- A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
+- A cost is what the provider reported, a zero with a reason, "not metered" on a plan, or unknown. Unknown is never shown as zero. A failed request to a `local` route is a zero only if such routes have answered in the thread, and never at a cost. (`tests/b3_b5_invariants.rs`, `app/tests/real.py`)
 - A paid thread warns at $1 and stops at $5 unless its role says otherwise. This goes by an estimate and is never called a cap. (`src/spend.rs`, `tests/ask.rs`)
 - Totals keep what was settled, what is unknown and what went on a plan apart, and count a copied request once. (`tests/ask.rs`)
 - A price comes from the route file, with the day it was checked. No cost is worked out from it. (`tests/ask.rs`)

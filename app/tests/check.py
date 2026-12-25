@@ -180,7 +180,7 @@ def talking():
     ok("Ctrl-C clears a line and stops nothing", "Cleared" in t.screen() and "stopped" not in t.screen(), t.screen())
     t.key("C-c")
     s = t.screen()
-    ok("Ctrl-C on an empty line only offers to stop", "% /stop" in s and "Enter stops mock-flake" in s, s)
+    ok("Ctrl-C on an empty line only offers to stop", "% /stop" in s and "Ctrl-C again, stops mock-flake" in s, s)
     t.key("C-c")
     ok("Ctrl-C again takes the offer back", "% /stop" not in t.screen(), t.screen())
     ok("it goes on to its end", t.until(r"● .*\n\n%"), t.screen())
@@ -188,7 +188,7 @@ def talking():
     t.key("Enter")
     t.until("closest to|found nothing|You are asking")
     t.key("C-c", "Enter")
-    ok("a stop is prompt", t.until("Stopped: you stopped it", 1), t.screen())
+    ok("a stop is prompt", t.until("You stopped it", 1), t.screen())
     ok("a reply that broke off says so", "it broke off here. This text is not in the record." in t.history(), t.history()[-900:])
     t.close()
 

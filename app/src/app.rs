@@ -93,6 +93,8 @@ struct Screen {
     cited: Option<(usize, usize, usize)>,
     /// Where the reference put him: the line, and the other end of what it marked.
     stood: Option<(usize, Option<usize>)>,
+    /// The words that led to this turn, in small letters.
+    words: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -641,6 +643,7 @@ impl App {
                 mark: None,
                 cited: None,
                 stood: None,
+                words: None,
             });
         }
         self.stand();
@@ -692,7 +695,10 @@ impl App {
                 }
             }
             Target::Link(_, t) => self.follow(*t),
-            Target::At(w, i) => self.go(Place::Turn(w, i)),
+            Target::At(w, i, words) => {
+                self.go(Place::Turn(w, i));
+                self.stand_at(words);
+            }
             Target::Turn(i) => {
                 if let Some(w) = self.place().who().map(str::to_string) {
                     // Reading on from one turn to the next leaves no trail to walk back.
@@ -718,7 +724,8 @@ impl App {
                         self.open_file(w, path, from, mark, cited);
                     }
                     (Some(c), None)
-                        if matches!(c.stands, Stands::Changed | Stands::Absent) || code::read(&path).is_none() =>
+                        if matches!(c.stands, Stands::Changed | Stands::Absent | Stands::Closed)
+                            || code::read(&path).is_none() =>
                     {
                         self.go(Place::Saw(w, path, line, end, by.unwrap_or(0)))
                     }
@@ -728,6 +735,29 @@ impl App {
                 }
             }
             Target::Line(_) => {}
+        }
+    }
+
+    /// To where the words stand that he looked for. The choice goes to what is named near them.
+    fn stand_at(&mut self, words: String) {
+        if !matches!(self.place(), Place::Turn(..)) {
+            return;
+        }
+        let Some(page) = self.page() else { return };
+        let text = |l: &view::Line| l.row.iter().map(|x| x.1.as_str()).collect::<String>().to_lowercase();
+        let rows: Vec<String> = page.iter().map(text).collect();
+        let at = rows.iter().position(|r| r.contains(&words)).or_else(|| {
+            // They may go on in the next row.
+            rows.windows(2).position(|r| format!("{} {}", r[0].trim_end(), r[1].trim_start()).contains(&words))
+        });
+        let Some(at) = at else { return };
+        let h = self.body_height();
+        let near = Self::heads(&page).into_iter().find(|(i, _)| (at..at + h / 2).contains(i)).map(|x| x.1.clone());
+        self.settle_selection();
+        if let Some(s) = self.stack.last_mut() {
+            s.scroll = at.saturating_sub(h / 3);
+            s.sel = near.or(s.sel.take());
+            s.words = Some(words);
         }
     }
 
@@ -748,6 +778,7 @@ impl App {
             mark,
             cited,
             stood: Some((line, mark)),
+            words: None,
         });
         self.go(place);
     }
@@ -819,7 +850,7 @@ impl App {
             Place::Costs => view::costs(&self.costs, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Report => view::report(&self.m, self.since, w),
-            Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("later"), w),
+            Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("hurry"), w),
         })
     }
 
@@ -1046,8 +1077,12 @@ impl App {
         }
         match self.place() {
             Place::Talk(w) if !self.m.workers(w).is_empty() => t.push((INTO, "→ workers".into())),
+            Place::Talk(w) if self.m.is_busy(w) => t.push((INTO, "Ctrl-C stop".into())),
             Place::Talk(w) => {
                 if let Some(a) = self.m.get(w).filter(|a| !a.busy()) {
+                    if a.here && matches!(a.state, State::Failed | State::Stopped) {
+                        t.insert(0, (STAYS, "/retry goes on".into()));
+                    }
                     if a.entries.len() > 2 {
                         t.push((INTO, "→ step in".into()));
                     }
@@ -1091,7 +1126,7 @@ impl App {
     /// Where nothing changes by itself, it says how old it is.
     fn as_of(&self) -> Option<String> {
         let looked = self.place().who().and_then(|w| self.m.get(w)).map_or(self.m.looked, |a| a.looked);
-        looked.map(|at| format!("as of {}", view::clock(at, self.m.now)))
+        looked.map(|at| format!("last checked {}", view::clock(at, self.m.now)))
     }
 
     /// What stands in the empty line, before the first letter.
@@ -1272,7 +1307,7 @@ impl App {
                 }
                 let n = self.m.workers(&a.who).iter().filter(|w| w.busy() || w.ask.is_some()).count();
                 let with = if n > 0 { format!(" and {}", view::plural(n, "worker")) } else { String::new() };
-                let sent = self.m.total(&a.who).open;
+                let sent = self.m.total(&a.who).owed;
                 let open = if sent > 0 {
                     format!(
                         " {} may still be paid for.",
@@ -1287,7 +1322,7 @@ impl App {
                 };
                 (
                     Do::Act(Act::Stop { who: a.who.clone() }),
-                    format!("Enter stops {}{with}. What is done is kept.{open}", a.name),
+                    format!("Enter, or Ctrl-C again, stops {}{with}. What is done is kept.{open}", a.name),
                 )
             }
             "retry" => {
@@ -1627,6 +1662,10 @@ impl App {
                 self.stands = None;
             }
             Key::Ctrl('c') => {
+                // Whoever presses it twice is in a hurry, and means it.
+                if self.line().trim() == "/stop" && matches!(self.intent(false).0, Do::Act(Act::Stop { .. })) {
+                    return self.enter(false);
+                }
                 if !empty {
                     let old = std::mem::take(self.editor()).text;
                     if !old.starts_with('/') {
@@ -2303,7 +2342,7 @@ impl App {
         let (bottom, cur) = self.bottom();
         let Some(s) = self.stack.last_mut() else { return };
         let to = s.scroll + h;
-        let (scroll, sel) = (s.scroll, s.sel.clone());
+        let (scroll, sel, words) = (s.scroll, s.sel.clone(), s.words.clone());
         if let Place::Worker(w) = &s.place {
             if let Some(q) = self.m.get(w).and_then(|a| a.ask.as_ref()) {
                 // Without a gap: what was skipped has not been read.
@@ -2321,6 +2360,9 @@ impl App {
                 if Some(t) == sel.as_ref() {
                     row[*i].0 = S::Here;
                 }
+            }
+            if let Some(words) = &words {
+                row = found(row, words);
             }
             if l.to.is_some() && l.to == sel && !l.tail {
                 row = selected(row, matches!(sel, Some(Target::Line(_))));
@@ -2410,7 +2452,8 @@ impl App {
         };
         let done = |e: &Entry| !matches!(e, Entry::Tool { end: None, .. });
         let mut from = self.printed.get(who).copied().unwrap_or(0);
-        if self.last_talk.as_deref() != Some(who) {
+        let opened = self.last_talk.as_deref() != Some(who);
+        if opened {
             if self.last_talk.is_some() {
                 lines.push(Row::new());
             }
@@ -2436,6 +2479,8 @@ impl App {
             self.streamed = 0;
             self.unfinished.clear();
         }
+        // Whoever comes back to an answer reads it as true. In a recorded thread nobody knows the folder.
+        let gone = if opened && a.folder.is_some() && !a.busy() { view::gone(a, from) } else { Vec::new() };
         while from < a.entries.len() && done(&a.entries[from].1) {
             // Files read one after another dry as one line, once the last one is known.
             let n = view::span(a, from);
@@ -2460,6 +2505,18 @@ impl App {
             self.streamed = 0;
             self.unfinished.clear();
             from += n;
+        }
+        if !gone.is_empty() {
+            let t = match &gone[..] {
+                [one] => format!("This source has changed since it was cited: {one}. See /refs."),
+                all => {
+                    let more = if all.len() > 3 { format!(" and {} more", all.len() - 3) } else { String::new() };
+                    let first = all[..all.len().min(3)].join(", ");
+                    format!("These sources have changed since they were cited: {first}{more}. See /refs.")
+                }
+            };
+            lines.push(Row::new());
+            lines.extend(view::marked("!", S::Need, &t, w.min(PROSE)));
         }
         self.printed.insert(who.to_string(), from);
         let mut live: Vec<Row> = Vec::new();
@@ -2561,6 +2618,29 @@ fn beside(goose: Vec<Row>, words: Vec<Row>) -> Vec<Row> {
 
 /// The selected row: a pointer in column 1, and its name reversed. Both, so that neither colour
 /// nor attributes are needed to find it.
+/// Where the words he looked for stand in it, they are bold and underlined.
+fn found(row: Row, words: &str) -> Row {
+    let text: String = row.iter().map(|x| x.1.as_str()).collect();
+    let small = text.to_lowercase();
+    // A few letters change their length with their size. Then the places would not agree.
+    if small.len() != text.len() || !small.contains(words) {
+        return row;
+    }
+    let hits: Vec<_> = small.match_indices(words).map(|(i, _)| i..i + words.len()).collect();
+    let (mut out, mut at) = (Row::new(), 0);
+    for (s, t) in row {
+        for c in t.chars() {
+            let s = if hits.iter().any(|h| h.contains(&at)) { S::Found } else { s };
+            at += c.len_utf8();
+            match out.last_mut() {
+                Some((ls, lt)) if *ls == s => lt.push(c),
+                _ => out.push((s, c.into())),
+            }
+        }
+    }
+    out
+}
+
 fn selected(mut row: Row, source: bool) -> Row {
     if source {
         // Here the text matters more than the pointer: only the number is reversed.

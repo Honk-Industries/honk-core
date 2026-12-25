@@ -427,6 +427,7 @@ fn conversation(mut told: Vec<Value>) -> Result<Assignment, String> {
 
 /// What the state says that no event does.
 fn remark(story: &mut Story, fact: &Fact) {
+    story.settle();
     story.seq = fact.records;
     let (why, way) = match fact.state.as_str() {
         "damaged" => (format!("The record is damaged: {}", fact.detail), "What stands above could still be read."),
@@ -830,7 +831,13 @@ impl World for Skein {
         // He has another one, and perhaps wants that.
         Some(match all.iter().find(|c| c.trouble.is_none()) {
             Some(c) => format!("{why}. Or choose another: /model {}", c.name),
-            None => why,
+            // Signing in is something else he can do about it.
+            None => {
+                match all.iter().filter_map(|c| c.trouble.as_ref()).find(|t| t.starts_with("sign in") && **t != why) {
+                    Some(way) => format!("{why}. Or {way}"),
+                    None => why,
+                }
+            }
         })
     }
 

@@ -7,8 +7,9 @@
 //! Known limits, all on macOS:
 //! - A command can read the environment and arguments of other programs of the same user.
 //!   No sandbox rule prevents it, so secrets do not belong in environments.
-//! - A command that puts a process in a group of its own can leave it running, still confined and
-//!   limited in processor time.
+//! - A command that puts a process in a group or session of its own can leave it running, also when
+//!   the work is stopped. It stays confined and limited in processor time.
+//! - A command that kills the companion process outlives a Skein that is killed outright.
 //! - If Skein is killed outright, the command ends with it but its temporary folder stays until
 //!   macOS clears old ones.
 //! - Files with secrets are known by their names only (`SECRETS`). A key in any other file can be
@@ -313,13 +314,14 @@ fn unlock(folder: &Path) {
 }
 
 /// Runs first, already confined. Standard input is a pipe that Skein holds open: if Skein dies,
-/// a companion process sees it close and ends the whole group. The rest limits processor time and
+/// a companion process sees it close and ends the whole group. A command that signals its own group,
+/// as `kill 0` does, must not end the companion instead of itself. The rest limits processor time and
 /// file size, then becomes the command. Processor time adds up over threads, so the limit is what
 /// all cores together can give: only a process that outlives its command ever reaches it.
 /// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`.
 #[cfg(target_os = "macos")]
-const START: &str = "{ read -r _; kill -9 0; } <&0 >&- 2>&- & \
-                     ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null";
+const START: &str = "s='HUP INT QUIT ABRT PIPE ALRM TERM XCPU VTALRM PROF USR1 USR2'; trap '' $s; \
+                     { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -f -c \"$2\" </dev/null";
 
 #[cfg(target_os = "macos")]
 const PATH: &str = "PATH=/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:\

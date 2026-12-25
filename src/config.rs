@@ -464,9 +464,7 @@ impl RouteConfig {
             return Err("a route through claude_code needs the full name of a model, as claude-opus-5-6".to_string());
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
-            return Err(
-                "nobody has confirmed yet that extra usage is off; skein config asks (credits_blocked_on)".to_string()
-            );
+            return Err("nobody has confirmed yet that extra usage is off; skein config asks".to_string());
         }
         self.validate_effort()?;
         if let Some(e) = self.efforts.iter().find(|e| !claude_code::EFFORTS.contains(&e.as_str())) {
@@ -505,10 +503,7 @@ impl RouteConfig {
             return Err("a subscription route needs route.credential_file".to_string());
         }
         if self.credits_blocked_on.as_deref().and_then(day).is_none() {
-            return Err(
-                "nobody has confirmed yet that this plan can cost nothing more; skein config asks (credits_blocked_on)"
-                    .to_string(),
-            );
+            return Err("nobody has confirmed yet that this plan can cost nothing more; skein config asks".to_string());
         }
         self.validate_effort()?;
         self.refuse_what_no_plan_takes()?;

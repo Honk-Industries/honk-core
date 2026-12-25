@@ -415,9 +415,9 @@ fn a_command_ends_with_everything_it_started() {
 }
 
 /// Start the real program on a long command, stop it with `signal`, and return its thread.
-fn stopped_by(signal: libc::c_int, marker: &str) -> (Dir, PathBuf) {
+fn stopped_by(signal: libc::c_int, before: &str, marker: &str) -> (Dir, PathBuf) {
     let dir = Dir::new();
-    let (url, _) = serve(vec![calls(&[&format!("sleep {marker}")])]);
+    let (url, _) = serve(vec![calls(&[&format!("{before}sleep {marker}")])]);
     let cfg = dir.0.join("cfg.json");
     let settings = json!({"route": {"base_url": url, "model": "mock", "billing": "local"},
         "view": {"read": [dir.inside()]}, "limits": {"max_wall_seconds": 60}});
@@ -450,14 +450,17 @@ fn stopped_by(signal: libc::c_int, marker: &str) -> (Dir, PathBuf) {
 #[test]
 fn a_command_ends_with_skein() {
     // Ctrl-C: the command is stopped and that is its recorded result.
-    let (_dir, thread_dir) = stopped_by(libc::SIGINT, "7654325");
+    let (_dir, thread_dir) = stopped_by(libc::SIGINT, "", "7654325");
     let (t, _) = journal::read(&thread_dir).unwrap();
     assert!(t.open_effects().is_empty());
     let last = format!("{:?}", t.records.last().unwrap());
     assert!(last.contains("stopped_by_owner"), "{last}");
     // Killed outright: nobody is left to record it, so its outcome is unknown, but it is gone.
-    let (_dir, thread_dir) = stopped_by(libc::SIGKILL, "7654326");
+    let (_dir, thread_dir) = stopped_by(libc::SIGKILL, "", "7654326");
     assert_eq!(journal::read(&thread_dir).unwrap().0.open_effects().len(), 1);
+    // Also when the command has sent its whole group a signal, and survived that itself.
+    stopped_by(libc::SIGKILL, "trap '' TERM; kill 0; ", "7654327");
+    stopped_by(libc::SIGKILL, "trap '' ALRM; kill -ALRM 0; ", "7654328");
 }
 
 #[test]

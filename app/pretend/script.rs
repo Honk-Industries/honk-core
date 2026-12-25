@@ -164,7 +164,7 @@ impl<'a> Tape<'a> {
 
     fn request(&mut self, hold: u64) -> String {
         let id = format!("{}#{}", self.who, self.out.len());
-        self.put(Ev::Request { id: id.clone(), hold });
+        self.put(Ev::Request { id: id.clone(), hold, owed: hold > 0 });
         id
     }
 

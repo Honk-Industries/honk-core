@@ -4,6 +4,7 @@
 //! that closing the terminal ends the following and not the work.
 
 use crate::desk::{self, Place};
+use crate::setup;
 use crate::voice::{self, clean, header, note, one_line, say, Ending, Voice};
 use crate::Given;
 use serde_json::{json, Value};
@@ -864,7 +865,8 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
     no_role_yet(&config, role)?;
     let names = role::routes(&config, role)?;
     let one = |(i, name): (usize, String)| {
-        let read = role::settings(&config, role, Some(&name), Path::new("/"));
+        let read = role::settings(&config, role, Some(&name), Path::new("/"))
+            .map_err(|e| setup::first_trouble(&config.join("routes"), &name, e));
         let own = read.as_ref().ok().and_then(|(c, _)| c.route.reasoning_effort.clone());
         let takes = read.as_ref().map(|(c, _)| c.route.levels()).unwrap_or_default();
         // Which one it goes by does not depend on whether it could still be chosen.

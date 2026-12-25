@@ -27,8 +27,8 @@ pub enum Target {
     Line(usize),
     /// A piece of a conversation, by its first entry.
     Turn(usize),
-    /// A turn of a certain conversation.
-    At(String, usize),
+    /// A turn of a certain conversation, and the words in it that were looked for.
+    At(String, usize, String),
     /// The n-th open place on the page, so that two that lead to the same file stay two.
     Link(usize, Box<Target>),
     /// The rest of a list that did not fit.
@@ -259,7 +259,7 @@ fn tool_rows(
     ms: Ms,
     cut_bytes: u64,
     detail: Option<usize>,
-    w: usize,
+    (w, most): (usize, usize),
 ) -> Vec<Row> {
     let mut right: Row = Vec::new();
     let mut long = None;
@@ -282,6 +282,9 @@ fn tool_rows(
     let arg = one_line(arg);
     // He types at a `%`, and the model at a `$`.
     let (verb, col) = if verb == "ran" { ("$", 2) } else { (verb, 9) };
+    // A long one goes past the measure of the text, as code does, before anything of it is cut.
+    let prose_w = w;
+    let w = w.max(most.min(col + width(&arg) + 2 + row_width(&right)));
     let room = w.saturating_sub(col + 2 + row_width(&right));
     let mut out = if width(&arg) <= room || w < 60 {
         let mut lines = wrap_row(&vec![p(S::Plain, arg)], w.saturating_sub(col));
@@ -304,7 +307,7 @@ fn tool_rows(
         spread(vec![p(S::Dim, pad(verb, col)), p(S::Plain, cut(&arg, room))], right, w)
     };
     if let Some(e) = long {
-        out.extend(prose(&e, S::Bad, col, w));
+        out.extend(prose(&e, S::Bad, col, prose_w));
     }
     if cut_bytes > 0 {
         let t = format!("{} of the output were left out for the model. It has not seen them.", bytes(cut_bytes));
@@ -412,7 +415,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             // That it went well shows in what came of it.
             let came = if o.is_empty() { "no output".into() } else { plural(o.len(), "line") };
             let end_ref = end.as_ref().map(|(e, ok)| (if *ok && e == "exit 0" { &came } else { e }.as_str(), *ok));
-            steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), sw));
+            steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), (sw, full.saturating_sub(2))));
             // A change is always shown; other output only when something went wrong.
             let failed = matches!(end, Some((_, false)));
             let show = if verb == "edited" {
@@ -453,16 +456,22 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         Entry::Plan(n) => steps.extend(headed("planned", S::Dim, &plural(*n, "question"), sw)),
         Entry::Check { cmd, ok } => {
             let end = if *ok { ("passed", true) } else { ("FAILED", false) };
-            steps.extend(tool_rows("checked", cmd, Some(end), 0, 0, None, sw));
+            steps.extend(tool_rows("checked", cmd, Some(end), 0, 0, None, (sw, sw)));
         }
         Entry::Failed { why, way } => {
             out.extend(marked("×", S::Bad, why, w));
-            out.extend(prose(way, S::Plain, 2, w));
+            if !way.is_empty() {
+                out.extend(prose(way, S::Plain, 2, w));
+            }
             out.extend(goes_on(a, idx, w));
         }
         Entry::Stopped(by) => {
             let say = if a.timed && !a.here && a.go_on.is_none() { " Say something to go on." } else { "" };
-            out.extend(marked("–", S::Bad, &format!("Stopped: {by}. Everything up to here is kept.{say}"), w));
+            let (style, by) = match by.strip_prefix(crate::real::STOPPED) {
+                Some(when) => (S::Dim, format!("You stopped it{when}")),
+                None => (S::Bad, format!("Stopped: {by}")),
+            };
+            out.extend(marked("–", style, &format!("{by}. Everything up to here is kept.{say}"), w));
             out.extend(goes_on(a, idx, w));
         }
         Entry::End { ms, waited, spend } => {
@@ -486,13 +495,9 @@ fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
     if idx + 1 < a.entries.len() {
         return Vec::new();
     }
+    // Here the line below says it, as long as it is true.
     if a.here {
-        let again = if a.resend {
-            "Say something to go on. /retry sends the last request once more, which may already count."
-        } else {
-            "Say something to go on, or /retry."
-        };
-        return prose(again, S::Dim, 2, w);
+        return Vec::new();
     }
     a.go_on.iter().flat_map(|way| prose(&format!("try: {way}"), S::Dim, 2, w)).collect()
 }
@@ -510,7 +515,7 @@ fn diff_style(verb: &str, l: &str) -> S {
 }
 
 /// Text behind a mark in column 1.
-fn marked(m: &str, s: S, text: &str, w: usize) -> Vec<Row> {
+pub fn marked(m: &str, s: S, text: &str, w: usize) -> Vec<Row> {
     let mut out = prose(text, S::Plain, 2, w);
     if let Some(first) = out.first_mut() {
         first[0] = p(s, format!("{m} "));
@@ -556,7 +561,7 @@ pub fn now_rows(m: &Model, a: &Agent, w: usize, goose: Option<Vec<Row>>) -> Vec<
             // Without news of its own the screen speaks of the moment it was asked, and says so.
             let then = a.looked.unwrap_or(m.now);
             let since = match a.looked {
-                Some(at) => format!("as of {} · Ctrl-L looks again", clock(at, m.now)),
+                Some(at) => format!("last checked {} · Ctrl-L looks again", clock(at, m.now)),
                 None => format!("since {}", clock(a.turn, m.now)),
             };
             // A quiet model is not a thoughtful one: after a while, say what is known.
@@ -676,17 +681,21 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
     let busy = m.assignments().filter(|a| m.is_busy(&a.who)).count();
     let mut out: Vec<Row> = Vec::new();
     let mut row = vec![p(S::Plain, hello)];
-    if asks.is_empty() {
+    let damaged: Vec<&Agent> = m.assignments().filter(|a| a.state == State::Damaged).collect();
+    // It would be no comfort before what went wrong.
+    let calm = failed.is_empty() && damaged.is_empty();
+    if asks.is_empty() && calm {
         row.push(p(S::Bold, "Nothing needs you."));
-    } else {
+    } else if !asks.is_empty() {
         row.push(p(
             S::Need,
             if asks.len() == 1 { "1 needs you: ".into() } else { format!("{} need you: ", asks.len()) },
         ));
         row.push(p(S::Plain, names(&asks)));
     }
-    out.push(row);
-    let mut row = Row::new();
+    if calm || !asks.is_empty() {
+        out.push(std::mem::take(&mut row));
+    }
     if !failed.is_empty() {
         row.push(p(S::Bad, format!("{} failed: ", failed.len())));
         row.push(p(S::Plain, format!("{}. ", names(&failed))));
@@ -696,7 +705,6 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
         row.push(p(S::Bad, format!("{} unknown: ", unknown.len())));
         row.push(p(S::Plain, format!("{}. ", names(&unknown))));
     }
-    let damaged: Vec<&Agent> = m.assignments().filter(|a| a.state == State::Damaged).collect();
     if !damaged.is_empty() {
         row.push(p(S::Bad, format!("{} damaged: ", damaged.len())));
         row.push(p(S::Plain, format!("{}. ", names(&damaged))));
@@ -1620,7 +1628,7 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
     page
 }
 
-/// `steers`: whether words reach work that is under way, and whether work can ask back.
+/// `steers`: whether work can be hurried, has workers and can ask back.
 /// `here`: the keys and commands that matter where he came from. They stand first.
 pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Page {
     let w = w.min(PROSE);
@@ -1632,7 +1640,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
     // What is said of a key, and what is left of it where work under way cannot be steered.
     for (k, t, without) in [
         ("Enter", "whatever the line below says. Twice while it works: stop the step and read this now", "whatever the line below says"),
-        ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines", "completes a /command or @file. In a file, marks lines, and again unmarks them"),
+        ("Tab", "send, but only once the work is done. Completes a /command or @file. In a file, marks lines, and again unmarks them", "="),
         ("│ ┊", "beside a line of source: it came up in this thread. Broken: only its number did, and nothing shows that it is the same line", "="),
         ("← →", "out and in. → steps into the last answer: files, outputs, workers. From a line of source, to where it came up. ← goes back, and in the end to the list", "out and in. → steps into the last answer: files and outputs. From a line of source, to where it came up. ← goes back, and in the end to the list"),
         ("↑ ↓", "choose, or scroll; in a thread, what you typed before", "="),
@@ -1642,7 +1650,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Ctrl-N", "the next question that needs you, wherever it is", ""),
         ("/goose", "sends Gossamer away, or calls her back", "="),
         ("Ctrl-O", "the whole output of the last command", "="),
-        ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter confirms", "="),
+        ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter or Ctrl-C again confirms", "="),
         ("Ctrl-D", "leave. Work goes on", "="),
         ("Ctrl-J", "a new line in your text", "="),
         ("Space", "a page down, where there is something to read", "="),
@@ -1669,10 +1677,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
     }
     rows.append(&mut rest);
     rows.push(Row::new());
-    rows.push(vec![p(
-        S::Dim,
-        "ask, show, list, search, stop, retry, model, effort, cost, name, put-away and rm are in the shell too. See skein(1).",
-    )]);
+    rows.push(vec![p(S::Dim, "What Skein does with threads, the shell can do by the same names. See skein(1).")]);
     rows.push(Row::new());
     rows.push(vec![p(S::Bold, "Marks")]);
     let marks: Vec<String> = [
@@ -1737,7 +1742,8 @@ pub fn cite(a: &Agent, path: &str, line: usize, end: usize, by: usize) -> Cite {
             }
             stands => stands,
         },
-        None => Stands::Absent,
+        None if crate::code::missing(path) => Stands::Absent,
+        None => Stands::Closed,
     };
     let claim = matches!(a.entries.get(by), Some((_, Entry::Prose(_))));
     let missing = if claim || seen.is_empty() { (end + 1).saturating_sub(line).saturating_sub(seen.len()) } else { 0 };
@@ -1762,7 +1768,7 @@ impl Cite {
         let then = match self.stands {
             Stands::Here(by) => no.checked_add_signed(-by)?,
             Stands::Unsure | Stands::Unseen => no,
-            Stands::Changed | Stands::Absent => return None,
+            Stands::Changed | Stands::Absent | Stands::Closed => return None,
         };
         (self.line..=self.end)
             .contains(&then)
@@ -1794,6 +1800,7 @@ pub fn cite_words(c: &Cite, now: Ms) -> Vec<String> {
         Stands::Unseen if c.vague > 0 => out.push(format!("It cannot be told from the outputs here whether they show {it}, so there is nothing to compare. This is only the number.")),
         Stands::Unseen => out.push(format!("No output here shows {it}, so there is nothing to compare. This is only the number.")),
         Stands::Absent => out.push("This file is not here, so there is nothing to compare.".into()),
+        Stands::Closed => out.push("Skein does not open this file itself, so it cannot tell whether it has changed.".into()),
     }
     if c.stands != Stands::Unseen {
         let all = c.end - c.line + 1;
@@ -1823,7 +1830,7 @@ pub fn cite_rows(c: &Cite, now: Ms, w: usize) -> Vec<Row> {
 pub fn opens(a: Option<&Agent>, path: &str, line: usize, end: usize, by: Option<usize>) -> String {
     let c = a.zip(by).map(|(a, by)| cite(a, path, line, end, by));
     match c {
-        Some(Cite { stands: Stands::Changed | Stands::Absent, .. }) => {
+        Some(Cite { stands: Stands::Changed | Stands::Absent | Stands::Closed, .. }) => {
             format!("Enter shows what the model saw of {path}:{line}")
         }
         Some(_) if crate::code::read(path).is_none() => format!("Enter says what is known of {path}:{line}"),
@@ -1889,6 +1896,23 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
         put(&mut page, prose("A recorded thread does not say which folder it read. Start this where it was, or files of the same name are compared.", S::Dim, 0, w));
     }
     (page, sound)
+}
+
+/// The places named from `from` on that do not have the text any more that the model was shown there.
+/// What only moved is found by itself, and what was never shown was no evidence.
+pub fn gone(a: &Agent, from: usize) -> Vec<String> {
+    let mut named = Vec::new();
+    for (i, (_, e)) in a.entries.iter().enumerate().skip(from) {
+        let Entry::Prose(t) = e else { continue };
+        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
+            let place = format!("{}:{}", r.path, r.line);
+            let stands = cite(a, &r.path, r.line, r.end, i).stands;
+            if matches!(stands, Stands::Changed | Stands::Absent) && !named.contains(&place) {
+                named.push(place);
+            }
+        }
+    }
+    named
 }
 
 /// What the model was shown of some lines, for when the file does not have them any more.
@@ -2248,7 +2272,7 @@ pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, w: usize) -> 
     if let Some(a) = last_talk_here(m) {
         out.push(Row::new());
         out.extend(spread(
-            vec![p(S::Yarn(a.yarn), "● "), p(S::YarnBold(a.yarn), a.name.clone())],
+            vec![mark(a), p(S::Plain, " "), p(S::YarnBold(a.yarn), a.name.clone())],
             vec![p(S::Dim, clock(a.last, m.now))],
             w,
         ));
@@ -2295,7 +2319,9 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
     for a in &m.agents {
         let mine = a.who.split('/').next() == top;
         let near = if mine { 0 } else { 2 };
-        if fits(&a.name) {
+        // It is on the screen already.
+        let open = file.is_none() && here == Some(a.who.as_str());
+        if fits(&a.name) && !open {
             let to = if a.is_worker() { Target::Worker(a.who.clone()) } else { Target::Talk(a.who.clone()) };
             out.push((1 + u32::from(a.is_worker()), row(Some(a), a.short(), &a.title), to));
         }
@@ -2316,7 +2342,7 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
             if let Some((rank, text)) = said {
                 let when =
                     if a.timed { format!("{} {}", a.name, clock(a.entries[t].0, m.now)) } else { a.name.clone() };
-                out.push((3 + near + rank, row(Some(a), &when, &text), Target::At(a.who.clone(), t)));
+                out.push((3 + near + rank, row(Some(a), &when, &text), Target::At(a.who.clone(), t, wanted.clone())));
             }
         }
     }

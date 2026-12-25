@@ -6,7 +6,8 @@ Read [`DESIGN.md`](DESIGN.md) before you change how Skein behaves: rules, decisi
 
 ```sh
 cargo build --release --locked
-cargo test --offline --locked --examples --test ask [NAME]   # one file of tests/, or one test
+cargo build --offline --locked --examples   # what the next line starts, and does not rebuild
+cargo test --offline --locked --test ask [NAME]   # one file of tests/, or one test
 python3 login/test_login.py
 python3 app/tests/real.py    # application and skein.1 examples; needs tmux and the build above
 python3 app/tests/check.py   # the screen; needs tmux and this build:

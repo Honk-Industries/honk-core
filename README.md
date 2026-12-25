@@ -6,7 +6,7 @@ A small agent runtime that tells you the truth about what it did.
 
 You ask about a folder. A model you chose looks through it with shell commands that can change nothing, and answers. Skein writes down what it is about to do, does it once, records what happened, and stops. When it doesn't know something, it says so.
 
-![The greeting: nothing needs you, one thread failed, and a goose](art/screens/greeting.webp)
+![The greeting: nothing needs you, and a goose](art/screens/greeting.webp)
 
 - **A cost is billed or unknown.** Never an estimate dressed as a fact.
 - **Nothing runs behind your back.** No generated titles, no quiet switch to another model. When there is no work, there is no process.
@@ -43,7 +43,8 @@ Early, on macOS (arm64). In the shell and in an application, it can:
 
 - ask, follow up, say something while it works, stop, and go on working when the window closes;
 - use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter;
-- change model or effort within a thread, and show what it cost and how full it is.
+- change model or effort within a thread, and show what it cost and how full it is;
+- say, when you come back to an answer, which of the lines it names have changed since.
 
 **The Claude plan is new.** On 2026-12-24 it was tried on a real plan with extra usage off: a question, a command, a follow-up and stopping midway all worked. Not yet seen for real: renewing the sign-in, a used-up plan, and extra usage being on. The token count of a stopped reply is too low, because Claude Code hasn't reported the rest by then.
 

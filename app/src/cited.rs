@@ -26,6 +26,8 @@ pub enum Stands {
     Unseen,
     /// There is no such file here.
     Absent,
+    /// It may well be there, but the application does not open it.
+    Closed,
 }
 
 /// Every line of a file that an output showed, each with the entries that showed it.

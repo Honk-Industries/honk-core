@@ -72,6 +72,12 @@ fn resolve(path: &str) -> Option<PathBuf> {
     (full.starts_with(&r.path) && full.is_file()).then_some(full)
 }
 
+/// Whether nothing stands at a path that would be opened. Of others nobody can say it.
+pub fn missing(path: &str) -> bool {
+    let plain = path.split('/').all(|p| !p.is_empty() && !p.starts_with('.'));
+    plain && root().path.join(path).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 type Lines = Arc<Vec<String>>;
 /// By path: when each file was last changed, its size, and its lines.
 type Seen = HashMap<PathBuf, (SystemTime, u64, Lines)>;
