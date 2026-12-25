@@ -6,10 +6,12 @@
 use skein::config::Billing;
 use skein::context::{Context, NEARLY};
 use skein::engine::counted;
-use skein::events::{Event, Reason};
+use skein::events::{ChangedFile, Event, Reason};
+use skein::role::reach;
 use skein::spend::Spend;
 use skein::terms::{Route, Terms};
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 
 /// Text that did not come from Skein, made harmless for a terminal.
 pub fn clean(text: &str) -> String {
@@ -191,7 +193,8 @@ impl Voice {
                     0 => String::new(),
                     n => format!(", output cut for the model: {n} bytes left out"),
                 };
-                note(&format!("{}\n    {}{cut}  {ms} ms", self.command, line(end)));
+                self.name_command();
+                note(&format!("    {}{cut}  {ms} ms", line(end)));
             }
             Event::Reply {
                 text,
@@ -214,6 +217,22 @@ impl Voice {
                 self.output.add(*tokens_out);
                 self.words = text.to_string();
             }
+            Event::Changed { files, doubt, ignored, .. } => {
+                const MOST: usize = 20;
+                self.name_command();
+                let here = std::env::current_dir().unwrap_or_default();
+                files.iter().take(MOST).for_each(|f| note(&format!("    {}", change(f, &here))));
+                if files.len() > MOST {
+                    note(&format!("    and {} more: skein diff", counted((files.len() - MOST) as u64, "file")));
+                }
+                if !ignored.is_empty() {
+                    note(&format!("    made, and ignored by git: {}", line(&below(ignored, &here))));
+                }
+                if let Some(doubt) = doubt {
+                    note(&format!("  {}", one_line(doubt)));
+                }
+            }
+            Event::Undone { .. } => {}
             Event::Renewed => note("  ChatGPT sign-in renewed"),
             Event::Finished => self.settle(),
             Event::Failed { .. } | Event::Stopped { .. } => self.broke(),
@@ -223,6 +242,13 @@ impl Voice {
             | Event::Model { .. }
             | Event::Request { .. }
             | Event::Lost { .. } => {}
+        }
+    }
+
+    /// Above what came of it.
+    fn name_command(&mut self) {
+        if !self.command.is_empty() {
+            note(&std::mem::take(&mut self.command));
         }
     }
 
@@ -282,11 +308,25 @@ pub fn route(r: &Route) -> String {
     format!("{} · {}{effort}{tier} · {payer}", r.model, r.provider())
 }
 
+/// Paths as they are seen from a folder, the first few of them.
+pub fn below(paths: &[String], folder: &Path) -> String {
+    let short = |p: &String| Path::new(p).strip_prefix(folder).unwrap_or(Path::new(p)).to_string_lossy().into_owned();
+    let some = paths.iter().take(6).map(short).collect::<Vec<_>>().join(", ");
+    match paths.len().saturating_sub(6) {
+        0 => some,
+        more => format!("{some} and {more} more"),
+    }
+}
+
+/// One changed file, by its path in `folder`.
+pub fn change(f: &ChangedFile, folder: &Path) -> String {
+    let path = Path::new(f.path).strip_prefix(folder).unwrap_or(Path::new(f.path));
+    let lines = [('+', f.added), ('-', f.removed)].into_iter().filter(|l| l.1 > 0);
+    let lines: String = lines.map(|(sign, n)| format!(" {sign}{n}")).collect();
+    format!("{} {}{lines}", f.how, line(&path.to_string_lossy()))
+}
+
 pub fn header(role: &str, terms: &Terms, name: &str) -> String {
-    let sees = if terms.reads.is_empty() {
-        "sees no files".to_string()
-    } else {
-        format!("can read {}", terms.reads.join(", "))
-    };
+    let sees = reach(&terms.reads, &terms.writes);
     one_line(&format!("{role} · {} · {sees} · thread {name}", route(&terms.route)))
 }

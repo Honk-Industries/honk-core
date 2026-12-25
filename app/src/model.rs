@@ -130,6 +130,10 @@ pub enum Entry {
     },
     Route(String),
     Differs(String),
+    Undone {
+        what: String,
+        of: Vec<String>,
+    },
     Moved(String),
     Lost(String),
     Prose(String),
@@ -484,6 +488,7 @@ impl Model {
                 put(a, Entry::Route(r.clone()));
             }
             Ev::Differs(what) => put(a, Entry::Differs(what.clone())),
+            Ev::Undone { what, of } => put(a, Entry::Undone { what: what.clone(), of: of.clone() }),
             Ev::Moved { folder, reach } => {
                 a.reach.clone_from(reach);
                 put(a, Entry::Moved(folder.clone()));

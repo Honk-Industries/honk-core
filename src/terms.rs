@@ -23,6 +23,9 @@ pub struct Terms {
     /// The folders commands may read, resolved as well. Empty: there are no commands.
     #[serde(default)]
     pub reads: Vec<String>,
+    /// Those whose files they may change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes: Vec<String>,
     pub route: Route,
 }
 
@@ -103,7 +106,7 @@ fn resolved(folder: &Path) -> Result<String, String> {
 fn settled(config: &Path, role: &str, route: Option<&str>, here: &str) -> Result<(SkeinConfig, String), String> {
     let (mut cfg, route) = settings(config, role, route, Path::new(here))?;
     if let Some(view) = &mut cfg.view {
-        for folder in &mut view.read {
+        for folder in view.read.iter_mut().chain(&mut view.write) {
             *folder = resolved(Path::new(folder))?;
         }
         view.resolved = true;
@@ -117,6 +120,7 @@ impl Terms {
             folder,
             system: cfg.system_prompt.clone(),
             reads: cfg.view.as_ref().map(|v| v.read.clone()).unwrap_or_default(),
+            writes: cfg.view.as_ref().map(|v| v.write.clone()).unwrap_or_default(),
             route: Route::of(route, &cfg.route),
         }
     }
@@ -192,6 +196,14 @@ impl Terms {
                 "role {role:?} now lets commands read {}, and this thread began with {}: accept that with -C {}",
                 list(&new.reads),
                 list(&old.reads),
+                old.folder
+            ));
+        }
+        if new.writes != old.writes {
+            return Err(format!(
+                "role {role:?} now lets commands change {}, and this thread began with {}: accept that with -C {}",
+                list(&new.writes),
+                list(&old.writes),
                 old.folder
             ));
         }

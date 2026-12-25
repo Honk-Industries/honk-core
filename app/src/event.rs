@@ -96,6 +96,11 @@ pub enum Ev {
     Draft(String),
     /// The provider reports something else than was asked of it.
     Differs(String),
+    /// He took back what a turn had changed. `of`: the commands that had changed it.
+    Undone {
+        what: String,
+        of: Vec<String>,
+    },
     /// From here on another model answers.
     Route(String),
     /// From here on it is about another folder.
@@ -208,6 +213,10 @@ pub enum Act {
         level: String,
     },
     Stop {
+        who: String,
+    },
+    /// Bring back the files that its last work changed.
+    Undo {
         who: String,
     },
     Again {
@@ -347,6 +356,14 @@ pub trait World {
     /// How many conversations a search cannot look into.
     fn unread(&self) -> usize {
         0
+    }
+    /// Whether a new thread may change files.
+    fn changes(&self) -> bool {
+        false
+    }
+    /// What `Act::Undo` would take back, as a patch.
+    fn diff(&self, _who: &str) -> Result<String, String> {
+        Err("There are no changes here.".into())
     }
     /// Why an act cannot be done here at all, and what can.
     fn refuses(&self, _act: &Act) -> Option<String> {

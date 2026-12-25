@@ -477,6 +477,7 @@ def main():
     manual(f"http://127.0.0.1:{server.server_port}/v1")
     beginning(f"http://127.0.0.1:{server.server_port}/v1")
     typing(f"http://127.0.0.1:{server.server_port}/v1")
+    editing(f"http://127.0.0.1:{server.server_port}/v1")
 
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
@@ -691,6 +692,93 @@ def beginning(url):
     t.close()
 
 
+def editing(url):
+    """A role that may change files: what is shown, and the way back."""
+    h = Home(url)
+    json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
+    file = h.work + "/lib/a.rs"
+    old = "".join(f"fn step_{n}() {{}}\n" for n in range(1, 31))
+    open(file, "w").write(old)
+    t = Window(h, desk=False)
+    ok("a role that only reads says so", t.until("It is read, and never changed"), t.screen())
+    t.type("/role edit")
+    t.key("Enter", wait=0.4)
+    ok("one that may change files says that instead", t.until("Its files can be changed, except") and "never changed" not in t.flat(), t.screen())
+    Model.replies[:] = [{"command": "perl -pi -e 's/step_9/stage_9/' lib/a.rs; echo hi > new.txt"}, "Renamed."]
+    t.type("Rename nine")
+    t.key("Enter", wait=0)
+    ok("what was changed stands where it was changed", t.until("Renamed\\.") and re.search(r"edited +lib/a.rs +\+1 \u22121", t.screen()) and re.search(r"created +new.txt +\+1", t.screen()), t.screen())
+    ok("with the lines that are different, and no others", "-fn step_9() {}" in t.screen() and "+fn stage_9() {}" in t.screen() and "step_8" not in t.screen(), t.screen())
+    ok("the thread says that it can, and where", "can change files here only" in t.history(), t.history())
+    ok("that nothing ran after the change is said by Skein, whatever the answer says", t.until("2 files changed, no command since · "), t.screen())
+    t.type("/diff")
+    t.key("Enter", wait=0.5)
+    ok("/diff shows all of it, with the lines around", re.search(r"Last change  2 files · \+2 \u22121\nfor “Rename nine”\nin place: undo takes all of it back\n", t.screen()) and re.search(r"(?m)^    8  fn step_8\(\) \{\}$", t.screen()) and re.search(r"(?m)^    9 \+fn stage_9", t.screen()) and re.search(r"created new.txt  \+1", t.screen()), t.screen())
+    t.key("Down", wait=0.3)
+    ok("the number of a changed line leads there", t.until("Enter opens lib/a.rs at 9"), t.screen())
+    t.key("Enter", wait=0.5)
+    ok("and the file opens at it", "as it is now" in t.screen() and re.search(r"›  9  fn stage_9", t.screen()), t.screen())
+    t.key("Left", wait=0.3)
+    t.key("Left", wait=0.4)
+    now = open(file).read()
+    open(file, "w").write("// top\n" * 5 + now)
+    t.type("/diff")
+    t.key("Enter", wait=0.5)
+    t.key("Down", wait=0.3)
+    ok("also when the line has moved", t.until("Enter opens lib/a.rs at 14"), t.screen())
+    t.key("Left", wait=0.4)
+    open(file, "w").write(now)
+    open(file, "a").write("// his own\n")
+    t.type("/undo")
+    t.key("Enter", wait=0.6)
+    ok("a file he has changed since is not overwritten", "lib/a.rs was changed since" in t.flat() and "stage_9" in open(file).read() and os.path.exists(h.work + "/new.txt"), t.screen())
+    for _ in range(8):
+        t.key("BSpace", wait=0.02)
+    open(file, "w").write(old.replace("step_9", "stage_9"))
+    t.type("/diff")
+    t.key("Enter", wait=0.5)
+    t.type("/undo")
+    t.key("Enter", wait=0.6)
+    ok("a page that shows a change says when it is undone", t.until("undone since") and "in place" not in t.screen() and "stage_9" in t.screen(), t.screen())
+    t.key("Left", wait=0.4)
+    ok("/undo brings back all of it", t.until("undone +lib/a.rs and new.txt are as they were before “Rename nine”") and open(file).read() == old and not os.path.exists(h.work + "/new.txt"), t.screen())
+    t.type("/undo")
+    t.key("Enter", wait=0.6)
+    ok("and then there is nothing left to undo", "no change of this thread is left" in t.flat().lower(), t.screen())
+    for _ in range(8):
+        t.key("BSpace", wait=0.02)
+    t.type("/2")
+    t.key("Enter", wait=0.4)
+    ok("a step whose change was undone says so when it is opened", re.search(r"\+1 \u22121 · undone since", t.screen()), t.screen())
+    t.key("Left", wait=0.4)
+    t.type("/diff")
+    t.key("Enter", wait=0.5)
+    ok("and what was undone last can still be seen", t.until("undone: the files are as they were before"), t.screen())
+    t.key("Left", wait=0.4)
+    Model.replies[:] = [{"command": "perl -pi -e 's/step/stage/' lib/a.rs; for i in 1 2 3 4 5 6 7 8 9 10 11; do echo hi > new$i; done"}, {"command": "ls lib"}, "All of them."]
+    t.type("Rename all")
+    t.key("Enter", wait=0)
+    ok("of a large change stands how large it is", t.until("All of them\\.") and re.search(r"edited +lib/a.rs +\+30 \u221230 · /\d+\n", t.screen()) and "stage_20" not in t.screen(), t.screen())
+    ok("many files of one command take one line in the end", re.search(r"edited +4 more files +/\d+\n", t.screen()) and t.until("12 files changed · "), t.screen())
+    again = {"command": "for i in 1 2 3 4 5 6 7 8 9 10 11; do echo b >> new$i; done"}
+    Model.replies[:] = [again, again, "Twice."]
+    t.type("Add to them twice")
+    t.key("Enter", wait=0)
+    ok("a file that two commands changed is one file", t.until("Twice\\.") and t.until("11 files changed, no command since · "), t.screen())
+    t.type("/cost rename-nine")
+    t.key("Enter", wait=0.5)
+    ok("what the context holds stands there exactly", re.search(r"Context +1,2\d\d (measured|of|tokens)", t.screen()), t.screen())
+    t.key("Left", wait=0.4)
+    Model.replies[:] = [{"command": "echo 1 > one"}, "Done."]
+    t.type("Make a file called one, and say why it is there and what for")
+    t.key("Enter", wait=0)
+    t.until("Done\\.")
+    t.type("/undo")
+    t.key("Enter", wait=0.6)
+    ok("of a long request, only the first words are said again", t.until("undone +one is as it was before “Make a file called one, and …”\\."), t.screen())
+    t.close()
+
+
 def manual(url):
     """Every example in skein.1, as it stands there and in that order, in a folder with a change in it."""
     page = open(os.path.join(check.ROOT, "skein.1")).read()
@@ -703,6 +791,7 @@ def manual(url):
     lines = [l.replace(r"\(dq", '"').replace(r"\-", "-") for l in re.findall(r"(?m)^\.Dl \$ (.*)$", page)]
     h = Home(url)
     os.rmdir(h.work + "/.git")
+    json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
     env = {**h.env, "PATH": BIN + ":/usr/bin:/bin"}
     sh = lambda c: subprocess.run(["/bin/sh", "-c", c], env=env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf")
@@ -710,6 +799,9 @@ def manual(url):
         cut = " ask -d " in line
         # What is left running is still being written when it is stopped.
         Model.replies[:] = [("Half ", "of it.")] if cut else ["A timeout is set at `a.conf:1`."]
+        edits = " -r edit " in line
+        if edits:
+            Model.replies[:] = [{"command": "echo x > lib/stage"}, "Renamed."]
         if cut:
             Model.hold.clear()
         elif " stop " not in line:
@@ -720,7 +812,7 @@ def manual(url):
         while (cut and Model.wrote == before) or (" -d " in line and Model.asked == asked):
             time.sleep(0.01)
         sends = " ask " in f" {line}" or " reply " in line or " retry " in line
-        ok("  asks once, or not at all", Model.asked == asked + sends, (asked, Model.asked))
+        ok("  asks once, or not at all", Model.asked == asked + sends + edits, (asked, Model.asked))
         if "git diff" in line:
             ok("  the change went along", "+timeout = 3" in json.dumps(Model.bodies[-1]["messages"]), Model.bodies[-1])
     for f in ("answer.md", "review.md"):
@@ -749,7 +841,7 @@ def choosing(url):
     n = Model.asked
     t.type("Where is five?")
     t.key("Enter", wait=0)
-    ok("the model, the cost and the context stand below", t.until("Here.") and t.until(r"on this computer +\$0") and re.search(r"─ 1.2k tokens\n", t.screen()) and re.search(r"mock · on this computer +\$0$", t.screen()), t.screen())
+    ok("the model, the cost and the context stand below", t.until("Here.") and t.until(r"on this computer +\$0") and re.search(r"─ context 1.2k tokens\n", t.screen()) and re.search(r"mock · on this computer +\$0$", t.screen()), t.screen())
     t.type("/model")
     s = t.flat()
     ok("/model shows all that belongs to the choice", about in s and "mock · answers now" in s and "already goes by this one" in s, t.screen())
@@ -776,7 +868,7 @@ def choosing(url):
     Model.replies[:] = ["With pleasure.", "Again."]
     t.key("Enter", wait=0)
     ok("sent as chosen, once", t.until("With pleasure.") and Model.asked == n + 2 and Model.bodies[-1]["provider"]["only"] == ["acme"] and Model.bodies[-1]["reasoning"]["effort"] == "high", Model.bodies[-1])
-    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until(r"1 request at\s+unknown cost") and t.until("82% · 1.2k of 1.5k") and "Skein leaves nothing out" in t.flat(), t.screen())
+    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until(r"1 request at\s+unknown cost") and t.until("context 82%") and "Skein leaves nothing out" in t.flat(), t.screen())
     t.type("More")
     ok("and who has seen it is not named again", new not in t.flat().split("% More")[1], t.screen())
     t.key("C-u")

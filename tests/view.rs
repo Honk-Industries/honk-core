@@ -574,7 +574,8 @@ fn settings_are_checked() {
         (json!({"read": []}), "at least one folder"),
         (json!({"read": ["here"]}), "absolute"),
         (json!({}), "missing field `read`"),
-        (json!({"read": ["/a"], "write": ["/a"]}), "unknown field"),
+        (json!({"read": ["/a"], "network": true}), "unknown field"),
+        (json!({"read": ["/a"], "write": ["/b"]}), "write"),
         (json!({"read": ["/a"], "timeout_seconds": 0}), "timeout_seconds"),
         (json!({"read": ["/a"], "max_output_bytes": 1}), "max_output_bytes"),
     ] {

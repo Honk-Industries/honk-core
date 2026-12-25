@@ -182,6 +182,20 @@ impl ExclusiveLock {
         Self::lock(lock_path, libc::LOCK_EX)
     }
 
+    /// Hold a folder itself, by which nothing is written. `alone`: nobody else may hold it at all.
+    /// `None` if another process is in the way.
+    pub fn try_folder(folder: &Path, alone: bool) -> io::Result<Option<Self>> {
+        let file = File::open(folder)?;
+        let how = if alone { libc::LOCK_EX } else { libc::LOCK_SH };
+        match unsafe { libc::flock(file.as_raw_fd(), how | libc::LOCK_NB) } {
+            0 => Ok(Some(Self { _file: file })),
+            _ => match io::Error::last_os_error() {
+                e if e.raw_os_error() == Some(libc::EWOULDBLOCK) => Ok(None),
+                e => Err(e),
+            },
+        }
+    }
+
     fn lock(lock_path: &Path, how: libc::c_int) -> io::Result<Self> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;
@@ -228,6 +242,20 @@ pub fn random_hex() -> Result<String, String> {
 /// Publish a blob under its digest, whole and on disk before any record can refer to it:
 /// write temp -> sync temp -> verify digest -> rename(2) -> sync parent dir.
 pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> {
+    let blob = store_blob(base_dir, bytes, durable_sync_file)?;
+    durable_sync_dir(&base_dir.join("blobs"))?;
+    Ok(blob)
+}
+
+/// One of many. Handed to the disk, and safe there after one `durable_sync_dir` of their folder.
+pub fn stage_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> {
+    store_blob(base_dir, bytes, |file| match unsafe { libc::fsync(file.as_raw_fd()) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    })
+}
+
+fn store_blob(base_dir: &Path, bytes: &[u8], sync: fn(&File) -> io::Result<()>) -> io::Result<(String, u64)> {
     let blobs_dir = base_dir.join("blobs");
     fs::create_dir_all(&blobs_dir)?;
     if !fs::symlink_metadata(&blobs_dir)?.is_dir() {
@@ -253,7 +281,7 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
     {
         let mut f = plain_file(&tmp_path, OpenOptions::new().create(true).truncate(true).write(true).mode(0o600))?;
         f.write_all(bytes)?;
-        durable_sync_file(&f)?;
+        sync(&f)?;
     }
 
     let check_bytes = fs::read(&tmp_path)?;
@@ -263,7 +291,6 @@ pub fn publish_blob(base_dir: &Path, bytes: &[u8]) -> io::Result<(String, u64)> 
     }
 
     fs::rename(&tmp_path, &final_path)?;
-    durable_sync_dir(&blobs_dir)?;
     Ok((digest, bytes.len() as u64))
 }
 

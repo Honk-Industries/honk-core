@@ -121,6 +121,10 @@ impl Context {
             }
             Record::Say { text, piped, .. } => self.add(text.len() + piped.as_ref().map_or(0, String::len)),
             Record::Receipt { outcome: Outcome::Tool(t), .. } => self.add(t.content.len()),
+            // With the sentence around them.
+            Record::Undone { files, asked, .. } => {
+                self.add(130 + asked.len() + files.iter().map(|f| f.len() + 2).sum::<usize>())
+            }
             Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let calls = m.tool_calls.iter().map(|c| c.function.arguments.len()).sum::<usize>();
                 if let Some(sent) = m.prompt_tokens {

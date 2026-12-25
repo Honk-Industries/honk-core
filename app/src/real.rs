@@ -221,6 +221,53 @@ impl Story {
                     ms,
                 });
             }
+            "changed" => {
+                // So many files of one command are steps of their own.
+                const MOST: usize = 8;
+                let at = v["id"].as_str().unwrap_or("").to_string();
+                let files = v["files"].as_array().ok_or("`skein` did not say what was changed")?;
+                let mut more = Vec::new();
+                for (i, f) in files.iter().enumerate() {
+                    let path = self.below(text(f, "path")?);
+                    let verb = match text(f, "how")? {
+                        "new" => "created",
+                        "gone" => "deleted",
+                        _ => "edited",
+                    };
+                    let mut end = crate::view::counts(number(f, "added")?, number(f, "removed")?);
+                    let mut out: Vec<String> = text(f, "patch")?.lines().map(str::to_string).collect();
+                    if !out.iter().any(|l| l.starts_with("@@")) {
+                        // A few words instead of a patch.
+                        end = out.drain(..).next().unwrap_or(end);
+                    }
+                    if i >= MOST && files.len() > MOST + 1 {
+                        more.push(format!("{verb} {path}  {end}"));
+                        continue;
+                    }
+                    self.change(&at, verb, path, end, out);
+                }
+                if !more.is_empty() {
+                    self.change(&at, "edited", format!("{} more files", more.len()), String::new(), more);
+                }
+                if let Some(doubt) = v["doubt"].as_str() {
+                    self.put(Ev::Lost(format!("{doubt}. So /undo will not touch it.")));
+                }
+            }
+            "undone" => {
+                let files = v["files"].as_array().ok_or("`skein` did not say what was undone")?;
+                let files: Vec<String> = files.iter().filter_map(Value::as_str).map(|f| self.below(f)).collect();
+                let (are, they) = if files.len() == 1 { ("is", "it was") } else { ("are", "they were") };
+                let what = match files.as_slice() {
+                    [one] => one.clone(),
+                    [some @ .., last] if some.len() < 4 => format!("{} and {last}", some.join(", ")),
+                    many => format!("{} and {} more files", many[..3].join(", "), many.len() - 3),
+                };
+                let asked = v["asked"].as_str().unwrap_or("").trim_end_matches('.');
+                let of = v["commands"].as_array().into_iter().flatten().filter_map(|c| Some(c.as_str()?.to_string()));
+                self.put(Ev::Undone {
+                    what: format!("{what} {are} as {they} before “{asked}”."), of: of.collect()
+                });
+            }
             "lost" => {
                 let id = text(v, "id")?.to_string();
                 let what = if v["cost"].is_null() {
@@ -251,20 +298,37 @@ impl Story {
         Ok(())
     }
 
+    /// One file that a command changed, as a step of its own below it.
+    fn change(&mut self, at: &str, verb: &str, path: String, end: String, out: Vec<String>) {
+        let id = format!("{at} {path}");
+        self.put(Ev::Tool { id: id.clone(), verb: verb.into(), arg: path });
+        self.put(Ev::ToolEnd { id, end, ok: true, out, cut: 0, ms: 0 });
+    }
+
+    /// A path as it is seen from the thread's folder.
+    fn below(&self, path: &str) -> String {
+        let path = short(path);
+        path.strip_prefix(&format!("{}/", self.folder)).unwrap_or(&path).to_string()
+    }
+
     /// What the thread goes by from here on.
     fn terms(&mut self, v: &Value) -> Result<(), String> {
-        let reads: Vec<String> = v["reads"]
-            .as_array()
-            .ok_or("`skein` did not say what commands may read")?
-            .iter()
-            .filter_map(Value::as_str)
-            .map(short)
-            .collect();
+        let folders = |key: &str| -> Option<Vec<String>> {
+            Some(v[key].as_array()?.iter().filter_map(Value::as_str).map(short).collect())
+        };
+        let reads = folders("reads").ok_or("`skein` did not say what commands may read")?;
+        let writes = folders("writes").ok_or("`skein` did not say what commands may change")?;
         let sees = if reads.is_empty() { "sees no files".into() } else { format!("can read {}", reads.join(", ")) };
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
         let route = text(v, "brief")?.to_string();
         // Usually it reads the folder it is about, and then that goes without saying.
-        let sees = if reads == [folder.clone()] { String::new() } else { format!(" · {sees}") };
+        let mut sees = if reads == [folder.clone()] { String::new() } else { format!(" · {sees}") };
+        // That it can change something never does.
+        if writes == [folder.clone()] {
+            sees += " · can change files here only";
+        } else if !writes.is_empty() {
+            sees += &format!(" · can change files only in {}", writes.join(", "));
+        }
         // Of one that sees no files, the folder says nothing.
         let at = if reads.is_empty() { String::new() } else { format!("{folder} · ") };
         let reach = format!("{at}{}{sees}", self.role);

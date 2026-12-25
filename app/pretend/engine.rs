@@ -137,9 +137,9 @@ impl World for Pretend {
             .then(|| "This is a recording of a real thread. Nothing can be sent to it.".into())
     }
 
-    /// Its story cannot do without one of its threads.
+    /// Its story cannot do without one of its threads, and changes no files.
     fn knows(&self, verb: &str) -> bool {
-        verb != "rm"
+        !matches!(verb, "rm" | "undo" | "diff")
     }
 
     fn routes(&self, who: &str) -> Vec<Choice> {
@@ -170,6 +170,7 @@ fn encode(d: &Did) -> String {
         Act::Fork { who, name } => json!({"do": "fork", "who": who, "name": name}),
         Act::PutAway { who } => json!({"do": "put-away", "who": who}),
         Act::Remove { who } => json!({"do": "rm", "who": who}),
+        Act::Undo { who } => json!({"do": "undo", "who": who}),
     };
     v["at"] = json!(d.at);
     v["id"] = json!(d.id);
@@ -195,6 +196,7 @@ fn decode(line: &str) -> Option<Did> {
         "fork" => Act::Fork { who: s("who")?, name: s("name")? },
         "put-away" => Act::PutAway { who: s("who")? },
         "rm" => Act::Remove { who: s("who")? },
+        "undo" => Act::Undo { who: s("who")? },
         _ => return None,
     };
     Some(Did { at: v["at"].as_u64()?, id: s("id")?, act })

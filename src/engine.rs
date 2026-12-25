@@ -4,6 +4,7 @@
 //! Nothing is ever sent or run twice by Skein itself.
 //! A failure ends the run or becomes a result for the model; it never strands the thread.
 
+use crate::changes;
 use crate::claude_code;
 use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig};
 use crate::credential::read_key;
@@ -281,10 +282,12 @@ struct ExecArgs {
     command: String,
 }
 
-/// Run one shell command in the view. A failing command is an ordinary result, not an error.
-fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
-    let refuse =
-        |ran: bool, error: String| ToolResult { ran, content: json!({"error": error}).to_string(), error: Some(error) };
+/// Run one shell command in the view. A failing command is an ordinary result, not an error. Also
+/// what must be known of its changes.
+fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> (ToolResult, Option<String>) {
+    let refuse = |ran: bool, error: String| {
+        (ToolResult { ran, content: json!({"error": error}).to_string(), error: Some(error) }, None)
+    };
     let args = match validate_no_duplicate_json_keys(&call.function.arguments)
         .and_then(|()| serde_json::from_str(&call.function.arguments).map_err(|e| e.to_string()))
     {
@@ -318,7 +321,8 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
     if let Some(e) = &error {
         content["error"] = json!(e);
     }
-    ToolResult { ran: true, error, content: content.to_string() }
+    let moved = done.kept.map(|at| format!("a command moved a repository or a secret away. It is in {at}"));
+    (ToolResult { ran: true, error, content: content.to_string() }, moved)
 }
 
 fn renewal_id(op_id: &str) -> String {
@@ -459,6 +463,7 @@ pub fn execute(
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
     let beside = thread_dir.filter(|_| attended);
+    changes::recover(&mut j)?;
     let new_terms = terms.map(|t| t.0).filter(|t| j.thread().terms() != Some(t));
     match go {
         Go::Say(text) => {
@@ -503,6 +508,7 @@ pub fn execute(
 
         let mut requests: u32 = 0;
         let mut tool_calls: u32 = 0;
+        let mut before = None;
         let mut settled = Some(PicoUsd::ZERO);
         let mut last: Option<Step> = None;
         loop {
@@ -597,7 +603,12 @@ pub fn execute(
                                 counted(limits.max_tool_calls.into(), "command")
                             ))
                         } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
-                            run_exec(view, &call, wall)
+                            match changes::around(&mut before, view, &mut j, &id, wall, || run_exec(view, &call, wall))
+                            {
+                                Err(e) => refuse(format!("not_run: {e}")),
+                                Ok((done, None)) => done,
+                                Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
+                            }
                         } else {
                             refuse(format!("unsupported_tool_requested: there is no tool {:?}", call.function.name))
                         };

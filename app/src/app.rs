@@ -34,6 +34,8 @@ pub enum Place {
     Cost(String),
     /// All threads, by day and model.
     Costs,
+    /// What its last work changed.
+    Diff(String),
     Refs(String),
     Report,
     Help,
@@ -49,6 +51,7 @@ impl Place {
             | Self::All(w)
             | Self::Detail(w, _)
             | Self::Cost(w)
+            | Self::Diff(w)
             | Self::Refs(w)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
@@ -68,6 +71,7 @@ impl Place {
             | Self::All(w)
             | Self::Detail(w, _)
             | Self::Cost(w)
+            | Self::Diff(w)
             | Self::Refs(w)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
@@ -220,6 +224,7 @@ impl Do {
             Do::Act(
                 Act::Answer { pick: Some(_), .. }
                     | Act::Stop { .. }
+                    | Act::Undo { .. }
                     | Act::PutAway { .. }
                     | Act::Remove { .. }
                     | Act::Fork { .. }
@@ -245,6 +250,8 @@ pub struct App {
     kept: HashMap<String, (String, bool)>,
     /// What `/cost` showed last.
     costs: String,
+    /// What `/diff` showed last, and how often something had been undone in that thread by then.
+    diff: (String, usize),
     history: Vec<String>,
     /// What was cut last, and how the line stood after it. What is cut next to it joins it.
     cut: (String, Editor),
@@ -309,6 +316,7 @@ impl App {
             drafts: HashMap::new(),
             kept: HashMap::new(),
             costs: String::new(),
+            diff: Default::default(),
             history: Vec::new(),
             cut: Default::default(),
             printed: HashMap::new(),
@@ -603,6 +611,16 @@ impl App {
                     return false;
                 }
             },
+            Place::Diff(who) => match self.world.need(who, false).and_then(|_| self.world.diff(who)) {
+                Ok(text) => {
+                    self.changed();
+                    self.diff = (text, self.m.get(who).map_or(0, view::undone));
+                }
+                Err(e) => {
+                    self.note = Some(e);
+                    return false;
+                }
+            },
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
             Place::Desk => self.look(None),
@@ -863,6 +881,7 @@ impl App {
             Place::Detail(a, i) => view::detail_page(agent(a)?, *i, w),
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
             Place::Costs => view::costs(&self.costs, w),
+            Place::Diff(a) => view::diff(agent(a)?, &self.diff.0, view::undone(agent(a)?) > self.diff.1, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Report => view::report(&self.m, self.since, w),
             Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("hurry"), w),
@@ -1478,6 +1497,20 @@ impl App {
                     None if !found.is_empty() => no("What you had marked is gone. ↑ ↓ mark another."),
                     None => (Do::Nothing, format!("Nothing like that in any thread or file name{more}.")),
                 }
+            }
+            "diff" => {
+                let a = which!();
+                (Do::Show(Place::Diff(a.who.clone())), format!("Enter shows the last change in {}", a.name))
+            }
+            "undo" => {
+                let a = which!();
+                if self.m.is_busy(&a.who) {
+                    return (Do::Nothing, format!("{} is at work. Stop it first.", a.name));
+                }
+                (
+                    Do::Act(Act::Undo { who: a.who.clone() }),
+                    format!("Enter takes back the last change in {}. /diff shows it first", a.name),
+                )
             }
             "name" => match here.filter(|a| !a.is_worker()) {
                 _ if args.is_empty() => no("Say the new name: /name ..."),
@@ -2467,6 +2500,7 @@ impl App {
             &self.m,
             self.world.lacks().as_deref(),
             self.world.role().as_deref(),
+            self.world.changes(),
             if room { w.min(PROSE) - goose::WIDE - 3 } else { w },
         );
         if let Some(mut dogs) = company {

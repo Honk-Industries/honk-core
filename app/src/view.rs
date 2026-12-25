@@ -270,7 +270,7 @@ fn tool_rows(
             // A sentence has a row of its own, and the command keeps its room.
             long = Some(e);
         } else {
-            right.push(p(if ok { S::Dim } else { S::Bad }, e));
+            right.extend((!e.is_empty()).then(|| p(if ok { S::Dim } else { S::Bad }, e)));
         }
         if ms >= 1000 {
             right.push(p(S::Dim, dur(ms)));
@@ -282,6 +282,7 @@ fn tool_rows(
     }
     let arg = one_line(arg);
     // He types at a `%`, and the model at a `$`.
+    let style = if is_change(verb) { S::Plain } else { S::Dim };
     let (verb, col) = if verb == "ran" { ("$", 2) } else { (verb, 9) };
     // A long one goes past the measure of the text, as code does, before anything of it is cut.
     let prose_w = w;
@@ -299,13 +300,13 @@ fn tool_rows(
         let last = lines.len() - 1;
         let mut out: Vec<Row> = Vec::new();
         for (i, l) in lines.into_iter().enumerate() {
-            let mut row = vec![p(S::Dim, if i == 0 { pad(verb, col) } else { " ".repeat(col) })];
+            let mut row = vec![p(style, if i == 0 { pad(verb, col) } else { " ".repeat(col) })];
             row.extend(l);
             out.extend(spread(row, if i == last { right.clone() } else { Row::new() }, w));
         }
         out
     } else {
-        spread(vec![p(S::Dim, pad(verb, col)), p(S::Plain, cut(&arg, room))], right, w)
+        spread(vec![p(style, pad(verb, col)), p(S::Plain, cut(&arg, room))], right, w)
     };
     if let Some(e) = long {
         out.extend(prose(&e, S::Bad, col, prose_w));
@@ -402,6 +403,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         Entry::Lost(what) => steps.extend(headed("unknown", S::Bad, what, sw)),
         Entry::Route(r) => steps.extend(headed("model", S::Dim, &format!("from here on {r}"), sw)),
         Entry::Differs(what) => steps.extend(headed("reported", S::Bad, what, sw)),
+        Entry::Undone { what, .. } => steps.extend(headed("undone", S::Bold, what, sw)),
         Entry::Moved(f) => steps.extend(headed("folder", S::Dim, &format!("from here on {f}"), sw)),
         Entry::Tool { .. } if span(a, idx) > 1 => {
             let n = span(a, idx);
@@ -417,17 +419,19 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             let came = if o.is_empty() { "no output".into() } else { plural(o.len(), "line") };
             let end_ref = end.as_ref().map(|(e, ok)| (if *ok && e == "exit 0" { &came } else { e }.as_str(), *ok));
             steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), (sw, full.saturating_sub(2))));
-            // A change is always shown; other output only when something went wrong.
-            let failed = matches!(end, Some((_, false)));
-            let show = if verb == "edited" {
-                8
-            } else if failed {
-                4
-            } else {
-                0
+            // A small change is shown whole, and of a larger one how large it is. Its number opens it
+            // with the lines around it. Other output is shown only when something went wrong.
+            let show = match (is_change(verb), end) {
+                (true, _) => 10,
+                (_, Some((_, false))) => 4,
+                _ => 0,
             };
-            let tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
-            for l in tail.iter().skip(if failed { tail.len().saturating_sub(show) } else { 0 }).take(show) {
+            let mut tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
+            if is_change(verb) {
+                tail.retain(|l| l.starts_with(['+', '-']));
+                tail.truncate(if tail.len() > show { 0 } else { show });
+            }
+            for l in &tail[tail.len().saturating_sub(show)..] {
                 let col = if verb == "ran" { 2 } else { 9 };
                 steps.push(vec![
                     p(S::Plain, " ".repeat(col)),
@@ -477,7 +481,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         }
         Entry::End { ms, waited, spend } => {
             // Time the owner took is not time the work took.
-            let mut t = format!("{} · {}", dur(ms.saturating_sub(*waited)), brief(spend));
+            let mut t = changed(a, idx) + &format!("{} · {}", dur(ms.saturating_sub(*waited)), brief(spend));
             if *waited >= 1000 {
                 t += &format!(" · waited {} for you", dur(*waited));
             }
@@ -509,9 +513,54 @@ fn cut_line(l: &str, w: usize) -> String {
 
 fn diff_style(verb: &str, l: &str) -> S {
     match l.as_bytes().first() {
-        Some(b'+') if verb == "edited" => S::Good,
-        Some(b'-') if verb == "edited" => S::Bad,
+        Some(b'+') if is_change(verb) => S::Good,
+        Some(b'-') if is_change(verb) => S::Bad,
         _ => S::Dim,
+    }
+}
+
+/// Whether a step says what became of a file, and not what the model did.
+fn is_change(verb: &str) -> bool {
+    matches!(verb, "created" | "edited" | "deleted")
+}
+
+/// Whether the change with this number was undone since.
+fn taken_back(a: &Agent, id: &str) -> bool {
+    let command = id.split(' ').next().unwrap_or("");
+    a.entries.iter().any(|(_, e)| matches!(e, Entry::Undone { of, .. } if of.iter().any(|c| c == command)))
+}
+
+/// How often he has taken something back.
+pub fn undone(a: &Agent) -> usize {
+    a.entries.iter().filter(|(_, e)| matches!(e, Entry::Undone { .. })).count()
+}
+
+/// Lines that are new, and lines that are gone.
+pub fn counts(added: u64, removed: u64) -> String {
+    let some = [("+", added), ("\u{2212}", removed)].into_iter().filter(|l| l.1 > 0);
+    some.map(|(sign, n)| format!("{sign}{n}")).collect::<Vec<_>>().join(" ")
+}
+
+/// What Skein itself saw of the turn that ends here: how many files were changed, and if no other
+/// command ran after the one that changed them last. Whatever the answer says of tests, only that same
+/// command can have tested it then.
+fn changed(a: &Agent, end: usize) -> String {
+    let (mut files, mut ran) = (std::collections::HashSet::new(), false);
+    for (_, e) in a.entries[..end].iter().rev() {
+        match e {
+            Entry::You { steer: false, .. } => break,
+            Entry::Tool { verb, arg, out, .. } if is_change(verb) => match arg.ends_with(" more files") {
+                // `edited src/a.rs  +1 −1`
+                true => files.extend(out.iter().filter_map(|l| Some(l.split_once(' ')?.1.rsplit_once("  ")?.0))),
+                false => files.extend([arg.as_str()]),
+            },
+            Entry::Tool { .. } => ran |= files.is_empty(),
+            _ => {}
+        }
+    }
+    match files.len() {
+        0 => String::new(),
+        n => format!("{} changed{} · ", plural(n, "file"), if ran { "" } else { ", no command since" }),
     }
 }
 
@@ -1316,8 +1365,9 @@ pub fn head(m: &Model, a: &Agent, route: &str, w: usize) -> Vec<Row> {
 
 pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
     let mut page = Page::new();
-    if let Entry::Tool { verb, arg, end, out, cut, ms, .. } = &a.entries[idx].1 {
+    if let Entry::Tool { id, verb, arg, end, out, cut, ms } = &a.entries[idx].1 {
         let end = end.as_ref().map(|(e, ok)| (e.as_str(), *ok));
+        let back = is_change(verb) && taken_back(a, id);
         put(&mut page, vec![vec![p(S::Dim, format!("{verb} "))]]);
         put(&mut page, prose(arg, S::Bold, 2, w));
         if let Some((e, ok)) = end {
@@ -1325,11 +1375,19 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
                 &mut page,
                 vec![vec![p(
                     if ok { S::Dim } else { S::Bad },
-                    if e == crate::event::UNKNOWN_END { format!("  {e}") } else { format!("  {e} · {}", dur(*ms)) },
+                    match e {
+                        crate::event::UNKNOWN_END => format!("  {e}"),
+                        _ if is_change(verb) => format!("  {e}{}", if back { " · undone since" } else { "" }),
+                        _ => format!("  {e} · {}", dur(*ms)),
+                    },
                 )]],
             );
         }
         gap(&mut page);
+        if is_change(verb) && out.iter().any(|l| l.starts_with("@@")) {
+            hunks(&mut page, a, out.iter().map(String::as_str), (verb != "deleted").then_some(arg.as_str()), w);
+            return page;
+        }
         // Only a line that this command is known to have shown, or a file it listed. Whatever else looks
         // like a place may be a count, half a name, or a name in another folder.
         let lists = verb == "ran" && crate::cited::lists(arg);
@@ -1555,11 +1613,10 @@ pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<
 /// colour the used part is the heavier one.
 pub fn seam(a: Option<&Agent>, left: &str, w: usize) -> Row {
     let (context, yarn) = (a.and_then(|a| a.context), a.map_or(0, |a| a.yarn));
-    let mut right = context.map_or(String::new(), |(c, limit)| c.brief(limit));
+    let mut right = context.map_or(String::new(), |(c, limit)| format!("context {}", c.brief(limit)));
     let head = if left.is_empty() { String::new() } else { format!("{left} ") };
     if width(&head) + width(&right) + 8 > w {
-        // Then the first figure, which is the part that is used.
-        right.truncate(right.find(" · ").unwrap_or(right.len()));
+        right = right.replace("context ", "");
     }
     let room = w.saturating_sub(width(&head) + if right.is_empty() { 0 } else { width(&right) + 1 });
     let part = context.and_then(|(c, limit)| c.part(limit)).unwrap_or(0.0).clamp(0.0, 1.0);
@@ -1575,6 +1632,131 @@ pub fn seam(a: Option<&Agent>, left: &str, w: usize) -> Row {
         row.push(p(if full { S::Need } else { S::Dim }, format!(" {right}")));
     }
     row
+}
+
+/// A row whose second piece opens a file, unless there is none any more.
+fn opens_file(page: &mut Page, a: &Agent, row: Row, file: Option<&str>, line: usize) {
+    let mut row = Line { row, ..Line::default() };
+    if let Some(path) = file {
+        let to = Target::Code(path.into(), line, line, None);
+        row.links.push((1, Target::Link(page.len(), Box::new(to))));
+        row.row[1].0 = S::Link(a.yarn);
+    }
+    page.push(row);
+}
+
+/// Where a line of a patch is now, if that is certain: still in its place, or the only one like it.
+fn is_at(file: &[String], n: usize, text: &str) -> Option<usize> {
+    if file.get(n.checked_sub(1)?).is_some_and(|l| l == text) {
+        return Some(n);
+    }
+    let mut same = file.iter().enumerate().filter(|(_, l)| *l == text);
+    match (same.next(), same.next()) {
+        (Some((i, _)), None) => Some(i + 1),
+        _ => None,
+    }
+}
+
+/// The lines of a patch behind its names, numbered as they were after the change. In each part of it
+/// the number where the change begins opens the file there, wherever that line is by now.
+fn hunks<'a>(page: &mut Page, a: &Agent, lines: impl Iterator<Item = &'a str>, file: Option<&str>, w: usize) {
+    const NO: usize = 5;
+    // The number of the next line, and whether the way to the file is still to be shown.
+    let (mut n, mut first, mut to_come) = (0, true, false);
+    let there = file.and_then(crate::code::read);
+    for l in lines {
+        // `@@ -12,7 +12,8 @@`
+        if let Some(from) =
+            l.strip_prefix("@@ -").and_then(|l| l.split('+').nth(1)?.split([',', ' ']).next()?.parse().ok())
+        {
+            if !std::mem::take(&mut first) {
+                put(page, vec![vec![p(S::Dim, format!("{:>NO$}", "⋮"))]]);
+            }
+            (n, to_come) = (from, false);
+            continue;
+        }
+        let (style, text) = (diff_style("edited", l), crate::text::clean(l));
+        to_come |= l.starts_with(['+', '-']);
+        let is_now = n > 0 && l.starts_with(['+', ' ']);
+        let no = if is_now { n.to_string() } else { String::new() };
+        let mut rows = wrap_row(&vec![p(style, text.clone())], w.saturating_sub(NO + 1)).into_iter();
+        let pad = " ".repeat(NO.saturating_sub(no.len()));
+        let row = [vec![p(S::Plain, pad), p(S::Dim, no), p(S::Plain, " ")], rows.next().unwrap_or_default()].concat();
+        let begins = is_now && std::mem::take(&mut to_come);
+        let line = there.as_ref().filter(|_| begins).and_then(|f| is_at(f, n, text.get(1..)?));
+        opens_file(page, a, row, file.filter(|_| line.is_some()), line.unwrap_or(1));
+        put(page, rows.map(|r| [vec![p(S::Plain, " ".repeat(NO + 1))], r].concat()).collect());
+        n += usize::from(is_now);
+    }
+}
+
+/// What `skein diff` says, and then prints. `undone`: since it said so.
+pub fn diff(a: &Agent, text: &str, undone: bool, w: usize) -> Page {
+    /// A file of a patch: its name, what became of it, and its lines.
+    type File<'a> = (String, &'static str, Vec<&'a str>);
+    let (mut about, mut files): (Vec<&str>, Vec<File>) = Default::default();
+    // How many lines of the old and of the new file are still to come. Only then a name can begin.
+    let (mut old, mut new) = (0, 0);
+    let mut lines = text.lines().peekable();
+    while let Some(l) = lines.next() {
+        if (old, new) == (0, 0) {
+            if let Some(to) = lines.next_if(|n| l.starts_with("--- ") && n.starts_with("+++ ")) {
+                let name = |side: &str| crate::text::clean(side.get(6..).unwrap_or(""));
+                files.push(match (l, to) {
+                    ("--- /dev/null", _) => (name(to), "created", Vec::new()),
+                    (_, "+++ /dev/null") => (name(l), "deleted", Vec::new()),
+                    _ => (name(to), "edited", Vec::new()),
+                });
+                continue;
+            }
+        }
+        if let Some(at) = l.strip_prefix("@@ -") {
+            let many = |side: Option<&str>| {
+                let side = side.and_then(|s| s.split(' ').next()).unwrap_or("");
+                side.split_once(',').map_or(1, |n| n.1.parse::<usize>().unwrap_or(0))
+            };
+            (old, new) = (many(Some(at)), many(at.split_once('+').map(|x| x.1)));
+        } else {
+            old = old.saturating_sub(usize::from(l.starts_with(['-', ' '])));
+            new = new.saturating_sub(usize::from(l.starts_with(['+', ' '])));
+        }
+        match files.last_mut() {
+            Some(f) => f.2.push(l),
+            None if !l.trim().is_empty() => about.push(l.trim()),
+            None => {}
+        }
+    }
+    let count = |lines: &[&str], sign: char| lines.iter().filter(|l| l.starts_with(sign)).count() as u64;
+    let sum = |sign| files.iter().map(|f| count(&f.2, sign)).sum();
+    let mut page = Page::new();
+    let mut title = format!("  {}", plural(files.len(), "file"));
+    let all = counts(sum('+'), sum('-'));
+    if !all.is_empty() {
+        title += &format!(" · {all}");
+    }
+    put(&mut page, vec![vec![p(S::Bold, "Last change"), p(S::Dim, title)]]);
+    if undone {
+        // Of what it said, only what it was for still holds.
+        about.retain(|l| l.starts_with("for "));
+        about.push("undone since");
+    }
+    for l in about {
+        // Whether it still stands is what he comes for.
+        let style = if l.starts_with("for ") { S::Dim } else { S::Plain };
+        put(&mut page, prose(l, style, 0, w.min(PROSE)));
+    }
+    for (name, how, lines) in &files {
+        gap(&mut page);
+        let there = (*how != "deleted").then_some(name.as_str());
+        let row = vec![
+            p(S::Plain, format!("{how} ")),
+            p(S::Bold, name.as_str()),
+            p(S::Dim, format!("  {}", counts(count(lines, '+'), count(lines, '-')))),
+        ];
+        opens_file(&mut page, a, row, there, 1);
+        hunks(&mut page, a, lines.iter().copied(), there, w);
+    }
+    page
 }
 
 /// What `skein cost` prints, as it stands there.
@@ -1662,6 +1844,10 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
         _ => format!("at least {}", count(c.sum)),
     };
     say("Text", format!("{} tokens in, of them {} from the cache · {} out", some(s.tin), some(s.cached), some(s.tout)));
+    if let Some((c, limit)) = a.context {
+        // Here what was counted and what is estimated stand apart.
+        say("Context", c.words(limit).trim_start_matches("context ").into());
+    }
     say("Energy", "not measured".into());
     page
 }
@@ -2024,7 +2210,13 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
         named.push(t.clone());
         Target::Link(n, Box::new(t))
     };
-    let refs_at = |t: &str| crate::code::refs_at(t, |p| a.evidence().knows(p));
+    // A file that was changed need not have been read.
+    let is_now = |e: &'_ Entry| match e {
+        Entry::Tool { verb, arg, .. } if is_change(verb) && verb != "deleted" => Some(arg.clone()),
+        _ => None,
+    };
+    let changed: std::collections::HashSet<String> = a.entries.iter().filter_map(|(_, e)| is_now(e)).collect();
+    let refs_at = |t: &str| crate::code::refs_at(t, |p| changed.contains(p) || a.evidence().knows(p));
     // Files read one after another stand in one row. Each name belongs to its own step.
     let mut taken = std::collections::HashSet::new();
     let mut step = |by: usize, r: &Ref| {
@@ -2040,7 +2232,8 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
         let mut out = Row::new();
         for (s, t) in std::mem::take(&mut line.row) {
             let mut done = 0;
-            let mut refs = refs_at(&t);
+            // The text of a change names nothing for him.
+            let mut refs = if matches!(s, S::Good | S::Bad) { Vec::new() } else { refs_at(&t) };
             if !t.trim().is_empty() {
                 if let Some((path, _)) = open.take().filter(|o| o.1 == by) {
                     let (start, first) = (t.len() - t.trim_start().len(), format!("{path}:1, "));
@@ -2331,8 +2524,9 @@ pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> 
     m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
 }
 
-/// `lacks`: why nothing could be asked yet. `role`: the one he chose, which may read something else.
-pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, w: usize) -> Vec<Row> {
+/// `lacks`: why nothing could be asked yet. `role`: the one he chose, of which more is said below the line.
+/// `writes`: whether a new thread may change files.
+pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, writes: bool, w: usize) -> Vec<Row> {
     let w = w.min(PROSE);
     let mut out: Vec<Row> = glance(m).iter().flat_map(|r| wrap_row(r, w)).collect();
     if let Some(why) = lacks {
@@ -2350,7 +2544,14 @@ pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, w: usize) -> 
         out.extend(prose(&format!("{why}."), S::Plain, 0, w));
     } else if m.agents.is_empty() {
         out.truncate(1);
-        if role.is_none() {
+        if writes {
+            out.extend(prose(
+                "Say what to do in this folder. Its files can be changed, except .git, keys and the settings of editors and agents. /undo takes a change back.",
+                S::Dim,
+                0,
+                w,
+            ));
+        } else if role.is_none() {
             out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
         }
     }

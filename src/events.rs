@@ -8,6 +8,7 @@
 //! number are true now and are not part of the record: text still being written, and how things
 //! stand. Fields may be added. A client refuses a version or an event it does not know.
 
+use crate::changes::Change;
 use crate::config::{is_loopback_base_url, Billing};
 use crate::context::Context;
 use crate::http_client::{ModelReply, ReplyStatus};
@@ -65,6 +66,7 @@ pub enum Event<'a> {
     Terms {
         folder: &'a str,
         reads: &'a [String],
+        writes: &'a [String],
         route: &'a str,
         model: &'a str,
         base_url: &'a str,
@@ -124,6 +126,23 @@ pub enum Event<'a> {
         output: String,
         omitted_bytes: u64,
     },
+    /// What a command changed.
+    Changed {
+        /// Of the command.
+        id: &'a str,
+        files: Vec<ChangedFile<'a>>,
+        /// Why these may not be all of them, or not only what the command did.
+        doubt: Option<&'a str>,
+        /// What it made that git ignores, by name only.
+        ignored: &'a [String],
+    },
+    /// He took back what a turn had changed.
+    Undone {
+        files: &'a [String],
+        /// The first words of what he had asked for in that turn, and the commands it ran for that.
+        asked: &'a str,
+        commands: &'a [String],
+    },
     /// The ChatGPT sign-in was renewed.
     Renewed,
     /// It was started, and nothing is recorded about how it ended. `cost` is for requests.
@@ -139,6 +158,28 @@ pub enum Event<'a> {
         why: Cow<'a, str>,
     },
     Finished,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChangedFile<'a> {
+    pub path: &'a str,
+    /// `new`, `gone` or `changed`.
+    pub how: &'static str,
+    /// Lines.
+    pub added: u64,
+    pub removed: u64,
+    pub patch: &'a str,
+}
+
+impl<'a> ChangedFile<'a> {
+    pub fn of(c: &'a Change) -> Self {
+        let how = match (&c.before, &c.after) {
+            (None, _) => "new",
+            (_, None) => "gone",
+            _ => "changed",
+        };
+        Self { path: &c.path, how, added: c.added, removed: c.removed, patch: &c.patch }
+    }
 }
 
 impl Event<'_> {
@@ -294,6 +335,7 @@ impl Teller {
                 out.push(Event::Terms {
                     folder: &t.folder,
                     reads: &t.reads,
+                    writes: &t.writes,
                     route: &t.route.name,
                     model: &t.route.model,
                     base_url: &t.route.base_url,
@@ -335,6 +377,11 @@ impl Teller {
                 out.push(Event::Tool { id, name: &call.function.name, argument });
             }
             Record::Intent { effect: Effect::Renewal { .. }, .. } => {}
+            Record::Changed { id, files, doubt, ignored } => {
+                let files = files.iter().map(ChangedFile::of).collect();
+                out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored });
+            }
+            Record::Undone { files, asked, commands } => out.push(Event::Undone { files, asked, commands }),
             Record::Receipt { id, duration_ms, outcome } => {
                 self.open.retain(|o| o.0 != *id);
                 self.receipt(id, *duration_ms, outcome, &mut out);

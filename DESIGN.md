@@ -48,17 +48,19 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - One process writes a thread at a time. (`tests/journal_v2.rs`)
 - Killing Skein at any step loses no finished record and invents none. Tested with SIGKILL; nothing is claimed about power loss. (`tests/b3_b5_invariants.rs`)
 - An older or second copy of a thread is refused, and `skein fork` goes on with it. This holds within one home folder only. (`tests/ask.rs`)
-- Looking at threads writes nothing and asks no model. (`tests/journal_v2.rs`, `app/tests/real.py`)
-- Nothing is left out of what is sent. How full the context is is always in sight, measured and estimated apart, and from 80% on there is a warning. (`tests/ask.rs`, `tests/route.rs`, `app/tests/real.py`)
+- Looking at threads asks no model and writes nothing, except that `diff` completes the record of a command during which Skein was killed. (`tests/journal_v2.rs`, `app/tests/real.py`)
+- Nothing is left out of what is sent. How full the context is is always in sight as one figure, with `~` if an estimate has a part in it. The exact counts, measured and estimated apart, are on the page of what the thread has used. From 80% on there is a warning. (`tests/ask.rs`, `tests/route.rs`, `app/tests/real.py`)
 - The owner's words and text from a pipe are recorded as what they are. (`tests/attended.rs`)
 - Threads in the first format can still be read, and not continued. (`tests/journal_v2.rs`)
 
 ### Commands and keys
 
-- A command reads the named folders and the system's programs, writes only to a temporary folder, and has no network. (`tests/view.rs`)
+- A command reads the named folders and the system's programs, and has no network. It writes to a temporary folder and, only if its role says so, to the files of a folder. (`tests/view.rs`, `tests/edit.rs`)
+- What other programs obey unasked stays closed even there, by its name: `.git`, `*.git` and `HEAD`, and the settings of hooks, editors and agents. Nor can it be made in the temporary folder and moved. A bare repository under another name is not recognized. (`tests/edit.rs`)
+- What a command changed is on record before its result, as it was and as it is. One turn is undone as a whole, or not at all if one of its files was changed since, or if Skein can't be sure that all of it was its commands' work: his edit between two commands, or a kill. New files that git ignores stay, and are named. If the system stops it halfway, it names what is back and what is not. (`src/changes.rs`, `tests/edit.rs`)
 - Whatever a command started ends with it, also what has left its group and session. The kernel tells it by a random name that only the sandbox of that command may look up. If one cannot be ended, the result of the command says so. A Skein that is killed outright can leave such a process behind, still confined. (`src/spawn.rs`, `tests/view.rs`)
 - A view can't hold the whole home folder or the folders where Skein keeps keys and threads. (`tests/view.rs`, `tests/attended.rs`)
-- A key comes from a private file, never from the environment, and no command can read it. (`tests/route.rs`, `tests/view.rs`)
+- A key comes from a private file, never from the environment, and no command can read it, also not by cloning a folder around it, which goes past every rule about what is inside. (`tests/route.rs`, `tests/view.rs`)
 - When output is cut, both the model and the owner are told how much is missing. (`tests/ask.rs`)
 - Text from a model or a file can't steer the terminal or pass for Skein's own words. (`tests/ask.rs`, `app/tests/check.py`)
 
@@ -130,10 +132,12 @@ It only observes, or can't see:
 ### Reach
 
 - The view is the permission. The text of a command isn't judged, because that can't be done reliably.
-- `exec` is the only tool, and it can only read.
+- `exec` is the only tool, for changes too. An editing tool would be a second way to write with rules of its own, and its undo would miss what a command did.
+- Permission to change files is a role, chosen before the thread begins. Nothing asks for each change; it is shown where it happened, and can be undone. Skein says what it saw, such as that no other command ran after the last change. It doesn't judge whether something was tested, and what the model says about that stays the model's word.
+- Two threads in one folder, or in one and another below it, take turns at commands that may change files, by a lock on the folder itself. Waiting counts as time of the turn. Undo keeps copies for one turn and the changed files in the thread, but never a file whose name says that it is secret. It knows what git knows or would add, not what git ignores, and it never touches git itself: committing is the owner's.
 - Commands run under macOS's `sandbox-exec`. Where there is no such protection, they are refused.
 - Files that usually hold secrets are closed by name. The list is partial, and a secret in any other file is sent.
-- A file can hold text meant to mislead the model, and no marking of it is reliable. Commands that only read and have no network limit the consequences. They don't prevent disclosure: whatever the model has read is in its context, goes to the provider, and can turn up in an answer or a later command.
+- A file can hold text meant to mislead the model, and no marking of it is reliable. Commands without a network limit the consequences, and commands that only read limit them further: in a role that writes, such a file can lead to code that the owner runs later. Neither prevents disclosure: whatever the model has read is in its context, goes to the provider, and can turn up in an answer or a later command.
 - A command can see the environment and arguments of the owner's other programs. No sandbox rule prevents it, so secrets don't belong there.
 
 ### Paying
@@ -157,10 +161,10 @@ It only observes, or can't see:
 
 Nothing enforces these yet.
 
-- The order of work: first a clean install (defaults, OpenRouter, `login`, `config`, `rm`), then choosing models and seeing the cost, then Claude, then roles, then a week of the owner's use. That week decides between editing (Change) and delegation (Delegate).
+- The order of work: first a clean install (defaults, OpenRouter, `login`, `config`, `rm`), then choosing models and seeing the cost, then Claude, then roles, then Change, which the owner chose before Delegate. Now a week of his use.
 - A step is done when he has used it for something real; passing the gate means it is ready for him to try. At the end of Change he decides whether to go on at all.
 - **Steer:** speak while it works, and be asked without being stopped.
-- **Change:** edit within a given reach, with undo. Asking happens only to widen the view, and permission can be given in advance. An unknown outcome outside the computer blocks other such actions until he answers.
+- **Change:** be asked, without being stopped, for a wider reach. An unknown outcome outside the computer blocks other such actions until he answers.
 - **Delegate:** a helper never has more reach than whoever sent it, all share one budget, and copies of one source count as one.
 - **Further:** energy per task, other computers over ssh with the key staying here, shorter contexts.
 - Dollars, joules and seconds are reported separately and never merged into one score. A wrong answer is not made good by being cheap.

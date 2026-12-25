@@ -101,7 +101,7 @@ fn terms() -> Terms {
         only_from: None,
         only_as: None,
     };
-    Terms { folder: "/".into(), system: None, reads: vec![], route }
+    Terms { folder: "/".into(), system: None, reads: vec![], writes: vec![], route }
 }
 
 fn say(text: &str) -> Record {

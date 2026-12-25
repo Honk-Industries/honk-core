@@ -965,7 +965,7 @@ pub fn model(g: &Given) -> Result<i32, Fail> {
 
 /// A thread for this process alone, as work takes it: nobody can begin on it meanwhile, not even by
 /// a name it is about to lose.
-fn take(place: &Place) -> Result<(Arc<File>, Journal), Fail> {
+pub fn take(place: &Place) -> Result<(Arc<File>, Journal), Fail> {
     let open = || {
         let held = follow::attend_briefly(&place.dir)?;
         let mut j = Journal::open_existing(&place.dir, Some(&place.role))?;

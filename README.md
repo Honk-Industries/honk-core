@@ -4,7 +4,7 @@ A small agent runtime that tells you the truth about what it did.
 
 *Skein: a length of thread, or a flock of geese in flight. From Honk Industries, naturally.*
 
-You ask about a folder. A model you chose looks through it with shell commands that can change nothing, and answers. Skein writes down what it is about to do, does it once, records what happened, and stops. When it doesn't know something, it says so.
+You ask about a folder. A model you chose looks through it with shell commands and answers. They can change nothing, unless you pick a role that may. Skein writes down what it is about to do, does it once, records what happened, and stops. When it doesn't know something, it says so.
 
 ![The greeting: nothing needs you, and a goose](art/screens/greeting.webp)
 
@@ -48,7 +48,9 @@ Early, on macOS (arm64), in the shell and as an application.
 - See what a thread cost and how full it is.
 - Come back to an old answer, and be told which of its sources have changed.
 
-It can't edit files, on purpose, for now. A while of daily use decides whether that comes next.
+- Have files changed, see each change where it happened, and take a whole turn back.
+
+It can't build or test what needs the network or your home folder. Commands don't get either.
 
 **The Claude plan is new.** It has worked on a real one, with extra usage off. Nobody has yet seen it renew a sign-in, reach the end of a plan, or meet extra usage. After a stopped reply the token count is too low, because Claude Code hadn't told the rest.
 
@@ -89,13 +91,23 @@ Then, in the folder you want to ask about:
 skein ask "Where are timeouts handled?"
 ```
 
+To have something changed, use the role that may:
+
+```sh
+skein ask -r edit -n names "Rename step to stage in lib"
+skein diff names      # what the last turn changed, and whether it is still in place
+skein undo names      # and back
+```
+
+It works on the files as they are, committed or not, and undo brings back exactly those. If you have changed one of them since, or while the model was at work, undo touches nothing and says why. Files that git ignores aren't followed: new ones are named, and stay.
+
 `skein` alone opens the application, where `?` helps. The rest is in `man skein`.
 
 ## Before you point it at something
 
 **Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.credentials.json`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
 
-**A file can try to mislead the model.** Commands only read and have no network, which limits what that can lead to. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
+**A file can try to mislead the model.** Commands have no network, and only read unless the role says otherwise, which limits what that can lead to. After a turn that changed files, look at `skein diff` before you run them. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
 
 **On a Claude plan, some things are only observed.** Skein makes sure that a plan is signed in and that Claude Code has no tools of its own. Once extra usage is reported it sends nothing more, in any thread, until you delete the file it names. What exactly is sent, how often after a refusal, and who pays in the end, is up to Claude Code and Anthropic.
 

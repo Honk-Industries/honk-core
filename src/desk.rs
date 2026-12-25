@@ -5,10 +5,11 @@
 //! (`skein::events`). A thread as text is printed by the application, `skein-app`, a program of its
 //! own beside this one, which keeps the size of an interface away from the provider's key.
 
-use crate::ask::{ended, home, kept, state_folder, stranger, way_on, Fail};
-use crate::voice::{clean, note, one_line, say, Ending};
+use crate::ask::{ended, home, kept, state_folder, stranger, take, way_on, Fail};
+use crate::voice::{below, clean, note, one_line, say, Ending};
 use crate::Given;
 use serde_json::{json, Value};
+use skein::changes;
 use skein::context::Context;
 use skein::events::{self, Event, Line, Teller};
 use skein::follow::{self, Listener, News};
@@ -540,6 +541,51 @@ pub fn show(g: &Given) -> Result<i32, Fail> {
     }
     let name = place.path.clone().map_or_else(|| place.called(), Ok)?;
     app(&[if on { "follow" } else { "show" }, &name])
+}
+
+// ---- skein diff, skein undo ----
+
+/// What `undo` would take back, as a patch.
+pub fn diff(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    // If Skein was killed, what that left is found now. While it works, what is on record will do.
+    if let Ok((_held, mut j)) = take(&place) {
+        changes::recover(&mut j).map_err(Fail::failed)?;
+    }
+    let t = journal::read(&place.dir)?.0;
+    let none = || Fail::failed("this thread has changed no files");
+    let terms = t.terms().ok_or_else(none)?;
+    let work = changes::last(&t.records, Path::new(&terms.folder)).ok_or_else(none)?;
+    if !work.asked.is_empty() {
+        note(&format!("  for “{}”", one_line(&work.asked)));
+    }
+    note(&format!("  {}", one_line(&work.standing(terms))));
+    beside(&work, Path::new(&terms.folder));
+    let patch: String = work.files.iter().map(|c| c.unified(&place.dir, &terms.folder)).collect();
+    // For a program it stays what it is, so that patch(1) takes it.
+    say(&if std::io::stdout().is_terminal() { clean(&patch) } else { patch })?;
+    Ok(0)
+}
+
+/// What undo leaves as it is.
+fn beside(work: &changes::Work, folder: &Path) {
+    if !work.ignored.is_empty() {
+        note(&format!("  ignored by git, so undo leaves it: {}", one_line(&below(&work.ignored, folder))));
+    }
+    if let Some(later) = &work.later {
+        note(&format!("  about a later turn nothing is known: {}", one_line(later)));
+    }
+}
+
+pub fn undo(g: &Given) -> Result<i32, Fail> {
+    let place = find(&g.operands[0])?;
+    let (_held, mut j) = take(&place)?;
+    let (work, done) = changes::undo(&mut j).map_err(Fail::failed)?;
+    for what in &done {
+        say(&format!("{}\n", one_line(what)))?;
+    }
+    beside(&work, &j.thread().terms().map_or(PathBuf::new(), |t| PathBuf::from(&t.folder)));
+    Ok(0)
 }
 
 // ---- skein stop ----

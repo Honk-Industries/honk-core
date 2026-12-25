@@ -40,6 +40,7 @@ const COMMANDS: &[Command] = &[
     },
     Command { name: "config", usage: "", options: &[], takes: &[], spare: 0, run: setup::config },
     Command { name: "cost", usage: "", options: &[], takes: &[], spare: 0, run: cost::cost },
+    Command { name: "diff", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::diff },
     Command {
         name: "effort",
         usage: "[-r role] [thread [effort]]",
@@ -103,6 +104,7 @@ const COMMANDS: &[Command] = &[
         run: desk::show,
     },
     Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::stop },
+    Command { name: "undo", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::undo },
     Command {
         name: "unsend",
         usage: "thread",

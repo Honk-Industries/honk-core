@@ -1314,8 +1314,11 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let o = home.skein(&["config"]);
     let said = text(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "nothing can be used yet: {said}");
-    assert!(said.contains("look, talk with claude: cannot be used") && said.contains("extra usage is off"), "{said}");
-    assert!(said.contains("look, talk with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
+    assert!(
+        said.contains("edit, look, talk with claude: cannot be used") && said.contains("extra usage is off"),
+        "{said}"
+    );
+    assert!(said.contains("edit, look, talk with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
     // Without a terminal nobody is asked, and a yes from a pipe is not his.
     let mut config = Command::new(env!("CARGO_BIN_EXE_skein"));
     config.arg("config").env("HOME", &home.0).stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -1337,16 +1340,21 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     }
     let o = home.skein(&["config"]);
     let said = text(&o.stdout);
-    assert!(o.status.success() && said.contains("look, talk with claude: ready") && !said.contains("new:"), "{said}");
+    assert!(
+        o.status.success() && said.contains("edit, look, talk with claude: ready") && !said.contains("new:"),
+        "{said}"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), route.to_string());
 
     // Whoever has settings gets the new route, and is told which line is his to write.
     fs::remove_file(&file).unwrap();
-    fs::remove_file(home.config().join("roles/talk.json")).unwrap();
+    for role in ["roles/talk.json", "roles/edit.json"] {
+        fs::remove_file(home.config().join(role)).unwrap();
+    }
     home.write("routes/mine.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}));
     home.write("roles/look.json", &json!({"routes": ["mine"]}));
     let said = text(&home.skein(&["config"]).stdout);
-    assert!(said.contains("look with mine: ready") && said.contains("claude: no role names it"), "{said}");
+    assert!(said.contains("edit, look with mine: ready") && said.contains("claude: no role names it"), "{said}");
     // A Claude route by another name is the one the first role gets.
     fs::remove_dir_all(home.config()).unwrap();
     route["claude_code"] = json!(home.0.join(".local/bin/claude"));

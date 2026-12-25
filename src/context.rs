@@ -56,17 +56,19 @@ impl Context {
         limit.filter(|l| *l > 0).map(|l| all as f64 / l as f64)
     }
 
-    /// The same at a glance. An estimate too small to show in these figures is left out.
+    /// The same at a glance. `~`: an estimate has a part in this figure. `words` keeps them apart.
     pub fn brief(&self, limit: Option<u64>) -> String {
-        let what = match (self.measured, self.estimated) {
-            (Some(m), e) if round(m) == round(m.saturating_add(e)) => round(m),
-            (Some(m), e) => format!("{} + ~{}", round(m), round(e)),
-            (None, 0) => return "empty".into(),
-            (None, e) => format!("~{}", round(e)),
+        let all = self.measured.unwrap_or(0).saturating_add(self.estimated);
+        let show = |c: &Self, n: u64| match (limit, c.percent(limit)) {
+            (Some(_), Some(0)) if n > 0 => "<1%".to_string(),
+            (Some(_), Some(p)) => format!("{p}%"),
+            _ => format!("{} tokens", round(n)),
         };
-        match (limit, self.percent(limit)) {
-            (Some(l), Some(p)) => format!("{p}% · {what} of {}", round(l)),
-            _ => format!("{what} tokens"),
+        let counted = self.measured.map(|m| show(&Self { measured: Some(m), estimated: 0 }, m));
+        match show(self, all) {
+            _ if all == 0 => "empty".into(),
+            whole if counted.as_ref() == Some(&whole) => whole,
+            whole => format!("~{whole}"),
         }
     }
 

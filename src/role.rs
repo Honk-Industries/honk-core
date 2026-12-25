@@ -73,11 +73,23 @@ pub fn routes(folder: &Path, role: &str) -> Result<Vec<String>, String> {
 /// told.
 pub fn about(folder: &Path, role: &str) -> Result<String, String> {
     let r: RoleFile = load(folder, "role", role)?;
-    let folders = r.view.map_or(Vec::new(), |v| v.read);
-    let folders: Vec<&str> = folders.iter().map(|f| if f == "." { "this folder" } else { f }).collect();
-    let sees = if folders.is_empty() { "sees no files".into() } else { format!("can read {}", folders.join(", ")) };
+    let here = |all: Vec<String>| all.into_iter().map(|f| if f == "." { "this folder".into() } else { f }).collect();
+    let (reads, writes) = r.view.map_or((Vec::new(), Vec::new()), |v| (here(v.read), here(v.write)));
+    let sees = reach(&reads, &writes);
     let told = r.system_prompt.map_or(String::new(), |p| format!(" · {p}"));
     Ok(format!("{sees} · {}{told}", r.routes.join(", ")))
+}
+
+/// What commands may do with files, in words.
+pub fn reach(reads: &[String], writes: &[String]) -> String {
+    let read = reads.iter().filter(|r| !writes.contains(r)).cloned().collect::<Vec<_>>().join(", ");
+    let write = writes.join(", ");
+    match (read.is_empty(), write.is_empty()) {
+        (true, true) => "sees no files".to_string(),
+        (false, true) => format!("can read {read}"),
+        (true, false) => format!("can change {write}"),
+        (false, false) => format!("can read {read} · can change {write}"),
+    }
 }
 
 /// How much the model of a route takes in, if its file says so.
@@ -102,7 +114,7 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
         stop.amounts().map_err(|e| format!("role {role:?}: {e}"))?;
     }
     let mut view = file.view;
-    for f in view.iter_mut().flat_map(|v| &mut v.read).filter(|f| *f == ".") {
+    for f in view.iter_mut().flat_map(|v| v.read.iter_mut().chain(&mut v.write)).filter(|f| *f == ".") {
         *f = here.to_str().ok_or("this folder's path is not plain text")?.to_string();
     }
     if let Some(view) = &mut view {

@@ -7,6 +7,7 @@
 //! Every record carries the time it was written. Records from before that have none, and nothing
 //! here makes one up.
 
+use crate::changes::Change;
 use crate::claude_code;
 use crate::config::Billing;
 use crate::durability::{
@@ -74,6 +75,24 @@ pub enum Record {
         id: String,
         duration_ms: u64,
         outcome: Outcome,
+    },
+    /// What a command changed. Before its receipt, so that no result is told whose changes are not known.
+    Changed {
+        id: String,
+        files: Vec<Change>,
+        /// Why these may not be all of them, or not only what the command did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        doubt: Option<String>,
+        /// What it made that git ignores, by name only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ignored: Vec<String>,
+    },
+    /// He took back what a turn had changed.
+    Undone {
+        files: Vec<String>,
+        /// The first words of what he had asked for in that turn, and the commands it ran for that.
+        asked: String,
+        commands: Vec<String>,
     },
     /// The work ended without an answer, and Skein was still there to say why.
     End {
@@ -257,6 +276,7 @@ impl Thread {
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
             Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
+            Record::Changed { .. } | Record::Undone { .. } => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -341,6 +361,14 @@ impl Thread {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The last command that was started and has no result, and when that was.
+    pub fn open_command(&self) -> Option<(String, Option<u64>)> {
+        self.records.iter().zip(&self.times).rev().find_map(|(r, at)| match r {
+            Record::Intent { id, effect: Effect::Tool(_) } if self.is_open(id) => Some((id.clone(), *at)),
+            _ => None,
+        })
     }
 
     /// Whether the latest model call was sent, or may have been, without giving a usable reply.
@@ -429,6 +457,12 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 // It cannot end itself and go on in the owner's name.
                 Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/"))),
             })),
+            // Otherwise it would go on from files that are not so any more.
+            Record::Undone { files, asked, .. } => out.push(Turn::User(Cow::Owned(format!(
+                "[from Skein, not from the user: what you changed for {asked:?} was undone. These files are as they \
+                 were before that: {}]",
+                files.join(", ")
+            )))),
             Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let asked = records[..i].iter().rev().find_map(|r| match r {
                     Record::Intent { effect: Effect::Model(m), .. } => Some(m),
@@ -685,6 +719,11 @@ impl Journal {
         &self.thread
     }
 
+    /// Where it is stored.
+    pub fn dir(&self) -> Option<&Path> {
+        self.store.as_ref().map(|s| s.0.as_path())
+    }
+
     pub fn watch(&mut self, watch: Watch) {
         self.watch = Some(watch);
     }
@@ -762,6 +801,15 @@ impl Journal {
         }
         let origin = Origin { thread: t.id().to_string(), records: t.records.len() as u64 - 1 };
         let mut new = Self::open_or_begin(to, t.role(), Some(origin))?;
+        for r in &t.records {
+            // The files a change refers to are the thread's own.
+            let Record::Changed { files, .. } = r else { continue };
+            for k in files.iter().flat_map(|f| [&f.before, &f.after]).flatten() {
+                if let Some(b) = &k.blob {
+                    publish_blob(to, &verify_blob_readonly(from, b, k.len)?).map_err(|e| format!("store blob: {e}"))?;
+                }
+            }
+        }
         // With their own times, or none.
         t.records.into_iter().zip(t.times).skip(1).try_for_each(|(r, at)| new.put(r, at))
     }

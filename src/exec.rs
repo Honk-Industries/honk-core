@@ -1,8 +1,9 @@
-//! Shell commands in a read-only view.
+//! Shell commands in a view.
 //!
 //! The view is the permission. A command may do anything the operating system lets it, and it lets
 //! it read the named folders and the system's own programs, write to a temporary folder that is
-//! deleted afterwards, and nothing else: no network, no home folder, no key.
+//! deleted afterwards, and nothing else: no network, no home folder, no key. Where the view says so,
+//! it may also change the files of a folder, which `changes` puts on record.
 //!
 //! Known limits, all on macOS:
 //! - A command can read the environment and arguments of other programs of the same user.
@@ -31,6 +32,8 @@ use std::time::Duration;
 #[derive(Debug, Clone)]
 pub struct View {
     folders: Vec<String>,
+    /// Whose files a command may change.
+    writes: Vec<String>,
     /// Skein's own, which no command can read.
     own: Vec<String>,
     /// No command can read a path that starts with one of these.
@@ -54,6 +57,8 @@ pub struct Finished {
     pub output: Output,
     /// Why something it started may still be running.
     pub left: Option<String>,
+    /// Its temporary folder, if that was not deleted, because it moved a `.git` or a secret there.
+    pub kept: Option<String>,
 }
 
 /// The start and the end of what a command printed. A read-only command can simply be run again
@@ -124,8 +129,24 @@ impl View {
         for file in cfg.keys.iter().filter(|f| Path::new(f).exists()) {
             keys.push(plain_path(&real_path("credential_file", file)?)?);
         }
+        let mut writes = Vec::new();
+        for folder in &cfg.write {
+            let real = real_path("view folder", folder)?;
+            if !real.is_dir() || !folders.iter().any(|f| real.starts_with(f)) {
+                return Err(format!("view.write: {folder:?} is not a folder in one that view.read names"));
+            }
+            if cfg.resolved && plain_path(&real)? != *folder {
+                return Err(format!("view folder {folder:?} leads elsewhere since a moment ago; nothing was run"));
+            }
+            // A folder on the way to them could be given another name, and they would be found by it.
+            if let Some(p) = own.iter().chain(&keys).find(|p| Path::new(p).starts_with(&real)) {
+                return Err(format!("view.write: {folder:?} holds {p}, which no command may touch"));
+            }
+            writes.push(plain_path(&real)?);
+        }
         Ok(Self {
             folders,
+            writes,
             own,
             keys,
             timeout: Duration::from_secs(cfg.timeout_seconds),
@@ -133,14 +154,27 @@ impl View {
         })
     }
 
+    /// The folders whose files a command may change.
+    pub fn writes(&self) -> &[String] {
+        &self.writes
+    }
+
     pub fn tool_schema(&self) -> Value {
+        let change = match self.writes.as_slice() {
+            [] => "Nothing there can be changed and there is no network".to_string(),
+            some => format!(
+                "Files in {} can be changed, for example with git apply, perl -pi or a here-document. Each change is \
+                 kept and shown to the user, who can undo it. Nothing else can be changed, and neither can .git or \
+                 the settings of editors and agents. There is no network",
+                some.join(", ")
+            ),
+        };
         json!({
             "type": "function",
             "function": {
                 "name": "exec",
                 "description": format!(
-                    "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. Nothing there can be \
-                     changed and there is no network. $TMPDIR is writable and deleted afterwards. \
+                    "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. {change}. $TMPDIR is writable and deleted afterwards. \
                      Output beyond {} bytes loses its middle, and omitted_bytes says how much. You have not \
                      seen that part: read it in smaller pieces before you say what it holds or lacks.",
                     self.folders[0], self.folders.join(", "), self.max_output
@@ -161,6 +195,15 @@ impl View {
         let params = |f: &dyn Fn(usize) -> String| -> String { (0..self.folders.len()).map(f).collect() };
         let folders = params(&|i| format!(" (subpath (param \"FOLDER{i}\"))"));
         let parents = params(&|i| format!(" (path-ancestors (param \"FOLDER{i}\"))"));
+        let changes = match self.writes.len() {
+            0 => String::new(),
+            n => {
+                let all: String = (0..n).map(|i| format!(" (subpath (param \"WRITE{i}\"))")).collect();
+                // The folder itself stays where it is, and with it what is closed in it.
+                let itself = all.replace("(subpath ", "(literal ");
+                format!("(allow file-write*{all})\n(deny file-write-unlink{itself})\n{ELSEWHERE}")
+            }
+        };
         let own: String = (0..self.own.len()).map(|i| format!(" (subpath (param \"OWN{i}\"))")).collect();
         let keys: String = (0..self.keys.len()).map(|i| format!(" (prefix (param \"KEY{i}\"))")).collect();
         format!(
@@ -169,8 +212,9 @@ impl View {
 (allow file-read* file-test-existence{folders})
 {GIT}
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
+{changes}
 (allow mach-lookup (global-name (param "MARK")))
-(deny file-write-flags file-clone)
+(deny file-write-flags file-write-setugid file-clone)
 {SECRETS}
 (deny file-read* file-test-existence file-write*{own}{keys})
 "#
@@ -272,15 +316,95 @@ const OWN: [&str; 2] = [".config/skein", ".local/state/skein"];
 const GIT: &str = r#"(deny (with errno ENOENT) file-read* file-test-existence
   (regex #"/\.[gG][iI][tT]/([mM][oO][dD][uU][lL][eE][sS]/.*/)?[cC][oO][nN][fF][iI][gG]$"))"#;
 
+/// What programs outside of the sandbox run or obey without being asked: git, hooks, editors and
+/// agents. A command that could write there would get out by it. Any folder with a `HEAD` can be a
+/// repository. `.docker` holds a secret, which another name of its folder would uncover. In the
+/// temporary folder too, or it could be made there and moved.
+const ELSEWHERE: &str = r#"(deny file-write*
+  (regex #"\.[gG][iI][tT](/|$)")
+  (regex #"/[hH][eE][aA][dD]$")
+  (regex #"/\.([hH][uU][sS][kK][yY]|[gG][iI][tT][hH][oO][oO][kK][sS]|[cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][eE][nN][tT][sS]|[cC][uU][rR][sS][oO][rR]|[gG][eE][mM][iI][nN][iI]|[vV][sS][cC][oO][dD][eE]|[iI][dD][eE][aA]|[zZ][eE][dD]|[dD][eE][vV][cC][oO][nN][tT][aA][iI][nN][eE][rR]|[dD][oO][cC][kK][eE][rR]|[mM][cC][pP]\.[jJ][sS][oO][nN])(/|$)"))"#;
+
+/// The same names, and those of `SECRETS`, for what is not asked of the system.
+fn is_closed(name: &str) -> bool {
+    const NAMES: [&str; 14] = [
+        "head",
+        ".husky",
+        ".githooks",
+        ".claude",
+        ".codex",
+        ".agents",
+        ".cursor",
+        ".gemini",
+        ".vscode",
+        ".idea",
+        ".zed",
+        ".devcontainer",
+        ".docker",
+        ".mcp.json",
+    ];
+    let name = name.to_lowercase();
+    is_secret(&name) || name.ends_with(".git") || NAMES.contains(&name.as_str())
+}
+
+/// Whether a file or folder of this name is taken to hold a secret. `SECRETS` says the same to the system.
+fn is_secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let names = [
+        ".ssh",
+        ".aws",
+        ".gnupg",
+        ".hermes",
+        ".netrc",
+        ".kube",
+        ".docker",
+        "keychains",
+        ".env",
+        ".envrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
+        ".git-credentials",
+        ".credentials.json",
+        "id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ed25519",
+    ];
+    names.contains(&name.as_str())
+        || [".env.", ".envrc."].iter().any(|s| name.starts_with(s))
+        || [".pem", ".key", ".p12", ".pfx"].iter().any(|e| name.ends_with(e))
+}
+
+/// Whether no command can read or change this file, because of its name or of a folder it is in.
+pub fn is_hidden(path: &Path) -> bool {
+    path.iter().any(|name| is_secret(&name.to_string_lossy()))
+}
+
+/// Something in a folder that no command can have made there.
+fn holds_closed(folder: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let open = fs::read_dir(folder).or_else(|_| {
+        // A command can take away the permission to look.
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+        fs::read_dir(folder)
+    });
+    let Ok(entries) = open else { return true };
+    entries.flatten().any(|e| {
+        is_closed(&e.file_name().to_string_lossy())
+            || e.file_type().is_ok_and(|t| t.is_dir()) && holds_closed(&e.path())
+    })
+}
+
 /// Names that hold secrets by convention, wherever they are. The README lists them.
 const SECRETS: &str = r#"(deny file-read* file-test-existence file-write*
   (subpath "/Library/Keychains")
   (regex #"/\.([sS][sS][hH]|[aA][wW][sS]|[gG][nN][uU][pP][gG]|[hH][eE][rR][mM][eE][sS]|[nN][eE][tT][rR][cC]|[kK][uU][bB][eE])(/|$)")
-  (regex #"/\.([nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[pP][gG][pP][aA][sS][sS]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS])$")
-  (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN]$")
+  (regex #"/\.([nN][pP][mM][rR][cC]|[pP][yY][pP][iI][rR][cC]|[pP][gG][pP][aA][sS][sS]|[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS])(/|$)")
+  (regex #"/\.[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]\.[jJ][sS][oO][nN](/|$)")
   (regex #"/\.[dD][oO][cC][kK][eE][rR]/[cC][oO][nN][fF][iI][gG]\.[jJ][sS][oO][nN]$")
-  (regex #"/[iI][dD]_([rR][sS][aA]|[dD][sS][aA]|[eE][cC][dD][sS][aA]|[eE][dD]25519)$")
-  (regex #"\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX])$")
+  (regex #"/[iI][dD]_([rR][sS][aA]|[dD][sS][aA]|[eE][cC][dD][sS][aA]|[eE][dD]25519)(/|$)")
+  (regex #"\.([pP][eE][mM]|[kK][eE][yY]|[pP]12|[pP][fF][xX])(/|$)")
   (regex #"/\.[eE][nN][vV]([rR][cC])?([./]|$)")
   (regex #"/[kK][eE][yY][cC][hH][aA][iI][nN][sS](/|$)"))"#;
 
@@ -345,6 +469,9 @@ impl View {
         for (i, folder) in self.folders.iter().enumerate() {
             define(format!("FOLDER{i}"), folder);
         }
+        for (i, folder) in self.writes.iter().enumerate() {
+            define(format!("WRITE{i}"), folder);
+        }
         for (i, folder) in self.own.iter().enumerate() {
             define(format!("OWN{i}"), folder);
         }
@@ -368,7 +495,14 @@ impl View {
             "GIT_PAGER=cat".into(),
             "GIT_OPTIONAL_LOCKS=0".into(),
         ];
-        crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled, &mark)
+        let mut done =
+            crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled, &mark)?;
+        // Something of the owner's was moved here in its folder. It would be deleted with this one.
+        if !self.writes.is_empty() && holds_closed(&tmp.0) {
+            done.kept = Some(tmp_path);
+            std::mem::forget(tmp);
+        }
+        Ok(done)
     }
 }
 

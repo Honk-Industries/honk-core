@@ -179,7 +179,7 @@ pub(crate) fn run_group(
         None if libc::WIFEXITED(status) => End::Exited(libc::WEXITSTATUS(status)),
         None => End::Signalled(libc::WTERMSIG(status)),
     };
-    Ok(Finished { end, output, left })
+    Ok(Finished { end, output, left, kept: None })
 }
 
 extern "C" {

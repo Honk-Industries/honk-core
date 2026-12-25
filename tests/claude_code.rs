@@ -153,6 +153,8 @@ fn kind(r: &Record) -> char {
         Record::Intent { .. } => 'T',
         Record::Receipt { outcome: Outcome::Model(_), .. } => 'm',
         Record::Receipt { .. } => 't',
+        Record::Changed { .. } => 'c',
+        Record::Undone { .. } => 'u',
         Record::End { .. } => 'e',
     }
 }

@@ -77,6 +77,9 @@ fn default_max_output_bytes() -> usize {
 pub struct ViewConfig {
     /// Absolute paths of the folders commands may read. Commands start in the first.
     pub read: Vec<String>,
+    /// Those of them, or folders in them, whose files commands may change.
+    #[serde(default)]
+    pub write: Vec<String>,
     /// Limit for one command, in seconds (default 60; 1..=600).
     #[serde(default = "default_command_timeout_s")]
     pub timeout_seconds: u64,
@@ -99,6 +102,9 @@ impl ViewConfig {
     fn validate(&self) -> Result<(), String> {
         if self.read.is_empty() || self.read.iter().any(|f| !Path::new(f).is_absolute()) {
             return Err("view.read must name at least one folder, by absolute path".to_string());
+        }
+        if let Some(f) = self.write.iter().find(|f| !self.read.iter().any(|r| Path::new(f).starts_with(r))) {
+            return Err(format!("view.write names {f:?}, which is in no folder that view.read names"));
         }
         if !(1..=600).contains(&self.timeout_seconds) {
             return Err(format!("view.timeout_seconds out of bounds (1..=600): {}", self.timeout_seconds));

@@ -20,6 +20,9 @@
 .Nm
 .Cm cost
 .Nm
+.Cm diff
+.Ar thread
+.Nm
 .Cm effort
 .Op Fl r Ar role
 .Op Ar thread Op Ar effort
@@ -79,6 +82,9 @@
 .Cm stop
 .Ar thread
 .Nm
+.Cm undo
+.Ar thread
+.Nm
 .Cm unsend
 .Ar thread
 .Sh DESCRIPTION
@@ -86,7 +92,8 @@ The
 .Nm
 utility sends a question to a language model and prints the answer.
 The model can run commands that read the current folder.
-They cannot change files or use the network.
+They cannot use the network, and they can change files only in a role that says
+so.
 .Pp
 Each question begins a
 .Ar thread ,
@@ -130,6 +137,13 @@ Requests of an older version are
 .Sq undated ,
 or do not say who was asked.
 A copied request counts once.
+.It Cm diff
+Print what the last turn of a
+.Ar thread
+changed, as a patch, and beside it whether that is still in place.
+It is what
+.Cm undo
+would take back, or if nothing is left for that, what it took back last.
 .It Cm effort
 Print the efforts the model of a
 .Ar thread
@@ -214,6 +228,23 @@ Print a thread and what the provider charged, or
 Lines of files that an answer names are listed if they are not there any more.
 .It Cm stop
 Stop the work on a thread.
+.It Cm undo
+Bring back the files that the last turn of a
+.Ar thread
+changed, as they were before it.
+Used again, it goes one turn further back.
+It touches none of them, and says why, if one was changed by somebody else since
+or between two commands of that turn, or if Skein was killed during a command
+and cannot tell what was changed after that.
+Then
+.Cm diff
+gives the patch, which
+.Dq git apply -R
+takes back by hand, apart from permissions and files that are not text.
+It leaves what git ignores, and names it.
+A turn of which only that is known, or nothing for certain, is passed over, and
+undo says so.
+If it can bring back only a part, it names both parts and can be used again.
 .It Cm unsend
 Take back the last words that nobody has read yet, and print them with what was
 piped along.
@@ -405,6 +436,8 @@ Without it the model sees no files.
 lists the folders, and
 .Li \&.
 is the one you start in.
+.Cm write
+lists those of them whose files may be changed as well.
 .Cm timeout_seconds
 limits one command, 60 if it is not given, and
 .Cm max_output_bytes
@@ -508,6 +541,12 @@ Find a thread again and read all of it:
 .Dl $ skein search timeout
 .Dl $ skein show handling
 .Pp
+Have something changed, look at it, and take it back:
+.Pp
+.Dl $ skein ask -r edit -n names \(dqRename step to stage in lib\(dq
+.Dl $ skein diff names
+.Dl $ skein undo names
+.Pp
 Ask about something that looks like an option:
 .Pp
 .Dl $ skein ask \-\- \(dq-h\(dq
@@ -560,6 +599,49 @@ and
 .Pa id_rsa ,
 are closed to the commands by name only.
 The list is partial: a secret in any other file is sent.
+.Pp
+In a role whose view has
+.Cm write ,
+the files of that folder can be changed, but not
+.Pa .git ,
+.Pa *.git ,
+.Pa HEAD ,
+.Pa .husky ,
+.Pa .githooks ,
+.Pa .claude ,
+.Pa .codex ,
+.Pa .agents ,
+.Pa .cursor ,
+.Pa .gemini ,
+.Pa .mcp.json ,
+.Pa .vscode ,
+.Pa .idea ,
+.Pa .zed ,
+.Pa .devcontainer
+and
+.Pa .docker ,
+because other programs obey what is in them.
+A repository without files of its own that is not called
+.Pa *.git
+is not recognized: apart from
+.Pa HEAD ,
+it can be changed.
+So
+.Dq git init
+fails, also in the temporary folder.
+Everything else in the folder can be, also what you run yourself later, such as
+a script or a makefile, or what an agent obeys, such as
+.Pa AGENTS.md :
+look at the changes first.
+.Cm undo
+knows the files that git knows or would add, or all of them where there is no
+repository.
+It does not know those whose names say that they are secret, nor empty folders.
+Of those that git ignores, it names what is new and does not see what is
+different.
+In a folder that a command moved, they stay where they were moved to.
+Commands of two threads take turns in a folder, and in one below it.
+What anybody else changes while a command runs counts as the command's.
 .Pp
 Whatever a command started ends with it, or when the work is stopped.
 If a process cannot be ended, the result of the command says so.

@@ -222,6 +222,17 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         write_new(&config, "roles/talk.json", &role)?;
     }
 
+    let role_text = |name: &String| fs::read_to_string(roles.join(format!("{name}.json"))).unwrap_or_default();
+    if !names(&roles).iter().any(|r| role_text(r).contains("\"write\"")) {
+        // The only one that may change files. Nothing uses it unless he names it.
+        if let Ok(routes) = role::routes(&config, "look") {
+            let role = json!({"routes": routes, "view": {"read": ["."], "write": ["."]},
+                "system_prompt": "Do what is asked by changing the files here, and change no more than it needs. If the folder has an AGENTS.md, read it first. Read a file before you change it, and look at the result afterwards. At the end, say what you changed and what you could not check.",
+                "limits": {"max_requests": 40, "max_tool_calls": 80, "max_wall_seconds": 1800}});
+            write_new(&config, "roles/edit.json", &role)?;
+        }
+    }
+
     if is_for_a_person() {
         for route in names(&routes) {
             if let Err(e) = confirm_no_extra_cost(&routes, &route) {
