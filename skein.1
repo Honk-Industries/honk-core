@@ -554,9 +554,12 @@ and
 are closed to the commands by name only.
 The list is partial: a secret in any other file is sent.
 .Pp
-What a command started ends with it, except a process that has put itself in a
-group or session of its own.
-That one stays confined, and may go on after the work is stopped.
+Whatever a command started ends with it, or when the work is stopped.
+If a process cannot be ended, the result of the command says so.
+If
+.Nm
+itself is killed outright, a process that has left the group of its command can
+go on, and it stays confined.
 .Pp
 Except with a model on this computer that has answered in the thread for
 nothing,

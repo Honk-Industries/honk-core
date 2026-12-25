@@ -309,6 +309,10 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
         End::TimedOut => Some("timed_out: stopped at its time limit".to_string()),
         End::Cancelled => Some("stopped_by_owner: you stopped it".to_string()),
     };
+    let error = match (error, done.left) {
+        (e, None) => e,
+        (e, Some(left)) => Some(format!("{}still_running: {left}", e.map_or(String::new(), |e| format!("{e}; ")))),
+    };
     if let Some(e) = &error {
         content["error"] = json!(e);
     }

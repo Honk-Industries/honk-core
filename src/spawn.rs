@@ -117,6 +117,7 @@ pub(crate) fn run_group(
     limit: Duration,
     max_output: usize,
     cancelled: fn() -> bool,
+    mark: &Mark,
 ) -> Result<Finished, String> {
     let (argv, env) = (c_strings(argv)?, c_strings(env)?);
     let folder = c_strings(&[folder.to_string()])?;
@@ -163,8 +164,8 @@ pub(crate) fn run_group(
     let watched = watch(&mut out, pid, limit, &mut output, max_output, cancelled);
     group.kill();
     let status = group.reap();
-    // What was already printed. A process that left the group may still hold the pipe, so this
-    // never waits for more.
+    let left = mark.end_all().err();
+    // What was already printed. This never waits for more.
     let mut chunk = [0u8; 65_536];
     for _ in 0..16 {
         match out.read(&mut chunk) {
@@ -178,7 +179,81 @@ pub(crate) fn run_group(
         None if libc::WIFEXITED(status) => End::Exited(libc::WEXITSTATUS(status)),
         None => End::Signalled(libc::WTERMSIG(status)),
     };
-    Ok(Finished { end, output })
+    Ok(Finished { end, output, left })
+}
+
+extern "C" {
+    /// Whether the sandbox of a process allows something: 0 yes, 1 no. Not in Apple's documentation,
+    /// like the rest of the sandbox, and used by every browser.
+    fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, filter: libc::c_int, ...) -> libc::c_int;
+}
+
+/// A name nobody else knows, which only the sandbox of one command may look up. A process can leave
+/// its group, its session and its environment, but not its sandbox.
+pub(crate) struct Mark {
+    pub(crate) name: CString,
+    /// Another such name, which nobody may look up.
+    other: CString,
+}
+
+impl Mark {
+    pub(crate) fn new() -> Result<Self, String> {
+        let name = || CString::new(format!("skein.{}", crate::durability::random_hex()?)).map_err(|e| e.to_string());
+        Ok(Self { name: name()?, other: name()? })
+    }
+
+    /// The other name comes first, and that matters. What may not look it up is in a sandbox for
+    /// good, and if it then may look up this one, the sandbox is ours. The other way round, a
+    /// stranger that enters a sandbox of its own between the two questions would look the same.
+    fn is_on(&self, pid: libc::pid_t) -> bool {
+        const GLOBAL_NAME: libc::c_int = 2;
+        const NO_REPORT: libc::c_int = 0x4000_0000;
+        let asked = |name: &CString| unsafe {
+            sandbox_check(pid, c"mach-lookup".as_ptr(), GLOBAL_NAME | NO_REPORT, name.as_ptr())
+        };
+        asked(&self.other) == 1 && asked(&self.name) == 0
+    }
+
+    /// End every process that bears this mark, one by one, until there is none.
+    fn end_all(&self) -> Result<(), String> {
+        let until = Instant::now() + Duration::from_secs(5);
+        // One that forks and exits while the list is gone through can be missed, so look again.
+        let mut none = 0;
+        while none < 3 {
+            if Instant::now() > until {
+                return Err("a process it started could not be ended".to_string());
+            }
+            let ours: Vec<_> = own_processes()?.into_iter().filter(|&p| self.is_on(p)).collect();
+            none = if ours.is_empty() { none + 1 } else { 0 };
+            for pid in &ours {
+                unsafe { libc::kill(*pid, libc::SIGKILL) };
+            }
+            if !ours.is_empty() {
+                // One that was killed is still there for a moment.
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every process of this user but this one.
+fn own_processes() -> Result<Vec<libc::pid_t>, String> {
+    const OF_USER: u32 = 4;
+    let list = |all: &mut [libc::pid_t]| {
+        let room = std::mem::size_of_val(all) as libc::c_int;
+        let to = if all.is_empty() { std::ptr::null_mut() } else { all.as_mut_ptr().cast() };
+        match unsafe { libc::proc_listpids(OF_USER, libc::getuid(), to, room) } {
+            n if n > 0 => Ok(n as usize / std::mem::size_of::<libc::pid_t>()),
+            _ => Err(format!("list the processes: {}", Error::last_os_error())),
+        }
+    };
+    // Some may start between the two calls.
+    let mut all = vec![0; list(&mut [])? + 256];
+    let n = list(&mut all)?;
+    all.truncate(n);
+    all.retain(|&p| p > 1 && p != std::process::id() as libc::pid_t);
+    Ok(all)
 }
 
 /// A started process group. Its leader is not reaped until `reap`, so the number stays its own.

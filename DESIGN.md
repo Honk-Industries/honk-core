@@ -56,6 +56,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 ### Commands and keys
 
 - A command reads the named folders and the system's programs, writes only to a temporary folder, and has no network. (`tests/view.rs`)
+- Whatever a command started ends with it, also what has left its group and session. The kernel tells it by a random name that only the sandbox of that command may look up. If one cannot be ended, the result of the command says so. A Skein that is killed outright can leave such a process behind, still confined. (`src/spawn.rs`, `tests/view.rs`)
 - A view can't hold the whole home folder or the folders where Skein keeps keys and threads. (`tests/view.rs`, `tests/attended.rs`)
 - A key comes from a private file, never from the environment, and no command can read it. (`tests/route.rs`, `tests/view.rs`)
 - When output is cut, both the model and the owner are told how much is missing. (`tests/ask.rs`)

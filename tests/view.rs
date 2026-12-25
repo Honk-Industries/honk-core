@@ -473,6 +473,29 @@ fn a_process_that_leaves_the_group_cannot_hold_skein_up() {
     assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
 }
 
+/// Whatever a process leaves behind, its group, its session, its parent or its environment, it ends
+/// with its command. What another command runs, or nobody's command, goes on.
+#[test]
+fn a_process_that_leaves_everything_ends_with_its_command() {
+    let dir = Dir::new();
+    let view = dir.view(4096);
+    let mut mine = Command::new("/bin/sleep").arg("7654401").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let other = view.clone();
+    let slow = thread::spawn(move || sh(&other, "sleep 2; echo undisturbed"));
+    thread::sleep(Duration::from_millis(400));
+    let gone = "perl -MPOSIX -e 'fork and exit; setsid; fork and exit; %ENV = (); exec \"/bin/sleep\", \"7654402\"'";
+    let away = "for i in 1 2 3 4 5; do perl -e 'setpgrp; exec \"/bin/sleep\", \"7654403\"' & done";
+    assert_eq!(sh(&view, &format!("{gone}; {away}; sleep 0.5; echo done")), (End::Exited(0), "done".to_string()));
+    assert!(!running("7654402") && !running("7654403"));
+    // Also when the command itself is stopped.
+    let done = view.run(&format!("{gone}; sleep 60"), Duration::from_secs(1), never).unwrap();
+    assert!(done.end == End::TimedOut && !running("7654402"));
+    assert!(mine.try_wait().unwrap().is_none(), "a program of the owner's was ended");
+    mine.kill().unwrap();
+    mine.wait().unwrap();
+    assert_eq!(slow.join().unwrap(), (End::Exited(0), "undisturbed".to_string()));
+}
+
 #[test]
 fn long_output_keeps_its_start_and_its_end() {
     let dir = Dir::new();

@@ -7,9 +7,8 @@
 //! Known limits, all on macOS:
 //! - A command can read the environment and arguments of other programs of the same user.
 //!   No sandbox rule prevents it, so secrets do not belong in environments.
-//! - A command that puts a process in a group or session of its own can leave it running, also when
-//!   the work is stopped. It stays confined and limited in processor time.
-//! - A command that kills the companion process outlives a Skein that is killed outright.
+//! - If Skein is killed outright, a process that has left the group of its command, or that has
+//!   killed the companion first, goes on. It stays confined and limited in processor time.
 //! - If Skein is killed outright, the command ends with it but its temporary folder stays until
 //!   macOS clears old ones.
 //! - Files with secrets are known by their names only (`SECRETS`). A key in any other file can be
@@ -18,6 +17,8 @@
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
 use crate::config::ViewConfig;
+#[cfg(target_os = "macos")]
+use crate::spawn::Mark;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -51,6 +52,8 @@ pub enum End {
 pub struct Finished {
     pub end: End,
     pub output: Output,
+    /// Why something it started may still be running.
+    pub left: Option<String>,
 }
 
 /// The start and the end of what a command printed. A read-only command can simply be run again
@@ -165,6 +168,7 @@ impl View {
 (allow file-read* file-test-existence{folders})
 {GIT}
 (allow file-read* file-test-existence file-write* (subpath (param "TMP")))
+(allow mach-lookup (global-name (param "MARK")))
 (deny file-write-flags)
 {SECRETS}
 (deny file-read* file-test-existence file-write*{own}{keys})
@@ -329,8 +333,8 @@ const PATH: &str = "PATH=/opt/homebrew/bin:/Library/Developer/CommandLineTools/u
 
 #[cfg(target_os = "macos")]
 impl View {
-    /// Run one command to its end, its time limit or the operator's Ctrl-C. When this returns, its
-    /// whole process group is gone.
+    /// Run one command to its end, its time limit or the operator's Ctrl-C. When this returns,
+    /// everything it started has been ended, or `left` says why not.
     pub fn run(&self, command: &str, limit: Duration, cancelled: fn() -> bool) -> Result<Finished, String> {
         let tmp = PrivateFolder::new()?;
         let tmp_path = plain_path(&tmp.0)?;
@@ -344,6 +348,8 @@ impl View {
             define(format!("OWN{i}"), folder);
         }
         define("TMP".into(), &tmp_path);
+        let mark = Mark::new()?;
+        define("MARK".into(), mark.name.to_str().map_err(|e| e.to_string())?);
         for (i, file) in self.keys.iter().enumerate() {
             define(format!("KEY{i}"), file);
         }
@@ -361,7 +367,7 @@ impl View {
             "GIT_PAGER=cat".into(),
             "GIT_OPTIONAL_LOCKS=0".into(),
         ];
-        crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled)
+        crate::spawn::run_group(&argv, &env, &self.folders[0], limit, self.max_output, cancelled, &mark)
     }
 }
 
