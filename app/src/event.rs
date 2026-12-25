@@ -294,6 +294,8 @@ pub struct Fact {
     pub new_provider: Option<String>,
     /// What to say if they cost something else than the last ones here.
     pub new_price: Option<String>,
+    /// The name of its route and what is different, if he has to accept that first.
+    pub new_route: Option<(String, String)>,
     /// The effort the provider says it used, where none was asked for.
     pub effort_used: Option<String>,
     /// What he said while it worked and nobody has read: its id, the words, and whether they wait
@@ -319,6 +321,8 @@ pub struct Choice {
     /// The efforts to choose from, what is to be said of each, and which one counts.
     pub levels: Vec<(String, String, bool)>,
     pub new_provider: Option<String>,
+    /// The thread goes by this name, and its file says something else since: what.
+    pub changed: Option<String>,
     /// Why it cannot be used.
     pub trouble: Option<String>,
 }

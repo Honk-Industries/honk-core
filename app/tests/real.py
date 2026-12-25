@@ -653,6 +653,11 @@ def beginning(url):
     t = Window(h, desk=False)
     ok("without a sign-in it does not promise a new thread", t.until("cannot ask yet: skein login chatgpt in the shell") and "a new thread in" not in t.flat(), t.screen())
     t.close()
+    # One wrong letter in a file he wrote. `skein config` would leave that file alone.
+    json.dump({"base_url": url, "model": "mock", "billing": "local", "streem": True}, open(conf + "/routes/mock.json", "w"))
+    t = Window(h, desk=False)
+    ok("a mistake in a file is said in a line, with what was probably meant", t.until("Skein cannot ask yet") and 'there is no setting "streem"; perhaps it is "stream"' in t.flat() and "?." not in t.flat() and "cannot ask yet: correct that file, then Enter here" in t.flat(), t.screen())
+    t.close()
     shutil.rmtree(conf)
     shutil.rmtree(h.state)
 
@@ -735,9 +740,27 @@ def known(url):
     t.type("/retry")
     t.key("Enter", wait=0)
     ok("and the cache begins anew, which is seen", t.until("Three.") and t.until("cache 0%") and "words\\nwords" not in json.dumps(Model.bodies[-1]), t.screen())
+    # A setting that he has to agree to: said in the words of this program, and before Enter once it is known.
+    route["max_tokens"] = 77
+    save()
+    n = Model.asked
+    t.type("Fourth")
+    t.key("Enter", wait=0.8)
+    said = "mock has changed since: max tokens was not set, is 77. /model mock accepts that."
+    ok("a changed route is refused with the way on from here", Model.asked == n and said in t.flat() and "% Fourth" in t.flat(), t.screen())
+    t.type("!")
+    ok("and then said before Enter", t.until("Fourth!") and said in t.flat(), t.screen())
+    t.key("C-u")
+    t.type("/model")
+    ok("the list says it too", t.until("› mock +· has changed: max tokens was not set, is 77") and "Enter lets this thread go on with mock" in t.flat(), t.screen())
+    t.key("Enter", wait=0.6)
+    Model.replies[:] = ["Four."]
+    t.type("Fourth")
+    t.key("Enter", wait=0)
+    ok("once accepted it goes on", t.until("Four\\.") and Model.bodies[-1]["max_tokens"] == 77, t.screen())
     t.type("/cost first")
     t.key("Enter", wait=0.4)
-    ok("the exact counts are on the page of what it used", "1,800 tokens read from it · at least 1,500 written to it, as the provider counted" in t.flat(), t.screen())
+    ok("the exact counts are on the page of what it used", "1,800 tokens read from it · at least 2,600 written to it, as the provider counted" in t.flat(), t.screen())
     Model.cache = {}
     t.close()
     # Many models: the usable ones first, in his order, and the rest by typing.
@@ -751,6 +774,24 @@ def known(url):
     t.type(" maker/M13")
     ok("by the name the provider has for it, in any case", t.until("Enter begins the next thread with m13") and "m12" not in t.screen(), t.screen())
     t.key("C-u")
+    # A whole name is that one, wherever it stands, and the list begins with the one that counts.
+    json.dump({"routes": ["m13", "m12", "m1", "mock"]}, open(h.dir + "/.config/skein/roles/look.json", "w"))
+    t.close()
+    t = Window(h, desk=False)
+    t.type("/model m1")
+    ok("a name typed whole is not taken for another that begins with it", t.until("Enter begins the next thread with m1\\."), t.screen())
+    t.key("Enter", wait=0.4)
+    t.type("/model")
+    ok("the list starts at the one that counts", t.until("› m1 +· answers now") and "already goes by this one" in t.flat(), t.screen())
+    t.key("C-u")
+    t.close()
+    # In a small window the way out is whole, and what it costs stays.
+    json.dump({**good, "model": "mock", "stream": True, "context_tokens": 100}, open(h.dir + "/.config/skein/routes/m1.json", "w"))
+    t = Window(h, 50, 16, desk=False)
+    Model.replies[:] = ["Done."]
+    t.type("Is it full?")
+    t.key("Enter", wait=0)
+    ok("in a small window a full thread leaves the model and the cost in sight", t.until("Done\\.") and t.until("! Too full to ask\\. /shorten makes room\\.\\n +mock .*\\$0"), t.screen())
     t.close()
 
 

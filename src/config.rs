@@ -760,7 +760,7 @@ pub fn validate_no_duplicate_json_keys(raw: &str) -> Result<(), String> {
     }
 
     let mut de = serde_json::Deserializer::from_str(raw);
-    NoDupValue::deserialize(&mut de).map_err(|e| format!("config JSON check failed: {e}"))?;
-    de.end().map_err(|e| format!("trailing characters in config JSON: {e}"))?;
+    NoDupValue::deserialize(&mut de).map_err(|e| e.to_string())?;
+    de.end().map_err(|e| e.to_string())?;
     Ok(())
 }

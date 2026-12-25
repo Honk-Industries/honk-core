@@ -274,7 +274,8 @@ pub struct App {
     /// Whether what stands on the line was written there by Ctrl-C.
     offered: bool,
     /// Which of the places found is chosen.
-    pick: usize,
+    /// Which one of a list he has marked himself. `at` says what is marked before that.
+    pick: Option<usize>,
     /// The place found that he has chosen, wherever it stands in the list by now.
     picked: Option<Target>,
     /// The question that stands on the screen in a conversation, whole, and the rows printed from
@@ -335,7 +336,7 @@ impl App {
             since,
             note: None,
             offered: false,
-            pick: 0,
+            pick: None,
             picked: None,
             stands: None,
             hint: String::new(),
@@ -1412,7 +1413,7 @@ impl App {
             }
             "model" => {
                 let (who, name) = self.model_of().map_or(("", "A new thread"), |a| (&a.who, &a.name));
-                match self.routes(args).get(self.pick) {
+                match self.routes(args).get(self.at(args, &self.routes(args))) {
                     Some(r) if r.current => (Do::Nothing, format!("{name} already goes by this one · ↑ ↓ choose")),
                     Some(Choice { name: r, trouble: Some(why), .. }) => {
                         (Do::Nothing, format!("{r} cannot be used: {why}"))
@@ -1436,7 +1437,7 @@ impl App {
                     None => no("This role allows no model by that name."),
                 }
             }
-            "role" => match self.roles(args).get(self.pick) {
+            "role" => match self.roles(args).get(self.at(args, &self.roles(args))) {
                 // Settings of an older version have none, and nothing else would tell him.
                 Some(r) if r.current && !self.can_change() => {
                     (Do::Nothing, "No role may change files yet: skein config in the shell adds one".into())
@@ -1475,7 +1476,7 @@ impl App {
                     let name = route.name;
                     return (Do::Nothing, format!("Route {name} does not say which efforts its model takes."));
                 }
-                match self.levels(args).get(self.pick) {
+                match self.levels(args).get(self.at_level(args)) {
                     Some(l) if l.2 => (Do::Nothing, format!("{} is what counts now · ↑ ↓ choose", l.0)),
                     Some((level, note, _)) => {
                         let what = if who.is_empty() { "the next thread" } else { "this thread" };
@@ -1658,7 +1659,7 @@ impl App {
         self.keep_up();
         let had_note = self.note.take().is_some();
         if !matches!(k, Key::Up | Key::Down | Key::Enter) {
-            self.pick = 0;
+            self.pick = None;
             self.picked = None;
         }
         // What Ctrl-C wrote is not his. Whoever goes on typing has thought of something else.
@@ -1803,13 +1804,13 @@ impl App {
 
     fn up(&mut self, by: isize) {
         if let Some(all) = self.choosing(self.line()) {
-            let n = all.len();
-            self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
+            let part = self.line().split_once(' ').map_or("", |l| l.1);
+            self.pick = Some(self.at(part, &all).saturating_add_signed(by).min(all.len().saturating_sub(1)));
             return;
         }
         if let Some(part) = self.line().strip_prefix("/effort") {
-            let n = self.levels(part).len();
-            self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
+            let last = self.levels(part).len().saturating_sub(1);
+            self.pick = Some(self.at_level(part).saturating_add_signed(by).min(last));
             return;
         }
         if let Some(q) = self.line().strip_prefix("/search ") {
@@ -2143,6 +2144,20 @@ impl App {
         }
     }
 
+    /// Which one is marked: his choice, else what he typed whole, else what counts now. So neither
+    /// a quick Enter nor a name that is part of another one takes what he did not mean.
+    fn at(&self, part: &str, all: &[Choice]) -> usize {
+        let part = part.trim();
+        let now = |c: &Choice| part.is_empty() && (c.goes_by || c.current);
+        self.pick.or_else(|| all.iter().position(|c| c.name == part || now(c))).unwrap_or(0)
+    }
+
+    fn at_level(&self, part: &str) -> usize {
+        let part = part.trim();
+        let all = self.levels(part);
+        self.pick.or_else(|| all.iter().position(|l| l.0 == part || (part.is_empty() && l.2))).unwrap_or(0)
+    }
+
     fn can_change(&self) -> bool {
         self.world.roles().iter().any(|r| r.about.contains("can change "))
     }
@@ -2215,6 +2230,7 @@ impl App {
             return out;
         }
         if let Some(choices) = self.choosing(line) {
+            let pick = self.at(line.split_once(' ').map_or("", |l| l.1), &choices);
             let mut all: Vec<Vec<Row>> = Vec::new();
             let words = match line.starts_with("/role") {
                 true if self.model_of().is_some() => "  · this thread",
@@ -2222,9 +2238,13 @@ impl App {
                 false => "  · answers now",
             };
             for (i, r) in choices.into_iter().enumerate() {
-                let now = if r.current { words } else { "" };
-                let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.name.clone()), (S::Dim, now.to_string())];
-                let mut rows = vec![if i == self.pick { selected(row, false) } else { row }];
+                let now = match &r.changed {
+                    _ if r.current => words.to_string(),
+                    Some(what) => format!("  · has changed: {}", clean(what)),
+                    None => String::new(),
+                };
+                let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.name.clone()), (S::Dim, now)];
+                let mut rows = vec![if i == pick { selected(row, false) } else { row }];
                 // Whole, however narrow it is: who is sent the thread and who pays decide.
                 let about =
                     vec![(if r.trouble.is_some() { S::Bad } else { S::Dim }, clean(&r.about).replace('\n', " "))];
@@ -2238,9 +2258,7 @@ impl App {
             // As many as there is room for, up to the chosen one.
             let most = (self.term.h / 2).max(3);
             let mut from = 0;
-            while from < self.pick
-                && all[from..=self.pick.min(all.len() - 1)].iter().map(Vec::len).sum::<usize>() > most
-            {
+            while from < pick && all[from..=pick.min(all.len() - 1)].iter().map(Vec::len).sum::<usize>() > most {
                 from += 1;
             }
             let (count, mut out) = (all.len(), Vec::new());
@@ -2259,9 +2277,10 @@ impl App {
             return out;
         }
         if let Some(part) = line.strip_prefix("/effort") {
+            let pick = self.at_level(part);
             let row = |(i, (level, note, _)): (usize, (String, String, bool))| {
                 let row = vec![(S::Plain, "  ".to_string()), (S::Plain, level), (S::Dim, format!("  {note}"))];
-                if i == self.pick {
+                if i == pick {
                     selected(row, false)
                 } else {
                     row
@@ -2392,6 +2411,10 @@ impl App {
     fn way_out(&self, why: &str) -> String {
         if self.world.routes("").iter().any(|r| r.trouble.is_none()) {
             return "/model chooses another".into();
+        }
+        // `skein config` leaves a file alone that is there.
+        if why.contains(".json: line ") {
+            return "correct that file, then Enter here".into();
         }
         // What he goes by comes first. That another one lacks a sign-in is not what he waits for.
         let command = why.strip_prefix("sign in with: skein ").unwrap_or("config");

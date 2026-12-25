@@ -21,7 +21,7 @@ use skein::journal::{self, Effect, Journal, Next, Outcome, Record, Speaker, Thre
 use skein::name::slug;
 use skein::notes::{self, Note};
 use skein::picture::{Picture, TOKENS};
-use skein::role::{self, check_name};
+use skein::role::{self, check_name, short};
 use skein::spend::Spend;
 use skein::terms::{pin, Route, Settled, Terms, Wish, UNPINNED};
 use std::cell::{OnceCell, RefCell};
@@ -131,14 +131,6 @@ struct Plan {
     dearer: Option<String>,
     /// What it holds without the new words.
     context: Context,
-}
-
-/// A path as he would write it.
-pub fn short(path: &Path) -> String {
-    match home().ok().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// Before the first question there may be no settings at all, or none that came with a later version.
@@ -993,7 +985,7 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
         let goes_by = terms.map_or(i == 0, |t| t.route.name == name);
         let recorded = terms.filter(|_| goes_by).map(|t| t.route.effort.as_deref());
         let mut out = json!({"name": name, "about": null, "brief": null, "current": false, "goes_by": goes_by,
-            "levels": levels(takes, own, effort, recorded), "new_provider": null, "trouble": null});
+            "levels": levels(takes, own, effort, recorded), "new_provider": null, "changed": null, "trouble": null});
         match read.and_then(|(mut cfg, _)| pin(&mut cfg, &name, effort).map(|()| cfg)) {
             Ok(cfg) => {
                 let mut route = Route::of(name, &cfg.route);
@@ -1008,6 +1000,8 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
                 out["about"] = json!(one_line(&about.join(" · ")));
                 out["brief"] = json!(one_line(&route.brief()));
                 out["current"] = json!(terms.map_or(i == 0, |t| route.is(&t.route)));
+                let changed = recorded.is_some() && out["current"] == false;
+                out["changed"] = json!(terms.filter(|_| changed).map(|t| one_line(&route.changes(&t.route))));
                 out["new_provider"] = json!(t.as_ref().and_then(|t| stranger(t, &route)));
             }
             Err(e) => out["trouble"] = json!(one_line(&e)),

@@ -1,7 +1,7 @@
 //! `skein config` and `skein login`: what is needed before the first question.
 
 use crate::add::{change, today, with_value, ON_PLANS};
-use crate::ask::{home, short, Fail};
+use crate::ask::{home, Fail};
 use crate::desk::is_for_a_person;
 use crate::voice::{one_line, say};
 use crate::Given;
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use skein::claude_code;
 use skein::config::{day, Billing, SkeinConfig};
 use skein::credential::save_key;
-use skein::role;
+use skein::role::{self, short};
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -83,10 +83,11 @@ fn signed_in(route: &Value) -> bool {
     file.is_none_or(|f| Path::new(f).is_file())
 }
 
-/// Why a route cannot be used. Whoever has not signed in is told that first.
+/// Why a route cannot be used, for where its name stands beside it. Whoever has not signed in is
+/// told that first.
 pub fn first_trouble(routes: &Path, route: &str, why: String) -> String {
     if signed_in(&read_route(routes, route)) {
-        why
+        why.strip_prefix(&format!("route {route:?}: ")).unwrap_or(&why).to_string()
     } else {
         SIGN_IN.into()
     }

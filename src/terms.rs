@@ -11,6 +11,7 @@ use crate::exec::plain_path;
 use crate::role::settings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,10 +161,9 @@ impl Terms {
         };
         let same_route = |new: &Self| match old {
             Some(old) if wish.route.is_none() && !same(&new.route, &old.route) => Err(format!(
-                "route {:?} has changed since this thread last used it, from {} to {}: accept that with -m {}",
+                "route {:?} has changed since this thread last used it: {}. -m {} accepts that",
                 old.route.name,
-                old.route.describe(),
-                new.route.describe(),
+                new.route.changes(&old.route),
                 old.route.name
             )),
             _ => Ok(()),
@@ -303,33 +303,35 @@ impl Route {
         }
     }
 
-    /// Enough to tell two apart.
-    fn describe(&self) -> String {
-        let billing = match self.billing {
-            Billing::Metered => "metered",
-            Billing::Subscription => "plan",
-            Billing::Local => "local",
-        };
-        let mut out = format!("{} at {} ({billing}", self.model, self.base_url);
-        if !self.providers.is_empty() {
-            out += &format!(", only {}", self.providers.join(", "));
+    /// What this thread's route has become by its file, if he would have to agree to that.
+    pub fn changed(&self, file: &RouteConfig) -> Option<String> {
+        let mut now = Self::of(self.name.clone(), file);
+        if self.effort_pinned {
+            (now.effort, now.effort_pinned) = (self.effort.clone(), true);
         }
-        if let Some(e) = &self.effort {
-            out += &format!(", effort {e}");
-        }
-        if let Some(t) = &self.tier {
-            out += &format!(", {t} tier");
-        }
-        for (what, value) in
-            [("key in", &self.key_file), ("answers from", &self.only_from), ("answers as", &self.only_as)]
-        {
-            if let Some(v) = value {
-                out += &format!(", {what} {v}");
+        (!now.is(self)).then(|| now.changes(self))
+    }
+
+    /// What is different from before, setting by setting.
+    pub fn changes(&self, old: &Self) -> String {
+        let all = |r: &Self| {
+            let whole = serde_json::to_value(r).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+            let (beside, mut all): (Map<_, _>, Map<_, _>) = whole.into_iter().partition(|(name, _)| name == "settings");
+            all.remove("effort_pinned");
+            // A thread from before these were recorded cannot tell whether they are different.
+            if old.settings.is_some() {
+                all.extend(beside.into_iter().filter_map(|(_, v)| v.as_object().cloned()).flatten());
             }
-        }
-        for (name, value) in self.settings.iter().flatten() {
-            out += &format!(", {name} {value}");
-        }
-        out + ")"
+            all
+        };
+        let (was, is) = (all(old), all(self));
+        let words = |v: Option<&Value>| match v {
+            None => "not set".to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+        };
+        let names: BTreeSet<&String> = was.keys().chain(is.keys()).filter(|n| was.get(*n) != is.get(*n)).collect();
+        let one = |n: &String| format!("{} was {}, is {}", n.replace('_', " "), words(was.get(n)), words(is.get(n)));
+        names.into_iter().map(one).collect::<Vec<_>>().join("; ")
     }
 }

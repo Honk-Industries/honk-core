@@ -219,6 +219,8 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         Some(_) => None,
     };
     let context = Context::of(t);
+    let was = t.terms().map(|t| &t.route);
+    let file = was.and_then(|r| route_file(&home().ok()?.join(".config/skein"), &r.name));
     json!({
         // It stays the same when the name changes.
         "id": t.id(),
@@ -239,11 +241,13 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "resend": t.last_call_unanswered(),
         // Whoever gets the next question, if he was not sent this thread before.
         "new_provider": t.terms().and_then(|terms| stranger(t, &terms.route)),
-        "new_price": t.terms().and_then(|terms| new_price(t, &route_file(&home().ok()?.join(".config/skein"), &terms.route.name)?)),
+        "new_price": file.as_ref().and_then(|r| new_price(t, r)),
+        // Its route, if the file says something else since that he has to accept first.
+        "new_route": was.zip(file.as_ref()).and_then(|(r, now)| Some(json!({"name": r.name, "changes": r.changed(now)?}))),
         "effort_used": events::effort_used(t),
         "context_measured": context.measured,
         "context_estimated": context.estimated,
-        "context_limit": t.terms().and_then(|t| context_limit(&home().ok()?.join(".config/skein"), &t.route.name)),
+        "context_limit": file.as_ref().and_then(|r| r.context_tokens),
         // What he has to say before it goes on at all: `-C` or `--accept-unknown-cost`.
         "needs": needs,
         // What was said and nobody has read.

@@ -10,6 +10,7 @@ use crate::config::{
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 #[derive(Debug, Deserialize)]
@@ -37,27 +38,78 @@ pub fn check_name(what: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A path as he would write it.
+pub fn short(path: &Path) -> String {
+    match std::env::var("HOME").ok().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 fn load<T: DeserializeOwned>(folder: &Path, kind: &str, name: &str) -> Result<T, String> {
     check_name(kind, name)?;
     let file = folder.join(format!("{kind}s")).join(format!("{name}.json"));
-    let bad = |e: String| format!("{kind} {name:?} ({}): {e}", file.display());
-    let raw = fs::read_to_string(&file).map_err(|e| bad(e.to_string()))?;
+    let bad = |e: String| format!("{kind} {name:?}: {}: {e}", short(&file));
+    let raw = fs::read_to_string(&file).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("there is no {kind} {name:?}: no file {}", short(&file)),
+        _ => bad(e.to_string()),
+    })?;
+    // What is no JSON at all is said by this one, with the line. The other looks for doubled names.
+    serde_json::from_str::<serde_json::Value>(&raw).map_err(|e| bad(plain(&e)))?;
     validate_no_duplicate_json_keys(&raw).map_err(bad)?;
-    serde_json::from_str(&raw).map_err(|e| bad(e.to_string()))
+    serde_json::from_str(&raw).map_err(|e| bad(plain(&e)))
+}
+
+/// What is wrong with a settings file, for the one who wrote it. The parser names every setting
+/// there is, which buries the one that he meant.
+pub fn plain(e: &serde_json::Error) -> String {
+    let said = e.to_string();
+    let said = said.rsplit_once(" at line ").map_or(said.as_str(), |s| s.0);
+    let names: Vec<&str> = said.split('`').skip(1).step_by(2).collect();
+    let what = match names.split_first() {
+        Some((wrong, known)) if said.starts_with("unknown ") => {
+            // How many letters would have to change.
+            let off = |k: &str| wrong.len().max(k.len()) - alike(wrong, k);
+            let near = known.iter().min_by_key(|k| off(k)).filter(|k| off(k) <= 2 && off(k) * 2 <= k.len());
+            let way = match near {
+                Some(k) => format!("perhaps it is {k:?}"),
+                None if known.len() > 6 => "man skein lists them".into(),
+                None => format!("there is {}", known.join(", ")),
+            };
+            let kind = if said.starts_with("unknown field") { "setting" } else { "value" };
+            format!("there is no {kind} {wrong:?}; {way}")
+        }
+        Some((one, _)) if said.starts_with("missing field") => format!("the setting {one:?} is missing"),
+        _ if said.starts_with("EOF") => "it ends too early".into(),
+        _ => said
+            .replace("invalid type: ", "")
+            .replace("expected u64", "where a whole number belongs")
+            .replace("expected a sequence", "where a list in [ ] belongs")
+            .replace("expected a string", "where a text in quotes belongs"),
+    };
+    format!("line {}: {what}", e.line().max(1))
+}
+
+/// How many letters two names have in common at their beginning and their end.
+fn alike(a: &str, b: &str) -> usize {
+    let same = |n: usize, (x, y): (u8, u8)| if x == y { Ok(n + 1) } else { Err(n) };
+    let start = a.bytes().zip(b.bytes()).try_fold(0, same).unwrap_or_else(|n| n);
+    let most = a.len().min(b.len()) - start;
+    start + a.bytes().rev().zip(b.bytes().rev()).take(most).try_fold(0, same).unwrap_or_else(|n| n)
 }
 
 /// The key files of all routes, wherever they are. A route that cannot be read could name one, so
 /// that is an error and not left out.
 fn keys(folder: &Path) -> Result<Vec<String>, String> {
     let folder = folder.join("routes");
-    let bad = |at: &Path, e: String| format!("which files hold keys cannot be told: {}: {e}", at.display());
+    let bad = |at: &Path, e: String| format!("which files hold keys cannot be told: {}: {e}", short(at));
     let mut keys = Vec::new();
     for entry in fs::read_dir(&folder).map_err(|e| bad(&folder, e.to_string()))? {
         let file = entry.map_err(|e| bad(&folder, e.to_string()))?.path();
         // As the file system compares names.
         if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
             let raw = fs::read_to_string(&file).map_err(|e| bad(&file, e.to_string()))?;
-            let route: serde_json::Value = serde_json::from_str(&raw).map_err(|e| bad(&file, e.to_string()))?;
+            let route: serde_json::Value = serde_json::from_str(&raw).map_err(|e| bad(&file, plain(&e)))?;
             keys.extend(route["credential_file"].as_str().map(str::to_string));
         }
     }
@@ -138,6 +190,7 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
     if !cfg.spends_money() {
         cfg.stop = None;
     }
-    cfg.validate()?;
+    // Most of what can be wrong now is in the route.
+    cfg.validate().map_err(|e| format!("route {route_name:?}: {e}"))?;
     Ok((cfg, route_name))
 }

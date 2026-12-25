@@ -1634,6 +1634,12 @@ pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<
             }
             false => format!("! context {}: when it is full, requests fail. /shorten makes room.", c.brief(limit)),
         };
+        // It must not push the model and the cost out of a small window, nor be cut before the way out.
+        let what = match why == crate::context::OVER {
+            _ if rows > 2 || width(&what) <= w => what,
+            true => "! Too full to ask. /shorten makes room.".into(),
+            false => "! Nearly full. /shorten makes room.".into(),
+        };
         out.splice(0..0, wrap_row(&vec![p(S::Need, what)], w));
     }
     out.truncate(rows);

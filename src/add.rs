@@ -3,7 +3,7 @@
 //! What is looked up is OpenRouter's public list. No key goes there, nothing is asked of a model,
 //! and a role may use a new route only if he says so.
 
-use crate::ask::{home, short, Fail};
+use crate::ask::{home, Fail};
 use crate::desk::when;
 use crate::setup::{names, plan_route, private_folder, read_route, write_new};
 use crate::voice::{one_line, say};
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use skein::claude_code;
 use skein::config::{day, Billing, PriceConfig, RouteConfig, SkeinConfig, EFFORTS};
 use skein::http_client::look_up;
-use skein::role::check_name;
+use skein::role::{check_name, plain, short};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -143,7 +143,7 @@ fn takes(served: &Value) -> Option<u64> {
 }
 
 fn load(text: &str) -> Result<RouteConfig, String> {
-    serde_json::from_str(text).map_err(|e| e.to_string())
+    serde_json::from_str(text).map_err(|e| plain(&e))
 }
 
 /// What a new route over OpenRouter asks for beside the rest.

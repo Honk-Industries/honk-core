@@ -519,7 +519,25 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     assert!(load(Some("mock")).unwrap_err().contains("only: plan, paid, near"));
     assert!(load(Some("near")).unwrap().stop.is_none(), "nor to a route on this machine");
     home.write("roles/look.json", &json!({"routes": ["plan"], "tools": {}}));
-    assert!(load(None).unwrap_err().contains("unknown field"));
+    assert!(load(None).unwrap_err().contains("line 1: there is no setting \"tools\"; there is routes, system_prompt"));
+    // One wrong letter in a file he wrote, and what he meant is not buried under all settings there are.
+    home.write("roles/look.json", &json!({"routes": ["near"]}));
+    for (text, why) in [
+        (r#""billing": "local", "effort": ["low"]"#, r#"there is no setting "effort"; perhaps it is "efforts""#),
+        (r#""billing": "local", "wibble": 1"#, r#"there is no setting "wibble"; man skein lists them"#),
+        (r#""billing": "free""#, r#"there is no value "free"; there is metered, subscription, local"#),
+        (r#""billing": "local", "max_tokens": "9""#, r#"string "9", where a whole number belongs"#),
+        (r#""model": "n""#, "duplicate JSON key"),
+        (r#""stream": true"#, r#"the setting "billing" is missing"#),
+        (r#""billing": "local","#, "trailing comma"),
+    ] {
+        let file = home.config().join("routes/near.json");
+        fs::write(&file, format!("{{\"base_url\": \"http://127.0.0.1:9/v1\", \"model\": \"m\",\n{text}}}")).unwrap();
+        let said = load(None).unwrap_err();
+        assert!(said.contains(why) && said.contains("near.json") && said.len() < 260, "{text}: {said}");
+    }
+    fs::remove_file(home.config().join("routes/near.json")).unwrap();
+    assert!(load(None).unwrap_err().starts_with("there is no route \"near\""));
 }
 
 #[test]
@@ -634,7 +652,7 @@ fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
     // One that cannot be used is shown with the reason, beside the others.
     home.write("routes/dear.json", &json!({"base_url": url, "model": "mock", "billing": "free"}));
     let all = text(&model(&["y"]).stdout);
-    assert!(all.starts_with("* mock  mock") && all.contains("  dear  cannot be used: route"), "{all}");
+    assert!(all.starts_with("* mock  mock") && all.contains("  dear  cannot be used: ~/.config"), "{all}");
 }
 
 /// Three routes to one address, with other levels each; `bare` does not say which it takes.

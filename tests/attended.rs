@@ -301,7 +301,7 @@ fn what_cannot_be_established_or_has_changed_is_not_guessed() {
 
     // The route leads to another model.
     h.write("routes/mock.json", &json!({"base_url": m.url, "model": "mock-2", "billing": "local", "stream": true}));
-    refused("route \"mock\" has changed", "accept that with -m mock");
+    refused("model was mock, is mock-2", "-m mock accepts that");
     h.write("routes/mock.json", &json!({"base_url": m.url, "model": "mock", "billing": "local", "stream": true}));
 
     // The role no longer allows the route.
@@ -365,10 +365,10 @@ fn a_route_that_another_account_pays_for_is_another_route() {
     let name = name_in(&h.skein("one", &["ask", "hi"]));
     h.key_route();
     let o = h.skein("one", &["reply", &name, "hi"]);
-    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("key in"), "{o:?}");
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("key file was not set, is "), "{o:?}");
     // Another folder is not another account.
     let o = h.skein("two", &["reply", "-C", ".", &name, "hi"]);
-    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("with -m mock"), "{o:?}");
+    assert!(o.status.code() == Some(2) && text(&o.stderr).contains("-m mock accepts that"), "{o:?}");
     assert_eq!(m.asked(), 1);
     let o = h.skein("two", &["reply", "-C", ".", "-m", "mock", &name, "hi"]);
     assert!(o.status.success() && m.asked() == 2, "{o:?}");

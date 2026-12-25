@@ -136,6 +136,7 @@ fn choices(program: &Path, who: &str, role: Option<&str>, pinned: Option<&str>) 
             goes_by: r["goes_by"].as_bool()?,
             levels: r["levels"].as_array()?.iter().map(level).collect::<Option<_>>()?,
             new_provider: some(&r["new_provider"]),
+            changed: some(&r["changed"]),
             trouble: some(&r["trouble"]),
         })
     };
@@ -496,6 +497,11 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         away: v["away"].as_bool().ok_or_else(|| bad("away"))?,
         new_provider: some("new_provider")?,
         new_price: some("new_price")?,
+        new_route: match &v["new_route"] {
+            Value::Null => None,
+            r => Some(r["name"].as_str().zip(r["changes"].as_str()).ok_or_else(|| bad("new_route"))?)
+                .map(|(name, what)| (name.to_string(), what.to_string())),
+        },
         effort_used: some("effort_used")?,
         waiting: waiting.collect::<Option<_>>().ok_or_else(|| bad("waiting"))?,
         context: real::context(v)?,
@@ -676,10 +682,12 @@ impl World for Skein {
             _ => return Ok(Did { at: now(), id: String::new(), act }),
         };
         let who = who.clone();
-        let name = done.inspect_err(|_| {
-            // Something is not as it stands on the screen.
+        let name = done.map_err(|e| {
+            // Something is not as it stands on the screen. If that is why, it is said for here.
             let _ = self.look();
             let _ = self.need(&who, true);
+            let asks = matches!(act, Act::Tell { .. } | Act::Again { .. });
+            self.refuses(&act).filter(|_| asks && self.fact(&who).is_some_and(|f| f.new_route.is_some())).unwrap_or(e)
         })?;
         if matches!(act, Act::Stop { .. }) && self.follower.as_ref().is_some_and(|f| f.name == who) {
             // The last words of the work are on their way.
@@ -823,7 +831,14 @@ impl World for Skein {
         };
         let fact = self.fact(who)?;
         // While it works, his words wait beside it.
-        if fact.here || (fact.state == "working" && matches!(act, Act::Tell { .. })) {
+        if fact.state == "working" && matches!(act, Act::Tell { .. }) {
+            return None;
+        }
+        // `skein` would refuse it too, but only once he has pressed Enter.
+        if let Some((name, what)) = &fact.new_route {
+            return Some(format!("{name} has changed since: {what}. /model {name} accepts that."));
+        }
+        if fact.here {
             return None;
         }
         Some(match (fact.state.as_str(), fact.needs.as_deref(), act) {
