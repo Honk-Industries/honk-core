@@ -6,7 +6,7 @@ use crate::voice::{one_line, say};
 use crate::Given;
 use serde_json::{json, Value};
 use skein::claude_code;
-use skein::config::{day, Billing, RunLimitsConfig, SkeinConfig};
+use skein::config::{day, Billing, SkeinConfig};
 use skein::credential::save_key;
 use skein::role;
 use std::fs;
@@ -214,7 +214,7 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     }
     // The routes with what is to be said of each, and the roles for which it is so.
     let mut found: Vec<(String, String, Vec<String>)> = Vec::new();
-    let (mut usable, mut unset) = (false, Vec::new());
+    let mut usable = false;
     for role in names(&roles) {
         let its = match role::routes(&config, &role) {
             Ok(routes) => routes,
@@ -225,9 +225,6 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         };
         for route in its {
             let settings = role::settings(&config, &role, Some(&route), Path::new("/"));
-            if settings.as_ref().is_ok_and(|(cfg, _)| cfg.tools_enabled() && cfg.limits.is_none()) {
-                unset.push(role.clone());
-            }
             let trouble = settings.and_then(|(cfg, _)| find_files(&cfg)).err();
             usable |= trouble.is_none();
             let trouble = trouble.map(|e| one_line(&first_trouble(&routes, &route, e)).to_string());
@@ -240,18 +237,6 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     }
     for (route, state, roles) in &found {
         say(&format!("{} with {route}: {state}\n", roles.join(", ")))?;
-    }
-    // Enough for a try, and too little for most questions about a folder.
-    unset.dedup();
-    let l = RunLimitsConfig::default();
-    for role in unset {
-        say(&format!(
-            "{role}: a turn ends after {} requests, {} command or {} seconds; more takes \"limits\" in {}\n",
-            l.max_requests,
-            l.max_tool_calls,
-            l.max_wall_seconds,
-            short(&roles.join(format!("{role}.json")))
-        ))?;
     }
     for route in names(&routes).iter().filter(|r| !found.iter().any(|f| f.0 == **r)) {
         say(&format!("{route}: no role names it; add it to \"routes\" in {}\n", short(&roles.join("look.json"))))?;

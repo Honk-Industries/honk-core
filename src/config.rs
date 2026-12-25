@@ -113,13 +113,13 @@ impl ViewConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunLimitsConfig {
-    /// Max HTTP inference requests in one run (default 2; 1..=200).
+    /// Max HTTP inference requests in one run (default 20; 1..=200).
     #[serde(default = "default_max_requests")]
     pub max_requests: u32,
-    /// Max commands in one run (default 1; 1..=500).
+    /// Max commands in one run (default 40; 1..=500).
     #[serde(default = "default_max_tool_calls")]
     pub max_tool_calls: u32,
-    /// Max total wall-clock seconds for the run (default 30; 1..=1800).
+    /// Max total wall-clock seconds for the run (default 600; 1..=1800).
     #[serde(default = "default_max_wall_seconds")]
     pub max_wall_seconds: u64,
 }
@@ -135,15 +135,15 @@ impl Default for RunLimitsConfig {
 }
 
 fn default_max_requests() -> u32 {
-    2
+    20
 }
 
 fn default_max_tool_calls() -> u32 {
-    1
+    40
 }
 
 fn default_max_wall_seconds() -> u64 {
-    30
+    600
 }
 
 /// The only address a ChatGPT plan token may be sent to.
