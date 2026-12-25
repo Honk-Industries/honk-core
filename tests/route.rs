@@ -617,6 +617,25 @@ fn asking_a_busy_provider_again_stays_within_the_limits() {
     assert_eq!(run("late", 90, json!({"max_requests": 9, "max_tool_calls": 4, "max_wall_seconds": 20})), 1);
 }
 
+/// What a provider says about it may be no more than "User not found."
+#[test]
+fn a_refused_key_is_told_with_what_helps() {
+    let dir = Dir::new();
+    let folder = dir.0.join(".config/skein");
+    fs::create_dir_all(&folder).unwrap();
+    for (name, helps) in [
+        ("openrouter.key", "was refused (User not found.); save another with: skein login openrouter"),
+        ("own.key", "own.key was refused (User not found.)"),
+    ] {
+        let key = dir.file(&format!(".config/skein/{name}"), 0o600, "sk-planted-key\n");
+        let body = json!({"error": {"message": "User not found.", "code": 401}}).to_string();
+        let (url, _) = serve_status(401, vec![("application/json", body)]);
+        let cfg = json!({"route": {"base_url": url, "model": "mock", "billing": "metered", "credential_file": key}});
+        let error = ask(&cfg, "a", &dir.0.join(format!("{name}.thread"))).unwrap_err();
+        assert!(error.contains(helps), "{error}");
+    }
+}
+
 #[test]
 fn a_refusal_by_openrouter_cost_nothing_and_one_by_others_is_unknown() {
     let route = |url: &str| {

@@ -39,7 +39,7 @@ fn load(path: &str) -> Result<Map<String, Value>, String> {
     if !record.get("access_token").and_then(Value::as_str).is_some_and(is_plain)
         || !record.get("expires_at").is_some_and(Value::is_u64)
     {
-        return Err(bad(path, "holds no usable ChatGPT sign-in; sign in again"));
+        return Err(bad(path, "holds no usable ChatGPT sign-in; sign in again with: skein login chatgpt"));
     }
     Ok(record)
 }
@@ -95,11 +95,14 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
         return Ok(token);
     }
     if record.contains_key(STARTED) {
-        return Err(bad(path, "an earlier renewal never finished, so its token may be spent; sign in again"));
+        return Err(bad(
+            path,
+            "an earlier renewal never finished, so its token may be spent; sign in again with: skein login chatgpt",
+        ));
     }
     let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_string);
     let (Some(refresh_token), Some(client_id)) = (text("refresh_token"), text("client_id")) else {
-        return Err(bad(path, "the ChatGPT sign-in has expired; sign in again"));
+        return Err(bad(path, "the ChatGPT sign-in has expired; sign in again with: skein login chatgpt"));
     };
     record.insert(STARTED.to_string(), json!(now()));
     save(path, &record)?;
@@ -141,7 +144,7 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
         }
         save(path, &record)?;
         return Err(if refused {
-            format!("OpenAI refused to renew the sign-in ({status}, {code}); sign in again")
+            format!("OpenAI refused to renew the sign-in ({status}, {code}); sign in again with: skein login chatgpt")
         } else {
             format!("OpenAI could not renew the sign-in now ({status}, {code}); try again later")
         });
@@ -163,7 +166,7 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
 }
 
 fn unknown(path: &str) -> String {
-    bad(path, "the renewal's outcome is unknown, so its token may be spent; sign in again")
+    bad(path, "the renewal's outcome is unknown, so its token may be spent; sign in again with: skein login chatgpt")
 }
 
 /// Only the error code, and only if it looks like one. A body could repeat a token.

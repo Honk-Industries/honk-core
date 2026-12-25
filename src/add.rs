@@ -98,6 +98,23 @@ impl Listed {
     }
 }
 
+/// Days of the week as one says them.
+fn days(named: &Value) -> Option<String> {
+    let named: Vec<String> = named.as_array()?.iter().filter_map(Value::as_str).map(capital).collect();
+    let week = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    Some(match &named[..] {
+        [] => return None,
+        [first, .., last] if named.len() > 2 && week.windows(named.len()).any(|w| w == named) => {
+            format!("{first} to {last}")
+        }
+        _ => named.join(" and "),
+    })
+}
+
+fn capital(word: &str) -> String {
+    word.chars().take(1).flat_map(char::to_uppercase).chain(word.chars().skip(1)).collect()
+}
+
 fn price(served: &Value) -> Result<PriceConfig, String> {
     let all = &served["pricing"];
     let missing = || format!("its price cannot be read: {all}");
@@ -115,22 +132,36 @@ fn price(served: &Value) -> Result<PriceConfig, String> {
     if let Some(fee) = all["request"].as_str().filter(plain) {
         also.push(format!("${fee} for each request"));
     }
+    // The list names every hour of the week. Only what differs is told, and the same price once.
+    let mut others: Vec<(String, String, Vec<String>)> = Vec::new();
     for other in all["overrides"].as_array().into_iter().flatten() {
+        let parts: Vec<(&str, String, &str)> = [
+            ("prompt", "in"),
+            ("input_cache_write", "in for the cache"),
+            ("input_cache_read", "cached"),
+            ("completion", "out"),
+        ]
+        .into_iter()
+        .filter_map(|(name, what)| Some((name, per_million(&other[name])?, what)))
+        .collect();
+        if !parts.is_empty() && parts.iter().all(|(name, usd, _)| per_million(&all[*name]).as_ref() == Some(usd)) {
+            continue;
+        }
+        let costs = parts.iter().map(|(_, usd, what)| format!("${usd} {what}")).collect::<Vec<_>>().join(", ");
+        let costs = if costs.is_empty() { "another price".to_string() } else { costs };
         let hour = |v: &Value| v.as_u64().map(|n| format!("{:02}:{:02}", n / 100, n % 100));
-        let when = match (other["min_prompt_tokens"].as_u64(), hour(&other["utc_start"]), hour(&other["utc_end"])) {
-            (Some(n), ..) => format!("from {n} tokens on"),
-            (_, Some(from), Some(to)) => format!("from {from} to {to} UTC"),
-            _ => "at times".to_string(),
-        };
-        let of = |name: &str, what: &str| per_million(&other[name]).map(|p| format!("${p} {what}"));
-        let parts = [
-            of("prompt", "in"),
-            of("input_cache_write", "in for the cache"),
-            of("input_cache_read", "cached"),
-            of("completion", "out"),
-        ];
-        let parts: Vec<String> = parts.into_iter().flatten().collect();
-        also.push(format!("{when} {}", if parts.is_empty() { "another price".into() } else { parts.join(", ") }));
+        let hours = hour(&other["utc_start"]).zip(hour(&other["utc_end"])).map(|(a, b)| format!("{a} to {b}"));
+        let when = [other["min_prompt_tokens"].as_u64().map(|n| format!("above {n} tokens")), days(&other["utc_days"])];
+        let when = when.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        match others.iter_mut().find(|(w, c, h)| (w, c) == (&when, &costs) && !h.is_empty() && hours.is_some()) {
+            Some((.., h)) => h.extend(hours),
+            None => others.push((when, costs, hours.into_iter().collect())),
+        }
+    }
+    for (when, costs, hours) in others {
+        let hours = (!hours.is_empty()).then(|| format!("from {} UTC", hours.join(" and ")));
+        let when = hours.into_iter().chain(Some(when).filter(|w| !w.is_empty())).collect::<Vec<_>>().join(", ");
+        also.push(format!("{}: {costs}", if when.is_empty() { "at times" } else { &when }));
     }
     price.also = (!also.is_empty()).then(|| also.join("; "));
     Ok(price)
@@ -358,15 +389,23 @@ fn about(routes: &Path, name: &str) -> String {
 fn providers(model: &str, listed: &Listed) -> Result<i32, Fail> {
     let tag = |e: &Value| one_line(e["tag"].as_str().unwrap_or("?")).to_string();
     let wide = listed.all.iter().map(|e| tag(e).len()).max().unwrap_or(0);
+    // What is the same for nearly all of them is said once.
+    let most = listed.all.iter().filter_map(takes).max();
     for e in &listed.all {
-        let price = price(e).map_or_else(|e| e, |p| p.amounts());
-        let context = takes(e).map(|n| format!(" · takes {}k tokens", n / 1000)).unwrap_or_default();
-        say(&format!("{:wide$}  {}{context}\n", tag(e), one_line(&price)))?;
+        let price = price(e).map_or_else(|e| e, |p| p.amounts().replacen(" per million tokens", "", 1));
+        let less = takes(e).filter(|n| Some(*n) != most);
+        let less = less.map(|n| format!(" · takes {}k tokens", n / 1000)).unwrap_or_default();
+        say(&format!("{:wide$}  {}{less}\n", tag(e), one_line(&price)))?;
     }
+    let most = most.map(|n| format!(" It takes {}k tokens, where nothing else is said.", n / 1000)).unwrap_or_default();
+    say(&format!("Prices are per million tokens.{most}\n"))?;
     if !listed.efforts.is_empty() {
         say(&format!("efforts: {}\n", listed.efforts.join(", ")))?;
     }
-    say(&format!("Nothing was added. Name who may answer: skein add {model}@{}\n", tag(&listed.all[0])))?;
+    // The cheapest comes first there, and is a poor example: few know who that is.
+    let maker = model.split('/').next().filter(|m| listed.by(m).is_some());
+    let (who, such) = maker.map_or((tag(&listed.all[0]), ""), |m| (m.to_string(), ", such as its maker"));
+    say(&format!("Nothing was added. Name who may answer{such}: skein add {model}@{who}\n"))?;
     Ok(0)
 }
 

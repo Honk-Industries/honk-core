@@ -437,7 +437,11 @@ fn refusals_say_what_to_do() {
         (401, coded("subscription_sharing_invalid_user"), "sign in again"),
         (400, coded("subscription_sharing_unsupported_capability"), "tools]"),
         (400, coded("model_not_found"), "model_not_found"),
-        (401, json!({"detail": "no permission"}), "sign in again and allow plan use: no permission"),
+        (
+            401,
+            json!({"detail": "no permission"}),
+            "sign in again with: skein login chatgpt, and allow plan use: no permission",
+        ),
         (503, json!({"detail": "off"}), "temporary fault"),
         (307, json!({"detail": "moved"}), "moved"),
     ]

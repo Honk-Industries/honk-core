@@ -103,6 +103,8 @@ fn a_model_is_added_with_who_answers_and_no_role_gets_it_unasked() {
     // Without a provider he sees who there is, and nothing is chosen for him.
     let (code, said) = home.skein(&["add", "acme/swift-2.5"]);
     assert!(code == 0 && said.contains("acme/flex  $0.75 in, $0.0375 cached, $3.75 out"), "{said}");
+    assert!(said.ends_with("who may answer, such as its maker: skein add acme/swift-2.5@acme\n"), "{said}");
+    assert!(said.contains("Prices are per million tokens. It takes 1048k tokens"), "{said}");
     assert!(said.contains("efforts: low, high") && said.contains("Nothing was added") && home.routes() == 1, "{said}");
     for (wrong, why) in [
         ("acme/swift-2.5@nobody", "does not serve"),
@@ -142,6 +144,11 @@ fn a_model_is_added_with_who_answers_and_no_role_gets_it_unasked() {
     assert!(code == 2 && said.contains("acme/flex") && said.contains("-n"), "{said}");
     assert_eq!(home.skein(&["add", "-n", "swift-now", "acme/swift-2.5@acme"]).0, 0);
     assert_eq!((home.route("swift-2-5"), &home.route("swift-now")["provider_only"]), (r, &json!(["acme"])));
+    // The first route of a role is broken: nobody else is asked, but he is told where to look.
+    home.write("routes/his.json", "{}");
+    let (code, said) = home.skein(&["ask", "hi"]);
+    assert!(code == 2 && said.contains("routes/his.json") && said.ends_with("; try: skein model\n"), "{said}");
+    assert!(!home.skein(&["ask", "-m", "his", "hi"]).1.contains("try: skein model"));
     // The list is public, and is asked without his key.
     let asked = home.asked.lock().unwrap();
     assert!(!asked.is_empty() && asked.iter().all(|a| a.starts_with("GET ") && !a.contains("planted")), "{asked:?}");
@@ -177,11 +184,27 @@ fn looking_up_again_changes_what_is_known_and_never_what_was_chosen() {
             {"utc_start": 1500, "utc_end": 100, "prompt": "0.000001"}]);
     }
     let (code, said) = home.skein(&["refresh", "x"]);
-    let also = "$0.005 for each request; from 272000 tokens on $4.00 in, $15.00 out; from 15:00 to 01:00 UTC $1.00 in";
+    let also = "$0.005 for each request; above 272000 tokens: $4.00 in, $15.00 out; from 15:00 to 01:00 UTC: $1.00 in";
     assert!(code == 0 && said.contains("$0.041667 in for the cache") && said.contains(also), "{said}");
     assert_eq!(home.route("x")["price"]["also"], also);
     home.write("roles/look.json", &json!({"routes": ["x"]}).to_string());
     assert!(home.skein(&["model"]).1.contains(also));
+    // The list names every hour of the week. What costs the same as always is not worth a word.
+    {
+        let work = json!(["monday", "tuesday", "wednesday", "thursday", "friday"]);
+        let at =
+            |from: u64, to: u64, usd: &str| json!({"utc_start": from, "utc_end": to, "utc_days": work, "prompt": usd});
+        let (same, twice) = ("0.000002", "0.000004");
+        let mut list = home.list.lock().unwrap();
+        let price = &mut list["endpoints"][0]["pricing"];
+        price["request"] = json!("0");
+        price["overrides"] = json!([{"utc_days": ["saturday", "sunday"], "prompt": same}, at(0, 100, same),
+            at(100, 400, twice), at(400, 600, same), at(600, 1000, twice), at(1000, 0, same)]);
+    }
+    let (_, said) = home.skein(&["refresh", "x"]);
+    let also = "from 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday to Friday: $4.00 in";
+    assert!(said.contains(also), "{said}");
+    assert_eq!(home.route("x")["price"]["also"], also);
     // Its tier has a price of its own, which the list does not name.
     let mine = home.read("routes/x.json");
     home.write("routes/x.json", &mine.replacen('{', "{\"service_tier\": \"priority\",", 1));

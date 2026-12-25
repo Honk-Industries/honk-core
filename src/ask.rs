@@ -156,7 +156,17 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     let Some(name) = &order.thread else {
         let role = order.role.as_deref().unwrap_or("look");
         no_role_yet(&config, role)?;
-        let settled = Terms::first(&config, role, wish, &order.folder)?;
+        let settled = Terms::first(&config, role, wish, &order.folder).map_err(|e| {
+            // Another one may be ready. It may also cost money, so he is only told where to look.
+            let all = if order.route.is_none() { choices(None, Some(role), None) } else { Ok(Vec::new()) };
+            let other = all.is_ok_and(|a| a.iter().any(|r| r["trouble"].is_null()));
+            let list = if role == "look" { "skein model".to_string() } else { format!("skein model -r {role}") };
+            if other {
+                Fail::from(e).hint(list)
+            } else {
+                e.into()
+            }
+        })?;
         let place = match (&order.name, order.after) {
             (Some(name), after) => named_thread(role, name, after.is_some())?,
             (None, _) => fresh_thread(role, &slug(order.say.as_deref().unwrap_or(""), 24))?,

@@ -207,7 +207,8 @@ pub fn explain_http(status: u16, raw: &str) -> String {
     }
 }
 
-const SIGN_IN: &str = "OpenAI refused the sign-in or its permission; sign in again and allow plan use";
+const SIGN_IN: &str = "OpenAI refused the sign-in or its permission; sign in again with: skein login chatgpt, and \
+                       allow plan use";
 const TEMPORARY: &str = "OpenAI could not check the plan; a temporary fault, not an empty allowance. \
                          You may send again";
 

@@ -438,6 +438,13 @@ fn refusal(raw: &str) -> String {
     }
 }
 
+fn key_refused(file: &str, said: &str) -> String {
+    match file.ends_with("/.config/skein/openrouter.key") {
+        true => format!("the key was refused ({said}); save another with: skein login openrouter"),
+        false => format!("the key in {file} was refused ({said})"),
+    }
+}
+
 /// The cost of a request nobody reported anything about.
 pub fn unknown_cost(api: Api, reason: &str) -> BillingOutcome {
     match api {
@@ -556,7 +563,14 @@ pub fn dispatch(
             let again_in = busy(status, &resp).filter(|_| api == Api::Chat);
             let (raw, _) = read_reply(resp.into_reader(), false, &mut |_| {});
             let error = match api {
-                Api::Chat => refusal(&raw).chars().take(400).collect(),
+                Api::Chat => {
+                    let said: String = refusal(&raw).chars().take(400).collect();
+                    // Theirs may be no more than "User not found."
+                    match &route.credential_file {
+                        Some(file) if status == 401 => key_refused(file, &said),
+                        _ => said,
+                    }
+                }
                 _ => responses::explain_http(status, &raw),
             };
             let mut reply = ModelReply::without_reply(ReplyStatus::Refused, refused_cost(route, status), error);
