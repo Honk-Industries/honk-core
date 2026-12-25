@@ -276,7 +276,11 @@ impl Agent {
     /// What it is doing now, as something being done.
     pub fn doing_now(&self) -> String {
         let Some(d) = self.doing() else {
-            return if self.spend.open > 0 { "thinking".into() } else { "between steps".into() };
+            return match self.entries.last() {
+                _ if self.spend.open > 0 => "thinking".into(),
+                Some((_, Entry::Moved("busy", _))) => "waiting for the provider".into(),
+                _ => "between steps".into(),
+            };
         };
         let (verb, arg) = d.split_once(' ').unwrap_or((&d, ""));
         let verb = match verb {

@@ -1024,6 +1024,7 @@ def editing(url):
     t.type("Are you there?")
     t.key("Enter", wait=0)
     ok("a busy provider is left alone for a while, and that is said", t.until("busy\\s+HTTP 429\\. The provider is asked again after 2 s\\.") and Model.asked == n + 1, t.screen())
+    ok("also beside the goose", t.until("waiting for the provider", 1.5), t.screen())
     ok("then the work goes on by itself", t.until("Here I am\\.") and Model.asked == n + 2 and "failed" not in t.flat(), t.screen())
     Model.replies[:] = ["BUSY"]
     t.type("And now?")
