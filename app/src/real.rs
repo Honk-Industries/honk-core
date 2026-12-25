@@ -206,7 +206,8 @@ impl Story {
                 self.differs = differs;
                 let words = text(v, "text")?;
                 if !words.trim().is_empty() {
-                    self.put(Ev::Text(words.into()));
+                    // Some models end with empty lines.
+                    self.put(Ev::Text(words.trim_end().into()));
                 }
             }
             "tool" => {

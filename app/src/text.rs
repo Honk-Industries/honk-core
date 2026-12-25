@@ -609,14 +609,12 @@ fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
 }
 
 /// The part of a reply under way whose rows will not change any more. A table is not settled
-/// until something follows it: its columns still move.
+/// until something follows it: its columns still move. Nor are empty lines, which may be the end.
 pub fn settled(t: &str) -> &str {
+    let last = |end: usize| t[..end].rfind('\n').map_or(0, |i| i + 1);
     let mut end = t.rfind('\n').unwrap_or(0);
-    while let Some(start) = Some(t[..end].rfind('\n').map_or(0, |i| i + 1)).filter(|&s| s < end) {
-        if !t[start..end].trim_start().starts_with('|') {
-            break;
-        }
-        end = start.saturating_sub(1);
+    while end > 0 && (t[last(end)..end].trim_start().starts_with('|') || t[last(end)..end].trim().is_empty()) {
+        end = last(end).saturating_sub(1);
     }
     &t[..end]
 }
@@ -642,6 +640,22 @@ pub fn spread(left: Row, right: Row, max: usize) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_may_still_change_is_not_settled() {
+        for (t, whole) in [
+            ("one", ""),
+            ("one\n", "one"),
+            ("one\n\n\n", "one"),
+            ("one\n\ntwo\nth", "one\n\ntwo"),
+            ("one\n| a |\n|---|\n", "one"),
+            ("| a |\n|---|\n\nx", ""),
+            ("| a |\n|---|\n\nx\n", "| a |\n|---|\n\nx"),
+            ("\n\n", ""),
+        ] {
+            assert_eq!(settled(t), whole, "{t:?}");
+        }
+    }
 
     #[test]
     fn a_table_keeps_its_columns_where_one_has_no_place_to_break() {

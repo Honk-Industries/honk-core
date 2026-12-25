@@ -11,7 +11,8 @@ use crate::changes::Change;
 use crate::claude_code;
 use crate::config::Billing;
 use crate::durability::{
-    is_locked, plain_file, publish_blob, random_hex, sha256_hex, verify_blob_readonly, ExclusiveLock,
+    durable_sync_dir, is_locked, plain_file, publish_blob, random_hex, sha256_hex, stage_blob, verify_blob_readonly,
+    ExclusiveLock,
 };
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
@@ -851,13 +852,26 @@ impl Journal {
             let Record::Changed { files, .. } = r else { continue };
             for k in files.iter().flat_map(|f| [&f.before, &f.after]).flatten() {
                 if let Some(b) = &k.blob {
-                    publish_blob(to, &verify_blob_readonly(from, b, k.len)?).map_err(|e| format!("store blob: {e}"))?;
+                    stage_blob(to, &verify_blob_readonly(from, b, k.len)?).map_err(|e| format!("store blob: {e}"))?;
                 }
             }
         }
+        new.in_one_go(true);
         // With their own times, or none.
         t.records.into_iter().zip(t.times).skip(1).try_for_each(|(r, at)| new.put(r, at))?;
-        terms.map_or(Ok(()), |terms| new.append(Record::Terms(terms)))
+        terms.map_or(Ok(()), |terms| new.append(Record::Terms(terms)))?;
+        new.in_one_go(false);
+        let blobs = to.join("blobs");
+        if blobs.is_dir() {
+            durable_sync_dir(&blobs).map_err(|e| format!("sync blobs: {e}"))?;
+        }
+        new.store.as_ref().map_or(Ok(()), |(_, log, _)| log.sync())
+    }
+
+    fn in_one_go(&mut self, yes: bool) {
+        if let Some((_, log, _)) = &mut self.store {
+            log.in_one_go = yes;
+        }
     }
 
     /// Append one record durably. A record that does not fit the thread is refused unwritten.
@@ -875,7 +889,8 @@ impl Journal {
             return Ok(());
         };
         let sha = if bytes.len() >= BLOB_THRESHOLD {
-            let (blob, len) = publish_blob(dir, &bytes).map_err(|e| format!("store blob: {e}"))?;
+            let store = if log.in_one_go { stage_blob } else { publish_blob };
+            let (blob, len) = store(dir, &bytes).map_err(|e| format!("store blob: {e}"))?;
             let reference = serde_json::to_vec(&BlobRef { blob, len }).map_err(|e| e.to_string())?;
             log.append(&reference)?
         } else {

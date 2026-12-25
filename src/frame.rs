@@ -161,6 +161,8 @@ pub struct Log {
     seq: u64,
     sha: String,
     failed: bool,
+    /// For a copy, which can be made again: nothing is safe before the next `sync`.
+    pub in_one_go: bool,
 }
 
 impl Log {
@@ -176,10 +178,10 @@ impl Log {
             }
         }
         let (seq, sha) = last.unwrap_or((0, GENESIS.to_string()));
-        Ok(Self { file, layout, seq, sha, failed: false })
+        Ok(Self { file, layout, seq, sha, failed: false, in_one_go: false })
     }
 
-    /// Append one frame and sync it. Returns its hash. After a failure the tail is unknown,
+    /// Append one frame and sync it, unless that waits. Returns its hash. After a failure the tail is unknown,
     /// so this handle refuses further appends.
     pub fn append(&mut self, payload: &[u8]) -> Result<&str, String> {
         if self.failed {
@@ -195,7 +197,9 @@ impl Log {
         frame.extend_from_slice(trailer.as_bytes());
         self.failed = true;
         self.file.write_all(&frame).map_err(|e| format!("write record: {e}"))?;
-        self.sync()?;
+        if !self.in_one_go {
+            self.sync()?;
+        }
         self.failed = false;
         self.seq = seq;
         self.sha = sha;

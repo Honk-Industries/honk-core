@@ -181,6 +181,11 @@ pub struct Before {
 
 impl Drop for Before {
     fn drop(&mut self) {
+        let copies: Vec<u64> = self.list.files.values().map(|f| f.1).collect();
+        let _ = side_by_side(&copies, |number| {
+            let _ = fs::remove_file(self.copy(*number));
+            Ok(())
+        });
         let _ = fs::remove_dir_all(self.thread.join(COPIES));
     }
 }
@@ -196,6 +201,18 @@ fn reader(folders: &[String]) -> Result<View, String> {
         keys: Vec::new(),
     };
     View::open(&cfg, None)
+}
+
+/// Most of the time for a small file is spent waiting for the disk, and four wait at once.
+fn side_by_side<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> Result<R, String> + Sync) -> Result<Vec<R>, String> {
+    const FEW: usize = 64;
+    let share = all.len().div_ceil(4).max(FEW);
+    let done: Result<Vec<Vec<R>>, String> = std::thread::scope(|s| {
+        let work = &work;
+        let hands: Vec<_> = all.chunks(share).map(|some| s.spawn(move || some.iter().map(work).collect())).collect();
+        hands.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a copy was not finished".into()))).collect()
+    });
+    Ok(done?.into_iter().flatten().collect())
 }
 
 fn never() -> bool {
@@ -306,10 +323,27 @@ impl Before {
         let file = self.thread.join(COPIES).join(LIST);
         let mut news = self.list.ignored != ignored || !file.exists();
         self.list.ignored = ignored;
+        let mut new = Vec::new();
         for path in files {
             // What cannot be looked at now is as good as not known.
-            news |= self.renew_one(&path, Stamp::of(&path, &mut disk).unwrap_or(None))?;
+            let now = Stamp::of(&path, &mut disk).unwrap_or(None);
+            let old = self.list.files.get(&path);
+            if old.map(|o| &o.0) == now.as_ref() {
+                continue;
+            }
+            if let Some((_, number)) = old {
+                let _ = fs::remove_file(self.copy(*number));
+            }
+            news = true;
+            self.list.files.remove(&path);
+            if now.is_some() {
+                new.push((path, self.list.next));
+                self.list.next += 1;
+            }
         }
+        let made = side_by_side(&new, |(path, number)| self.copy_one(path, *number))?;
+        let made = new.into_iter().zip(made).filter_map(|((path, number), stamp)| Some((path, (stamp?, number))));
+        self.list.files.extend(made);
         if news {
             let list = serde_json::to_vec(&self.list).map_err(|e| e.to_string())?;
             let new = file.with_extension("new");
@@ -318,19 +352,12 @@ impl Before {
         Ok(())
     }
 
-    fn renew_one(&mut self, path: &str, now: Option<Stamp>) -> Result<bool, String> {
-        let old = self.list.files.get(path);
-        if old.map(|o| &o.0) == now.as_ref() {
-            return Ok(false);
-        }
-        if let Some((_, number)) = old {
-            let _ = fs::remove_file(self.copy(*number));
-        }
-        let Some(now) = now else {
-            self.list.files.remove(path);
-            return Ok(true);
-        };
-        let to = self.copy(self.list.next);
+    /// What it is right before it is copied, so that whatever the owner does later is seen as such.
+    /// `None`: it is gone by now, as the temporary files of an editor are.
+    fn copy_one(&self, path: &str, number: u64) -> Result<Option<Stamp>, String> {
+        let bad = |e: io::Error| format!("{path} could not be copied: {e}");
+        let Some(now) = Stamp::at(path).map_err(bad)? else { return Ok(None) };
+        let to = self.copy(number);
         let made = match now.is_link() {
             true => fs::read_link(path).and_then(|l| symlink(l, &to)),
             // What takes no room may be large.
@@ -338,12 +365,9 @@ impl Before {
         };
         match made {
             // A command cannot read it either. It could still put another in its place.
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
-            other => other.map_err(|e| format!("{path} could not be copied: {e}"))?,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(Some(now)),
+            other => Ok(there(other).map_err(bad)?.map(|()| now)),
         }
-        self.list.files.insert(path.to_string(), (now, self.list.next));
-        self.list.next += 1;
-        Ok(true)
     }
 
     /// What is different now, why that may not be all, and what is new but ignored by git. `until`: only

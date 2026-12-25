@@ -592,7 +592,8 @@ pub fn execute(
                         if crash_step == CrashStep::AfterToolIntentBeforeExec {
                             trigger_sigkill();
                         }
-                        let began = Instant::now();
+                        // Of the command alone: not of waiting for others, or of copies made for an undo.
+                        let mut took = Duration::ZERO;
                         let refuse = |error: String| {
                             let content = json!({"error": error}).to_string();
                             ToolResult { ran: false, error: Some(error), content }
@@ -603,8 +604,13 @@ pub fn execute(
                                 counted(limits.max_tool_calls.into(), "command")
                             ))
                         } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
-                            match changes::around(&mut before, view, &mut j, &id, wall, || run_exec(view, &call, wall))
-                            {
+                            let run = || {
+                                let began = Instant::now();
+                                let done = run_exec(view, &call, wall);
+                                took = began.elapsed();
+                                done
+                            };
+                            match changes::around(&mut before, view, &mut j, &id, wall, run) {
                                 Err(e) => refuse(format!("not_run: {e}")),
                                 Ok((done, None)) => done,
                                 Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
@@ -617,7 +623,7 @@ pub fn execute(
                         }
                         j.append(Record::Receipt {
                             id,
-                            duration_ms: began.elapsed().as_millis() as u64,
+                            duration_ms: took.as_millis() as u64,
                             outcome: Outcome::Tool(result),
                         })?;
                     }

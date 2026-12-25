@@ -62,6 +62,7 @@ impl Context {
     }
 
     /// The same at a glance. `~`: an estimate has a part in this figure. `words` keeps them apart.
+    /// Less than one in a hundred is vague enough by itself.
     pub fn brief(&self, limit: Option<u64>) -> String {
         let all = self.measured.unwrap_or(0).saturating_add(self.estimated);
         let show = |c: &Self, n: u64| match (limit, c.percent(limit)) {
@@ -72,7 +73,7 @@ impl Context {
         let counted = self.measured.map(|m| show(&Self { measured: Some(m), ..Self::default() }, m));
         match show(self, all) {
             _ if all == 0 => "empty".into(),
-            whole if counted.as_ref() == Some(&whole) => whole,
+            whole if counted.as_ref() == Some(&whole) || whole.starts_with('<') => whole,
             whole => format!("~{whole}"),
         }
     }

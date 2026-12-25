@@ -261,6 +261,9 @@ It leaves what git ignores, and names it.
 A turn of which only that is known, or nothing for certain, is passed over, and
 undo says so.
 If it can bring back only a part, it names both parts and can be used again.
+For this, the files are copied before the first command of each turn that may
+change them, which takes a second or two with twenty thousand files, and no room
+on APFS.
 .It Cm unsend
 Take back the last words that nobody has read yet, and print them with what was
 piped along.

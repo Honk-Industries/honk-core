@@ -798,6 +798,10 @@ def editing(url):
     t.type("Change the long one")
     t.key("Enter", wait=0)
     ok("a small change is shown whole, where its lines differ too", t.until("Changed\\.\\s+● 1 file changed") and re.search("-x{60}.*y{30} old.*\\+x{60}.*y{30} new", re.sub("\\s+│?\\s*", " ", t.screen()), re.S), t.screen())
+    Model.replies[:] = ["No gap below this.\n\n\n"]
+    t.type("Short, please")
+    t.key("Enter", wait=0)
+    ok("empty lines at the end of an answer are not shown", t.until(r"No gap below this\.\n\n● "), t.screen())
     # What commands printed is most of what is sent, and he can leave it out.
     Model.replies[:] = [{"command": "seq 1 400"}, "Counted."]
     t.type("Count")

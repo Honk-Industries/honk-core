@@ -964,3 +964,50 @@ fn after_a_kill_the_first_files_of_an_empty_folder_are_told() {
         thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn many_files_come_back_each_as_it_was() {
+    let command = "for n in 3 77 141 299; do echo new > d/$n; done; rm d/200; ln -sf 5 d/link; echo x > d/made";
+    let (url, seen) = serve(vec![runs(command), says("done")]);
+    let home = Home::new(&url);
+    (0..300).for_each(|n| home.put(&format!("d/{n}"), &format!("file {n}\n")));
+    std::os::unix::fs::symlink("4", home.work("d/link")).unwrap();
+    let (code, _, err) = home.skein(&["ask", "-r", "edit", "-n", "x", "go"]);
+    assert_eq!((code, seen.lock().unwrap().len()), (0, 2), "{err}");
+    assert_eq!((home.read("d/77"), home.read("d/200")), ("new\n".into(), "gone".into()));
+    let (code, _, err) = home.skein(&["undo", "x"]);
+    assert_eq!(code, 0, "{err}");
+    (0..300).for_each(|n| assert_eq!(home.read(&format!("d/{n}")), format!("file {n}\n")));
+    assert_eq!(fs::read_link(home.work("d/link")).unwrap(), PathBuf::from("4"));
+    assert_eq!(home.read("d/made"), "gone");
+    assert!(!home.0.join(".local/state/skein/threads/edit/x/before").exists());
+}
+
+#[test]
+fn what_an_editor_saves_while_the_files_are_copied_is_in_nobodys_way() {
+    let replies = (0..12).map(|n| if n % 2 == 0 { runs("echo x > made") } else { says("done") });
+    let (url, seen) = serve(replies.collect());
+    let home = Home::new(&url);
+    (0..3000).for_each(|n| home.put(&format!("d/{n}"), "x\n"));
+    let going = Arc::new(AtomicUsize::new(1));
+    let (goes, folder) = (Arc::clone(&going), home.work("d"));
+    let editor = thread::spawn(move || {
+        // Twenty at a time, each gone a moment later, as a build does it too.
+        let file = |n: usize| folder.join(format!("save-{n}"));
+        for n in 0.. {
+            if goes.load(Ordering::SeqCst) == 0 {
+                break;
+            }
+            fs::write(file(n), "his").unwrap();
+            thread::sleep(Duration::from_millis(2));
+            if n >= 20 {
+                fs::rename(file(n - 20), folder.join("7")).unwrap();
+            }
+        }
+    });
+    let done: Vec<_> = (0..3).map(|n| home.skein(&["ask", "-r", "edit", "-n", &format!("x{n}"), "go"])).collect();
+    going.store(0, Ordering::SeqCst);
+    editor.join().unwrap();
+    assert!(done.iter().all(|(code, _, err)| *code == 0 && !err.contains("not_run")), "{done:?}");
+    assert!(seen.lock().unwrap().iter().all(|b| !b.contains("could not be copied")));
+}
