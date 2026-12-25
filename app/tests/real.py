@@ -740,6 +740,18 @@ def known(url):
     ok("the exact counts are on the page of what it used", "1,800 tokens read from it · at least 1,500 written to it, as the provider counted" in t.flat(), t.screen())
     Model.cache = {}
     t.close()
+    # Many models: the usable ones first, in his order, and the rest by typing.
+    good = {"base_url": url, "model": "m", "billing": "local"}
+    for i in range(14):
+        json.dump({**good, "model": f"Maker/m{i}", **({"credential_file": "/gone"} if i == 0 else {})}, open(f"{h.dir}/.config/skein/routes/m{i}.json", "w"))
+    json.dump({"routes": ["mock", *(f"m{i}" for i in range(14))]}, open(h.dir + "/.config/skein/roles/look.json", "w"))
+    t = Window(h, desk=False)
+    t.type("/model")
+    ok("many models are a short list, and typing finds the others", t.until(r"\d+ more · ↑ ↓, or type a part of a name") and "m13" not in t.screen() and not re.search(r"^ +m0\b", t.screen(), re.M), t.screen())
+    t.type(" maker/M13")
+    ok("by the name the provider has for it, in any case", t.until("Enter begins the next thread with m13") and "m12" not in t.screen(), t.screen())
+    t.key("C-u")
+    t.close()
 
 
 def editing(url):

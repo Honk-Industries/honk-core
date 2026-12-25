@@ -2159,10 +2159,13 @@ impl App {
     fn routes(&self, part: &str) -> Vec<Choice> {
         let a = self.model_of();
         let mut all = self.world.routes(a.map_or("", |a| &a.who));
-        all.retain(|r| r.name.contains(part.trim()) || r.about.contains(part.trim()));
+        let part = part.trim().to_lowercase();
+        all.retain(|r| r.name.contains(&part) || r.about.to_lowercase().contains(&part));
         for r in &mut all {
             r.current |= a.is_some_and(|a| a.route == r.name);
         }
+        // In the order of the role, which is his. What cannot be used stands behind what can.
+        all.sort_by_key(|r| r.trouble.is_some() && !r.current);
         all
     }
 
@@ -2250,7 +2253,8 @@ impl App {
                 shown += 1;
             }
             if from > 0 || shown < count {
-                out.push(vec![(S::Dim, format!("  {} more · ↑ ↓", count - (shown - from)))]);
+                let more = if line.starts_with("/model") { ", or type a part of a name" } else { "" };
+                out.push(vec![(S::Dim, format!("  {} more · ↑ ↓{more}", count - (shown - from)))]);
             }
             return out;
         }
