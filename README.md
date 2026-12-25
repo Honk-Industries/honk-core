@@ -42,7 +42,7 @@ The application is real; a script stood in for the model.
 
 ## Where it is
 
-Early, on macOS (arm64), in the shell and as an application. Helpers are new, and so far only tested with models that follow a script.
+Early, on macOS (arm64), in the shell and as an application. Helpers are new: tried on a Claude plan, and on the other routes only with models that follow a script.
 
 - Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.

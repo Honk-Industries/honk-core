@@ -162,6 +162,8 @@ pub fn follow(seen: &Seen, a: usize, b: usize, now: &[String]) -> Stands {
 enum Piece {
     /// Numbered lines of a file, from the first to the last if there is one.
     Lines(String, usize, Option<usize>),
+    /// The same lines without their numbers, all of them or fewer.
+    Span(String, usize, usize),
     /// Matches with their numbers, in this file or folder or, without one, in any.
     Hits(Option<String>),
     /// These files, without numbers.
@@ -289,33 +291,41 @@ fn head(stage: &[&str]) -> Option<Option<usize>> {
     }
 }
 
+/// The ranges of `sed -n '3,9p;12p'`.
+fn ranges(spans: &str) -> Option<Vec<(usize, usize)>> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for s in spans.split(';') {
+        let s = s.strip_suffix('p')?;
+        let (a, b) = s.split_once(',').unwrap_or((s, s));
+        let (a, b) = (number(a)?, number(b)?);
+        // It prints in the order of the file, whatever the order of the ranges.
+        if a > b || a <= out.last().map_or(0, |l| l.1) {
+            return None;
+        }
+        // Ranges that touch are printed as one.
+        match out.last_mut() {
+            Some(last) if last.1 + 1 == a => last.1 = b,
+            _ => out.push((a, b)),
+        }
+    }
+    Some(out)
+}
+
 fn piece(stages: &[Vec<&str>]) -> Option<Vec<Piece>> {
     let (first, rest) = stages.split_first()?;
     match first.as_slice() {
-        ["nl", "-ba", file] if !file.starts_with('-') => match rest {
+        ["nl", "-ba", file] | ["cat", "-n", file] if !file.starts_with('-') => match rest {
             [] => Some(vec![Piece::Lines(plain(file), 1, None)]),
             [one] if one.first() == Some(&"head") => Some(vec![Piece::Lines(plain(file), 1, head(one)?)]),
             [sed] => {
                 let ["sed", "-n", spans] = sed.as_slice() else { return None };
-                let mut out: Vec<Piece> = Vec::new();
-                for s in spans.split(';') {
-                    let (a, b) = s.strip_suffix('p')?.split_once(',')?;
-                    let (a, b) = (number(a)?, number(b)?);
-                    // It prints in the order of the file, whatever the order of the ranges.
-                    let last = out.last().map_or(0, |p| if let Piece::Lines(_, _, Some(end)) = p { *end } else { 0 });
-                    if a > b || a <= last {
-                        return None;
-                    }
-                    // Ranges that touch are printed as one.
-                    match out.last_mut() {
-                        Some(Piece::Lines(_, _, Some(end))) if end.checked_add(1) == Some(a) => *end = b,
-                        _ => out.push(Piece::Lines(plain(file), a, Some(b))),
-                    }
-                }
-                Some(out)
+                Some(ranges(spans)?.into_iter().map(|(a, b)| Piece::Lines(plain(file), a, Some(b))).collect())
             }
             _ => None,
         },
+        ["sed", "-n", spans, file] if rest.is_empty() && !file.starts_with('-') => {
+            Some(ranges(spans)?.into_iter().map(|(a, b)| Piece::Span(plain(file), a, b)).collect())
+        }
         [program @ ("rg" | "grep"), args @ ..] if rest.iter().all(|r| head(r).is_some()) => {
             let (mut numbered, mut names, mut args) = (false, Vec::new(), args.iter());
             let (mut pattern, mut listed) = (false, false);
@@ -395,8 +405,32 @@ pub fn is_cut(l: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Lines without numbers, if every one that was asked for is there: with one missing, nobody knows
+/// where. An error of `sed` would be a line as well.
+fn counted(plan: &[Piece], out: &[String]) -> Option<Vec<(String, usize, String)>> {
+    let (mut got, mut left) = (Vec::new(), out);
+    for p in plan {
+        match p {
+            Piece::Span(file, a, b) => {
+                let (these, rest) = left.split_at_checked(b - a + 1)?;
+                if these.iter().any(|l| l.starts_with("sed: ") || is_cut(l)) {
+                    return None;
+                }
+                got.extend(these.iter().enumerate().map(|(i, l)| (file.clone(), a + i, text(l))));
+                left = rest;
+            }
+            Piece::Words(w) => left = left.split_first().filter(|(l, _)| l.trim() == w)?.1,
+            _ => return None,
+        }
+    }
+    left.is_empty().then_some(got)
+}
+
 fn shown(command: &str, out: &[String], cut: bool) -> Shown {
     let plan = pieces(command);
+    if let Some(lines) = counted(&plan, out).filter(|l| !cut && !l.is_empty()) {
+        return Shown { lines, partly: Vec::new(), hazy: Hazy::Nothing };
+    }
     let any = || Shown { lines: Vec::new(), partly: Vec::new(), hazy: Hazy::Any(command.to_string()) };
     let nothing = Shown { lines: Vec::new(), partly: Vec::new(), hazy: Hazy::Nothing };
     let mut nl: Vec<(&str, usize, usize)> = Vec::new();
@@ -406,6 +440,7 @@ fn shown(command: &str, out: &[String], cut: bool) -> Shown {
             Piece::Lines(f, a, b) => nl.push((f, *a, b.unwrap_or(MOST_LINES))),
             Piece::Hits(at) => searches.push(at.as_deref()),
             Piece::Raw(files) => raw.extend(files.iter().cloned()),
+            Piece::Span(file, ..) => raw.push(file.clone()),
             Piece::Words(w) => words.push(w.as_str()),
             Piece::Names => names = true,
             Piece::Other => return any(),
@@ -609,6 +644,24 @@ mod tests {
 
     fn some(want: &[(&str, usize, &str)]) -> Vec<(String, usize, String)> {
         want.iter().map(|(f, n, t)| (f.to_string(), *n, t.to_string())).collect()
+    }
+
+    #[test]
+    fn lines_without_numbers_count_if_none_is_missing() {
+        let two = some(&[("a.rs", 3, "three"), ("a.rs", 4, "four"), ("a.rs", 9, "nine"), ("b.rs", 1, "one")]);
+        let cmd = "sed -n '3,4p;9p' a.rs; echo ----; sed -n 1p ./b.rs";
+        assert_eq!(all(cmd, "three\nfour\nnine\n----\none", false), two);
+        assert_eq!(all("cat -n a.rs | sed -n '3,4p;9p'", "     3\tthree\n     4\tfour\n     9\tnine", false), two[..3]);
+        for (cmd, out, cut) in [
+            (cmd, "three\nfour\n----\none", false),
+            (cmd, "three\nfour\nnine\n----\none", true),
+            ("sed -n 3,4p a.rs; sed -n 1p b.rs", "sed: a.rs: No such file or directory\nx\none", false),
+            ("sed -n 3,4p a.rs; sed -n 1p b.rs", "three\none", false),
+        ] {
+            let got = shown(cmd, &lines(out), cut);
+            assert!(got.lines.is_empty() && got.hazy.names("a.rs"), "{cmd}: {got:?}");
+        }
+        assert_eq!(all("sed -n 3,4p a.rs | cat -n", "     1\tthree\n     2\tfour", false), [], "not its numbers");
     }
 
     #[test]

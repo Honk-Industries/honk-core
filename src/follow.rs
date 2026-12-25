@@ -19,6 +19,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -294,6 +295,13 @@ pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
     }
 }
 
+static LEFT_ALONE: AtomicBool = AtomicBool::new(false);
+
+/// Whether that is what stopped it, and not he.
+pub fn left_alone() -> bool {
+    LEFT_ALONE.load(Ordering::SeqCst)
+}
+
 /// Stop this process as if he had asked for it once `parent`, which started it, is gone.
 pub fn end_with(parent: u32) -> Result<(), String> {
     let queue = Queue::new()?;
@@ -304,6 +312,7 @@ pub fn end_with(parent: u32) -> Result<(), String> {
     }
     std::thread::spawn(move || {
         while !queue.wait(None).is_ok_and(|got| got.iter().any(|e| e.filter == EXIT)) {}
+        LEFT_ALONE.store(true, Ordering::SeqCst);
         unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
     });
     Ok(())

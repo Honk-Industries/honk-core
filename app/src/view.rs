@@ -1865,6 +1865,7 @@ fn named(a: &Agent, path: &str) -> Vec<(usize, Ref, Cite)> {
 /// whether each was found again.
 pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
     let (mut page, mut sound, mut n) = (Page::new(), true, 0);
+    let mut never: Vec<String> = Vec::new();
     for (i, (_, e)) in a.entries.iter().enumerate() {
         let Entry::Prose(t) = e else { continue };
         for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
@@ -1877,6 +1878,11 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
             }
             let words = cite_words(&c, now);
             let lines = if r.end > r.line { format!("{}-{}", r.line, r.end) } else { r.line.to_string() };
+            if c.stands == Stands::Unseen && !all {
+                // One sentence for all of them: it is the same for each.
+                never.push(format!("{}:{lines}", r.path));
+                continue;
+            }
             let row = vec![vec![p(S::Bold, format!("{}:{lines}", r.path))]];
             link(&mut page, row, Target::Code(r.path, r.line, r.end, Some(i)));
             put(
@@ -1889,6 +1895,12 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
                 ),
             );
         }
+    }
+    if !never.is_empty() {
+        never.dedup();
+        let words =
+            format!("No output here is certain to show these, so there is nothing to compare: {}.", never.join(", "));
+        put(&mut page, prose(&words, S::Plain, 0, w));
     }
     if n == 0 && all {
         put(&mut page, vec![vec![p(S::Plain, "No answer here names a line of a file that is here or was read.")]]);

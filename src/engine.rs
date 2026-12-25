@@ -747,7 +747,11 @@ pub fn execute(
                 Some(Record::Receipt { outcome: Outcome::Model(_) | Outcome::Renewal { .. }, .. })
             );
         if attended && !said {
-            let detail = if why == Why::Stopped { "you stopped it".to_string() } else { error.clone() };
+            let detail = match why {
+                Why::Stopped if crate::follow::left_alone() => "the thread that sent it was gone".to_string(),
+                Why::Stopped => "you stopped it".to_string(),
+                _ => error.clone(),
+            };
             // If even this cannot be written, the thread says that it broke off, which is true.
             let _ = j.append(Record::End { why, detail });
         }

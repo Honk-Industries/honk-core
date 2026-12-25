@@ -374,6 +374,7 @@ fn a_helper_ends_with_a_lead_that_is_killed() {
     let pid = skein::follow::worker(&home.dir("t")).unwrap().unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
     home.until("the helper ends", || home.state("t/one")["state"] == "stopped");
+    assert_eq!(home.state("t/one")["detail"], "the thread that sent it was gone", "and nobody stopped it");
     // The lead knows only that it does not know, and nobody is sent again by itself.
     assert!(home.skein(&["retry", "t"]).status.success());
     let last = seen.lock().unwrap().last().unwrap()["messages"].to_string();
