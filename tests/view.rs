@@ -6,9 +6,9 @@ use skein::config::{SkeinConfig, ViewConfig};
 use skein::exec::{End, View};
 use skein::journal::{self, Effect, Outcome, Record};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::io::{Read, Write};
 use std::net::{TcpListener, UdpSocket};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -215,7 +215,8 @@ fn only_the_named_folders_are_readable() {
 fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let dir = Dir::new();
     let inside = dir.inside();
-    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")] {
+    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")]
+    {
         fs::create_dir_all(inside.join(folder)).unwrap();
         fs::write(inside.join(folder).join(file), "contents\n").unwrap();
     }
@@ -224,7 +225,8 @@ fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let view = open(&[&inside], Some(&key), 4096);
     // `clonefile` copies all of a folder, and the system asks only about the folder itself. What is
     // closed by the place it is in would have another place then.
-    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")] {
+    for (folder, file) in [("box", ".env"), ("box/.docker", "config.json"), ("box/.git", "config"), ("deep", "key.txt")]
+    {
         let clone = format!(r#"my ($of, $to) = ("{folder}", "$ENV{{TMPDIR}}/c"); syscall(462, -2, $of, -2, $to, 0)"#);
         let (end, text) = sh(&view, &format!("perl -e '{clone}'; cat $TMPDIR/c/{file}"));
         assert!(end != End::Exited(0) && !text.contains("contents"), "{folder}/{file}: {end:?} {text}");
@@ -234,7 +236,10 @@ fn a_folder_copied_in_one_piece_does_not_uncover_what_its_names_hide() {
     let (end, text) = sh(&view, &format!("cat /.vol/{}/{}", m.dev(), m.ino()));
     assert!(end != End::Exited(0) && !text.contains("contents"), "{end:?} {text}");
     // An ordinary copy leaves out what cannot be read, and is still possible.
-    assert_eq!(sh(&view, "cp -R box $TMPDIR/g 2>/dev/null; cat $TMPDIR/g/plain.txt; ls $TMPDIR/g/.env 2>/dev/null").1, "contents");
+    assert_eq!(
+        sh(&view, "cp -R box $TMPDIR/g 2>/dev/null; cat $TMPDIR/g/plain.txt; ls $TMPDIR/g/.env 2>/dev/null").1,
+        "contents"
+    );
     assert_eq!(sh(&view, "cp box/plain.txt $TMPDIR/h && cat $TMPDIR/h").1, "contents");
 }
 
