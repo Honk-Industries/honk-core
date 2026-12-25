@@ -233,6 +233,9 @@ fn helpers_work_side_by_side_and_only_their_answers_come_back() {
     let models: Vec<&str> = theirs.iter().map(|b| b["model"].as_str().unwrap()).collect();
     assert_eq!(models.iter().filter(|m| **m == "small").count(), 1, "{models:?}");
     let one = theirs.iter().find(|b| b["model"] == "small").unwrap();
+    let efforts: Vec<bool> = theirs.iter().map(|b| b.to_string().contains("\"high\"")).collect();
+    assert_eq!(efforts.iter().filter(|e| **e).count(), 1, "only the one it was chosen for: {theirs:?}");
+    assert!(one["reasoning_effort"] == "high" || one["reasoning"]["effort"] == "high", "{one}");
     assert_eq!(one["messages"].as_array().unwrap().len(), 2);
     assert!(!one["messages"].to_string().contains("SEND"), "{one}");
     let told = one["messages"][0]["content"].as_str().unwrap();

@@ -827,7 +827,7 @@ fn what_was_asked_for_while_it_could_only_read_is_not_run_where_it_can_write() {
     only_reads(&home, &["mock"]);
     let mut work = home.command(&["ask", "-n", "x", "q"]).stderr(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
     let end = Instant::now() + Duration::from_secs(20);
-    while !home.skein(&["show", "x"]).1.contains("sleep 30") {
+    while !home.skein(&["show", "-j", "x"]).1.contains("sleep 30") {
         assert!(Instant::now() < end);
         thread::sleep(Duration::from_millis(50));
     }
