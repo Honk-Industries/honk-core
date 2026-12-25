@@ -161,7 +161,10 @@ impl View {
 
     pub fn tool_schema(&self) -> Value {
         let change = match self.writes.as_slice() {
-            [] => "Nothing there can be changed and there is no network".to_string(),
+            // Otherwise "I can't" is all he hears, and nothing tells him that another role can.
+            [] => "Nothing there can be changed and there is no network. If the user asks for a change, say what it \
+                   would be, and that they can go on in a role that may make it: /role lists them"
+                .to_string(),
             some => format!(
                 "Files in {} can be changed, for example with git apply, perl -pi or a here-document. Each change is \
                  kept and shown to the user, who can undo it. Nothing else can be changed, and neither can .git or \

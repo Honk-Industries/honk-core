@@ -726,7 +726,12 @@ fn a_thread_that_only_read_goes_on_in_a_copy_that_may_change_files() {
     // The thread itself is what it was, and may change nothing.
     let (code, _, err) = home.skein(&["reply", "x", "And you?"]);
     assert!(code == 0 && err.contains("look · mock") && !err.contains("can change"), "{err}");
-    assert!(seen.lock().unwrap().last().unwrap().contains("Nothing there can be changed"));
+    assert!(seen
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .contains("Nothing there can be changed and there is no network. If the user asks"));
 }
 
 #[test]

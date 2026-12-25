@@ -2552,7 +2552,9 @@ pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, writes: bool,
                 w,
             ));
         } else if role.is_none() {
-            out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
+            let words =
+                "Ask something about this folder. It is read, and not changed unless you choose that with /role.";
+            out.extend(prose(words, S::Dim, 0, w));
         }
     }
     if let Some(a) = last_talk_here(m) {

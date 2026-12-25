@@ -715,10 +715,10 @@ def editing(url):
     old = "".join(f"fn step_{n}() {{}}\n" for n in range(1, 31))
     open(file, "w").write(old)
     t = Window(h, desk=False)
-    ok("a role that only reads says so", t.until("It is read, and never changed"), t.screen())
+    ok("a role that only reads says so", t.until("Ask something about this folder") and "you choose that with /role" in t.flat(), t.screen())
     t.type("/role edit")
     t.key("Enter", wait=0.4)
-    ok("one that may change files says that instead", t.until("Its files can be changed, except") and "never changed" not in t.flat(), t.screen())
+    ok("one that may change files says that instead", t.until("Its files can be changed, except") and "not changed unless" not in t.flat(), t.screen())
     Model.replies[:] = [{"command": "perl -pi -e 's/step_9/stage_9/' lib/a.rs; echo hi > new.txt"}, "Renamed."]
     t.type("Rename nine")
     t.key("Enter", wait=0)
