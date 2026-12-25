@@ -9,7 +9,7 @@ use crate::model::{words_settle, Agent, Entry, Model, State};
 use crate::name::slug;
 use crate::skein::UNPINNED;
 use crate::term::{Key, Term, Wake};
-use crate::text::{clean, clusters, cut, width, wrap_row, Row, S};
+use crate::text::{clean, clusters, cut, row_width, spread, width, wrap_row, Row, S};
 use crate::view::{self, Board, Page, Target, PROSE};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
@@ -250,6 +250,8 @@ pub struct App {
     by_key: bool,
     bell: bool,
     title: String,
+    /// How much of the page is out of sight.
+    more: String,
     goose: Goose,
 }
 
@@ -302,6 +304,7 @@ impl App {
             by_key: true,
             bell: std::env::var("SKEIN_BELL").as_deref() != Ok("0"),
             title: String::new(),
+            more: String::new(),
             goose: Goose {
                 here: std::env::var("SKEIN_GOOSE").as_deref() != Ok("0") && !goose::is_away(),
                 opened: now(),
@@ -1036,19 +1039,21 @@ impl App {
             }
         }
         t.push((HELP, "? help".into()));
-        // Nothing here changes by itself, so it says how old it is.
-        let looked = self.place().who().and_then(|w| self.m.get(w)).map_or(self.m.looked, |a| a.looked);
-        if let Some(at) = looked {
-            t.push((STAYS, format!("as of {}", view::clock(at, self.m.now))));
-        }
+        let room = self.room().saturating_sub(self.as_of().map_or(0, |t| width(&t) + 2));
         loop {
             let line = t.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join("   ");
             let last = t.iter().map(|x| x.0).max().unwrap_or(STAYS);
-            if last == STAYS || width(&line) <= self.room() {
+            if last == STAYS || width(&line) <= room {
                 return line;
             }
             t.retain(|x| x.0 != last);
         }
+    }
+
+    /// Where nothing changes by itself, it says how old it is.
+    fn as_of(&self) -> Option<String> {
+        let looked = self.place().who().and_then(|w| self.m.get(w)).map_or(self.m.looked, |a| a.looked);
+        looked.map(|at| format!("as of {}", view::clock(at, self.m.now)))
     }
 
     /// What stands in the empty line, before the first letter.
@@ -2023,14 +2028,20 @@ impl App {
         out
     }
 
+    /// As wide as what stands above it.
+    fn breadth(&self) -> usize {
+        self.term.w.min(if self.talks() { PROSE } else { 110 })
+    }
+
     /// How wide a row under the line may be.
     fn room(&self) -> usize {
-        self.term.w.saturating_sub(3).min(110)
+        self.breadth().saturating_sub(2)
     }
 
     /// The commands that fit, the line, and what Enter will do. The cursor is relative to them.
     fn bottom(&self) -> (Vec<Row>, (usize, usize)) {
-        let mut out = self.palette();
+        let mut out = if self.winds() || (self.term.h >= 8 && !self.talks()) { vec![self.seam()] } else { Vec::new() };
+        out.extend(self.palette());
         let prompt = self.place().who().and_then(|w| self.m.get(w)).map_or(S::Bold, |a| S::YarnBold(a.yarn));
         let mut editor = self.drafts.get(&self.draft_key()).cloned().unwrap_or_default();
         if let Some(a) =
@@ -2043,7 +2054,14 @@ impl App {
         out.extend(rows);
         let hint = self.note.clone().unwrap_or_else(|| self.intent(false).1);
         let style = if self.note.is_some() { S::Bold } else { S::Dim };
-        for r in wrap_row(&vec![(style, clean(&hint).replace('\n', " "))], self.room()) {
+        let mut hint = wrap_row(&vec![(style, clean(&hint).replace('\n', " "))], self.room());
+        // Out of the way of what can be done.
+        if let (Some(at), true, [only]) = (self.as_of(), self.line().is_empty(), hint.as_slice()) {
+            if row_width(only) + width(&at) + 2 <= self.room() {
+                hint = spread(only.clone(), vec![(S::Dim, at)], self.room());
+            }
+        }
+        for r in hint {
             let mut row = vec![(S::Plain, "  ".to_string())];
             row.extend(r);
             out.push(row);
@@ -2052,8 +2070,23 @@ impl App {
         (out, at)
     }
 
-    /// Below everything: the model, the cost so far and how full the context is or, where a new
-    /// thread would begin, the model it would begin with.
+    fn talks(&self) -> bool {
+        matches!(self.place(), Place::Talk(_) | Place::Start)
+    }
+
+    /// Whether the seam shows how full the context is.
+    fn winds(&self) -> bool {
+        self.term.h >= 14 && self.talks()
+    }
+
+    /// How far he is on a page, or how full the context of the thread is.
+    fn seam(&self) -> Row {
+        let a = self.model_of().filter(|_| self.winds());
+        view::seam(a, &self.more, self.breadth())
+    }
+
+    /// Below everything: the model and the cost so far or, where a new thread would begin, its
+    /// folder and the model it would begin with.
     fn standing(&self) -> Vec<Row> {
         let (w, rows) = (
             self.room(),
@@ -2067,11 +2100,14 @@ impl App {
             return Vec::new();
         }
         if let Some(a) = self.model_of() {
-            return view::standing(&self.m, a, w, rows);
+            return view::standing(&self.m, a, w, rows, self.winds());
         }
         let new = self.routes("").into_iter().find(|r| r.goes_by);
-        let mut out =
-            new.map_or(Vec::new(), |r| wrap_row(&vec![(S::Dim, format!("new threads: {} · {}", r.name, r.about))], w));
+        let begins = |r: Choice| {
+            let folder = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
+            wrap_row(&vec![(S::Dim, format!("a new thread{folder} · {}", r.brief))], w)
+        };
+        let mut out = new.map_or(Vec::new(), begins);
         out.truncate(rows);
         out
     }
@@ -2130,14 +2166,19 @@ impl App {
             Place::Start => self.paint_start(),
             _ => self.paint_page(),
         }
+        self.more.clear();
     }
 
     fn paint_page(&mut self) {
         let Some(page) = self.page() else { return };
-        let (bottom, cur) = self.bottom();
-        let h = self.term.h.saturating_sub(bottom.len() + 1).max(1);
+        let h = self.body_height();
         let Some(s) = self.stack.last_mut() else { return };
         s.scroll = s.scroll.min(page.len().saturating_sub(h));
+        let more = [(s.scroll, "above"), (page.len().saturating_sub(s.scroll + h), "below")];
+        let more: Vec<String> = more.iter().filter(|m| m.0 > 0).map(|(n, side)| format!("{n} {side}")).collect();
+        self.more = more.join(" · ");
+        let (bottom, cur) = self.bottom();
+        let Some(s) = self.stack.last_mut() else { return };
         let to = s.scroll + h;
         let (scroll, sel) = (s.scroll, s.sel.clone());
         if let Place::Worker(w) = &s.place {
@@ -2164,19 +2205,6 @@ impl App {
             rows.push(row);
         }
         rows.resize(h, Row::new());
-        let (above, below) = (scroll, page.len().saturating_sub(scroll + h));
-        let mut more = Row::new();
-        if above + below > 0 {
-            let mut t = Vec::new();
-            if above > 0 {
-                t.push(format!("{above} lines above"));
-            }
-            if below > 0 {
-                t.push(format!("{below} below"));
-            }
-            more.push((S::Dim, format!("  {}", t.join(" · "))));
-        }
-        rows.push(more);
         let at = (rows.len() + cur.0, cur.1);
         rows.extend(bottom);
         self.term.draw(&rows, at);
@@ -2213,7 +2241,7 @@ impl App {
         let yarn = view::last_talk(&self.m).map_or(0, |a| a.yarn);
         let company = self.company(goose::COMPANY, yarn);
         let room = room && company.is_none();
-        let mut live = view::welcome(&self.m, if room { w - goose::WIDE - 3 } else { w });
+        let mut live = view::welcome(&self.m, if room { w.min(PROSE) - goose::WIDE - 3 } else { w });
         if let Some(mut dogs) = company {
             dogs.push(Row::new());
             dogs.append(&mut live);
@@ -2252,7 +2280,7 @@ impl App {
             if self.last_talk.is_some() {
                 lines.push(Row::new());
             }
-            lines.extend(view::head(&self.m, a, &a.route, w));
+            lines.extend(view::head(&self.m, a, a.route.split(" · ").next().unwrap_or(""), w));
             from = a.turns().last().copied().unwrap_or(0);
             // An open question is worth more than what was said after it.
             if a.ask.is_some() {

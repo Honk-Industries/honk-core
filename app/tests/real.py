@@ -223,7 +223,7 @@ def main():
     ok("the open conversation goes on by itself", t.until("Late, but here."), t.screen())
     t.key("C-l", wait=0.4)
     s = t.history()
-    ok("looking again changes nothing of it, and what was printed stays", s.count("Late, but here.") == 1 and s.count("│ ran      ls lib") == 1 and "thinking" not in t.screen(), s)
+    ok("looking again changes nothing of it, and what was printed stays", s.count("Late, but here.") == 1 and s.count("│ $ ls lib") == 1 and "thinking" not in t.screen(), s)
     t.key("Left", wait=0.3)
     ok("and so does the desk", re.search(fourth + r"\s+finished", t.screen()) and "Nothing is running." in t.screen(), t.screen())
     t.close()
@@ -461,25 +461,25 @@ def choosing(url):
     json.dump({"routes": ["mock", "dear"], "view": {"read": ["."]}}, open(conf + "roles/look.json", "w"))
     host = url.split("/")[2]
     who, new = f"acme at {host}", "has not seen this thread and is sent all of it"
-    about = f"mock · {who} · effort high · paid per request · tier not set · $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date"
+    about = f"mock · {who} · effort high · paid per request · $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date"
     row = lambda name: next(a for a in json.loads(h.run("list", "-aj")[1])["threads"] if a["name"] == name)
     kill = lambda: (subprocess.run(["pkill", "-9", "-f", BIN + "/skein-app"]), time.sleep(0.2))
     drafts = lambda: sorted(os.listdir(h.state + "/drafts")) if os.path.isdir(h.state + "/drafts") else []
 
     t = Window(h, desk=False)
-    ok("before the first word it says who will answer", f"new threads: mock · mock · {host} · effort not set · local" in t.flat(), t.screen())
+    ok("before the first word it says where, and who will answer", "a new thread in ~/work · mock · on this computer" in t.flat(), t.screen())
     Model.replies[:] = ["Here."]
     n = Model.asked
     t.type("Where is five?")
     t.key("Enter", wait=0)
-    ok("the model, the cost and the context stand below", t.until("Here.") and t.until("·  step in|→ step in") and "effort not set · on this computer · $0 · context 1,234 tokens, limit not in the route file" in t.flat(), t.screen())
+    ok("the model, the cost and the context stand below", t.until("Here.") and t.until("·  step in|→ step in") and re.search(r"─ 1.2k tokens\n", t.screen()) and re.search(r"mock · on this computer +\$0$", t.screen()), t.screen())
     t.type("/model")
     s = t.flat()
     ok("/model shows all that belongs to the choice", about in s and "mock · answers now" in s and "already goes by this one" in s, t.screen())
     t.key("Down")
     ok("and says who has not seen the thread", f"Enter lets this thread go on with dear. {who} {new}." in t.flat(), t.screen())
     t.key("Enter", wait=0.4)
-    ok("chosen: it is on record, and nothing was sent", "from here on mock · acme" in t.flat() and Model.asked == n + 1 and "* dear" in h.run("model", "five")[1], t.screen())
+    ok("chosen: it is on record, and nothing was sent", "from here on mock · effort high · acme at" in t.flat() and Model.asked == n + 1 and "* dear" in h.run("model", "five")[1], t.screen())
     t.key("C-d", wait=0.3)
     t.close()
 
@@ -499,7 +499,7 @@ def choosing(url):
     Model.replies[:] = ["With pleasure.", "Again."]
     t.key("Enter", wait=0)
     ok("sent as chosen, once", t.until("With pleasure.") and Model.asked == n + 2 and Model.bodies[-1]["provider"]["only"] == ["acme"] and Model.bodies[-1]["reasoning"]["effort"] == "high", Model.bodies[-1])
-    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until("1 request at unknown cost") and t.until("context 82% full: 1,234 of 1,500 tokens") and "Skein leaves nothing out" in t.flat(), t.screen())
+    ok("a cost nobody reported is unknown, and a context that fills up is announced", t.until(r"1 request at\s+unknown cost") and t.until("82% · 1.2k of 1.5k") and "Skein leaves nothing out" in t.flat(), t.screen())
     t.type("More")
     ok("and who has seen it is not named again", new not in t.flat().split("% More")[1], t.screen())
     t.key("C-u")
@@ -511,6 +511,10 @@ def choosing(url):
     ok("/cost shows what skein cost prints", len(table) == 3 and all(l in s for l in table) and table[-1] == "total $0.00 1 -", (table, t.screen()))
     t.key("Escape", wait=0.3)
 
+    for w, h_ in ((100, 11), (30, 34)):
+        t.size(w, h_)
+        ok(f"at {w} by {h_} the context is in sight", t.until("82%"), t.screen())
+    t.size(100, 34)
     # The application is killed, with words in two places.
     t.type("Half a thou")
     t.close()
@@ -561,18 +565,18 @@ def choosing(url):
     t.type("/model dear")
     ok("a new thread can begin with another one", "Enter begins the next thread with dear." in t.flat(), t.screen())
     t.key("Enter", wait=0.3)
-    ok("which stands there", "new threads: dear" in t.flat(), t.screen())
+    ok("which stands there", "acme at" in t.flat().split("a new thread in")[1], t.screen())
     t.key("C-d", wait=0.3)
     t.close()
     t = Window(h, desk=False)
-    ok("also after quitting", "new threads: dear" in t.flat(), t.screen())
+    ok("also after quitting", "acme at" in t.flat().split("a new thread in")[1], t.screen())
     Model.replies[:] = ["Dearly."]
     t.type("Is it dear?")
     t.key("Enter", wait=0)
     ok("and answers", t.until("Dearly.") and Model.bodies[-1]["provider"]["only"] == ["acme"], t.screen())
     t.close()
     t = Window(h, desk=False)
-    ok("it was chosen for that one only", "new threads: mock" in t.flat(), t.screen())
+    ok("it was chosen for that one only", "a new thread in ~/work · mock · on this computer" in t.flat(), t.screen())
     t.type("/effort hi")
     ok("a route that does not say what its model takes has nothing to pin", "does not say which efforts" in t.flat(), t.screen())
     t.key("Escape")
@@ -633,7 +637,7 @@ def pinning(h, conf, url):
     ok("and cannot be chosen, nor is the effort changed for it", "slim cannot be used" in t.flat() and marked("pinned-question") == "* xhigh  pinned" and Model.asked == n, t.screen())
     t.key("C-u")
     choose(t, "/effort high")
-    ok("pinned to another, it says so in the thread", "from here on mock · acme at" in t.flat() and "effort high, pinned" in t.flat(), t.screen())
+    ok("pinned to another, it says so in the thread", "from here on mock · effort high, pinned · acme at" in t.flat(), t.screen())
     choose(t, "/model slim")
     Model.replies[:] = ["As before."]
     t.type("And now?")
@@ -650,10 +654,10 @@ def pinning(h, conf, url):
     ok("in a low window the pin is still in sight", "mock · effort high, pinned" in t2.flat(), t2.screen())
     t2.close()
     choose(t, "/effort default")
-    ok("until the pin comes off", marked("pinned-question") == "* default  not set" and "effort not set" in t.flat().split("% Say")[1], t.screen())
+    ok("until the pin comes off", marked("pinned-question") == "* default  not set" and "effort" not in t.flat().split("% Say")[1], t.screen())
     t.close()
     t = Window(h, desk=False)
-    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("new threads:")[1], t.screen())
+    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("a new thread in")[1], t.screen())
     t.close()
     open(conf + "roles/look.json", "w").write(old)
 
@@ -738,6 +742,7 @@ def acting(h):
     t.until(r"(?s)Of course.*●")
     t.key("Right", "Enter", wait=0.3)
     ok("and its references lead there", re.search(r"(?m)^› +7 .*step_7", t.screen()), t.screen())
+    ok("on a page of the thread too, the context is in sight", "context 1.2k tokens" in t.flat(), t.screen())
     t.close()
     # The folder is another one by now, behind the same path.
     os.makedirs(h.dir + "/swapped/lib")

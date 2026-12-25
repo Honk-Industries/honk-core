@@ -11,7 +11,7 @@ use skein::config::Billing;
 use skein::context::Context;
 use skein::durability::random_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
-use skein::events::{Reason, Teller};
+use skein::events::{plain, Reason, Teller};
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
@@ -69,15 +69,6 @@ impl fmt::Display for Fail {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "skein: {}", one_line(plain(&self.error)).replace("; try:", ", try:"))?;
         self.hint.as_ref().map_or(Ok(()), |h| write!(f, "; try: {h}"))
-    }
-}
-
-/// Some errors begin with a code, for whoever looks for it in a record. He gets the words.
-fn plain(error: &str) -> &str {
-    let is_code = |c: &str| c.contains('_') && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-    match error.split_once(": ") {
-        Some((code, words)) if is_code(code) => words,
-        _ => error,
     }
 }
 
@@ -748,20 +739,18 @@ fn choices(thread: Option<&Place>, effort: Option<&str>) -> Result<Vec<Value>, F
         // Which one it goes by does not depend on whether it could still be chosen.
         let goes_by = terms.map_or(i == 0, |t| t.route.name == name);
         let recorded = terms.filter(|_| goes_by).map(|t| t.route.effort.as_deref());
-        let mut out = json!({"name": name, "about": null, "current": false, "goes_by": goes_by,
+        let mut out = json!({"name": name, "about": null, "brief": null, "current": false, "goes_by": goes_by,
             "levels": levels(takes, own, effort, recorded), "new_provider": null, "trouble": null});
         match read.and_then(|(mut cfg, _)| pin(&mut cfg, &name, effort).map(|()| cfg)) {
             Ok(cfg) => {
                 let mut route = Route::of(name, &cfg.route);
                 route.effort_pinned = effort.is_some();
                 let mut about = vec![voice::route(&route)];
-                if route.tier.is_none() {
-                    about.push("tier not set".into());
-                }
                 if route.billing == Billing::Metered {
                     about.push(cfg.route.price.as_ref().map_or("price not in its route file".into(), |p| p.words()));
                 }
                 out["about"] = json!(one_line(&about.join(" · ")));
+                out["brief"] = json!(one_line(&route.brief()));
                 out["current"] = json!(terms.map_or(i == 0, |t| t.route == route));
                 out["new_provider"] = json!(t.as_ref().and_then(|t| stranger(t, &route)));
             }

@@ -261,7 +261,11 @@ fn a_reply_that_is_not_whole_is_no_answer() {
     for (step, why, status) in [
         (json!({"line": "Segmentation fault"}), "no message", ReplyStatus::NoReply),
         (json!({"line": "{\"type\":\"stream_event\"}"}), "ended without a reply", ReplyStatus::NoReply),
-        (json!({"text": "Hi.", "model": "claude-other"}), "expected \"claude-mock\"", ReplyStatus::Failed),
+        (
+            json!({"text": "Hi.", "model": "claude-other"}),
+            "claude-other answered, and the route asks for claude-mock",
+            ReplyStatus::Failed,
+        ),
         (json!({"text": "Hi", "stop": "max_tokens"}), "cut short: max_tokens", ReplyStatus::Failed),
         (json!({}), "no content", ReplyStatus::Failed),
         (json!({"refused": 429, "why": "You've hit your limit"}), "hit your limit", ReplyStatus::Refused),

@@ -274,6 +274,8 @@ pub struct Choice {
     pub name: String,
     /// The model, the provider, the effort, the tier, who pays and the price.
     pub about: String,
+    /// The same in a few words, for where it stands all the time.
+    pub brief: String,
     /// The thread goes by it, just as it is now.
     pub current: bool,
     /// The thread goes by this name, whatever has become of it.

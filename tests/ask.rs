@@ -155,7 +155,7 @@ fn a_question_is_answered_and_the_thread_goes_on() {
     let name = home.threads().pop().unwrap();
     assert_eq!(name, "capital-austria", "it is called by its question");
     let host = url.split('/').nth(2).unwrap();
-    let head = format!("look · mock · {host} · effort not set · local · sees no files · thread {name}\n");
+    let head = format!("look · mock · {host} · local · sees no files · thread {name}\n");
     assert!(notes.starts_with(&head), "{notes}");
     assert!(notes.contains("1 request(s) · tokens in: 200 (25% cached), out: 5"), "{notes}");
     let second = home.skein(&["reply", &name, "And the language?"]);
@@ -581,10 +581,10 @@ fn a_model_is_chosen_with_all_that_belongs_to_it_and_stays_with_the_thread() {
 
     let all = text(&model(&[]).stdout);
     let dear = format!(
-        "dear  mock · acme at {host} · effort high · paid per request · tier not set · \
+        "dear  mock · acme at {host} · effort high · paid per request · \
          $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date\n"
     );
-    assert_eq!(all, format!("* mock  mock · {host} · effort not set · local · tier not set\n  {dear}"));
+    assert_eq!(all, format!("* mock  mock · {host} · local\n  {dear}"));
     assert!(home.skein(&["ask", "-n", "x", "one"]).status.success());
     assert_eq!(text(&model(&["x"]).stdout), all);
 
@@ -796,7 +796,7 @@ fn a_full_context_is_announced_and_never_shortened() {
     let ask = |args: &[&str]| text(&home.skein(args).stderr);
     // 205 of 250, as the provider counted it.
     let err = ask(&["ask", "-n", "x", "-m", "dear", "hi"]);
-    let warning = "Skein leaves nothing out: once it is full, requests fail.";
+    let warning = "Skein leaves nothing out: when it is full, requests fail.";
     assert!(err.contains("context 82% full: 205 of 250 tokens") && err.matches(warning).count() == 1, "{err}");
     // The words of the role are sent too, and belong to the first guess.
     home.write("roles/look.json", &json!({"routes": ["mock", "dear"], "system_prompt": "b".repeat(960)}));

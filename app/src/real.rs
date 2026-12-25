@@ -221,18 +221,11 @@ impl Story {
             .map(short)
             .collect();
         let sees = if reads.is_empty() { "sees no files".into() } else { format!("can read {}", reads.join(", ")) };
-        let payer = match text(v, "payer")? {
-            "plan" => "on your plan",
-            "metered" => "paid per request",
-            "local" => "on this computer",
-            _ => "who pays is not recorded",
-        };
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
-        let effort = v["effort"].as_str().unwrap_or("not set");
-        let pinned = if v["effort_pinned"] == true { ", pinned" } else { "" };
-        let tier = v["tier"].as_str().map_or(String::new(), |t| format!(" · {t} tier"));
-        let route = format!("{model} · {} · effort {effort}{pinned}{tier} · {payer}", text(v, "provider")?);
-        let reach = format!("{} · in {folder} · {sees}", self.role);
+        let route = text(v, "brief")?.to_string();
+        // Usually it reads the folder it is about, and then that goes without saying.
+        let sees = if reads == [folder.clone()] { String::new() } else { format!(" · {sees}") };
+        let reach = format!("{folder} · {}{sees}", self.role);
         let moved = folder != self.folder;
         (self.folder, self.reach) = (folder, reach.clone());
         self.answers = Some((model.into(), text(v, "base_url")?.into()));

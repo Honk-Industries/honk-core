@@ -1,5 +1,6 @@
 //! Text for a terminal: cleaning, measuring, wrapping, styling.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -11,6 +12,8 @@ pub enum S {
     Dim,
     Bold,
     Italic,
+    /// Code inside a sentence.
+    Code,
     /// The one accent: the owner is needed.
     Need,
     Bad,
@@ -29,6 +32,8 @@ pub enum S {
 /// Seven quiet colours, all at least 3.4 to 1 against both a white and a dark terminal. No red,
 /// green or orange: those mean something.
 const YARN: [u8; 7] = [31, 133, 100, 98, 30, 132, 67];
+/// Apart from the text around it, and quieter than any yarn.
+const CODE: &str = "38;5;66";
 const YARN_DARK: [u8; 7] = [24, 96, 58, 61, 23, 89, 60];
 
 pub fn yarn_pair(n: u8) -> (u8, u8) {
@@ -37,6 +42,9 @@ pub fn yarn_pair(n: u8) -> (u8, u8) {
 }
 
 pub type Row = Vec<(S, String)>;
+
+/// Whether code in a sentence has a colour of its own. Where it has none, its backticks stay.
+static TINTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy)]
 pub struct Look {
@@ -51,11 +59,9 @@ impl Look {
         let dumb = var("TERM").is_none_or(|t| t == "dumb");
         let locale = var("LC_ALL").or_else(|| var("LC_CTYPE")).or_else(|| var("LANG"));
         let utf8 = locale.is_none_or(|l| l.to_lowercase().replace('-', "").contains("utf8"));
-        Self {
-            color: tty && !dumb && var("NO_COLOR").is_none(),
-            attrs: tty && !dumb,
-            ascii: var("SKEIN_ASCII").is_some() || !utf8,
-        }
+        let color = tty && !dumb && var("NO_COLOR").is_none();
+        TINTED.store(color, Ordering::Relaxed);
+        Self { color, attrs: tty && !dumb, ascii: var("SKEIN_ASCII").is_some() || !utf8 }
     }
 
     fn pixel(&self, top: u8, bottom: u8) -> String {
@@ -104,6 +110,8 @@ impl Look {
                 S::Dim => "2",
                 S::Bold => "1",
                 S::Italic => "3",
+                S::Code if self.color => CODE,
+                S::Code => "",
                 // Legible on white too: 208, the usual orange, is 2.4 to 1 there.
                 S::Need if self.color => "1;38;5;166",
                 S::Need => "1",
@@ -320,14 +328,32 @@ pub fn wrap_row(row: &Row, max: usize) -> Vec<Row> {
                 out.push(std::mem::take(&mut line));
                 w = 0;
             }
-            for (s, t) in &word {
-                for (g, gw) in clusters(t) {
-                    if w + gw > max {
-                        out.push(std::mem::take(&mut line));
-                        w = 0;
-                    }
+            let all: Vec<(S, &str, usize)> =
+                word.iter().flat_map(|(s, t)| clusters(t).map(|(g, gw)| (*s, g, gw))).collect();
+            let mut rest = all.as_slice();
+            while !rest.is_empty() {
+                let mut room = max - w;
+                let fits = rest
+                    .iter()
+                    .take_while(|c| {
+                        c.2 <= room && {
+                            room -= c.2;
+                            true
+                        }
+                    })
+                    .count();
+                // Rather after a mark in its last third than in the middle of a name.
+                let mark = |c: &(S, &str, usize)| "/.,:;(=&?|".contains(c.1);
+                let at = rest[..fits].iter().rposition(mark).map_or(0, |i| i + 1);
+                let take = if fits < rest.len() && at > fits * 2 / 3 { at } else { fits.max(usize::from(w == 0)) };
+                rest[..take].iter().for_each(|(s, g, gw)| {
                     add(&mut line, *s, g);
                     w += gw;
+                });
+                rest = &rest[take..];
+                if !rest.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                    w = 0;
                 }
             }
         }
@@ -344,13 +370,33 @@ fn trim_end(line: &mut Row) {
     }
 }
 
-/// Bold is shown as bold, without its stars. Code keeps its backticks, dimmed: they say exactly
-/// where it begins and ends. A mark without its partner is ordinary text, and `/copy` gives back
+/// Bold is shown as bold, without its stars. Code has a colour or, where there is none, keeps its
+/// backticks, dimmed. A mark without its partner is ordinary text, and `/copy` gives back
 /// everything as it was written.
 pub fn inline(text: &str, base: S) -> Row {
     let mut out: Row = Vec::new();
     let mut rest = text;
-    while let Some(i) = rest.find(['*', '`']) {
+    while let Some(i) = rest.find(['*', '`', '[']) {
+        if rest[i..].starts_with('[') {
+            // A link: its words, and where it leads unless they say that already.
+            let link = rest[i + 1..].split_once("](").and_then(|(words, on)| {
+                let (to, on) = on.split_once(')')?;
+                let whole = !words.is_empty() && !words.contains(['[', ']', '\n']) && !to.contains(char::is_whitespace);
+                (whole && to.contains(['/', '.', '#'])).then_some((words, to, on))
+            });
+            let Some((words, to, on)) = link else {
+                out.push((base, rest[..=i].to_string()));
+                rest = &rest[i + 1..];
+                continue;
+            };
+            out.push((base, rest[..i].to_string()));
+            out.extend(inline(words, base));
+            if !words.contains(to) {
+                out.push((S::Dim, format!(" ({to})")));
+            }
+            rest = on;
+            continue;
+        }
         // A single star counts only where a word begins and another ends: `2 * 3` is arithmetic.
         let single = rest[i..].starts_with('*')
             && rest[i + 1..].starts_with(char::is_alphanumeric)
@@ -373,7 +419,9 @@ pub fn inline(text: &str, base: S) -> Row {
         match end {
             Some(e) => {
                 out.push((base, rest[..i].to_string()));
-                if mark == "`" {
+                if mark == "`" && TINTED.load(Ordering::Relaxed) {
+                    out.push((S::Code, inner[..e].to_string()));
+                } else if mark == "`" {
                     out.extend([(S::Dim, "`".to_string()), (base, inner[..e].to_string()), (S::Dim, "`".to_string())]);
                 } else {
                     // Code inside bold keeps its marks.
@@ -402,7 +450,7 @@ pub fn prose(text: &str, base: S, indent: usize, max: usize) -> Vec<Row> {
 pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: usize) -> Vec<Row> {
     let mut out = Vec::new();
     let mut code = false;
-    let mut diff = false;
+    let (mut diff, mut hash) = (false, false);
     let room = max.saturating_sub(indent).max(8);
     let text = clean(text);
     let mut lines = text.lines().peekable();
@@ -420,9 +468,12 @@ pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: 
             }
             continue;
         }
-        if trimmed.starts_with("```") {
+        if let Some(lang) = trimmed.strip_prefix("```") {
             code = !code;
-            diff = trimmed.starts_with("```diff");
+            diff = lang.starts_with("diff");
+            let word = lang.trim();
+            hash = ["sh", "bash", "zsh", "python", "py", "toml", "yaml", "yml", "ruby", "rb", "make", "perl"]
+                .contains(&word);
             continue;
         }
         let lead = raw.len() - trimmed.len();
@@ -430,20 +481,31 @@ pub fn prose_and_code(text: &str, base: S, indent: usize, max: usize, code_max: 
             let style = match raw.as_bytes().first() {
                 Some(b'+') if diff => S::Good,
                 Some(b'-') if diff => S::Bad,
+                _ if trimmed.starts_with("//") || (hash && trimmed.starts_with('#')) => S::Dim,
                 _ => S::Plain,
             };
             let room = code_max.saturating_sub(indent + 2).max(8);
             // What does not fit goes on under its own beginning.
-            let hang = if width(raw) > room { (lead + 2).min(room / 2) } else { 0 };
-            for (i, r) in wrap_row(&vec![(style, raw.to_string())], room - hang).into_iter().enumerate() {
-                let mut line = vec![(S::Plain, " ".repeat(indent + 2 + if i > 0 { hang } else { 0 }))];
+            let lead = lead.min(room / 2);
+            let hang = if lead + width(trimmed) > room { 2 } else { 0 };
+            let whole = vec![(style, trimmed.to_string())];
+            for (i, r) in wrap_row(&whole, room - lead - hang).into_iter().enumerate() {
+                let mut line = vec![(S::Plain, " ".repeat(indent + 2 + lead + if i > 0 { hang } else { 0 }))];
                 line.extend(r);
                 out.push(line);
             }
             continue;
         }
+        if let Some(quoted) = trimmed.strip_prefix('>') {
+            for r in wrap_row(&inline(quoted.trim_start(), base), room.saturating_sub(2)) {
+                out.push([vec![(S::Plain, " ".repeat(indent)), (S::Dim, "│ ".into())], r].concat());
+            }
+            continue;
+        }
         let (hang, row) = if trimmed.is_empty() {
             (0, Row::new())
+        } else if trimmed.len() > 2 && ['-', '*', '_'].iter().any(|c| trimmed.trim_end().chars().all(|x| x == *c)) {
+            (0, vec![(S::Dim, "───".into())])
         } else if trimmed.starts_with('#') {
             (0, vec![(S::Bold, trimmed.trim_start_matches('#').trim().replace("**", ""))])
         } else if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
@@ -544,7 +606,8 @@ pub fn spread(left: Row, right: Row, max: usize) -> Vec<Row> {
         row.extend(right);
         return vec![row];
     }
-    let mut below = vec![(S::Plain, "    ".to_string())];
+    // Under it, and still at the right if there is room.
+    let mut below = vec![(S::Plain, " ".repeat(max.saturating_sub(r).max(4)))];
     below.extend(right);
     vec![left, below]
 }

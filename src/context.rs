@@ -25,6 +25,16 @@ fn count(n: u64) -> String {
     out
 }
 
+/// In thousands, with one figure behind the point only where it says something.
+fn round(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=9_999 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
+        10_000..=999_499 => format!("{}k", (n + 500) / 1_000),
+        _ => format!("{:.1}M", n as f64 / 1e6).replace(".0M", "M"),
+    }
+}
+
 impl Context {
     /// Text nobody has counted. Four bytes to a token is usual for English and for code.
     pub fn add(&mut self, bytes: usize) {
@@ -38,6 +48,26 @@ impl Context {
 
     pub fn is_nearly_full(&self, limit: Option<u64>) -> bool {
         self.percent(limit).is_some_and(|p| p >= WARN)
+    }
+
+    /// The part of the model that is used, if its route says how much it takes in.
+    pub fn part(&self, limit: Option<u64>) -> Option<f64> {
+        let all = self.measured.unwrap_or(0).saturating_add(self.estimated);
+        limit.filter(|l| *l > 0).map(|l| all as f64 / l as f64)
+    }
+
+    /// The same at a glance. An estimate too small to show in these figures is left out.
+    pub fn brief(&self, limit: Option<u64>) -> String {
+        let what = match (self.measured, self.estimated) {
+            (Some(m), e) if round(m) == round(m.saturating_add(e)) => round(m),
+            (Some(m), e) => format!("{} + ~{}", round(m), round(e)),
+            (None, 0) => return "empty".into(),
+            (None, e) => format!("~{}", round(e)),
+        };
+        match (limit, self.percent(limit)) {
+            (Some(l), Some(p)) => format!("{p}% · {what} of {}", round(l)),
+            _ => format!("{what} tokens"),
+        }
     }
 
     /// `limit`: how much the model takes in, if its route says so.
@@ -56,4 +86,4 @@ impl Context {
 }
 
 /// What to say when it is nearly full.
-pub const NEARLY: &str = "Skein leaves nothing out: once it is full, requests fail. Begin a new thread before that";
+pub const NEARLY: &str = "Skein leaves nothing out: when it is full, requests fail. Begin a new thread";

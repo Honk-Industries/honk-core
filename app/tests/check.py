@@ -346,6 +346,16 @@ def hostile():
     joined = [l.rstrip() for l in joined]
     ok("16 columns: no line is broken by the terminal, none starts with a forged mark", "forged" in "".join(joined) and max(map(len, joined)) <= 16 and not any(l.startswith("? f") for l in joined), "\n".join(joined))
     n.close()
+    # As a model writes it, and as it is read: with colour, without it, and in ASCII.
+    keep(f, doc + say("m", "Set `a_name`, see [the notes](docs/notes.md) and [not a link](so).\n\n> Quoted.\n\n```sh\n# why\n    ls " + "long/" * 12 + "end\n```"))
+    for env, tick, bar in ("", "", "│"), ("NO_COLOR=1", "`", "│"), ("SKEIN_ASCII=1", "", "|"):
+        n = T(60, 34, f"real {f}", env=env)
+        n.key("Enter", wait=0.5)
+        screen, ansi = n.screen(), n.tmux("capture-pane", "-p", "-e", "-t", "t")
+        ok(f"Markdown reads well: {env or 'in colour'}", f"Set {tick}a_name{tick}, see the notes (docs/notes.md) and [not" in screen and f"  {bar} Quoted." in screen
+           and "```" not in screen and re.search(r"\x1b\[[0-9;]*2m *# why", ansi) and ("38;5;66m" in ansi) == (not tick), ansi)
+        ok("a long name goes on after a mark, under its own beginning", re.search(r"(?m)^( +)ls (long/)+$\n^\1  (long/)+end$", screen), screen)
+        n.close()
     odd = " ".join(["e\u0301" * 30, "\u4e2d" * 20, "\U0001f986" * 20, "\u2713\u0301" * 30, "a\u202e" * 30])
     keep(f, doc + say("m", odd))
     cols = lambda l: sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l)
@@ -488,7 +498,7 @@ def following():
     write("a.rs", ["// new", "// and new", "// and new again"] + [l if i != 12 else l.replace("does", "did") for i, l in enumerate(old, 1)])
     write("twin.rs", twin + twin)
     write("b.rs", old)
-    text = "Moved `lib/a.rs:5`, changed `lib/a.rs:12`, partly `lib/a.rs:18-24`, unseen `lib/a.rs:30`, gone `lib/gone.rs:2`, twice `lib/twin.rs:2-4`, same `lib/b.rs:3-5, 9-12`."
+    text = "Moved `lib/a.rs:5`, changed `lib/a.rs:12`, partly `lib/a.rs:18-24`, unseen `lib/a.rs:30`, gone `lib/gone.rs:2`, twice `lib/twin.rs:2-4`, and still the very same `lib/b.rs:3-5, 9-12`."
     records = [{"kind": "open", "unix_ms": 1}, {"kind": "say", "text": "Where?"}]
     for i, (cmd, out) in enumerate([("nl -ba lib/a.rs | sed -n '1,20p'", nl(old, 1, 20)), ("nl -ba lib/gone.rs; nl -ba lib/twin.rs; nl -ba lib/b.rs", nl(old, 1, 4) + nl(twin) + nl(old))]):
         records += [{"kind": "intent", "id": f"t{i}", "effect": {"effect": "tool", "function": {"name": "exec", "arguments": json.dumps({"command": cmd})}}},

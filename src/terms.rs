@@ -236,6 +236,22 @@ impl Route {
         }
     }
 
+    /// What he goes by from day to day: the model, what he set for it, and who pays. What is not set
+    /// is not said, and the address only where somebody else than its maker is paid for each request.
+    pub fn brief(&self) -> String {
+        let mut parts = vec![self.model.clone()];
+        if let Some(e) = &self.effort {
+            parts.push(format!("effort {e}{}", if self.effort_pinned { ", pinned" } else { "" }));
+        }
+        parts.extend(self.tier.iter().map(|t| format!("{t} tier")));
+        parts.push(match self.billing {
+            Billing::Subscription => self.plan().split(',').next().unwrap_or_default().to_string(),
+            Billing::Metered => format!("{}, paid per request", self.provider()),
+            Billing::Local => "on this computer".to_string(),
+        });
+        parts.join(" · ")
+    }
+
     /// Whose allowance a subscription route uses.
     pub fn plan(&self) -> &'static str {
         if self.base_url == claude_code::BASE_URL {

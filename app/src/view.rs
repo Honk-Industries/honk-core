@@ -260,49 +260,53 @@ fn tool_rows(
     w: usize,
 ) -> Vec<Row> {
     let mut right: Row = Vec::new();
+    let mut long = None;
     if let Some((e, ok)) = end {
-        right.push(p(if ok { S::Dim } else { S::Bad }, cut(&one_line(e), 60)));
+        let e = one_line(e);
+        if width(&e) > 30 {
+            // A sentence has a row of its own, and the command keeps its room.
+            long = Some(e);
+        } else {
+            right.push(p(if ok { S::Dim } else { S::Bad }, e));
+        }
         if ms >= 1000 {
-            right.push(p(S::Dim, format!(" · {}", dur(ms))));
+            right.push(p(S::Dim, dur(ms)));
         }
     }
-    if let Some(n) = detail {
-        right.push(p(S::Dim, format!(" · /{n}")));
+    right.extend(detail.map(|n| p(S::Dim, format!("/{n}"))));
+    for i in (1..right.len()).rev() {
+        right.insert(i, p(S::Dim, " · "));
     }
     let arg = one_line(arg);
-    let room = w.saturating_sub(9 + 2 + row_width(&right));
+    // He types at a `%`, and the model at a `$`.
+    let (verb, col) = if verb == "ran" { ("$", 2) } else { (verb, 9) };
+    let room = w.saturating_sub(col + 2 + row_width(&right));
     let mut out = if width(&arg) <= room || w < 60 {
-        let mut lines = wrap_row(&vec![p(S::Plain, arg)], w.saturating_sub(9));
+        let mut lines = wrap_row(&vec![p(S::Plain, arg)], w.saturating_sub(col));
         if lines.len() > 3 {
             lines.truncate(3);
             lines[2] = vec![p(
                 S::Plain,
-                cut(&lines[2].iter().map(|x| x.1.as_str()).collect::<String>(), w.saturating_sub(11)) + " …",
+                cut(&lines[2].iter().map(|x| x.1.as_str()).collect::<String>(), w.saturating_sub(col + 2)) + " …",
             )];
         }
-        let one = lines.len() == 1;
+        let last = lines.len() - 1;
         let mut out: Vec<Row> = Vec::new();
         for (i, l) in lines.into_iter().enumerate() {
-            let mut row = vec![p(S::Dim, if i == 0 { pad(verb, 9) } else { " ".repeat(9) })];
+            let mut row = vec![p(S::Dim, if i == 0 { pad(verb, col) } else { " ".repeat(col) })];
             row.extend(l);
-            if one {
-                out.extend(spread(row, right.clone(), w));
-            } else {
-                out.push(row);
-            }
-        }
-        if !one && !right.is_empty() {
-            let mut row = vec![p(S::Plain, " ".repeat(9))];
-            row.extend(right);
-            out.push(row);
+            out.extend(spread(row, if i == last { right.clone() } else { Row::new() }, w));
         }
         out
     } else {
-        spread(vec![p(S::Dim, pad(verb, 9)), p(S::Plain, cut(&arg, room))], right, w)
+        spread(vec![p(S::Dim, pad(verb, col)), p(S::Plain, cut(&arg, room))], right, w)
     };
+    if let Some(e) = long {
+        out.extend(prose(&e, S::Bad, col, w));
+    }
     if cut_bytes > 0 {
         let t = format!("{} of the output were left out for the model. It has not seen them.", bytes(cut_bytes));
-        out.extend(prose(&t, S::Dim, 9, w));
+        out.extend(prose(&t, S::Dim, col, w));
     }
     out
 }
@@ -403,7 +407,9 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         }
         Entry::Prose(t) => out.extend(prose_and_code(t, S::Plain, 2, w, full)),
         Entry::Tool { verb, arg, end, out: o, cut, ms, .. } => {
-            let end_ref = end.as_ref().map(|(e, ok)| (e.as_str(), *ok));
+            // That it went well shows in what came of it.
+            let came = if o.is_empty() { "no output".into() } else { plural(o.len(), "line") };
+            let end_ref = end.as_ref().map(|(e, ok)| (if *ok && e == "exit 0" { &came } else { e }.as_str(), *ok));
             steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), sw));
             // A change is always shown; other output only when something went wrong.
             let failed = matches!(end, Some((_, false)));
@@ -416,7 +422,11 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             };
             let tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
             for l in tail.iter().skip(if failed { tail.len().saturating_sub(show) } else { 0 }).take(show) {
-                steps.push(vec![p(S::Plain, " ".repeat(9)), p(diff_style(verb, l), cut_line(l, sw.saturating_sub(9)))]);
+                let col = if verb == "ran" { 2 } else { 9 };
+                steps.push(vec![
+                    p(S::Plain, " ".repeat(col)),
+                    p(diff_style(verb, l), cut_line(l, sw.saturating_sub(col))),
+                ]);
             }
         }
         Entry::Judged { what, why, back } => {
@@ -1166,7 +1176,7 @@ pub fn head(m: &Model, a: &Agent, route: &str, w: usize) -> Vec<Row> {
         p(S::Yarn(a.yarn), format!(" {line} ")),
         p(S::Dim, began),
     ]];
-    out.extend(prose(&format!("{route} · {}", a.reach), S::Dim, 3, w));
+    out.extend(prose(&format!("{} · {route}", a.reach), S::Dim, 3, w));
     out
 }
 
@@ -1337,28 +1347,63 @@ pub fn report(m: &Model, since: Ms, w: usize) -> Page {
     page
 }
 
-/// The model that answers, what the thread has cost and how full its context is, always in sight.
-/// `rows`: how many there is room for.
-pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize) -> Vec<Row> {
+/// The model that answers and what the thread has cost, always in sight, and how full its context is
+/// where no seam shows that. `rows`: how many there is room for.
+pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<Row> {
     // Where there is little room: the model, and the effort with its pin.
     let short = |(i, part): &(usize, &str)| *i == 0 || part.starts_with("effort ");
     let some: Vec<&str> = a.route.split(" · ").enumerate().filter(|p| rows > 2 || short(p)).map(|p| p.1).collect();
-    let route = &some.join(" · ");
     let used = a.effort_used.as_ref().map_or(String::new(), |e| format!(" · provider reports effort {e}"));
-    let mut row = vec![p(S::Dim, format!("{}{} · {}", one_line(route), one_line(&used), cost(&m.total(&a.who))))];
-    let mut full = false;
-    if let Some((c, limit)) = &a.context {
-        full = c.is_nearly_full(*limit);
-        row.push(p(S::Dim, " · "));
-        row.push(p(if full { S::Need } else { S::Dim }, c.words(*limit)));
-    }
-    let mut out = wrap_row(&row, w);
-    if full {
+    let s = m.total(&a.who);
+    // Who pays stands before it.
+    let cost = match (s.plan, s.settled_n + s.unknown) {
+        (1.., 0) => plural(s.plan as usize, "request"),
+        _ => cost(&s),
+    };
+    let context = a.context.filter(|_| !seam).map(|(c, limit)| format!("context {} · ", c.brief(limit)));
+    let cost = context.unwrap_or_default() + &cost;
+    let who = p(S::Dim, format!("{}{}", one_line(&some.join(" · ")), one_line(&used)));
+    let mut out = if width(&who.1) + width(&cost) + 3 <= w {
+        spread(vec![who], vec![p(S::Dim, cost)], w)
+    } else {
+        wrap_row(&vec![who, p(S::Dim, format!(" · {cost}"))], w)
+    };
+    if let Some((c, limit)) = a.context.filter(|(c, limit)| c.is_nearly_full(*limit)) {
         // Rather this than all of the names.
-        out.splice(0..0, wrap_row(&vec![p(S::Need, format!("! {}.", crate::context::NEARLY))], w));
+        let what = match seam {
+            true => format!("! {}.", crate::context::NEARLY),
+            false => format!("! context {}: when it is full, requests fail.", c.brief(limit)),
+        };
+        out.splice(0..0, wrap_row(&vec![p(S::Need, what)], w));
     }
     out.truncate(rows);
     out
+}
+
+/// Between what was said and what he types: a thread, wound as far as the context is full. Without
+/// colour the used part is the heavier one.
+pub fn seam(a: Option<&Agent>, left: &str, w: usize) -> Row {
+    let (context, yarn) = (a.and_then(|a| a.context), a.map_or(0, |a| a.yarn));
+    let mut right = context.map_or(String::new(), |(c, limit)| c.brief(limit));
+    let head = if left.is_empty() { String::new() } else { format!("{left} ") };
+    if width(&head) + width(&right) + 8 > w {
+        // Then the first figure, which is the part that is used.
+        right.truncate(right.find(" · ").unwrap_or(right.len()));
+    }
+    let room = w.saturating_sub(width(&head) + if right.is_empty() { 0 } else { width(&right) + 1 });
+    let part = context.and_then(|(c, limit)| c.part(limit)).unwrap_or(0.0).clamp(0.0, 1.0);
+    let full = context.is_some_and(|(c, limit)| c.is_nearly_full(limit));
+    // Something is something, however little.
+    let wound = if part > 0.0 { ((room as f64 * part).round() as usize).clamp(1, room.max(1)) } else { 0 };
+    let mut row = vec![
+        p(S::Dim, head),
+        p(if full { S::Need } else { S::Yarn(yarn) }, "━".repeat(wound)),
+        p(S::Dim, "─".repeat(room - wound.min(room))),
+    ];
+    if !right.is_empty() {
+        row.push(p(if full { S::Need } else { S::Dim }, format!(" {right}")));
+    }
+    row
 }
 
 /// What `skein cost` prints, as it stands there.

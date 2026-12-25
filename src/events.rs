@@ -74,6 +74,8 @@ pub enum Event<'a> {
         effort_pinned: bool,
         tier: Option<&'a str>,
         payer: Payer,
+        /// The model, its effort and who pays, in as few words as tell him what he uses.
+        brief: String,
     },
     /// Another model answers from here on.
     Model {
@@ -165,9 +167,18 @@ fn cost(b: &BillingOutcome) -> Cost {
     }
 }
 
+/// Some errors begin with a code, for whoever looks for it in a record. He gets the words.
+pub fn plain(error: &str) -> &str {
+    let is_code = |c: &str| c.contains('_') && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    match error.split_once(": ") {
+        Some((code, words)) if is_code(code) => words,
+        _ => error,
+    }
+}
+
 /// Why a reply is no answer. A provider can refuse without a word.
 fn trouble(m: &ModelReply) -> Option<Cow<'_, str>> {
-    let said = m.error.as_deref().filter(|e| !e.is_empty());
+    let said = m.error.as_deref().filter(|e| !e.is_empty()).map(plain);
     match (m.http_status.filter(|_| m.status == ReplyStatus::Refused), said) {
         (Some(http), Some(e)) => Some(format!("the provider refused the request, HTTP {http}: {e}").into()),
         (Some(http), None) => Some(format!("the provider refused the request, HTTP {http}").into()),
@@ -285,6 +296,7 @@ impl Teller {
                     effort_pinned: t.route.effort_pinned,
                     tier: t.route.tier.as_deref(),
                     payer: payer(t.route.billing),
+                    brief: t.route.brief(),
                 })
             }
             Record::Say { text, by, piped } => {
@@ -319,9 +331,9 @@ impl Teller {
                 self.lost(&mut out);
                 self.over = true;
                 out.push(match why {
-                    Why::Stopped => Event::Stopped { reason: Reason::Owner, why: detail.into() },
-                    Why::Limit => Event::Stopped { reason: Reason::Limit, why: detail.into() },
-                    Why::Failed => Event::Failed { why: detail.into() },
+                    Why::Stopped => Event::Stopped { reason: Reason::Owner, why: plain(detail).into() },
+                    Why::Limit => Event::Stopped { reason: Reason::Limit, why: plain(detail).into() },
+                    Why::Failed => Event::Failed { why: plain(detail).into() },
                 });
             }
         }
@@ -359,7 +371,12 @@ impl Teller {
                 let c: Value =
                     if self.brief { Value::Null } else { serde_json::from_str(&t.content).unwrap_or_default() };
                 let code = c["exit_code"].as_i64();
-                let end = t.error.clone().or(code.map(|c| format!("exit {c}"))).unwrap_or_else(|| "ok".into());
+                let end = t
+                    .error
+                    .as_deref()
+                    .map(|e| plain(e).to_string())
+                    .or(code.map(|c| format!("exit {c}")))
+                    .unwrap_or_else(|| "ok".into());
                 let output = ["output", "content"].iter().find_map(|k| c[*k].as_str()).unwrap_or_default().to_string();
                 // A command says how much was left out, a read only that it stopped.
                 let n = |k: &str| c[k].as_u64();
@@ -376,7 +393,7 @@ impl Teller {
             }
             Outcome::Renewal { error: Some(e), .. } => {
                 self.over = true;
-                out.push(Event::Failed { why: e.into() });
+                out.push(Event::Failed { why: plain(e).into() });
             }
             Outcome::Renewal { error: None, .. } => out.push(Event::Renewed),
         }

@@ -454,7 +454,7 @@ fn a_command_ends_with_skein() {
     let (t, _) = journal::read(&thread_dir).unwrap();
     assert!(t.open_effects().is_empty());
     let last = format!("{:?}", t.records.last().unwrap());
-    assert!(last.contains("cancelled: the operator stopped the command"), "{last}");
+    assert!(last.contains("stopped_by_owner"), "{last}");
     // Killed outright: nobody is left to record it, so its outcome is unknown, but it is gone.
     let (_dir, thread_dir) = stopped_by(libc::SIGKILL, "7654326");
     assert_eq!(journal::read(&thread_dir).unwrap().0.open_effects().len(), 1);

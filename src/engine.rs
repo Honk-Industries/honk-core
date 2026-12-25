@@ -90,13 +90,16 @@ impl CancelBoundary {
     }
 }
 
+fn counted(n: u64, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 fn check_wall_remaining(start: Instant, max_wall: Duration) -> Result<Duration, String> {
     let elapsed = start.elapsed();
     if elapsed >= max_wall {
         return Err(format!(
-            "wall_time_exceeded: elapsed {}ms >= limit {}ms",
-            elapsed.as_millis(),
-            max_wall.as_millis()
+            "wall_time_exceeded: the role allows {} for one turn (max_wall_seconds)",
+            counted(max_wall.as_secs(), "second")
         ));
     }
     Ok(max_wall - elapsed)
@@ -210,13 +213,19 @@ fn call_model(
             let got = reply.response_provider.as_deref();
             if !got.is_some_and(|g| g.eq_ignore_ascii_case(want)) {
                 reply.status = ReplyStatus::Failed;
-                reply.error = Some(format!("provider_escape: expected {want:?}, got {got:?}"));
+                reply.error = Some(format!(
+                    "provider_escape: {} answered, and the route accepts only {want}",
+                    got.unwrap_or("a provider without a name")
+                ));
             }
         }
         let want = cfg.route.expected_response_model.as_ref().unwrap_or(&cfg.route.model);
         if reply.status == ReplyStatus::Completed && reply.response_model.as_ref() != Some(want) {
             reply.status = ReplyStatus::Failed;
-            reply.error = Some(format!("model_mismatch: expected {want:?}, got {:?}", reply.response_model));
+            reply.error = Some(format!(
+                "model_mismatch: {} answered, and the route asks for {want}",
+                reply.response_model.as_deref().unwrap_or("a model without a name")
+            ));
         }
         if tools.is_empty() && !reply.tool_calls.is_empty() && reply.error.is_none() {
             reply.status = ReplyStatus::Failed;
@@ -277,9 +286,9 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> ToolResult {
             content["exit_code"] = json!(code);
             None
         }
-        End::Signalled(signal) => Some(format!("killed_by_signal: {signal}")),
-        End::TimedOut => Some("timed_out: the command was stopped at its time limit".to_string()),
-        End::Cancelled => Some("cancelled: the operator stopped the command".to_string()),
+        End::Signalled(signal) => Some(format!("killed_by_signal: ended by signal {signal}")),
+        End::TimedOut => Some("timed_out: stopped at its time limit".to_string()),
+        End::Cancelled => Some("stopped_by_owner: you stopped it".to_string()),
     };
     if let Some(e) = &error {
         content["error"] = json!(e);
@@ -491,7 +500,8 @@ pub fn execute(
                     }
                     if requests >= max_requests {
                         return Err(limit(format!(
-                            "request_limit_exceeded: reached limits.max_requests={max_requests}"
+                            "request_limit_exceeded: the role allows {} for one turn (max_requests)",
+                            counted(max_requests.into(), "request")
                         )));
                     }
                     let timeout = Duration::from_secs(cfg.route.timeout_seconds)
@@ -534,13 +544,13 @@ pub fn execute(
                         };
                         let result = if tool_calls > limits.max_tool_calls {
                             refuse(format!(
-                                "tool_call_limit_exceeded: this run allows {} tool call(s)",
-                                limits.max_tool_calls
+                                "tool_call_limit_exceeded: not run, the role allows {} for one turn (max_tool_calls)",
+                                counted(limits.max_tool_calls.into(), "command")
                             ))
                         } else if let (Some(view), "exec") = (&view, call.function.name.as_str()) {
                             run_exec(view, &call, wall)
                         } else {
-                            refuse(format!("unsupported_tool_requested: {:?}", call.function.name))
+                            refuse(format!("unsupported_tool_requested: there is no tool {:?}", call.function.name))
                         };
                         if crash_step == CrashStep::AfterToolExecBeforeReceipt {
                             trigger_sigkill();

@@ -268,17 +268,17 @@ impl Voice {
     }
 }
 
-/// The model, who is sent the thread, how hard the model thinks and who pays.
+/// The model, who is sent the thread, how hard the model is told to think and who pays.
 pub fn route(r: &Route) -> String {
     let payer = match r.billing {
         Billing::Subscription => r.plan(),
         Billing::Metered => "paid per request",
         Billing::Local => "local",
     };
-    let effort = r.effort.as_deref().unwrap_or("not set");
     let pinned = if r.effort_pinned { ", pinned" } else { "" };
+    let effort = r.effort.as_ref().map_or(String::new(), |e| format!(" · effort {e}{pinned}"));
     let tier = r.tier.as_ref().map_or(String::new(), |t| format!(" · {t} tier"));
-    format!("{} · {} · effort {effort}{pinned}{tier} · {payer}", r.model, r.provider())
+    format!("{} · {}{effort}{tier} · {payer}", r.model, r.provider())
 }
 
 pub fn header(role: &str, terms: &Terms, name: &str) -> String {

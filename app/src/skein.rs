@@ -118,6 +118,7 @@ fn choices(program: &Path, who: &str, pinned: Option<&str>) -> Result<Vec<Choice
         Some(Choice {
             name: some(&r["name"])?,
             about: some(&r["about"]).or(some(&r["trouble"]))?,
+            brief: some(&r["brief"]).unwrap_or_default(),
             current: r["current"].as_bool()?,
             goes_by: r["goes_by"].as_bool()?,
             levels: r["levels"].as_array()?.iter().map(level).collect::<Option<_>>()?,
