@@ -18,8 +18,8 @@ use std::time::Duration;
 
 /// What can be done here. The other words of `VERBS` come when Skein can do them.
 const KNOWN: &[&str] = &[
-    "ask", "show", "list", "search", "stop", "retry", "model", "effort", "cost", "refs", "copy", "name", "put-away",
-    "rm", "later", "unsend", "goose", "help", "quit",
+    "ask", "show", "list", "search", "stop", "retry", "model", "role", "effort", "cost", "refs", "copy", "name",
+    "fork", "put-away", "rm", "later", "unsend", "goose", "help", "quit",
 ];
 const OTHER_VERSION: &str = "this `skein` is another version than its application";
 
@@ -66,6 +66,10 @@ pub struct Skein {
     fresh: Result<Vec<Choice>, String>,
     chosen: Option<String>,
     pinned: Option<String>,
+    role: Option<String>,
+    roles: Vec<Choice>,
+    /// What a new thread may read and is told, as he was last shown its beginning.
+    may: Option<String>,
     /// Those of the thread for which he is choosing.
     routes: (String, Vec<Choice>),
 }
@@ -78,6 +82,9 @@ const DRAFTS: &str = ".local/state/skein/drafts";
 const NEW: &str = "new";
 const NEW_MODEL: &str = "new.model";
 const NEW_EFFORT: &str = "new.effort";
+const NEW_ROLE: &str = "new.role";
+/// What a thread is in if he says nothing else, as in Skein.
+const ROLE: &str = "look";
 
 fn drafts() -> Result<PathBuf, String> {
     Ok(PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?).join(DRAFTS))
@@ -105,10 +112,15 @@ fn keep(file: &str, text: &str) -> Result<(), String> {
     done.map_err(|e| format!("What you typed could not be kept: {}: {e}", to.display()))
 }
 
-/// `pinned`: for a new thread, the effort he chose for it.
-fn choices(program: &Path, who: &str, pinned: Option<&str>) -> Result<Vec<Choice>, String> {
-    let who = Some(who).filter(|w| !w.is_empty());
-    let args: Vec<&str> = ["model", "-j"].into_iter().chain(pinned.iter().flat_map(|e| ["-e", e])).chain(who).collect();
+/// For a new thread, `role` and `pinned` are the role and the effort he chose for it.
+fn choices(program: &Path, who: &str, role: Option<&str>, pinned: Option<&str>) -> Result<Vec<Choice>, String> {
+    let who = Some(who).filter(|w| !w.is_empty()).into_iter();
+    let args: Vec<&str> = ["model", "-j"]
+        .into_iter()
+        .chain(role.iter().flat_map(|r| ["-r", r]))
+        .chain(pinned.iter().flat_map(|e| ["-e", e]))
+        .chain(who)
+        .collect();
     let all = ask(program, &args)?;
     let v = all.first().unwrap_or(&Value::Null);
     let list = v["routes"].as_array().filter(|_| v["skein_model"] == 1).ok_or(OTHER_VERSION)?;
@@ -125,6 +137,18 @@ fn choices(program: &Path, who: &str, pinned: Option<&str>) -> Result<Vec<Choice
             new_provider: some(&r["new_provider"]),
             trouble: some(&r["trouble"]),
         })
+    };
+    list.iter().map(|r| one(r).ok_or(OTHER_VERSION.to_string())).collect()
+}
+
+fn roles(program: &Path) -> Result<Vec<Choice>, String> {
+    let all = ask(program, &["role", "-j"])?;
+    let v = all.first().unwrap_or(&Value::Null);
+    let list = v["roles"].as_array().filter(|_| v["skein_role"] == 1).ok_or(OTHER_VERSION)?;
+    let some = |v: &Value| v.as_str().map(str::to_string);
+    let one = |r: &Value| {
+        let (trouble, about) = (some(&r["trouble"]), some(&r["about"]));
+        Some(Choice { name: some(&r["name"])?, about: about.or(trouble.clone())?, trouble, ..Choice::default() })
     };
     list.iter().map(|r| one(r).ok_or(OTHER_VERSION.to_string())).collect()
 }
@@ -149,8 +173,21 @@ impl Skein {
             fresh: Ok(Vec::new()),
             chosen: Some(kept(NEW_MODEL)).filter(|m| !m.is_empty()),
             pinned: Some(kept(NEW_EFFORT)).filter(|m| !m.is_empty()),
+            role: Some(kept(NEW_ROLE)).filter(|m| !m.is_empty()),
+            roles: Vec::new(),
+            may: None,
             routes: Default::default(),
         })
+    }
+
+    /// What a new thread can begin with, in the role he chose.
+    fn begins(&self) -> Result<Vec<Choice>, String> {
+        choices(&self.program, "", self.role.as_deref(), self.pinned.as_deref())
+    }
+
+    fn may(&self) -> Option<String> {
+        let role = self.role.as_deref().unwrap_or(ROLE);
+        roles(&self.program).ok()?.into_iter().find(|r| r.name == role).map(|r| r.about)
     }
 
     fn missing(&self) -> Vec<String> {
@@ -515,10 +552,22 @@ impl World for Skein {
         let seen = |s: &Self, who: &str| s.get(who).and_then(|a| a.all.as_ref()).map_or(0, |s| s.seq).to_string();
         let (done, who) = match &act {
             Act::Start { name, text } => {
+                // His files may say something else by now than what he was shown.
+                let (fresh, may) = (self.begins(), self.may());
+                if (&fresh, &may) != (&self.fresh, &self.may) {
+                    (self.fresh, self.may) = (fresh, may);
+                    if let Some(why) = self.lacks() {
+                        return Err(why);
+                    }
+                    return Err(
+                        "Your settings have changed since. What counts now stands below. Enter again sends it.".into(),
+                    );
+                }
                 // By name, so that it is the one he was shown.
                 let shown = self.routes("").into_iter().find(|c| c.goes_by).map(|c| c.name);
                 let effort = self.pinned.iter().flat_map(|e| ["-e", e]);
-                let model = shown.iter().flat_map(|m| ["-m", m]).chain(effort);
+                let role = self.role.iter().flat_map(|r| ["-r", r]);
+                let model = shown.iter().flat_map(|m| ["-m", m]).chain(effort).chain(role);
                 let args = ["ask", "-d", "--typed", "--after", "0", "-n", name].into_iter().chain(model);
                 (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
@@ -539,10 +588,16 @@ impl World for Skein {
                 keep(NEW_MODEL, self.chosen.as_deref().unwrap_or(""))?;
                 return Ok(Did { at: now(), id: String::new(), act });
             }
+            Act::Role { role } => {
+                self.role = (role != ROLE).then(|| role.clone());
+                keep(NEW_ROLE, self.role.as_deref().unwrap_or(""))?;
+                (self.fresh, self.may) = (self.begins(), self.may());
+                return Ok(Did { at: now(), id: String::new(), act });
+            }
             Act::Effort { who, level } if who.is_empty() => {
                 self.pinned = (level != UNPINNED).then(|| level.clone());
                 keep(NEW_EFFORT, self.pinned.as_deref().unwrap_or(""))?;
-                self.fresh = choices(&self.program, "", self.pinned.as_deref());
+                (self.fresh, self.may) = (self.begins(), self.may());
                 return Ok(Did { at: now(), id: String::new(), act });
             }
             Act::Effort { who, level } => (self.tell(&["effort", who, level], "").map(|_| who.clone()), who),
@@ -556,6 +611,7 @@ impl World for Skein {
                 }
                 (done, who)
             }
+            Act::Fork { who, .. } => (self.tell(&["fork", who], ""), who),
             Act::PutAway { who } => {
                 self.tell(&["put-away", who], "")?;
                 if let Some(a) = self.all.iter_mut().find(|a| a.name == *who) {
@@ -604,11 +660,14 @@ impl World for Skein {
             if self.chosen.take().is_some() {
                 let _ = keep(NEW_MODEL, "");
             }
-            if self.pinned.take().is_some() {
-                let _ = keep(NEW_EFFORT, "");
-                self.fresh = choices(&self.program, "", None);
+            let (pinned, role) = (self.pinned.take(), self.role.take());
+            if pinned.is_some() || role.is_some() {
+                let _ = (keep(NEW_EFFORT, ""), keep(NEW_ROLE, ""));
+                (self.fresh, self.may) = (self.begins(), self.may());
             }
             Act::Start { name, text }
+        } else if matches!(act, Act::Fork { .. }) {
+            Act::Fork { who, name }
         } else {
             act
         };
@@ -656,7 +715,7 @@ impl World for Skein {
             }
         }
         (self.all, self.asked_at) = (all, now());
-        self.fresh = choices(&self.program, "", self.pinned.as_deref());
+        (self.fresh, self.may) = (self.begins(), self.may());
         self.unread.clear();
         Ok(())
     }
@@ -716,7 +775,7 @@ impl World for Skein {
     fn refuses(&self, act: &Act) -> Option<String> {
         let who = match act {
             Act::Start { .. } | Act::Stop { .. } | Act::Seen { .. } => return None,
-            Act::PutAway { .. } | Act::Remove { .. } => return None,
+            Act::PutAway { .. } | Act::Remove { .. } | Act::Role { .. } | Act::Fork { .. } => return None,
             Act::Route { who, .. } | Act::Effort { who, .. } | Act::Name { who, .. } => {
                 let busy = self.fact(who).is_some_and(|f| f.state == "working");
                 return busy.then(|| format!("{who} is at work. This can be changed once it is done."));
@@ -752,7 +811,8 @@ impl World for Skein {
             return if self.routes.0 == who { self.routes.1.clone() } else { Vec::new() };
         }
         let mut all = self.fresh.clone().unwrap_or_default();
-        if let Some(chosen) = &self.chosen {
+        // Another role may not have the model he chose.
+        if let Some(chosen) = self.chosen.as_ref().filter(|m| all.iter().any(|c| c.name == **m)) {
             for c in &mut all {
                 c.goes_by = c.name == *chosen;
                 c.current = c.goes_by && c.trouble.is_none();
@@ -775,12 +835,29 @@ impl World for Skein {
     }
 
     fn need_routes(&mut self, who: &str) -> Result<(), String> {
-        let all = choices(&self.program, who, self.pinned.as_deref().filter(|_| who.is_empty()));
         if who.is_empty() {
-            self.fresh = all;
+            (self.fresh, self.may) = (self.begins(), self.may());
             return self.fresh.as_ref().map(|_| ()).map_err(Clone::clone);
         }
-        self.routes = (who.to_string(), all?);
+        self.routes = (who.to_string(), choices(&self.program, who, None, None)?);
+        Ok(())
+    }
+
+    fn roles(&self) -> Vec<Choice> {
+        let mut all = self.roles.clone();
+        for r in &mut all {
+            r.goes_by = r.name == self.role.as_deref().unwrap_or(ROLE);
+            r.current = r.goes_by && r.trouble.is_none();
+        }
+        all
+    }
+
+    fn role(&self) -> Option<String> {
+        self.role.clone()
+    }
+
+    fn need_roles(&mut self) -> Result<(), String> {
+        self.roles = roles(&self.program)?;
         Ok(())
     }
 

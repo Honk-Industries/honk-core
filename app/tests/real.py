@@ -436,7 +436,7 @@ def main():
     json.dump({"skein_list": 1, "threads": [old]}, open(alone + "/desk", "w"))
     open(alone + "/old", "w").write(talk() + stands(old))
     open(alone + "/new", "w").write(talk(*more) + stands(new))
-    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\n[ $1 = model ] && exit 1\nmkdir once 2>/dev/null && {{ sleep 1.5; exec cat old; }}\nexec cat new\n")
+    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\n[ $1 = model -o $1 = role ] && exit 1\nmkdir once 2>/dev/null && {{ sleep 1.5; exec cat old; }}\nexec cat new\n")
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
@@ -449,7 +449,7 @@ def main():
     t.close()
     # The same, but the older reading failed.
     os.rmdir(alone + "/once")
-    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\n[ $1 = model ] && exit 1\nmkdir once 2>/dev/null && {{ sleep 1.5; exit 1; }}\nexec cat new\n")
+    open(alone + "/skein", "w").write(f"#!/bin/sh\ncd {alone}\n[ $1 = list ] && exec cat desk\n[ $1 = model -o $1 = role ] && exit 1\nmkdir once 2>/dev/null && {{ sleep 1.5; exit 1; }}\nexec cat new\n")
     t = Window(h, shell=True)
     t.type(f"{alone}/skein-app")
     t.key("Enter", wait=0.5)
@@ -513,9 +513,9 @@ def beginning(url):
     t.key("Enter")
     t.until("Is extra usage off")
     answer(t, "y")
-    t.until("look with claude: ready")
+    t.until("look, talk with claude: ready")
     after, day = open(file).read(), time.strftime("%Y-%m-%d")
-    ok("his yes puts the day into the file, and nothing else changes", "look with claude: ready" in t.screen() and [l for l in after.split("\n") if l not in before.split("\n")] == [f'  "credits_blocked_on": "{day}",'] and os.path.islink(file) and os.stat(file).st_mode & 0o777 == 0o644 and sorted(os.listdir(conf + "/routes")) == ["claude.json", "luna.json"], (t.screen(), after))
+    ok("his yes puts the day into the file, and nothing else changes", "look, talk with claude: ready" in t.screen() and [l for l in after.split("\n") if l not in before.split("\n")] == [f'  "credits_blocked_on": "{day}",'] and os.path.islink(file) and os.stat(file).st_mode & 0o777 == 0o644 and sorted(os.listdir(conf + "/routes")) == ["claude.json", "luna.json"], (t.screen(), after))
     open(conf + "/chatgpt.json", "w").write("{}")
     t.type(f"clear; {SKEIN} config")
     t.key("Enter")
@@ -574,7 +574,7 @@ def choosing(url):
     drafts = lambda: sorted(os.listdir(h.state + "/drafts")) if os.path.isdir(h.state + "/drafts") else []
 
     t = Window(h, desk=False)
-    ok("before the first word it says where, and who will answer", "a new thread in ~/work · mock · on this computer" in t.flat(), t.screen())
+    ok("before the first word it says where, and who will answer", "mock · on this computer · a new thread in ~/work" in t.flat(), t.screen())
     Model.replies[:] = ["Here."]
     n = Model.asked
     t.type("Where is five?")
@@ -699,18 +699,18 @@ def choosing(url):
     t.type("/model dear")
     ok("a new thread can begin with another one", "Enter begins the next thread with dear." in t.flat(), t.screen())
     t.key("Enter", wait=0.3)
-    ok("which stands there", "acme at" in t.flat().split("a new thread in")[1], t.screen())
+    ok("which stands there", "acme at" in t.flat().split("a new thread in")[0][-200:], t.screen())
     t.key("C-d", wait=0.3)
     t.close()
     t = Window(h, desk=False)
-    ok("also after quitting", "acme at" in t.flat().split("a new thread in")[1], t.screen())
+    ok("also after quitting", "acme at" in t.flat().split("a new thread in")[0][-200:], t.screen())
     Model.replies[:] = ["Dearly."]
     t.type("Is it dear?")
     t.key("Enter", wait=0)
     ok("and answers", t.until("Dearly.") and Model.bodies[-1]["provider"]["only"] == ["acme"], t.screen())
     t.close()
     t = Window(h, desk=False)
-    ok("it was chosen for that one only", "a new thread in ~/work · mock · on this computer" in t.flat(), t.screen())
+    ok("it was chosen for that one only", "mock · on this computer · a new thread in ~/work" in t.flat(), t.screen())
     t.type("/effort hi")
     ok("a route that does not say what its model takes has nothing to pin", "does not say which efforts" in t.flat(), t.screen())
     t.key("Escape")
@@ -791,7 +791,7 @@ def pinning(h, conf, url):
     ok("until the pin comes off", marked("pinned-question") == "* default  not set" and "effort" not in t.flat().split("% Say")[1], t.screen())
     t.close()
     t = Window(h, desk=False)
-    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("a new thread in")[1], t.screen())
+    ok("a new thread is not pinned because the last one was", "pinned" not in t.flat().split("as of")[-1], t.screen())
     t.close()
     open(conf + "roles/look.json", "w").write(old)
 
@@ -852,6 +852,55 @@ def acting(h):
     Model.hold.set()
     t.key("Enter", wait=0)
     ok("and goes on", t.until("Here again."), t.screen())
+
+    # A copy, to go on another way.
+    t.type("/fork")
+    ok("/fork says what stays", "goes on in a copy of five. It stays as it is" in t.flat(), t.screen())
+    t.key("Enter", wait=0)
+    ok("the copy is open", t.until("Say something to five-2"), t.screen())
+    Model.replies[:] = ["The other way."]
+    was = said()
+    t.type("Another way?")
+    t.key("Enter", wait=0)
+    ok("it knows all that was said, and goes on by itself", t.until("The other way.") and said() == was + ["Another way?"] and "Another way?" not in h.run("show", "five")[1], (was, said()))
+    t.type("/show five")
+    t.key("Enter", wait=0.4)
+
+    # A role without files, for one new thread.
+    roles = h.dir + "/.config/skein/roles/"
+    json.dump({"routes": ["mock"], "system_prompt": "Talk."}, open(roles + "talk.json", "w"))
+    before = t
+    t = Window(h, desk=False)
+    t.type("/role")
+    ok("/role shows what each may read", t.until("sees no files · mock · Talk") and "can read this folder" in t.flat() and re.search("look +· chosen", t.screen()), t.screen())
+    t.key("Down", wait=0.3)
+    t.key("Enter", wait=0.4)
+    ok("the one he chose stands where the next thread is described", "mock · on this computer · role talk · a new thread in" in t.flat(), t.screen())
+    # From inside a thread, `/ask` begins a new one, and that is what the bottom row is about then.
+    t.type("/show five")
+    t.key("Enter", wait=0.4)
+    t.type("/ask How are you?")
+    ok("so it does wherever he begins one", "role talk · a new thread in" in t.flat(), t.screen())
+    # Meanwhile the file says something else.
+    json.dump({"routes": ["mock"], "system_prompt": "Talk.", "view": {"read": ["."]}}, open(roles + "talk.json", "w"))
+    n = Model.asked
+    t.key("Enter", wait=0.4)
+    ok("what he was not shown does not begin", "settings have changed" in t.flat() and "How are you?" in t.screen() and Model.asked == n, t.screen())
+    json.dump({"routes": ["mock"], "system_prompt": "Talk."}, open(roles + "talk.json", "w"))
+    t.key("Enter", wait=0.4)
+    ok("nor does it the other way round", Model.asked == n, t.screen())
+    t.key("C-u")
+    Model.replies[:] = ["Just talk."]
+    t.type("/ask How are you?")
+    t.key("Enter", wait=0)
+    ok("the thread is in that role", t.until("Just talk.") and "role talk · sees no files" in t.flat(), t.screen())
+    ok("and its model gets no tool", "tools" not in Model.bodies[-1] and Model.bodies[-1]["messages"][0]["content"] == "Talk.", Model.bodies[-1])
+    t.close()
+    t = Window(h, desk=False)
+    ok("the one after it is as always", t.until("a new thread in") and "role talk" not in t.flat(), t.screen())
+    t.close()
+    os.remove(roles + "talk.json")
+    t = before
 
     # What waits when he stops it.
     Model.hold.clear()

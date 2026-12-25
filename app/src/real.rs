@@ -225,7 +225,9 @@ impl Story {
         let route = text(v, "brief")?.to_string();
         // Usually it reads the folder it is about, and then that goes without saying.
         let sees = if reads == [folder.clone()] { String::new() } else { format!(" · {sees}") };
-        let reach = format!("{folder} · {}{sees}", self.role);
+        // Of one that sees no files, the folder says nothing.
+        let at = if reads.is_empty() { String::new() } else { format!("{folder} · ") };
+        let reach = format!("{at}{}{sees}", self.role);
         let moved = folder != self.folder;
         (self.folder, self.reach) = (folder, reach.clone());
         self.answers = Some((model.into(), text(v, "base_url")?.into()));

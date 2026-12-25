@@ -142,7 +142,8 @@ fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
     if file.exists() {
         return Ok(());
     }
-    Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", short(&file))).hint("skein config"))
+    let hint = if config.join("roles/look.json").exists() { "skein role" } else { "skein config" };
+    Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", short(&file))).hint(hint))
 }
 
 /// Changes nothing, except that a new thread gets its folder and that a record which a crash cut
@@ -850,10 +851,13 @@ fn levels(takes: Vec<String>, own: Option<String>, pinned: Option<&str>, recorde
 }
 
 /// The routes a thread may use, each with the effort it would have. Without a thread, those of a
-/// new one. `effort`: as if he had pinned this.
-fn choices(thread: Option<&Place>, effort: Option<&str>) -> Result<Vec<Value>, Fail> {
+/// new one in that role. `effort`: as if he had pinned this.
+fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> Result<Vec<Value>, Fail> {
     let config = home()?.join(".config/skein");
-    let role = thread.map_or("look", |p| p.role.as_str());
+    if thread.is_some() && role.is_some() {
+        return Err("a thread keeps its role; -r goes without a thread".into());
+    }
+    let role = thread.map(|p| p.role.as_str()).or(role).unwrap_or("look");
     let t = thread.map(|p| journal::read(&p.dir)).transpose()?.map(|(t, _)| t);
     let terms = t.as_ref().and_then(Thread::terms);
     let effort = effort.or(terms.and_then(Terms::pinned)).filter(|e| *e != UNPINNED);
@@ -914,7 +918,7 @@ pub fn effort(g: &Given) -> Result<i32, Fail> {
     if let (Some(place), Some(level)) = (&place, g.operands.get(1)) {
         return settle(place, None, Some(level.clone()));
     }
-    let all = choices(place.as_ref(), None)?;
+    let all = choices(place.as_ref(), g.value("-r"), None)?;
     let r = all.iter().find(|r| r["goes_by"] == true).ok_or("this thread goes by a route its role does not name")?;
     let rows = r["levels"].as_array().map_or(&[][..], Vec::as_slice);
     for l in rows {
@@ -934,7 +938,7 @@ pub fn effort(g: &Given) -> Result<i32, Fail> {
 pub fn model(g: &Given) -> Result<i32, Fail> {
     let place = g.operands.first().map(|name| desk::find(name)).transpose()?;
     let (Some(place), Some(route)) = (&place, g.operands.get(1)) else {
-        let all = choices(place.as_ref(), g.value("-e"))?;
+        let all = choices(place.as_ref(), g.value("-r"), g.value("-e"))?;
         if g.has("-j") {
             say(&format!("{}\n", json!({"skein_model": 1, "routes": all})))?;
             return Ok(0);

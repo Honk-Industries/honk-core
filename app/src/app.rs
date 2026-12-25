@@ -208,7 +208,9 @@ impl Do {
                     | Act::Stop { .. }
                     | Act::PutAway { .. }
                     | Act::Remove { .. }
+                    | Act::Fork { .. }
                     | Act::Route { .. }
+                    | Act::Role { .. }
                     | Act::Effort { .. }
             )
         )
@@ -354,6 +356,7 @@ impl App {
                     // One letter is enough to mean `/model` or `/effort`.
                     let chooses = |line: &str| line.starts_with("/m") || line.starts_with("/e");
                     let choosing = chooses(self.line());
+                    let naming = self.line().starts_with("/ro");
                     let leaves = self.key(k)?;
                     self.keep_drafts();
                     if leaves {
@@ -361,6 +364,9 @@ impl App {
                     }
                     if self.line().starts_with("/search ") {
                         self.world.need_all();
+                    }
+                    if !naming && self.line().starts_with("/ro") {
+                        self.note = self.world.need_roles().err();
                     }
                     if !choosing && chooses(self.line()) {
                         let who = self.model_of().map_or(String::new(), |a| a.who.clone());
@@ -838,7 +844,7 @@ impl App {
     fn useful(&self) -> Vec<&'static str> {
         let Some(from) = self.stack.iter().rev().nth(1).map(|s| &s.place) else { return Vec::new() };
         match from {
-            Place::Start => vec!["Enter", "← →", "Ctrl-F", "list", "model", "effort"],
+            Place::Start => vec!["Enter", "← →", "Ctrl-F", "list", "model", "role", "effort"],
             Place::Desk => vec!["Enter", "← →", "↑ ↓", "Ctrl-F", "Ctrl-L", "put-away"],
             Place::Talk(w) | Place::Worker(w) => {
                 let Some(a) = self.m.get(w) else { return Vec::new() };
@@ -846,7 +852,7 @@ impl App {
                     return vec!["Enter", "Tab", "← →", "Ctrl-O", "Ctrl-C", "stop", "later", "unsend"];
                 }
                 let mut out =
-                    vec!["Enter", "← →", "Ctrl-T", "Ctrl-O", "show", "model", "effort", "refs", "copy", "name"];
+                    vec!["Enter", "← →", "Ctrl-T", "Ctrl-O", "show", "model", "effort", "refs", "copy", "name", "fork"];
                 out.push(if a.state == State::Finished { "put-away" } else { "retry" });
                 out
             }
@@ -1329,6 +1335,17 @@ impl App {
                     None => no("This role allows no model by that name."),
                 }
             }
+            "role" => match self.roles(args).get(self.pick) {
+                Some(r) if r.current => {
+                    (Do::Nothing, format!("The next new thread is in role {} already · ↑ ↓ choose", r.name))
+                }
+                Some(Choice { name: r, trouble: Some(why), .. }) => (Do::Nothing, format!("{r} cannot be used: {why}")),
+                Some(r) => {
+                    let hint = format!("Enter begins the next new thread in role {}. A thread keeps its role", r.name);
+                    (Do::Act(Act::Role { role: r.name.clone() }), hint)
+                }
+                None => no("There is no role by that name."),
+            },
             "effort" => {
                 let who = self.model_of().map_or("", |a| &a.who).to_string();
                 let Some(route) = self.routes("").into_iter().find(|r| r.goes_by) else {
@@ -1414,6 +1431,16 @@ impl App {
                 }
                 None => no("Open the thread first."),
             },
+            "fork" => {
+                let a = which!();
+                if a.is_worker() || a.busy() {
+                    return (Do::Nothing, format!("{} is still at work.", a.name));
+                }
+                (
+                    Do::Act(Act::Fork { who: a.who.clone(), name: String::new() }),
+                    format!("Enter goes on in a copy of {}. It stays as it is", a.name),
+                )
+            }
             "put-away" => {
                 let a = which!();
                 if a.is_worker() || self.m.is_busy(&a.who) || !self.m.asks_of(&a.who).is_empty() {
@@ -1630,8 +1657,8 @@ impl App {
     }
 
     fn up(&mut self, by: isize) {
-        if let Some(part) = self.line().strip_prefix("/model") {
-            let n = self.routes(part).len();
+        if let Some(all) = self.choosing(self.line()) {
+            let n = all.len();
             self.pick = self.pick.saturating_add_signed(by).min(n.saturating_sub(1));
             return;
         }
@@ -1878,7 +1905,7 @@ impl App {
                 let act_kind = matches!(act, Act::Answer { pick: Some(_), .. }).then_some(true);
                 let Some(did) = self.act(act) else { return Ok(false) };
                 done(self);
-                let open = if let Act::Start { name, .. } = did { Some(name) } else { None };
+                let open = if let Act::Start { name, .. } | Act::Fork { name, .. } = did { Some(name) } else { None };
                 if matches!(act_kind, Some(true)) && !stale {
                     let left = self.m.asks().len();
                     self.note = (left == 0).then(|| "That was the last one. Nothing needs you now.".to_string());
@@ -1945,6 +1972,20 @@ impl App {
         self.m.get(self.place().who()?.split('/').next()?)
     }
 
+    /// The models or the roles that what he types could mean.
+    fn choosing(&self, line: &str) -> Option<Vec<Choice>> {
+        match line.strip_prefix("/model") {
+            Some(part) => Some(self.routes(part)),
+            None => line.strip_prefix("/role").map(|part| self.roles(part)),
+        }
+    }
+
+    fn roles(&self, part: &str) -> Vec<Choice> {
+        let mut all = self.world.roles();
+        all.retain(|r| r.name.starts_with(part.trim()));
+        all
+    }
+
     fn routes(&self, part: &str) -> Vec<Choice> {
         let a = self.model_of();
         let mut all = self.world.routes(a.map_or("", |a| &a.who));
@@ -2000,10 +2041,11 @@ impl App {
             }
             return out;
         }
-        if let Some(part) = line.strip_prefix("/model") {
+        if let Some(choices) = self.choosing(line) {
             let mut all: Vec<Vec<Row>> = Vec::new();
-            for (i, r) in self.routes(part).into_iter().enumerate() {
-                let now = if r.current { "  · answers now" } else { "" };
+            let words = if line.starts_with("/role") { "  · chosen" } else { "  · answers now" };
+            for (i, r) in choices.into_iter().enumerate() {
+                let now = if r.current { words } else { "" };
                 let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.name.clone()), (S::Dim, now.to_string())];
                 let mut rows = vec![if i == self.pick { selected(row, false) } else { row }];
                 // Whole, however narrow it is: who is sent the thread and who pays decide.
@@ -2156,11 +2198,12 @@ impl App {
         if self.term.h < 8 {
             return Vec::new();
         }
-        if let Some(a) = self.model_of() {
+        let starts = matches!(self.intent(false).0, Do::Act(Act::Start { .. }));
+        if let Some(a) = self.model_of().filter(|_| !starts) {
             return view::standing(&self.m, a, w, rows, self.winds());
         }
         // One that was deleted elsewhere.
-        if self.place().who().is_some() {
+        if self.place().who().is_some() && !starts {
             return Vec::new();
         }
         if self.world.lacks().is_some() {
@@ -2169,10 +2212,12 @@ impl App {
                 cut("cannot ask yet: /model chooses another, skein config in the shell sets one up", w),
             )]];
         }
-        let new = self.routes("").into_iter().find(|r| r.goes_by);
+        let new = self.world.routes("").into_iter().find(|r| r.goes_by);
         let begins = |r: Choice| {
             let folder = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
-            wrap_row(&vec![(S::Dim, format!("a new thread{folder} · {}", r.brief))], w)
+            let role = self.world.role().map_or(String::new(), |r| format!(" · role {r}"));
+            // Who answers and who pays comes first, for a window that cuts the rest.
+            wrap_row(&vec![(S::Dim, format!("{}{role} · a new thread{folder}", r.brief))], w)
         };
         let mut out = new.map_or(Vec::new(), begins);
         out.truncate(rows);
@@ -2322,6 +2367,7 @@ impl App {
         let mut live = view::welcome(
             &self.m,
             self.world.lacks().as_deref(),
+            self.world.role().as_deref(),
             if room { w.min(PROSE) - goose::WIDE - 3 } else { w },
         );
         if let Some(mut dogs) = company {

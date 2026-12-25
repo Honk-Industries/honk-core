@@ -1304,8 +1304,8 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let o = home.skein(&["config"]);
     let said = text(&o.stdout);
     assert_eq!(o.status.code(), Some(1), "nothing can be used yet: {said}");
-    assert!(said.contains("look with claude: cannot be used") && said.contains("extra usage is off"), "{said}");
-    assert!(said.contains("look with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
+    assert!(said.contains("look, talk with claude: cannot be used") && said.contains("extra usage is off"), "{said}");
+    assert!(said.contains("look, talk with luna: cannot be used: sign in with: skein login chatgpt"), "{said}");
     // Without a terminal nobody is asked, and a yes from a pipe is not his.
     let mut config = Command::new(env!("CARGO_BIN_EXE_skein"));
     config.arg("config").env("HOME", &home.0).stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -1327,11 +1327,12 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     }
     let o = home.skein(&["config"]);
     let said = text(&o.stdout);
-    assert!(o.status.success() && said.contains("look with claude: ready") && !said.contains("new:"), "{said}");
+    assert!(o.status.success() && said.contains("look, talk with claude: ready") && !said.contains("new:"), "{said}");
     assert_eq!(fs::read_to_string(&file).unwrap(), route.to_string());
 
     // Whoever has settings gets the new route, and is told which line is his to write.
     fs::remove_file(&file).unwrap();
+    fs::remove_file(home.config().join("roles/talk.json")).unwrap();
     home.write("routes/mine.json", &json!({"base_url": "http://127.0.0.1:9/v1", "model": "m", "billing": "local"}));
     home.write("roles/look.json", &json!({"routes": ["mine"]}));
     let said = text(&home.skein(&["config"]).stdout);
@@ -1342,7 +1343,7 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     fs::create_dir_all(home.config().join("routes")).unwrap();
     home.write("routes/opus.json", &route);
     let said = text(&home.skein(&["config"]).stdout);
-    assert!(said.contains("look with opus: ready") && !said.contains("claude.json"), "{said}");
+    assert!(said.contains("look, talk with opus: ready") && !said.contains("claude.json"), "{said}");
     let o = home.skein(&["login", "gemini"]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
 
@@ -1356,4 +1357,27 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     let file = home.config().join("openrouter.key");
     assert!(said.contains("credential_file") && !said.contains("planted"), "{said}");
     assert_eq!(skein::credential::read_key(file.to_str().unwrap()).unwrap(), "sk-or-planted");
+}
+
+#[test]
+fn a_role_without_files_gets_no_tool_and_is_chosen_by_name() {
+    let (url, seen) = serve(vec![says("ok")]);
+    let home = Home::new(&url);
+    let run = |args: &[&str]| {
+        let o = home.skein(args);
+        (o.status.code().unwrap(), text(&o.stdout), text(&o.stderr))
+    };
+    home.write("roles/look.json", &json!({"routes": ["mock"], "system_prompt": "Look.", "view": {"read": ["."]}}));
+    home.write("roles/talk.json", &json!({"routes": ["other", "mock"], "system_prompt": "Talk."}));
+    home.write("roles/torn.json", &json!({"routes": ["mock"], "tools": {}}));
+    let all = run(&["role"]).1;
+    assert!(all.starts_with("look  can read this folder · mock · Look.\ntalk  sees no files · other, mock · Talk.\ntorn  cannot be used: "), "{all}");
+    // The routes are those of the role.
+    assert!(run(&["model"]).1.starts_with("* mock"));
+    assert!(run(&["model", "-r", "talk"]).1.starts_with("  other  cannot be used: "));
+    let (code, _, err) = run(&["ask", "-r", "talk", "-m", "mock", "-n", "x", "hi"]);
+    assert!(code == 0 && err.contains("talk · ") && err.contains("sees no files"), "{err}");
+    let sent = seen.lock().unwrap().last().unwrap().clone();
+    assert!(sent.get("tools").is_none() && sent["messages"][0]["content"] == "Talk.", "{sent}");
+    assert!(run(&["model", "-r", "look", "x"]).2.contains("a thread keeps its role"));
 }

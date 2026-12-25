@@ -21,6 +21,7 @@
 .Cm cost
 .Nm
 .Cm effort
+.Op Fl r Ar role
 .Op Ar thread Op Ar effort
 .Nm
 .Cm fork
@@ -35,6 +36,7 @@
 .Cm model
 .Op Fl j
 .Op Fl e Ar effort
+.Op Fl r Ar role
 .Op Ar thread Op Ar route
 .Nm
 .Cm name
@@ -42,6 +44,9 @@
 .Nm
 .Cm put-away
 .Ar thread
+.Nm
+.Cm role
+.Op Fl j
 .Nm
 .Cm reply
 .Op Fl d
@@ -183,6 +188,10 @@ A record cut short by a crash is removed.
 Finish a thread that failed or was stopped.
 The last request is sent again if it has no answer.
 A record cut short by a crash is removed.
+.It Cm role
+List the roles: what each may read, the routes that may see it, and what its
+model is told.
+A thread keeps the role it began in.
 .It Cm rm
 Delete a thread for good, with its draft.
 Its name has to be written out.
@@ -256,8 +265,9 @@ Name the thread.
 The default is made of words of the question, and of a number if that name is
 taken.
 .It Fl r Ar role
-Use
-.Ar role .
+Begin the thread in
+.Ar role ,
+or print what a new one in it could use.
 The default is
 .Sq look .
 .It Fl V

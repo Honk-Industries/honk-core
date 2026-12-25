@@ -802,7 +802,7 @@ def reading():
     bad = [f"{f}:{n}" for f, n in cited if int(n) > len(open(os.path.join(FILES, f)).readlines())]
     ok(f"the long conversation cites {len(set(cited))} places, all there", not bad, bad)
     t = T(100, 34, "")
-    ok("it opens with a greeting and an empty line, not a full screen", "Good" in t.screen() or "Up late" in t.screen() and "% What shall we do?" in t.screen(), t.screen())
+    ok("it opens with a greeting and an empty line, not a full screen", ("Good " in t.screen() or "Hello. " in t.screen()) and "% What shall we do?" in t.screen(), t.screen())
     t.key("Right")
     ok("→ goes on with the last conversation", "not sure about?" in t.screen(), t.screen())
     t.key("Right")

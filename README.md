@@ -99,11 +99,13 @@ A **role** says what the model is told, what it may read and which routes may se
 ```json
 {
   "routes": ["claude", "luna"],
-  "system_prompt": "Answer from the files, and name the file and line for each claim.",
+  "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
   "view": {"read": ["."]},
   "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}
 }
 ```
+
+Without a `view` it sees no files. Such a role is `talk`, for what has nothing to do with a folder: `{"routes": ["claude", "luna"], "system_prompt": "Be brief."}`. `skein config` writes both where there are no roles yet. `/role` chooses one for the next thread, and in the shell it is `skein ask -r talk`.
 
 Then, in the folder you want to ask about:
 

@@ -188,9 +188,11 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     if first {
         let routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
         let role = json!({"routes": routes, "view": {"read": ["."]},
-            "system_prompt": "Answer from the files, and name the file and line for each claim.",
+            "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
             "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}});
         write_new(&config, "roles/look.json", &role)?;
+        let role = json!({"routes": role["routes"], "system_prompt": "Be brief. Say so when you are not sure."});
+        write_new(&config, "roles/talk.json", &role)?;
     }
 
     if is_for_a_person() {
@@ -201,7 +203,8 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         }
         say("\n")?;
     }
-    let mut named = Vec::new();
+    // The routes with what is to be said of each, and the roles for which it is so.
+    let mut found: Vec<(String, String, Vec<String>)> = Vec::new();
     let mut usable = false;
     for role in names(&roles) {
         let its = match role::routes(&config, &role) {
@@ -218,11 +221,16 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
             // Whoever has not signed in is told that first.
             let trouble = trouble.map(|e| if signed_in(&read_route(&routes, &route)) { e } else { SIGN_IN.into() });
             let state = trouble.map_or("ready".to_string(), |e| format!("cannot be used: {}", one_line(&e)));
-            say(&format!("{role} with {route}: {state}\n"))?;
-            named.push(route);
+            match found.iter_mut().find(|f| (&f.0, &f.1) == (&route, &state)) {
+                Some(f) => f.2.push(role.clone()),
+                None => found.push((route, state, vec![role.clone()])),
+            }
         }
     }
-    for route in names(&routes).iter().filter(|r| !named.contains(r)) {
+    for (route, state, roles) in &found {
+        say(&format!("{} with {route}: {state}\n", roles.join(", ")))?;
+    }
+    for route in names(&routes).iter().filter(|r| !found.iter().any(|f| f.0 == **r)) {
         say(&format!("{route}: no role names it; add it to \"routes\" in {}\n", short(&roles.join("look.json"))))?;
     }
     Ok(if usable { 0 } else { 1 })
@@ -287,6 +295,27 @@ pub fn login(g: &Given) -> Result<i32, Fail> {
     // What is still missing comes next, while he is at it.
     if is_for_a_person() {
         config(g)?;
+    }
+    Ok(0)
+}
+
+/// The roles there are.
+pub fn roles(g: &Given) -> Result<i32, Fail> {
+    let config = home()?.join(".config/skein");
+    let all: Vec<_> =
+        names(&config.join("roles")).into_iter().map(|name| (role::about(&config, &name), name)).collect();
+    if g.has("-j") {
+        let one = |(about, name): &(Result<String, String>, String)| {
+            json!({"name": name, "about": about.as_ref().ok().map(|a| one_line(a)),
+                "trouble": about.as_ref().err().map(|e| one_line(e))})
+        };
+        let rows: Vec<Value> = all.iter().map(one).collect();
+        return say(&format!("{}\n", json!({"skein_role": 1, "roles": rows}))).map(|()| 0).map_err(Fail::from);
+    }
+    let wide = all.iter().map(|(_, name)| name.len()).max().unwrap_or(0);
+    for (about, name) in &all {
+        let what = about.as_ref().map_or_else(|e| format!("cannot be used: {e}"), String::clone);
+        say(&format!("{name:wide$}  {}\n", one_line(&what)))?;
     }
     Ok(0)
 }

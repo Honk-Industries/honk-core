@@ -111,6 +111,8 @@ It only observes, or can't see:
 - To stop work is to send that process a SIGTERM. Followers sleep in a kqueue until something changes.
 - A thread keeps the folder, prompt and route it began with until the owner says otherwise. A route is chosen whole: model, provider, tier and who pays. The choice goes on record at once, so the shell and the application share it.
 - An effort can be pinned to a thread. The pin outlasts messages, other models and changed files until he takes it off, and it is always shown as one. A tier has a price of its own, so it belongs to the route.
+- A role is chosen for a new thread, and the thread keeps it, because what was read under one may not be seen under another. A role without a view gets no tool.
+- A project's `AGENTS.md` is a file like any other. The prompt of `look` asks the model to read it first, so that it is seen on the screen and speaks with no authority of Skein's.
 - Ordinary errors, refusals and timeouts of commands go back to the model as results. They don't end the thread.
 - The whole conversation is sent each time. Nothing is summarized or dropped, and OpenRouter is told not to either. Only Claude's reasoning from before a change of prompt or tools stays out, because Claude refuses it.
 

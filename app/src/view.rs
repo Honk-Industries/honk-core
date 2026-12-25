@@ -878,6 +878,10 @@ fn piles<'a>(m: &'a Model, unfolded: &[String]) -> Vec<Pile<'a>> {
     if out.len() > 1 {
         for x in out.iter_mut().filter(|x| !x.here && !unfolded.iter().any(|f| f == x.folder.unwrap_or(""))) {
             let (n, mut i) = (x.shown.len(), 0);
+            // One alone is shown, for the row that would say so.
+            if n == FEW + 1 {
+                continue;
+            }
             x.shown.retain(|a| {
                 i += 1;
                 i + FEW > n || m.is_busy(&a.who) || !m.asks_of(&a.who).is_empty()
@@ -2218,8 +2222,8 @@ pub fn last_talk_of(m: &Model, fits: impl Fn(&Agent) -> bool) -> Option<&Agent> 
     m.assignments().filter(|a| !a.away && m.workers(&a.who).is_empty() && fits(a)).max_by_key(|a| said(a))
 }
 
-/// `lacks`: why nothing could be asked yet.
-pub fn welcome(m: &Model, lacks: Option<&str>, w: usize) -> Vec<Row> {
+/// `lacks`: why nothing could be asked yet. `role`: the one he chose, which may read something else.
+pub fn welcome(m: &Model, lacks: Option<&str>, role: Option<&str>, w: usize) -> Vec<Row> {
     let w = w.min(PROSE);
     let mut out: Vec<Row> = glance(m).iter().flat_map(|r| wrap_row(r, w)).collect();
     if let Some(why) = lacks {
@@ -2237,7 +2241,9 @@ pub fn welcome(m: &Model, lacks: Option<&str>, w: usize) -> Vec<Row> {
         out.extend(prose(&format!("{why}."), S::Plain, 0, w));
     } else if m.agents.is_empty() {
         out.truncate(1);
-        out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
+        if role.is_none() {
+            out.push(vec![p(S::Dim, "Ask something about this folder. It is read, and never changed.")]);
+        }
     }
     if let Some(a) = last_talk_here(m) {
         out.push(Row::new());

@@ -196,6 +196,10 @@ pub enum Act {
         who: String,
         route: String,
     },
+    /// What the next new thread is: what it may read and is told.
+    Role {
+        role: String,
+    },
     /// Pin the thread to an effort, or take the pin off with `default`.
     Effort {
         who: String,
@@ -217,6 +221,11 @@ pub enum Act {
         who: String,
     },
     Name {
+        who: String,
+        name: String,
+    },
+    /// Go on in a copy. Its name is known once it is there.
+    Fork {
         who: String,
         name: String,
     },
@@ -352,6 +361,17 @@ pub trait World {
     /// The models he can choose from, for a thread or, without a name, for a new one.
     fn routes(&self, _who: &str) -> Vec<Choice> {
         Vec::new()
+    }
+    /// The roles a new thread can have. The one he chose goes by.
+    fn roles(&self) -> Vec<Choice> {
+        Vec::new()
+    }
+    /// The one he chose for the next, if it is not the usual one.
+    fn role(&self) -> Option<String> {
+        None
+    }
+    fn need_roles(&mut self) -> Result<(), String> {
+        Ok(())
     }
     /// Why no new thread could begin.
     fn lacks(&self) -> Option<String> {

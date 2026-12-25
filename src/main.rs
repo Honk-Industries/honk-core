@@ -42,8 +42,8 @@ const COMMANDS: &[Command] = &[
     Command { name: "cost", usage: "", options: &[], takes: &[], spare: 0, run: cost::cost },
     Command {
         name: "effort",
-        usage: "[thread [effort]]",
-        options: &[],
+        usage: "[-r role] [thread [effort]]",
+        options: &["-r:"],
         takes: &["a thread", "an effort"],
         spare: 2,
         run: ask::effort,
@@ -60,8 +60,8 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "model",
-        usage: "[-j] [-e effort] [thread [route]]",
-        options: &["-e:", "-j"],
+        usage: "[-j] [-e effort] [-r role] [thread [route]]",
+        options: &["-e:", "-j", "-r:"],
         takes: &["a thread", "a route"],
         spare: 2,
         run: ask::model,
@@ -91,6 +91,7 @@ const COMMANDS: &[Command] = &[
         spare: 0,
         run: ask::retry,
     },
+    Command { name: "role", usage: "[-j]", options: &["-j"], takes: &[], spare: 0, run: setup::roles },
     Command { name: "rm", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::rm },
     Command { name: "search", usage: "string", options: &[], takes: &["a string"], spare: 0, run: desk::search },
     Command {

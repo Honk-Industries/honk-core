@@ -69,6 +69,17 @@ pub fn routes(folder: &Path, role: &str) -> Result<Vec<String>, String> {
     load::<RoleFile>(folder, "role", role).map(|r| r.routes)
 }
 
+/// What a role is, in a line: what its commands may read, where that may be sent, what the model is
+/// told.
+pub fn about(folder: &Path, role: &str) -> Result<String, String> {
+    let r: RoleFile = load(folder, "role", role)?;
+    let folders = r.view.map_or(Vec::new(), |v| v.read);
+    let folders: Vec<&str> = folders.iter().map(|f| if f == "." { "this folder" } else { f }).collect();
+    let sees = if folders.is_empty() { "sees no files".into() } else { format!("can read {}", folders.join(", ")) };
+    let told = r.system_prompt.map_or(String::new(), |p| format!(" · {p}"));
+    Ok(format!("{sees} · {}{told}", r.routes.join(", ")))
+}
+
 /// How much the model of a route takes in, if its file says so.
 pub fn context_limit(folder: &Path, route: &str) -> Option<u64> {
     load::<RouteConfig>(folder, "route", route).ok()?.context_tokens
