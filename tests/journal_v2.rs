@@ -3,13 +3,14 @@
 
 use serde_json::{json, Value};
 use skein::config::SkeinConfig;
-use skein::durability::{sha256_hex, snapshot_dir_tree};
+use skein::durability::sha256_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, RunOutcome};
 use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Effect, Journal, Next, Outcome, Record};
 use skein::money::BillingOutcome;
 use skein::v1;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -202,22 +203,15 @@ fn cut_after_any_record_the_thread_goes_on() {
     for (n, end) in offsets.iter().enumerate().skip(1) {
         let cut = thread_from(&dir.0.join("cut"), &log[..*end], &thread.join("blobs"));
         let before = seen.lock().unwrap().len();
-        // Without a message it either continues, or stops and says why, having sent nothing.
+        // Without a message it goes on, or says that there is nothing to do, having sent nothing.
         let (t, _) = journal::read(&cut).unwrap();
         let unanswered = matches!(t.records.last(), Some(Record::Intent { effect: Effect::Model(_), .. }));
         assert_eq!(t.last_call_unanswered(), unanswered, "cut after record {n}");
-        let stops = unanswered || t.next() == Next::Wait;
+        let stops = t.next() == Next::Wait;
         fs::write(cut.join("writer.lock"), "").unwrap();
-        let resumed = go(&cfg, "resume", Go::Continue, &cut);
+        let resumed = go(&cfg, "resume", Go::Resend, &cut);
         assert_eq!(resumed.is_err(), stops, "cut after record {n}: {resumed:?}");
-        if stops {
-            assert_eq!(seen.lock().unwrap().len(), before, "stopping sends nothing");
-        }
-        if unanswered {
-            assert!(resumed.unwrap_err().contains("only on request"));
-            go(&cfg, "resend", Go::Resend, &cut).unwrap();
-            assert!(seen.lock().unwrap().len() > before);
-        }
+        assert_eq!(seen.lock().unwrap().len() == before, stops, "cut after record {n}");
         // With a message: always.
         run(&cfg, "next", "go on", &cut).unwrap_or_else(|e| panic!("cut after {n}: {e}"));
         assert!(fs::read(cut.join("journal.hlog")).unwrap().starts_with(&log[..*end]));
@@ -311,7 +305,6 @@ fn a_useless_reply_keeps_its_cost_and_the_thread_goes_on() {
         assert_eq!(m.status, ReplyStatus::Failed);
         assert_eq!(m.raw, reply, "the reply is kept as received");
         assert_eq!(matches!(m.billing, BillingOutcome::Settled { .. }), known, "{:?}", m.billing);
-        assert!(go(&cfg, "c", Go::Continue, &thread).unwrap_err().contains("only on request"));
         assert_eq!(run(&cfg, "b", "again", &thread).unwrap(), "fine now");
     }
 }
@@ -356,10 +349,10 @@ fn ctrl_c_twice_ends_a_stuck_call_and_the_thread_goes_on() {
 fn one_writer_and_reading_changes_nothing() {
     let dir = Dir::new();
     let (thread, cfg, _) = recorded(&dir);
-    let before = snapshot_dir_tree(&thread).unwrap();
+    let before = tree(&thread);
     journal::read(&thread).unwrap();
     journal::export(&thread).unwrap();
-    assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
+    assert_eq!(before, tree(&thread));
     let _writer = Journal::open(&thread).unwrap();
     assert!(run(&cfg, "x", "hi", &thread).unwrap_err().contains("writer_locked"));
 }
@@ -391,7 +384,7 @@ fn old_threads_are_read_only() {
     for b in fs::read_dir(old.join("thread/blobs")).unwrap().flatten() {
         fs::copy(b.path(), thread.join("blobs").join(b.file_name())).unwrap();
     }
-    let before = snapshot_dir_tree(&thread).unwrap();
+    let before = tree(&thread);
 
     let out = journal::export(&thread).unwrap();
     assert_eq!((out["format"].as_u64(), out["tail"].as_str()), (Some(1), Some("clean")));
@@ -417,7 +410,7 @@ fn old_threads_are_read_only() {
         text.status.code() == Some(2) && String::from_utf8_lossy(&text.stderr).contains("try: skein show -j /"),
         "{text:?}"
     );
-    assert_eq!(before, snapshot_dir_tree(&thread).unwrap());
+    assert_eq!(before, tree(&thread));
 
     // A torn old thread still gives up everything before the damage.
     let raw = fs::read(thread.join("thread.hlog")).unwrap();
@@ -461,4 +454,10 @@ fn repair_refuses_when_an_earlier_record_is_unusable() {
     fs::write(dir.0.join("journal.hlog"), &bytes).unwrap();
     assert!(journal::recover(&dir.0).is_err());
     assert_eq!(fs::read_to_string(dir.0.join("journal.hlog")).unwrap(), bytes);
+}
+
+/// Every file below a folder, and what is in it.
+fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let all = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    all.flat_map(|p| if p.is_dir() { tree(&p) } else { BTreeMap::from([(p.clone(), fs::read(p).unwrap())]) }).collect()
 }

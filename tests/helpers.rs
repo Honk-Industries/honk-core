@@ -22,7 +22,8 @@ type Seen = Arc<Mutex<Vec<Value>>>;
 /// A lead that hears `SEND {..}` sends those helpers, and then says what came back. A helper does
 /// what its task says: `RUN command`, `MEET n` (answers once so many ask at the same time), `HANG`,
 /// `FAIL`, `LONG`, `FULL`, `DIG` (reads on until it is told to come to an end), `DEAF` (reads on for as
-/// long as it is let), `MAD` (reads on even then), `LEAK` (writes down the command it may not run), or
+/// long as it is let), `MAD` (reads on even then), `LEAK` (writes down the command it may not run), `BUSY` (refuses once when it is told),
+/// `TARDY` (takes its time then, and goes on), or
 /// it repeats what it was told.
 fn serve() -> (String, Seen) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -79,12 +80,27 @@ fn serve() -> (String, Seen) {
                         8 => json!({"content": "read it all"}),
                         n => call("exec", json!({"command": format!("echo part {n}; cat long.txt")}).to_string()),
                     }
-                } else if ["DIG", "DEAF", "MAD", "LEAK"]
+                } else if ["DIG", "DEAF", "MAD", "LEAK", "BUSY", "TARDY"]
                     .iter()
                     .any(|w| all[1]["content"].as_str().unwrap().starts_with(w))
                 {
                     let told = last["role"] == "user" && text.contains("Answer now");
+                    let first =
+                        log.lock().unwrap().iter().filter(|b| b["messages"].to_string().contains("Answer now")).count()
+                            == 1;
                     match (all[1]["content"].as_str().unwrap().get(..3), body["tool_choice"] == "none") {
+                        (Some("BUS"), _) if told && first => {
+                            let _ = write!(
+                                s,
+                                "HTTP/1.1 429 Busy\r\nretry-after: 0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            );
+                            return;
+                        }
+                        (Some("BUS"), _) if told => json!({"content": "what I have so far"}),
+                        (Some("TAR"), _) if told => {
+                            thread::sleep(Duration::from_millis(700));
+                            call("exec", json!({"command": "echo"}).to_string())
+                        }
                         (Some("LEA"), true) => json!({"content": LEAK}),
                         (Some("DIG"), _) if told => json!({"content": "what I have so far"}),
                         (Some("DEA"), true) => json!({"content": "what I have so far"}),
@@ -486,6 +502,12 @@ fn time_is_kept_for_the_answer() {
     let mad = home.skein(&["ask", "-n", "mad", "MAD"]);
     assert!(!mad.status.success() && text(&mad.stderr).contains("max_wall_seconds"), "{mad:?}");
     assert_eq!(seen.lock().unwrap()[before..].iter().filter(|b| b["tool_choice"] == "none").count(), 1);
+    // Nor where so little time is left that the answer would be cut off, and paid for.
+    let before = seen.lock().unwrap().len();
+    let tardy = home.skein(&["ask", "-n", "tardy", "TARDY"]);
+    assert!(text(&tardy.stderr).contains("max_wall_seconds"), "{tardy:?}");
+    let told = |b: &&Value| b["messages"].to_string().contains("Answer now");
+    assert_eq!(seen.lock().unwrap()[before..].iter().filter(told).count(), 1);
     // One command cannot use up what is left.
     let began = Instant::now();
     let own = home.skein(&["ask", "-n", "long", "RUN sleep 60"]);
@@ -498,20 +520,25 @@ fn time_is_kept_for_the_answer() {
     assert_eq!(home.back()["helpers"][0]["state"], "finished");
 }
 
-/// The word itself, as it is sent the first and the second time.
+/// What it was told is on record, so the request can be built again whatever is said by then.
 #[test]
-fn it_is_asked_for_its_answer_before_commands_are_forbidden() {
-    let build = |last: Value| {
-        let params = json!({"model": "m", "tools": [{"type": "function"}], "last": last});
-        let raw = journal::request(Api::Chat, "https://openrouter.ai/api/v1", None, &params, &[Record::say("Look")]);
-        serde_json::from_slice::<Value>(&raw.unwrap()).unwrap()
-    };
-    let (first, second) = (build(json!("told")), build(json!(true)));
-    assert_eq!((&first["tool_choice"], &second["tool_choice"]), (&json!(null), &json!("none")));
-    for b in [first, second] {
-        assert!(b["last"].is_null() && b["messages"].as_array().unwrap().len() == 1, "{b}");
-        assert!(b["messages"][0]["content"].as_str().unwrap().starts_with("Look\n\n[from Skein"), "{b}");
-    }
+fn what_it_was_told_is_built_again_from_the_record() {
+    let params = json!({"model": "m", "tools": [{"type": "function"}], "last": "Hurry."});
+    let raw = journal::request(Api::Chat, "https://example.invalid/v1", None, &params, &[Record::say("Look")]).unwrap();
+    let body: Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!((&body["last"], &body["messages"][0]["content"]), (&json!(null), &json!("Look\n\nHurry.")));
+}
+
+/// A provider that was busy is no model that asked for a command.
+#[test]
+fn commands_are_not_forbidden_because_a_provider_was_busy() {
+    let (url, seen) = serve();
+    let home = Home::new(&url);
+    home.role("look", json!({"limits": {"max_requests": 4}}));
+    let o = home.skein(&["ask", "-n", "t", "BUSY"]);
+    assert_eq!(text(&o.stdout).trim(), "what I have so far", "{o:?}");
+    let all = seen.lock().unwrap().clone();
+    assert!(all.len() == 4 && all.iter().all(|b| b["tool_choice"].is_null()), "{all:?}");
 }
 
 #[test]

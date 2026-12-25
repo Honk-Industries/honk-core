@@ -1415,7 +1415,7 @@ fn the_engine_refuses_an_older_copy_instead_of_sending_again() {
     fs::write(old.join(journal::FILE), &whole[..cut]).unwrap();
     assert_eq!(journal::read(&old).unwrap().0.next(), Next::CallModel, "it wants to send");
 
-    for more in [&[][..], &["--resend"], &["--prompt", "again"]] {
+    for more in [&[][..], &["--prompt", "again"]] {
         let err = r.run(&old, more).unwrap_err();
         assert!(err.contains("copy of the thread"), "{more:?}: {err}");
     }

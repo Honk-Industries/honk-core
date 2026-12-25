@@ -1,7 +1,7 @@
 //! The engine without its command, for the tests: one run from one settings file, killed or stopped
 //! between any two steps on request. Not a part of Skein; it is never installed.
 //!
-//!   run --config FILE [--prompt TEXT | --resend] [--thread DIR | --no-store] [--op-id ID]
+//!   run --config FILE [--prompt TEXT] [--thread DIR | --no-store] [--op-id ID]
 //!       [--crash-step STEP] [--cancel-at STEP]
 
 use skein::config::SkeinConfig;
@@ -20,11 +20,7 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(String::as_str);
     let prompt = value("--prompt");
-    let go = match (prompt, args.iter().any(|a| a == "--resend")) {
-        (Some(text), _) => Go::Say(text),
-        (None, true) => Go::Resend,
-        (None, false) => Go::Continue,
-    };
+    let go = prompt.map_or(Go::Resend, Go::Say);
     let cfg = SkeinConfig::load_from_path(Path::new(value("--config").ok_or("no --config")?))?;
     if cfg.tools_enabled() {
         install_signal_handlers();

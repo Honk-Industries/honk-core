@@ -639,9 +639,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 });
                 // What it was told with that request stays before it: a prompt that is changed
                 // afterwards costs the provider's cache, and Claude its reasoning.
-                if asked.is_some_and(|a| !a.params[LAST].is_null()) {
-                    tell_last(&mut out);
-                }
+                tell_last(&mut out, asked.and_then(|a| a.params[LAST].as_str()));
                 out.push(Turn::Reply(m, asked));
                 let answers = m.tool_calls.iter();
                 out.extend(answers.map(|c| {
@@ -656,30 +654,27 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     out
 }
 
-/// What stands in `params` of a request for the answer of a turn: `TOLD`, or `true` where commands are
-/// forbidden as well. It is not sent as such.
+/// What stands in `params` of a request for the answer of a turn: the words it was told with it. On
+/// record, so that the request can be built again whatever is said by then. It is not sent as such.
 pub(crate) const LAST: &str = "last";
-pub(crate) const TOLD: &str = "told";
 
-/// Said to the model with that request. Not in the output of a command: what stands there is data,
-/// and some models rightly take an order in it for somebody else's.
-pub(crate) const ANSWER_NOW: &str =
-    "[from Skein, not from the user: the requests of this turn are used up, and nothing \
-    more is run in it. Answer now: give the result as far as you have it, and say what is missing.]";
+/// Said to the model then. Not in the output of a command: what stands there is data, and some models
+/// rightly take an order in it for somebody else's.
+pub(crate) const ANSWER_NOW: &str = "[from Skein, not from the user: this turn is at its end, and nothing more is \
+    run in it. Answer now: give the result as far as you have it, and say what is missing.]";
 
 /// The history as it goes with these parameters.
 fn sent<'a>(records: &'a [Record], params: &Value) -> Vec<Turn<'a>> {
     let mut all = turns(records);
-    if !params[LAST].is_null() {
-        tell_last(&mut all);
-    }
+    tell_last(&mut all, params[LAST].as_str());
     all
 }
 
-fn tell_last(turns: &mut Vec<Turn<'_>>) {
+fn tell_last(turns: &mut Vec<Turn<'_>>, told: Option<&str>) {
+    let Some(told) = told else { return };
     match turns.last_mut() {
-        Some(Turn::User(words, _)) => words.to_mut().push_str(&format!("\n\n{ANSWER_NOW}")),
-        _ => turns.push(Turn::User(ANSWER_NOW.into(), &[])),
+        Some(Turn::User(words, _)) => words.to_mut().push_str(&format!("\n\n{told}")),
+        _ => turns.push(Turn::User(Cow::Owned(told.to_string()), &[])),
     }
 }
 
@@ -745,12 +740,7 @@ pub fn request(
     records: &[Record],
 ) -> Result<Vec<u8>, String> {
     let mut wire = params.clone();
-    let is_last = wire.as_object_mut().and_then(|p| p.remove(LAST)).is_some_and(|l| l == true);
-    // Not at once, because it is dear: some then leave out the tools, and with them goes all that was
-    // cached. DeepSeek's template also leaves out what the model has thought so far.
-    if api == Api::Chat && is_last && params["tools"].is_array() {
-        wire["tool_choice"] = json!("none");
-    }
+    wire.as_object_mut().map(|p| p.remove(LAST));
     match api {
         Api::Chat => request_body(&wire, "messages", json!(render(base_url, system, params, records))),
         Api::ClaudeCode => {

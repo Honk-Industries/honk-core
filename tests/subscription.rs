@@ -377,10 +377,7 @@ fn only_a_completed_reply_is_an_answer() {
         let kept = last_reply(&thread);
         assert_eq!((kept.status, &kept.billing), (status, &BillingOutcome::NotMetered), "{why}");
         assert!(kept.items.is_empty() && kept.tool_calls.is_empty(), "{why}");
-        // Skein sends nothing again by itself, and the partial text is not shown to the model.
-        let run = parse(cfg.clone()).unwrap();
-        let again = execute_run(&run, "c", Go::Continue, Some(&thread), CrashStep::None, CancelBoundary::None);
-        assert!(again.unwrap_err().contains("only on request"));
+        // The partial text is not shown to the model.
         assert_eq!(ask(&cfg, "second", &thread).unwrap().assistant_text, "whole");
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
@@ -524,7 +521,7 @@ fn nothing_is_renewed_without_a_request_that_needs_it() {
     ask(&config(&url, &dir.sign_in()), "first", &thread).unwrap();
     // This thread waits for a message, so continuing it sends nothing at all.
     let run = parse(config(&url, &expired(&dir, "old.json"))).unwrap();
-    let idle = execute_run(&run, "c", Go::Continue, Some(&thread), CrashStep::None, CancelBoundary::None);
+    let idle = execute_run(&run, "c", Go::Resend, Some(&thread), CrashStep::None, CancelBoundary::None);
     assert!(idle.unwrap_err().contains("nothing to retry"));
     assert_eq!(seen.lock().unwrap().len(), 1);
 }

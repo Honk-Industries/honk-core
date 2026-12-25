@@ -7,12 +7,11 @@
 //! Note: Native FreeBSD/ZFS execution remains unverified until Lando2 is available.
 
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,32 +316,6 @@ pub fn verify_blob_readonly(base_dir: &Path, expected_sha: &str, expected_len: u
         return Err(format!("blob digest mismatch: expected {expected_sha}, got {actual}"));
     }
     Ok(buf)
-}
-
-/// Read-only directory tree snapshot (`relative_path -> (size, sha256)`) for immutability audits.
-pub fn snapshot_dir_tree(root: &Path) -> io::Result<BTreeMap<String, (u64, String)>> {
-    let mut out = BTreeMap::new();
-    if !root.exists() {
-        return Ok(out);
-    }
-    collect_dir_tree(root, root, &mut out)?;
-    Ok(out)
-}
-
-fn collect_dir_tree(base: &Path, dir: &Path, out: &mut BTreeMap<String, (u64, String)>) -> io::Result<()> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)?.filter_map(|e| e.ok().map(|d| d.path())).collect();
-    entries.sort();
-    for p in entries {
-        let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().into_owned();
-        let meta = fs::symlink_metadata(&p)?;
-        if meta.is_dir() {
-            collect_dir_tree(base, &p, out)?;
-        } else if meta.is_file() {
-            let bytes = fs::read(&p)?;
-            out.insert(rel, (bytes.len() as u64, sha256_hex(&bytes)));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
