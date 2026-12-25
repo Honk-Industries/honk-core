@@ -11,6 +11,7 @@ use crate::claude_code;
 use crate::config::{Billing, RouteConfig};
 use crate::credential::begun;
 use crate::money::{BillingOutcome, PicoUsd};
+use crate::picture::Picture;
 use crate::responses;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,7 +37,8 @@ pub struct ToolCall {
 pub struct ChatMessage {
     pub role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub content: Option<String>,
+    /// Text, or text and pictures in parts.
+    pub content: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,7 +54,7 @@ impl ChatMessage {
     pub fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: role.into(),
-            content: Some(content.into()),
+            content: Some(Value::String(content.into())),
             tool_calls: None,
             tool_call_id: None,
             name: None,
@@ -60,10 +62,21 @@ impl ChatMessage {
         }
     }
 
+    pub fn user(text: String, pictures: &[Picture]) -> Self {
+        if pictures.is_empty() {
+            return Self::text("user", text);
+        }
+        let words = |t: String| json!({"type": "text", "text": t});
+        let shown = pictures
+            .iter()
+            .flat_map(|p| [words(p.label()), json!({"type": "image_url", "image_url": {"url": p.url()}})]);
+        Self { content: Some(shown.chain([words(text)]).collect()), ..Self::text("user", "") }
+    }
+
     pub fn assistant_tool_calls(content: Option<String>, calls: Vec<ToolCall>) -> Self {
         Self {
             role: "assistant".to_string(),
-            content,
+            content: content.map(Value::String),
             tool_calls: Some(calls),
             tool_call_id: None,
             name: None,
@@ -74,7 +87,7 @@ impl ChatMessage {
     pub fn tool_result(call_id: impl Into<String>, name: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
             role: "tool".to_string(),
-            content: Some(content.into()),
+            content: Some(Value::String(content.into())),
             tool_calls: None,
             tool_call_id: Some(call_id.into()),
             name: Some(name.into()),

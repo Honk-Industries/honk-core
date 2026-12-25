@@ -13,6 +13,7 @@
 .Op Fl e Ar effort
 .Op Fl m Ar route
 .Op Fl n Ar name
+.Op Fl p Ar picture
 .Op Fl r Ar role
 .Ar question
 .Nm
@@ -58,6 +59,7 @@
 .Op Fl C Ar dir
 .Op Fl e Ar effort
 .Op Fl m Ar route
+.Op Fl p Ar picture
 .Op Fl -accept-unknown-cost
 .Ar thread
 .Ar question
@@ -232,8 +234,9 @@ Print the lines of all threads that contain
 .Ar string ,
 in upper or lower case.
 .It Cm shorten
-Make room when the context of a thread is nearly full: from now on, what its
-commands have printed so far is not sent to the model any more.
+Make room when the context of a thread is nearly full: from now on, pictures and
+what its commands have printed so far are not sent to the model any more.
+It is also the way on if a model takes no pictures.
 It is told so, and can read files again.
 The thread itself keeps all of it, and
 .Cm show
@@ -318,6 +321,12 @@ The default is the first one the role names, or the one the thread used last.
 Name the thread.
 The default is made of words of the question, and of a number if that name is
 taken.
+.It Fl p Ar picture
+Send a PNG, JPEG, GIF or WebP file of up to 5 MB along.
+The option can be given more than once.
+The thread keeps a copy, which is sent with every later request, too.
+In the application, the whole path of a picture does the same; dragging the file
+into the window writes it.
 .It Fl r Ar role
 Begin the thread in
 .Ar role ,
@@ -539,6 +548,10 @@ Ask a question and a second one:
 Ask about a change and save the answer:
 .Pp
 .Dl $ git diff | skein ask \(dqWhat could break?\(dq > answer.md
+.Pp
+Ask about a picture:
+.Pp
+.Dl $ skein ask -p window.png \(dqWhy is the button cut off?\(dq
 .Pp
 Use another name and see who can answer, and what all of it cost:
 .Pp

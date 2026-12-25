@@ -14,6 +14,7 @@ use crate::context::Context;
 use crate::http_client::{ModelReply, ReplyStatus};
 use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thread, Why};
 use crate::money::{BillingOutcome, PicoUsd};
+use crate::picture::Picture;
 use crate::terms::Route;
 use serde::Serialize;
 use serde_json::Value;
@@ -88,6 +89,9 @@ pub enum Event<'a> {
         text: &'a str,
         by: Option<Speaker>,
         piped: Option<&'a str>,
+        /// The names and sizes of what he sent along to look at.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<Value>,
         /// The note it was, if it was said while something worked on the thread.
         note: Option<&'a str>,
         /// It was read between two steps, and the work goes on with it.
@@ -239,7 +243,7 @@ fn trouble(m: &ModelReply) -> Option<Cow<'_, str>> {
 /// Turns records into events, one after the other.
 #[derive(Default)]
 pub struct Teller {
-    /// Leave out what commands printed.
+    /// Leave out pictures and what commands printed.
     pub brief: bool,
     /// Started and not ended yet: its number, and what it may cost if it is a request.
     open: Vec<(String, Option<Cost>)>,
@@ -350,7 +354,7 @@ impl Teller {
                     brief: t.route.brief(),
                 })
             }
-            Record::Say { text, by, piped, note } => {
+            Record::Say { text, by, piped, pictures, note } => {
                 let midway = self.noted || (note.is_some() && self.asked && !self.over);
                 self.noted = note.is_some();
                 if midway {
@@ -359,7 +363,9 @@ impl Teller {
                     out = self.rest();
                 }
                 (self.asked, self.over) = (true, false);
-                out.push(Event::Said { text, by: *by, piped: piped.as_deref(), note: note.as_deref(), midway });
+                let pictures = pictures.iter().map(Picture::brief).collect();
+                let (piped, note) = (piped.as_deref(), note.as_deref());
+                out.push(Event::Said { text, by: *by, piped, pictures, note, midway });
             }
             Record::Intent { id, effect: Effect::Model(m) } => {
                 // Work went on without a receipt for the step before: that one is lost.

@@ -95,18 +95,26 @@ fn inside(text: &str) -> String {
 /// The conversation as text, because Claude Code takes only messages of a user. What a turn adds
 /// comes after everything before it, so the provider's cache holds.
 pub fn content(turns: &[Turn]) -> Value {
-    let mut blocks = vec!["This is the conversation so far. <user> is the person you work for. <assistant> is what \
+    let words = |t: String| json!({"type": "text", "text": t});
+    let mut blocks = vec![words(
+        "This is the conversation so far. <user> is the person you work for. <assistant> is what \
                            you, or another model before you, answered and ran, each command with its result. \
                            Answer the last <user>, and do not write these tags."
-        .to_string()];
+            .to_string(),
+    )];
     let mut work = String::new();
     for turn in turns {
         match turn {
-            Turn::User(text) => {
+            Turn::User(text, pictures) => {
                 if !work.is_empty() {
-                    blocks.push(format!("<assistant>\n{}</assistant>", std::mem::take(&mut work)));
+                    blocks.push(words(format!("<assistant>\n{}</assistant>", std::mem::take(&mut work))));
                 }
-                blocks.push(format!("<user>\n{}\n</user>", inside(text)));
+                for p in *pictures {
+                    blocks.push(words(inside(&p.label())));
+                    let source = json!({"type": "base64", "media_type": p.kind, "data": p.data});
+                    blocks.push(json!({"type": "image", "source": source}));
+                }
+                blocks.push(words(format!("<user>\n{}\n</user>", inside(text))));
             }
             Turn::Reply(r, _) => work += &format!("{}\n", inside(&r.text)),
             Turn::Answer(call, result) => {
@@ -116,10 +124,9 @@ pub fn content(turns: &[Turn]) -> Value {
         }
     }
     if !work.is_empty() {
-        blocks.push(format!("<assistant>\n{work}</assistant>"));
-        blocks.push("The work was interrupted here. Go on with it.".to_string());
+        blocks.push(words(format!("<assistant>\n{work}</assistant>")));
+        blocks.push(words("The work was interrupted here. Go on with it.".to_string()));
     }
-    let mut blocks: Vec<Value> = blocks.into_iter().map(|b| json!({"type": "text", "text": b})).collect();
     if let Some(last) = blocks.last_mut() {
         last["cache_control"] = json!({"type": "ephemeral", "ttl": "1h"});
     }

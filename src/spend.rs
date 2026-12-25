@@ -9,6 +9,7 @@ use crate::context::Context;
 use crate::http_client::ReplyStatus;
 use crate::journal::{shortened, Effect, Outcome, Record, Thread};
 use crate::money::{BillingOutcome, PicoUsd};
+use crate::picture::TOKENS;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Spend {
@@ -119,7 +120,12 @@ impl Context {
                 }
                 self.estimated = self.estimated.saturating_add(self.measured.take().unwrap_or(0));
             }
-            Record::Say { text, piped, .. } => self.add(text.len() + piped.as_ref().map_or(0, String::len)),
+            Record::Say { text, piped, pictures, .. } => {
+                self.add(text.len() + piped.as_ref().map_or(0, String::len));
+                let shown = pictures.len() as u64 * TOKENS;
+                self.estimated = self.estimated.saturating_add(shown);
+                self.outputs = self.outputs.saturating_add(shown);
+            }
             Record::Receipt { outcome: Outcome::Tool(t), .. } => {
                 self.add(t.content.len());
                 let saved = shortened(&t.content).map_or(0, |s| t.content.len().saturating_sub(s.len())) as u64 / 4;

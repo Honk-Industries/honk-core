@@ -42,7 +42,15 @@ pub fn input(system: Option<&str>, model: &Value, turns: &[Turn]) -> Vec<Value> 
     let mut out: Vec<Value> = system.filter(|s| !s.is_empty()).map(|s| message("developer", s)).into_iter().collect();
     for turn in turns {
         match turn {
-            Turn::User(text) => out.push(message("user", text)),
+            Turn::User(text, []) => out.push(message("user", text)),
+            Turn::User(text, pictures) => {
+                let words = |t: &str| json!({"type": "input_text", "text": t});
+                let shown = pictures
+                    .iter()
+                    .flat_map(|p| [words(&p.label()), json!({"type": "input_image", "image_url": p.url()})]);
+                let all: Vec<Value> = shown.chain([words(text)]).collect();
+                out.push(json!({"type": "message", "role": "user", "content": all}));
+            }
             Turn::Reply(r, _) if !r.items.is_empty() && r.response_model.as_deref() == model.as_str() => {
                 out.extend(r.items.iter().cloned())
             }

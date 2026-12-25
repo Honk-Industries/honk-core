@@ -669,3 +669,26 @@ fn an_effort_that_was_changed_on_the_way_is_noticed() {
     assert_eq!((&told()["differs"], &told()["effort_used"]), (&Value::Null, &json!("medium")));
     assert_eq!(last_reply(&thread).response_tier, None);
 }
+
+#[test]
+fn a_picture_goes_to_a_plan_in_the_form_it_reads() {
+    let dir = Dir::new();
+    let (url, seen) = serve(vec![answer("A window.")]);
+    let (cfg, thread) = (parse(config(&url, &dir.sign_in())).unwrap(), dir.0.join("thread"));
+    let file = dir.0.join("w.png");
+    fs::write(&file, b"\x89PNG1").unwrap();
+    let anchors = thread.with_extension("anchors");
+    let pictures = vec![skein::picture::Picture::read(&file).unwrap()];
+    let extras = Extras { anchors: Some(&anchors), pictures, ..Extras::default() };
+    let go = Go::Say("what is it?");
+    execute(&cfg, "op", go, Some(&thread), CrashStep::None, CancelBoundary::None, extras).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        split(&seen[0]).1["input"][1],
+        json!({"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "[picture: w.png]"},
+            {"type": "input_image", "image_url": "data:image/png;base64,iVBORzE="},
+            {"type": "input_text", "text": "what is it?"}]})
+    );
+    assert_rebuilt(&thread, &seen);
+}

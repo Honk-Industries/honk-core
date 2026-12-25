@@ -11,7 +11,7 @@ pub struct Context {
     pub measured: Option<u64>,
     /// What came after that, or was never counted, by its length.
     pub estimated: u64,
-    /// How much of that is what commands printed, by its length. `skein shorten` leaves it out.
+    /// How much of that is what commands printed, by its length, and pictures. `skein shorten` leaves it out.
     pub outputs: u64,
     /// How much would be left then, by its length.
     pub rest: u64,

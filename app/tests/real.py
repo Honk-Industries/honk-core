@@ -809,14 +809,46 @@ def editing(url):
     t.until("Counted\\.\\s+●")
     ok("(it was sent)", any("399" in str(m.get("content")) for m in Model.bodies[-1]["messages"]))
     t.type("/shorten")
-    ok("/shorten says what it does", "without what its commands printed. You still see it" in t.flat(), t.screen())
+    ok("/shorten says what it does", "without pictures and what its commands printed. You still see it" in t.flat(), t.screen())
     t.key("Enter", wait=0)
-    ok("and the thread that it was done", t.until("shorter +what the commands above printed is not sent any more"), t.screen())
+    ok("and the thread that it was done", t.until("shorter +pictures and what the commands above printed are not sent"), t.screen())
     Model.replies[:] = ["Yes."]
     t.type("Do you know it still?")
     t.key("Enter", wait=0)
     ok("the model is told what is missing", t.until("Yes\\.") and not any("399" in str(m.get("content")) for m in Model.bodies[-1]["messages"]) and any("from Skein: 400 lines" in str(m.get("content")) for m in Model.bodies[-1]["messages"]), Model.bodies[-1])
     ok("and he still has all of it", "399" in h.run("show", "-j", "rename-nine")[1])
+    # A picture that is dragged into the window arrives as its path.
+    shot = h.work + "/at 7.31\u202fPM.png"
+    open(shot, "wb").write(b"\x89PNG1")
+    Model.replies[:] = ["Two pixels too low."]
+    t.paste(shot.replace(" ", "\\ ") + " ")
+    t.type("What is off?")
+    ok("a picture that goes along is named before Enter", re.search(r"Enter sends this to .* · with at 7\.31.PM\.png", t.flat()), t.screen())
+    t.key("Enter", wait=0)
+    sent = lambda: Model.bodies[-1]["messages"][-1]["content"]
+    ok("and stands in the thread by its name", t.until(r"% \[at 7\.31.PM\.png\] What is off\?") and t.until("too low\\."), t.screen())
+    ok("and is sent", [p["type"] for p in sent()] == ["text", "image_url", "text"], sent())
+    # It begins with a slash, and is words all the same.
+    drag = shot.replace(" ", "\\ ")
+    t.type("Is it better?")
+    t.key("C-a")
+    t.paste(drag + " ")
+    t.key("C-c")
+    ok("a line that begins with a picture is kept like any other", "Cleared. Up brings it back." in t.flat(), t.screen())
+    t.key("Up")
+    Model.replies[:] = ["Much."]
+    t.key("Enter", wait=0)
+    ok("(it is sent)", t.until("Much\\.\\s+●"), t.screen())
+    ok("and does not come back once it is sent", "Is it better" not in t.screen().split("Much.")[1], t.screen())
+    # What did not go along is not shown as if it had.
+    n = Model.asked
+    t.paste(f"Why no {h.work}/out.png and {drag}")
+    os.remove(shot)
+    t.key("Enter")
+    ok("a picture that has gone since is not left out in silence", "Not sent yet." in t.flat() and Model.asked == n, t.screen())
+    Model.replies[:] = ["No idea."]
+    t.key("Enter", wait=0)
+    ok("and a path that is only named stays a path", t.until("No idea\\.") and "/out.png and" in t.flat().split("Much.")[1] and "[at 7" not in t.flat().split("Much.")[1], t.screen())
     # Broken off in the middle of it.
     Model.replies[:] = [{"command": "echo 1 > half"}, {"command": "sleep 60"}, "Never."]
     t.type("Make half of it")
@@ -864,7 +896,7 @@ def manual(url):
     json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
     env = {**h.env, "PATH": BIN + ":/usr/bin:/bin"}
     sh = lambda c: subprocess.run(["/bin/sh", "-c", c], env=env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf")
+    sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf; printf '\\211PNG' > window.png")
     for line in lines:
         cut = " ask -d " in line
         # What is left running is still being written when it is stopped.

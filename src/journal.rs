@@ -17,6 +17,7 @@ use crate::durability::{
 use crate::frame::{self, Layout, Log, Tail};
 use crate::http_client::{request_body, Api, ChatMessage, ModelReply, ReplyStatus, ToolCall};
 use crate::money::PicoUsd;
+use crate::picture::Picture;
 use crate::responses;
 use crate::terms::Terms;
 use crate::v1;
@@ -64,6 +65,9 @@ pub enum Record {
         /// Text that came through a pipe beside the words. Never the speaker's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         piped: Option<String>,
+        /// What he sent along to look at.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<Picture>,
         /// Which note it was, if it was said while the work went on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
@@ -110,7 +114,7 @@ pub enum Record {
 impl Record {
     /// Words of the operator.
     pub fn say(text: impl Into<String>) -> Self {
-        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, note: None }
+        Self::Say { text: text.into(), by: Some(Speaker::Owner), piped: None, pictures: Vec::new(), note: None }
     }
 }
 
@@ -322,11 +326,17 @@ impl Thread {
         })
     }
 
+    /// Whether a picture is still sent with each request.
+    pub fn shows_pictures(&self) -> bool {
+        let new = self.records.iter().skip(last_shortened(&self.records).unwrap_or(0));
+        new.into_iter().any(|r| matches!(r, Record::Say { pictures, .. } if !pictures.is_empty()))
+    }
+
     /// Whether a request that was made with the first `after` records in view has been taken
-    /// already: these very words, and what was piped along, came next or, for one without words,
+    /// already: these very words, with what was sent along, came next or, for one without words,
     /// the work went on. An error if something else happened. So a request counts once, however
     /// often it arrives.
-    pub fn has_taken(&self, after: u64, say: Option<(&str, Option<&str>)>) -> Result<bool, String> {
+    pub fn has_taken(&self, after: u64, say: Option<(&str, Option<&str>, &[Picture])>) -> Result<bool, String> {
         let new = usize::try_from(after).ok().and_then(|n| self.records.get(n..));
         // What waited while the work went on is put before new words.
         let aside =
@@ -336,8 +346,8 @@ impl Thread {
             // A thread that has only been opened. Later, terms on their own are news too: whoever
             // asks has not seen them.
             (Some(None), _) if after == 0 || new.is_some_and(<[Record]>::is_empty) => Ok(false),
-            (Some(Some(Record::Say { text, piped, .. })), Some(words))
-                if (text.as_str(), piped.as_deref()) == words =>
+            (Some(Some(Record::Say { text, piped, pictures, .. })), Some(words))
+                if (text.as_str(), piped.as_deref(), pictures.as_slice()) == words =>
             {
                 Ok(true)
             }
@@ -473,7 +483,8 @@ pub fn shortened(content: &str) -> Option<String> {
 
 /// One step of the conversation as the model sees it, in no particular wire format.
 pub enum Turn<'a> {
-    User(Cow<'a, str>),
+    /// With what he sent along to look at.
+    User(Cow<'a, str>, &'a [Picture]),
     /// Also the request that brought it.
     Reply(&'a ModelReply, Option<&'a ModelRequest>),
     Answer(&'a ToolCall, String),
@@ -488,17 +499,30 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let short = last_shortened(records).unwrap_or(0);
     for (i, r) in records.iter().enumerate() {
         match r {
-            Record::Say { text, piped, .. } => out.push(Turn::User(match piped {
-                None => Cow::Borrowed(text),
-                // It cannot end itself and go on in the owner's name.
-                Some(p) => Cow::Owned(format!("{text}\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/"))),
-            })),
+            Record::Say { text, piped, pictures, .. } => {
+                let mut words = Cow::Borrowed(text.as_str());
+                if let Some(p) = piped {
+                    // It cannot end itself and go on in the owner's name.
+                    words.to_mut().push_str(&format!("\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/")));
+                }
+                if i < short && !pictures.is_empty() {
+                    let names: Vec<&str> = pictures.iter().map(|p| p.name.as_str()).collect();
+                    words.to_mut().push_str(&format!(
+                        "\n\n[from Skein: the user has left out the pictures that were here, to make room: {}]",
+                        names.join(", ")
+                    ));
+                }
+                out.push(Turn::User(words, if i < short { &[] } else { pictures }));
+            }
             // Otherwise it would go on from files that are not so any more.
-            Record::Undone { files, asked, .. } => out.push(Turn::User(Cow::Owned(format!(
+            Record::Undone { files, asked, .. } => out.push(Turn::User(
+                Cow::Owned(format!(
                 "[from Skein, not from the user: what you changed for {asked:?} was undone. These files are as they \
                  were before that: {}]",
                 files.join(", ")
-            )))),
+            )),
+                &[],
+            )),
             Record::Receipt { outcome: Outcome::Model(m), .. } if m.status == ReplyStatus::Completed => {
                 let asked = records[..i].iter().rev().find_map(|r| match r {
                     Record::Intent { effect: Effect::Model(m), .. } => Some(m),
@@ -542,7 +566,7 @@ pub fn render(system: Option<&str>, params: &Value, records: &[Record]) -> Vec<C
     let changed = changed.max(short);
     let system = system.filter(|s| !s.is_empty()).map(|s| ChatMessage::text("system", s));
     let turns = turns.into_iter().enumerate().map(|(i, turn)| match turn {
-        Turn::User(text) => ChatMessage::text("user", text.into_owned()),
+        Turn::User(text, pictures) => ChatMessage::user(text.into_owned(), pictures),
         Turn::Reply(m, asked) => {
             let mut message = if m.tool_calls.is_empty() {
                 ChatMessage::text("assistant", &m.text)

@@ -347,3 +347,22 @@ fn words_said_midway_reach_it_too() {
     let order: String = home.records().iter().map(kind).collect();
     assert_eq!(order, "otsMmTtsMm");
 }
+
+#[test]
+fn a_picture_is_handed_over_as_one() {
+    let home = Home::new(json!([{"text": "A window."}]));
+    fs::write(home.0.join("work/w.png"), b"\x89PNG1").unwrap();
+    let (ok, _, err) = home.skein(&["ask", "-n", "t", "-p", "w.png", "what is it?"]);
+    assert!(ok, "{err}");
+    let heard = home.heard();
+    let blocks = heard.iter().find_map(|v| v["message"]["content"].as_array()).unwrap();
+    let at = blocks.iter().position(|b| b["type"] == "image").unwrap();
+    assert_eq!(
+        blocks[at],
+        json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORzE="}})
+    );
+    assert_eq!(
+        (&blocks[at - 1]["text"], &blocks[at + 1]["text"]),
+        (&json!("[picture: w.png]"), &json!("<user>\nwhat is it?\n</user>"))
+    );
+}

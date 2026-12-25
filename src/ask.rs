@@ -20,6 +20,7 @@ use skein::interrupt::{install_signal_handlers, is_cancelled};
 use skein::journal::{self, Effect, Journal, Next, Record, Speaker, Thread, Watch, Why};
 use skein::name::slug;
 use skein::notes::{self, Note};
+use skein::picture::{Picture, TOKENS};
 use skein::role::{self, check_name};
 use skein::spend::Spend;
 use skein::terms::{pin, Route, Settled, Terms, Wish, UNPINNED};
@@ -106,6 +107,7 @@ struct Order {
     say: Option<String>,
     by: Option<Speaker>,
     piped: Option<String>,
+    pictures: Vec<Picture>,
     accept_unknown_cost: bool,
     detach: bool,
     /// Who has not seen the thread, as the application showed it to him.
@@ -155,7 +157,7 @@ fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
 fn plan(order: &Order) -> Result<Plan, Fail> {
     let wish = Wish { route: order.route.as_deref(), effort: order.effort.as_deref(), here: order.moves };
     let config = home()?.join(".config/skein");
-    let say = order.say.as_deref().map(|text| (text, order.piped.as_deref()));
+    let say = order.say.as_deref().map(|text| (text, order.piped.as_deref(), order.pictures.as_slice()));
     let Some(name) = &order.thread else {
         let role = order.role.as_deref().unwrap_or("look");
         no_role_yet(&config, role)?;
@@ -365,6 +367,7 @@ fn turn(
         terms: Some((p.settled.terms, p.seen)),
         by: order.by,
         piped: order.piped.clone(),
+        pictures: order.pictures.clone(),
         after: order.after.or(order.thread.is_none().then_some(0)),
         live: Some(live),
     };
@@ -618,6 +621,7 @@ fn order(g: &Given) -> Result<Order, Fail> {
         accept_unknown_cost: g.has("--accept-unknown-cost"),
         detach: g.has("-d"),
         told: g.value("--told").map(str::to_string),
+        pictures: g.all("-p").iter().map(|p| Picture::read(Path::new(p))).collect::<Result<_, _>>()?,
         ..Order::default()
     })
 }
@@ -680,16 +684,19 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         return Err(Fail::from(what).hint(format!("skein show -f {}", place.typed())));
     }
     let (t, _) = journal::read(&place.dir)?;
-    let same = |s: &str, p: &Option<String>| s == text && *p == order.piped;
+    let same =
+        |s: &str, p: &Option<String>, seen: &[Picture]| s == text && *p == order.piped && *seen == *order.pictures;
     // The application may send the same twice, and it counts once.
     let again = order.after.is_some_and(|n| {
         let new = t.records.iter().skip(n as usize);
-        new.into_iter().any(|r| matches!(r, Record::Say { text, piped, .. } if same(text, piped)))
-            || notes::waiting(&place.dir, None).iter().any(|w| w.after == Some(n) && same(&w.text, &w.piped))
+        new.into_iter().any(|r| matches!(r, Record::Say { text, piped, pictures, .. } if same(text, piped, pictures)))
+            || notes::waiting(&place.dir, None)
+                .iter()
+                .any(|w| w.after == Some(n) && same(&w.text, &w.piped, &w.pictures))
     });
     if !again {
-        let (text, piped) = (text.clone(), order.piped.clone());
-        let words = Note { id: String::new(), text, later, by: order.by, piped, after: order.after };
+        let (text, piped, pictures) = (text.clone(), order.piped.clone(), order.pictures.clone());
+        let words = Note { id: String::new(), text, later, by: order.by, piped, pictures, after: order.after };
         let id = notes::leave(&place.dir, &words)?;
         // If the work has ended meanwhile, nobody may have seen it.
         if !follow::reads_notes(&place.dir) && notes::take_back(&place.dir, &id)? {
@@ -719,6 +726,10 @@ pub fn unsend(g: &Given) -> Result<i32, Fail> {
     all.retain(|n| g.value("--note").is_none_or(|id| n.id == id));
     match all.pop() {
         Some(n) if notes::take_back(&place.dir, &n.id)? => {
+            if !n.pictures.is_empty() {
+                let names: Vec<&str> = n.pictures.iter().map(|p| p.name.as_str()).collect();
+                note(&format!("what went along is not kept: {}", names.join(", ")));
+            }
             let piped = n.piped.map_or(String::new(), |p| format!("\n{}\n", p.trim_end_matches('\n')));
             say(&format!("{}\n{piped}", n.text)).map(|()| 0).map_err(Fail::from)
         }
@@ -741,6 +752,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
     let warned = stranger.is_some();
     let mut context = p.context;
     context.add(order.say.as_ref().map_or(0, String::len) + order.piped.as_ref().map_or(0, String::len));
+    context.estimated += order.pictures.len() as u64 * TOKENS;
     let limit = settled.cfg.route.context_tokens;
     let mut voice = Voice::new(limit);
     voice.holds(context);

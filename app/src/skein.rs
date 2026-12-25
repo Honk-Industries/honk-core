@@ -5,6 +5,7 @@
 //! `skein show -fj` that ends with the work, with the conversation or with this program.
 
 use crate::event::{now, Act, Choice, Did, Ev, Event, Fact, Ms, World};
+use crate::picture;
 use crate::real::{self, Story};
 use crate::term;
 use crate::text::one_line;
@@ -382,6 +383,15 @@ impl Skein {
     }
 }
 
+/// The pictures that he names, for `skein` to read.
+fn along(text: &str) -> Vec<String> {
+    picture::named(text).into_iter().filter_map(|p| p.into_os_string().into_string().ok()).collect()
+}
+
+fn pictures(along: &[String]) -> impl Iterator<Item = &str> {
+    along.iter().flat_map(|p| ["-p", p])
+}
+
 /// What an error of `skein` says. What it suggests after that is for the shell.
 fn reason(said: &str) -> String {
     let said = one_line(said.trim().lines().last().unwrap_or("`skein` failed and did not say why"));
@@ -466,7 +476,8 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
     let records = v["records"].as_u64().ok_or_else(|| bad("records"))?;
     let waiting = v["waiting"].as_array().ok_or_else(|| bad("waiting"))?.iter().map(|w| {
         let text = |k: &str| w[k].as_str().map(str::to_string);
-        Some((text("id")?, text("text")?, w["later"].as_bool()?))
+        let words = picture::aside(&text("text")?, &picture::names(&w["pictures"]), " ");
+        Some((text("id")?, words, w["later"].as_bool()?))
     });
     let fact = Fact {
         state,
@@ -495,7 +506,7 @@ fn assignment(v: &Value) -> Result<Assignment, String> {
         id: text("id")?,
         name: text("name").ok().filter(|n| !n.is_empty()).ok_or_else(|| bad("name"))?,
         role: text("role")?,
-        asked: or_null("asked")?,
+        asked: picture::brief(&or_null("asked")?, &picture::names(&v["asked_with"])),
         answer: or_null("answer")?,
         began: began.min(now()),
         fact,
@@ -564,6 +575,7 @@ impl World for Skein {
                         );
                     }
                 }
+                let along = along(text);
                 // The same words as above the line. `skein ask` would name what it meets first.
                 if let Some(why) = self.lacks() {
                     return Err(why);
@@ -573,13 +585,21 @@ impl World for Skein {
                 let effort = self.pinned.iter().flat_map(|e| ["-e", e]);
                 let role = self.role.iter().flat_map(|r| ["-r", r]);
                 let model = shown.iter().flat_map(|m| ["-m", m]).chain(effort).chain(role);
-                let args = ["ask", "-d", "--typed", "--after", "0", "-n", name].into_iter().chain(model);
+                let args = ["ask", "-d", "--typed", "--after", "0", "-n", name]
+                    .into_iter()
+                    .chain(model)
+                    .chain(pictures(&along));
                 (self.tell(&args.chain(["-"]).collect::<Vec<_>>(), text), name)
             }
             Act::Tell { who, text, after } => {
+                let along = along(text);
                 let (seen, told) = (seen(self, who), self.told(who));
                 let later = after.then_some("--later");
-                let args = ["reply", "-d", "--typed", "--after", &seen].into_iter().chain(later).chain(told);
+                let args = ["reply", "-d", "--typed", "--after", &seen]
+                    .into_iter()
+                    .chain(later)
+                    .chain(told)
+                    .chain(pictures(&along));
                 (self.tell(&args.chain([who, "-"]).collect::<Vec<_>>(), text), who)
             }
             Act::Again { who } => {

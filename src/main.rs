@@ -13,7 +13,7 @@ struct Command {
     name: &'static str,
     /// As in the manual.
     usage: &'static str,
-    /// With a colon, an option takes a value. `--after`, `--told` and `--typed` are the
+    /// With a colon, an option takes a value, and with a plus it can be given again. `--after`, `--told` and `--typed` are the
     /// application's: they keep the same request from counting twice, and say which new provider he
     /// was shown and whose words come through the pipe.
     options: &'static [&'static str],
@@ -32,8 +32,8 @@ impl Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "ask",
-        usage: "[-d] [-e effort] [-m route] [-n name] [-r role] question",
-        options: &["-d", "-e:", "-m:", "-n:", "-r:", "--after:", "--typed"],
+        usage: "[-d] [-e effort] [-m route] [-n name] [-p picture] [-r role] question",
+        options: &["-d", "-e:", "-m:", "-n:", "-p+", "-r:", "--after:", "--typed"],
         takes: &["a question"],
         spare: 0,
         run: ask::ask,
@@ -85,8 +85,19 @@ const COMMANDS: &[Command] = &[
     Command { name: "put-away", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::put_away },
     Command {
         name: "reply",
-        usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [--accept-unknown-cost] thread question",
-        options: &["-d", "--later", "-C:", "-e:", "-m:", "--accept-unknown-cost", "--after:", "--told:", "--typed"],
+        usage: "[-d] [--later] [-C dir] [-e effort] [-m route] [-p picture] [--accept-unknown-cost] thread question",
+        options: &[
+            "-d",
+            "--later",
+            "-C:",
+            "-e:",
+            "-m:",
+            "-p+",
+            "--accept-unknown-cost",
+            "--after:",
+            "--told:",
+            "--typed",
+        ],
         takes: &["a thread", "a question"],
         spare: 0,
         run: ask::reply,
@@ -127,7 +138,7 @@ const COMMANDS: &[Command] = &[
 #[derive(Default)]
 pub struct Given {
     on: HashSet<String>,
-    values: BTreeMap<String, String>,
+    values: BTreeMap<String, Vec<String>>,
     pub operands: Vec<String>,
 }
 
@@ -137,7 +148,11 @@ impl Given {
     }
 
     pub fn value(&self, option: &str) -> Option<&str> {
-        self.values.get(option).map(String::as_str)
+        self.all(option).first().map(String::as_str)
+    }
+
+    pub fn all(&self, option: &str) -> &[String] {
+        self.values.get(option).map_or(&[], Vec::as_slice)
     }
 
     /// As getopt(3) reads them, wherever they stand. What begins with a dash is an option, except a
@@ -157,13 +172,16 @@ impl Given {
                     let letter = rest.chars().next();
                     let name = letter.map_or_else(|| arg.clone(), |c| format!("-{c}"));
                     rest = &rest[letter.map_or(0, char::len_utf8)..];
-                    if known.contains(&format!("{name}:").as_str()) {
+                    let again = known.contains(&format!("{name}+").as_str());
+                    if again || known.contains(&format!("{name}:").as_str()) {
                         let value = match rest {
                             "" => args.next().filter(|v| v.len() < 2 || !v.starts_with('-')).cloned(),
                             _ => Some(rest.to_string()),
                         };
                         let value = value.ok_or_else(|| format!("option {name} needs a value"))?;
-                        if out.values.insert(name.clone(), value).is_some() {
+                        let all = out.values.entry(name.clone()).or_default();
+                        all.push(value);
+                        if all.len() > 1 && !again {
                             return Err(format!("option {name} was given twice"));
                         }
                         break;

@@ -17,6 +17,7 @@ use skein::frame::Tail;
 use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
 use skein::notes;
+use skein::picture::Picture;
 use skein::role::{check_name, context_limit};
 use skein::spend::Spend;
 use skein::v1;
@@ -187,9 +188,18 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         Record::Open { unix_ms, .. } => Some(*unix_ms),
         _ => None,
     });
+    // Nothing that sends again is proposed while something may still be waiting for the reply.
+    let idle = *working == Ok(false);
+    let brief = |all: &[Picture]| all.iter().map(Picture::brief).collect::<Value>();
     let asked = t.records.iter().find_map(|r| match r {
-        Record::Say { text, .. } => Some(text),
+        Record::Say { text, pictures, .. } => Some((text, pictures)),
         _ => None,
+    });
+    let waiting = notes::waiting(&p.dir, idle.then_some(t)).into_iter().map(|mut n| {
+        let with = brief(&std::mem::take(&mut n.pictures));
+        let mut v = json!(n);
+        v["pictures"] = with;
+        v
     });
     // The last words of the model that were an answer, and not said on the way to a command.
     let answer = t.records.iter().rev().find_map(|r| match r {
@@ -200,8 +210,6 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         }
         _ => None,
     });
-    // Nothing that sends again is proposed while something may still be waiting for the reply.
-    let idle = *working == Ok(false);
     let needs = match t.terms() {
         _ if !idle => None,
         None => Some("folder"),
@@ -220,7 +228,8 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         "folder": t.terms().map(|t| &t.folder),
         "state": state,
         "detail": detail,
-        "asked": asked,
+        "asked": asked.map(|a| a.0),
+        "asked_with": brief(asked.map_or(&[], |a| a.1)),
         "answer": answer,
         "began_unix_ms": began,
         "changed_unix_ms": changed(&p.dir),
@@ -237,7 +246,7 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
         // What he has to say before it goes on at all: `-C` or `--accept-unknown-cost`.
         "needs": needs,
         // What was said and nobody has read.
-        "waiting": notes::waiting(&p.dir, idle.then_some(t)),
+        "waiting": waiting.collect::<Vec<_>>(),
         "go_on": if idle { way_on(p, t, tail) } else { None },
     })
 }
@@ -601,8 +610,10 @@ pub fn shorten(g: &Given) -> Result<i32, Fail> {
     let place = find(&g.operands[0])?;
     let (_held, mut j) = take(&place)?;
     let was = Context::of(j.thread());
-    // Less than this is not worth what the model forgets by it.
-    if was.outputs * 20 < was.measured.unwrap_or(0) + was.estimated || was.outputs == 0 {
+    // Less than this is not worth what the model forgets by it. But a model that takes no pictures
+    // cannot go on with one.
+    let too_little = was.outputs * 20 < was.measured.unwrap_or(0) + was.estimated || was.outputs == 0;
+    if too_little && !j.thread().shows_pictures() {
         return Err(Fail::failed("commands have printed too little here for this to make room; begin a new thread"));
     }
     j.append(Record::Shortened {}).map_err(Fail::failed)?;

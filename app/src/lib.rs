@@ -14,6 +14,7 @@ pub mod model;
 /// The same file as in Skein, so that both give a thread the same name.
 #[path = "../../src/name.rs"]
 pub mod name;
+pub mod picture;
 pub mod real;
 pub mod shell;
 pub mod skein;
@@ -53,7 +54,7 @@ pub const VERBS: &[Verb] = &[
     ),
     v("diff", "[NAME]", "the last change in a thread, which /undo takes back"),
     v("undo", "[NAME]", "take back the last change: its files are as before"),
-    v("shorten", "[NAME]", "make room: leave what commands printed out of what is sent. You still see it"),
+    v("shorten", "[NAME]", "make room: send no more pictures and what commands printed. You still see it"),
     v("refs", "[NAME]", "whether the lines its answers name still say the same"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
     v("name", "WORDS", "give the thread another name"),

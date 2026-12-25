@@ -5,6 +5,7 @@
 
 use crate::context::Context;
 use crate::event::{now, Cost, Ev, Event, Ms, UNKNOWN_END};
+use crate::picture;
 use serde_json::Value;
 
 pub const VERSION: u64 = 1;
@@ -268,7 +269,7 @@ impl Story {
                 }
             }
             "shortened" => {
-                let now = "what the commands above printed is not sent any more. The model can read files again.";
+                let now = "pictures and what the commands above printed are not sent any more. The model can read files again.";
                 self.put(Ev::Moved { what: "shorter", now: now.into(), reach: self.reach.clone() });
             }
             "undone" => {
@@ -380,7 +381,7 @@ impl Story {
     }
 
     fn words(&mut self, v: &Value) -> Result<(), String> {
-        let mut words = text(v, "text")?.to_string();
+        let mut words = picture::brief(text(v, "text")?, &picture::names(&v["pictures"]));
         if let Some(p) = v["piped"].as_str() {
             words += &format!("\n\n[{} bytes came through a pipe with this]", p.len());
         }

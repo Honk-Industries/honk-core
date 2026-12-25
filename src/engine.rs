@@ -16,6 +16,7 @@ use crate::interrupt::{is_cancelled, send_and_heed};
 use crate::journal::{self, Effect, Journal, ModelRequest, Next, Outcome, Record, Speaker, ToolResult, Watch, Why};
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::notes;
+use crate::picture::Picture;
 use crate::plan;
 use crate::spend::Spend;
 use crate::terms::Terms;
@@ -151,7 +152,7 @@ struct Step {
 fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, String> {
     let Some(dir) = beside else { return Ok(false) };
     let Some(n) = notes::take(dir, done, j.thread())? else { return Ok(false) };
-    j.append(Record::Say { text: n.text, by: n.by, piped: n.piped, note: Some(n.id.clone()) })?;
+    j.append(Record::Say { text: n.text, by: n.by, piped: n.piped, pictures: n.pictures, note: Some(n.id.clone()) })?;
     notes::forget(dir, &n.id);
     Ok(true)
 }
@@ -373,6 +374,7 @@ pub struct Extras<'a> {
     /// What belongs to the message of `Go::Say`: whose it is, and what was piped in beside it.
     pub by: Option<Speaker>,
     pub piped: Option<String>,
+    pub pictures: Vec<Picture>,
     /// How many records the thread had when this was asked for. The same is not done twice.
     pub after: Option<u64>,
     /// Let others follow this run and stop it, and do not wait for a reply once it is stopped. The
@@ -419,7 +421,7 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let Extras { watch, terms, by, piped, after, live, accept_unknown_cost, .. } = extras;
+    let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, .. } = extras;
     // Whoever follows this run finds it by this, and so does a stop. Declared before the journal,
     // it is also given back after it.
     let attended = live.is_some();
@@ -445,7 +447,7 @@ pub fn execute(
     };
     // Now that nobody else can write: what was worked out before must still be true.
     if let Some(after) = after {
-        let words = if let Go::Say(text) = go { Some((text, piped.as_deref())) } else { None };
+        let words = if let Go::Say(text) = go { Some((text, piped.as_deref(), pictures.as_slice())) } else { None };
         if j.thread().has_taken(after, words)? {
             return Err(TAKEN_ALREADY.to_string());
         }
@@ -473,7 +475,7 @@ pub fn execute(
             // What he said before that and nobody has read comes first, as he said it.
             while heed(&mut j, beside, false)? {}
             let by = by.or(Some(Speaker::Owner));
-            j.append(Record::Say { text: text.to_string(), by, piped, note: None })?
+            j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None })?
         }
         Go::Continue if j.thread().last_call_unanswered() => {
             return Err(

@@ -7,12 +7,16 @@ use crate::event::{now, Act, Choice, Event, Ms, World};
 use crate::goose;
 use crate::model::{words_settle, Agent, Entry, Model, State};
 use crate::name::slug;
+use crate::picture;
 use crate::skein::UNPINNED;
 use crate::term::{Key, Term, Wake};
 use crate::text::{clean, clusters, cut, row_width, spread, width, wrap_row, Row, S};
 use crate::view::{self, Board, Page, Target, PROSE};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
+
+/// Stands between what Enter does and the pictures that go along.
+const ALONG: &str = " · with ";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
@@ -426,6 +430,10 @@ impl App {
                 Wake::End => break,
             }
             if next.is_some_and(|n| n <= now()) {
+                // What a key has just changed did not change by itself.
+                if self.by_key {
+                    self.settle_hint();
+                }
                 self.by_key = false;
                 self.refresh();
             }
@@ -549,7 +557,7 @@ impl App {
     fn keep_drafts(&mut self) {
         for (who, e) in &mut self.drafts {
             let (kept, covered) = self.kept.entry(who.clone()).or_default();
-            if e.text.starts_with('/') {
+            if picture::is_command(&e.text) {
                 *covered = true;
             } else if std::mem::take(covered) && e.text.is_empty() {
                 e.set(kept);
@@ -960,7 +968,13 @@ impl App {
                 Some(why) => (Do::Nothing, why),
                 None => {
                     let new = self.new_provider(act).map_or(String::new(), |p| format!(". {}", unseen(p)));
-                    (what, words + &new)
+                    let along = match act {
+                        Act::Start { text, .. } | Act::Tell { text, .. } => picture::named(text),
+                        _ => Vec::new(),
+                    };
+                    let names: Vec<String> = along.iter().map(|p| picture::name(p)).collect();
+                    let with = if names.is_empty() { String::new() } else { format!("{ALONG}{}", names.join(", ")) };
+                    (what, words + &with + &new)
                 }
             },
             _ => (what, words),
@@ -980,7 +994,7 @@ impl App {
         let line = self.line().trim();
         let who = self.place().who();
         let agent = who.and_then(|w| self.m.get(w));
-        if let Some(rest) = line.strip_prefix('/') {
+        if let Some(rest) = line.strip_prefix('/').filter(|_| picture::is_command(line)) {
             return self.command(rest, agent);
         }
         if line.is_empty() {
@@ -1539,7 +1553,10 @@ impl App {
                 }
                 (
                     Do::Act(Act::Shorten { who: a.who.clone() }),
-                    format!("Enter sends {} on without what its commands printed. You still see it", a.name),
+                    format!(
+                        "Enter sends {} on without pictures and what its commands printed. You still see it",
+                        a.name
+                    ),
                 )
             }
             "name" => match here.filter(|a| !a.is_worker()) {
@@ -1621,7 +1638,8 @@ impl App {
 
     /// The owner's own first words. A generated title would be a request nobody asked for.
     fn new_name(&self, text: &str) -> String {
-        let base = slug(text, 24);
+        let words = picture::without(text);
+        let base = slug(if words.trim().is_empty() { "picture" } else { &words }, 24);
         let taken = |n: &str| self.m.agents.iter().any(|a| a.name == n || a.who == n);
         if !taken(&base) {
             return base;
@@ -1744,7 +1762,7 @@ impl App {
                 }
                 if !empty {
                     let old = std::mem::take(self.editor()).text;
-                    if !old.starts_with('/') {
+                    if !picture::is_command(&old) {
                         self.history.push(old);
                         self.note = Some("Cleared. Up brings it back.".into());
                     }
@@ -1764,7 +1782,7 @@ impl App {
                 let e = self.editor();
                 e.delete(e.at, e.next());
             }
-            Key::Esc if self.line().starts_with('/') => *self.editor() = Editor::default(),
+            Key::Esc if picture::is_command(self.line()) => *self.editor() = Editor::default(),
             Key::Esc if had_note => {}
             Key::Esc => self.back(),
             Key::Up => self.up(-1),
@@ -1953,7 +1971,7 @@ impl App {
             }
             return Ok(());
         }
-        if let Some(word) = line.strip_prefix('/').filter(|l| !l.contains(' ')) {
+        if let Some(word) = line.strip_prefix('/').filter(|l| !l.contains(' ') && picture::is_command(&line)) {
             let fits: Vec<&str> = self.verbs().iter().map(|v| v.name).filter(|n| n.starts_with(word)).collect();
             if let Some(first) = fits.first() {
                 let same = (0..first.len())
@@ -1964,7 +1982,7 @@ impl App {
             }
             return Ok(());
         }
-        if let Some((verb, part)) = line.split_once(' ').filter(|(v, _)| v.starts_with('/')) {
+        if let Some((verb, part)) = line.split_once(' ').filter(|_| picture::is_command(&line)) {
             let names: Vec<String> =
                 self.m.agents.iter().map(|a| a.name.clone()).filter(|n| n.starts_with(part)).collect();
             if let [one] = names.as_slice() {
@@ -1999,6 +2017,12 @@ impl App {
             && (self.term.burst || hint != self.hint || (!self.by_key_since() && now() - self.hint_moved < 700))
         {
             self.note = Some("Not decided yet. Look at the choice, then press Enter again.".into());
+            return Ok(false);
+        }
+        // One that has gone since, or has only just been named.
+        let along = |hint: &str| hint.split_once(ALONG).map(|(_, names)| names.to_string());
+        if matches!(what, Do::Act(_)) && along(&hint) != along(&self.hint) {
+            self.note = Some("Not sent yet. Look at which pictures go along, then press Enter again.".into());
             return Ok(false);
         }
         let line = self.line().trim().to_string();

@@ -7,6 +7,7 @@
 
 use crate::durability::{plain_file, random_hex};
 use crate::journal::{Speaker, Thread};
+use crate::picture::Picture;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -26,6 +27,8 @@ pub struct Note {
     pub by: Option<Speaker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub piped: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
     /// How many records the thread had when this was said, if the application said it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<u64>,

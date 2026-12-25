@@ -47,7 +47,7 @@ Early, on macOS (arm64), in the shell and as an application.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
 - See what a thread cost and how full it is, and make room in it with `/shorten`.
 - Come back to an old answer, and be told which of its sources have changed.
-
+- Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
 
 It can't build or test what needs the network or your home folder. Commands don't get either.
