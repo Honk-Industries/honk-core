@@ -248,6 +248,9 @@ If set, do not use colour.
 What the model is told, what it may read and when to stop spending.
 .It Pa ~/.config/skein/routes
 How to reach each model, the efforts and how much text it takes, and its price.
+.It Pa ~/.local/state/skein/claude-extra-usage
+There once extra usage was found on.
+Nothing is sent through Claude Code until you delete it.
 .It Pa ~/.local/state/skein/drafts
 What was typed in the application and not sent.
 .It Pa ~/.local/state/skein/threads
@@ -334,9 +337,17 @@ On a Claude plan the requests are made by Claude Code.
 enforces that it is signed in to a plan, that it has no other tool than the
 commands
 .Nm
-runs, and that nothing more is sent once it reports extra usage.
+runs, and that once it reports extra usage, nothing more is sent to it from any
+thread.
+That lasts until you have turned extra usage off and deleted
+.Pa ~/.local/state/skein/claude-extra-usage .
 What exactly it sends, how often after a refusal, and who pays in the end can
 only be observed.
+.Pp
+A file can hold text meant to mislead the model.
+That commands only read and have no network limits what this can lead to.
+It does not prevent disclosure: whatever the model has read goes to the
+provider, and can turn up in an answer or a later command.
 .Pp
 A price is what the route file says, from the day it was checked, and no cost is
 worked out from it.

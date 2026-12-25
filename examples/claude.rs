@@ -69,10 +69,19 @@ fn main() {
         let stop = step["stop"].as_str().unwrap_or(if calls.is_empty() { "end_turn" } else { "tool_use" });
         event(json!({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 5}}));
         event(json!({"type": "message_stop"}));
-        if step["usage"].is_object() {
-            // It comes a moment after the reply.
+        // It says who pays a moment after its first reply, and later only when that changes.
+        let usage = match &step["usage"] {
+            Value::Null if n == from => json!({"status": "allowed", "overageStatus": "rejected"}),
+            usage => usage.clone(),
+        };
+        if usage.is_object() {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            say(json!({"type": "rate_limit_event", "rate_limit_info": step["usage"]}));
+            say(json!({"type": "rate_limit_event", "rate_limit_info": usage}));
+        }
+        if calls.iter().any(|c| c["name"] != "mcp__skein__exec" || !c["input"]["command"].is_string()) {
+            // It refuses such a call itself and asks again at once.
+            event(json!({"type": "message_start", "message": {"id": "own", "model": model, "usage": {}}}));
+            read();
         }
         // One call at a time, as it does.
         for (i, call) in calls.iter().enumerate() {

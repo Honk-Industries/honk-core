@@ -1328,6 +1328,13 @@ fn a_first_run_is_told_what_to_do_and_config_does_it() {
     home.write("roles/look.json", &json!({"routes": ["mine"]}));
     let said = text(&home.skein(&["config"]).stdout);
     assert!(said.contains("look with mine: ready") && said.contains("claude: no role names it"), "{said}");
+    // A Claude route by another name is the one the first role gets.
+    fs::remove_dir_all(home.config()).unwrap();
+    route["claude_code"] = json!(home.0.join(".local/bin/claude"));
+    fs::create_dir_all(home.config().join("routes")).unwrap();
+    home.write("routes/opus.json", &route);
+    let said = text(&home.skein(&["config"]).stdout);
+    assert!(said.contains("look with opus: ready") && !said.contains("claude.json"), "{said}");
     let o = home.skein(&["login", "gemini"]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
 

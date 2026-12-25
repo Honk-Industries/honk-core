@@ -54,6 +54,9 @@ fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
     if let Some(program) = cfg.route.claude_code.as_ref().filter(gone) {
         return Err(format!("Claude Code is not at {program}"));
     }
+    if cfg.route.claude_code.is_some() {
+        claude_code::refuse_if_shut()?;
+    }
     match cfg.route.credential_file.as_ref().filter(gone) {
         Some(_) if cfg.route.billing == Billing::Subscription => Err("sign in with: skein login chatgpt".to_string()),
         Some(file) => Err(format!("the key's file is missing: {file}")),
@@ -71,19 +74,20 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         private_folder(folder)?;
     }
     let text = |name: &String| fs::read_to_string(routes.join(format!("{name}.json"))).unwrap_or_default();
-    let has_claude = names(&routes).iter().any(|r| text(r).contains("\"claude_code\""));
-    let (claude, first) = (installed_claude().filter(|_| !has_claude), names(&roles).is_empty());
-    if let Some(program) = &claude {
+    let mut claude = names(&routes).into_iter().find(|r| text(r).contains("\"claude_code\""));
+    let first = names(&roles).is_empty();
+    if let Some(program) = installed_claude().filter(|_| claude.is_none()) {
         let route = json!({"base_url": claude_code::BASE_URL, "model": "claude-sonnet-5-6", "billing": "subscription",
             "claude_code": program, "efforts": claude_code::EFFORTS, "context_tokens": 1_000_000,
             "timeout_seconds": 600, "credits_blocked_on": DATE});
         write_new(&config, "routes/claude.json", &route)?;
+        claude = Some("claude".to_string());
     }
     if first {
         let route = json!({"base_url": "https://api.openai.com/v1", "model": "gpt-6-luna", "billing": "subscription",
             "stream": true, "credential_file": config.join("chatgpt.json"), "credits_blocked_on": DATE});
         write_new(&config, "routes/luna.json", &route)?;
-        let routes: &[&str] = if claude.is_some() || has_claude { &["claude", "luna"] } else { &["luna"] };
+        let routes: Vec<String> = claude.into_iter().chain(["luna".to_string()]).collect();
         let role = json!({"routes": routes, "view": {"read": ["."]},
             "system_prompt": "Answer from the files, and name the file and line for each claim.",
             "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}});

@@ -79,14 +79,15 @@ Here Claude Code sends the requests. It is a replaceable transport: the journal,
 - It is told nothing unless it reports a Claude plan and no key. Its environment holds none.
 - `exec` is its only tool. Skein runs each command, on record first.
 - The system lets it start nothing but Apple's Keychain tool, and in home folders open only its own files and keychains.
-- Once it reports that extra usage is on, that is an error and nothing more is sent.
+- Once it reports that extra usage is on, that is an error, and a file in Skein's state folder shuts every route through Claude Code. The owner opens them again by deleting it, after he has looked at his account.
+- It has to say who pays before the first command of a turn runs.
 - Stopping ends it. It gets the conversation from the journal and keeps none.
 
 It only observes, or can't see:
 
 - What is sent. The record holds what Skein handed over, and Claude Code adds lines of its own and the date.
 - How often. Retries are off, but after a refusal, or a call to a tool it lacks, it may ask again by itself.
-- Who pays. Plan, model and extra usage are what it reports, the last only with the first reply.
+- Who pays. Plan, model and extra usage are what it reports, the last only with the first reply and when it changes.
 - What a killed Skein leaves: that one reply is finished, and no command runs.
 - What its next version does. `AGENTS.md` has a check by hand.
 
@@ -126,6 +127,7 @@ It only observes, or can't see:
 - `exec` is the only tool, and it can only read.
 - Commands run under macOS's `sandbox-exec`. Where there is no such protection, they are refused.
 - Files that usually hold secrets are closed by name. The list is partial, and a secret in any other file is sent.
+- A file can hold text meant to mislead the model, and no marking of it is reliable. Commands that only read and have no network limit the consequences. They don't prevent disclosure: whatever the model has read is in its context, goes to the provider, and can turn up in an answer or a later command.
 - A command can see the environment and arguments of the owner's other programs. No sandbox rule prevents it, so secrets don't belong there.
 
 ### Paying

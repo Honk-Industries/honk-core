@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -125,6 +126,25 @@ pub fn content(turns: &[Turn]) -> Value {
     Value::Array(blocks)
 }
 
+/// This file is there from when extra usage is found on until the owner deletes it, which is how he
+/// says that he has looked at his account. It shuts every route through Claude Code.
+fn shut_by() -> Result<PathBuf, String> {
+    Ok(homes(std::env::var_os("HOME").as_deref())?[1].join(".local/state/skein/claude-extra-usage"))
+}
+
+/// Whether extra usage was found on and he has not cleared it.
+pub fn refuse_if_shut() -> Result<(), String> {
+    let file = shut_by()?;
+    match file.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(format!("extra usage was on for this Claude account; {}", how_to_open(&file))),
+    }
+}
+
+fn how_to_open(file: &Path) -> String {
+    format!("nothing goes to Claude until you turn it off on claude.ai and then run: rm '{}'", file.display())
+}
+
 /// Claude Code at work on one turn. Dropping it ends it.
 pub struct Session {
     child: Child,
@@ -132,6 +152,8 @@ pub struct Session {
     lines: Receiver<String>,
     /// Calls it waits for: the call's id, and what the answer has to name.
     waiting: HashMap<String, (Value, Value)>,
+    /// It has said who pays. After that it says so only when something changes.
+    told_who_pays: bool,
     /// Its temporary folder, deleted after it has ended.
     _tmp: PrivateFolder,
 }
@@ -153,10 +175,10 @@ impl Drop for Session {
 
 impl Session {
     fn start(program: &str, request: &Value) -> Result<Self, String> {
-        let real = |p: &std::path::Path| plain_path(&p.canonicalize().unwrap_or(p.to_path_buf()));
+        let real = |p: &Path| plain_path(&p.canonicalize().unwrap_or(p.to_path_buf()));
         let home = &homes(std::env::var_os("HOME").as_deref())?[1];
         let program = real(program.as_ref())?;
-        if !std::path::Path::new(&program).is_file() {
+        if !Path::new(&program).is_file() {
             return Err(format!("Claude Code is not at {program}, where route.claude_code says"));
         }
         let folder = PrivateFolder::new()?;
@@ -200,7 +222,7 @@ impl Session {
             drop(heard);
             wake();
         });
-        Ok(Self { child, input, lines, waiting: HashMap::new(), _tmp: folder })
+        Ok(Self { child, input, lines, waiting: HashMap::new(), told_who_pays: false, _tmp: folder })
     }
 
     fn send(&self, v: &Value) {
@@ -311,6 +333,9 @@ pub fn step(
     if is_cancelled() {
         return ModelReply::not_sent("you stopped it before anything was sent".to_string());
     }
+    if let Err(shut) = refuse_if_shut() {
+        return ModelReply::not_sent(shut);
+    }
     let mut session = match kept.take() {
         Some(session) => session,
         None => {
@@ -327,12 +352,17 @@ pub fn step(
         }
     };
     let mut reading = Reading::default();
-    let read = reading.read(&mut session, tools, results, deadline, live);
+    let mut read = reading.read(&mut session, tools, results, deadline, live);
+    if read.is_ok() && !session.told_who_pays {
+        reading.unknown_cost = Some("payer_not_reported");
+        read = Err("Claude Code did not say who pays for this reply".to_string());
+    }
+    let waits = !reading.on_its_own;
     let reply = reading.finish(read);
     // What it would refuse by itself, Skein answers: the next step then starts from the journal.
     let runs = |args: &str| serde_json::from_str(args).is_ok_and(|v: Value| v["command"].is_string());
     let clean = reply.tool_calls.iter().all(|c| c.function.name == "exec" && runs(&c.function.arguments));
-    if reply.status == ReplyStatus::Completed && !reply.tool_calls.is_empty() && clean {
+    if reply.status == ReplyStatus::Completed && !reply.tool_calls.is_empty() && clean && waits {
         *kept = Some(session);
     }
     reply
@@ -350,9 +380,12 @@ struct Reading {
     stop: Option<String>,
     usage: serde_json::Map<String, Value>,
     whole: bool,
+    /// It refused a call and went on by itself, so it does not wait for Skein's result.
+    on_its_own: bool,
     /// The provider's refusal, if it gave one.
     http: Option<u16>,
-    paid: bool,
+    /// Why the plan may not have paid for it.
+    unknown_cost: Option<&'static str>,
 }
 
 impl Reading {
@@ -370,7 +403,8 @@ impl Reading {
                 Some(v) => v,
                 // Who pays is said just after the reply, and has to be known before a command runs.
                 None if self.whole && !self.calls.is_empty() => {
-                    match session.next(deadline.min(Instant::now() + Duration::from_millis(500))) {
+                    let wait = Duration::from_millis(if session.told_who_pays { 500 } else { 5000 });
+                    match session.next(deadline.min(Instant::now() + wait)) {
                         Ok(v) => v,
                         Err(_) => return Ok(()),
                     }
@@ -381,6 +415,11 @@ impl Reading {
                 }
             };
             match v["type"].as_str().unwrap_or_default() {
+                // Its next request, which nobody asked for. This reply is whole, and the process ends here.
+                "stream_event" if self.whole && !self.calls.is_empty() => {
+                    self.on_its_own = true;
+                    return Ok(());
+                }
                 "stream_event" => {
                     let line = format!("data: {}\n", v["event"]);
                     live.hear(line.as_bytes());
@@ -403,6 +442,7 @@ impl Reading {
                     }
                 }
                 "rate_limit_event" => {
+                    session.told_who_pays = true;
                     self.check_who_pays(&v["rate_limit_info"])?;
                     if self.whole && !self.calls.is_empty() {
                         return Ok(());
@@ -424,14 +464,15 @@ impl Reading {
 
     /// Extra usage is money. The owner said it is off, and here the provider says whether it is.
     fn check_who_pays(&mut self, info: &Value) -> Result<(), String> {
-        self.paid =
-            info["isUsingOverage"] == true || info["overageInUse"] == true || info["rateLimitType"] == "overage";
+        let paid = info["isUsingOverage"] == true || info["overageInUse"] == true || info["rateLimitType"] == "overage";
+        self.unknown_cost = paid.then_some("extra_usage");
         let on = matches!(info["overageStatus"].as_str(), Some("allowed" | "allowed_warning"));
-        if self.paid || on {
-            return Err(format!(
-                "extra usage is on for this Claude account{}; turn it off in the usage settings of claude.ai",
-                if self.paid { " and may have paid for this request" } else { ", so a request could cost money" }
-            ));
+        if paid || on {
+            let file = shut_by()?;
+            let kept = std::fs::write(&file, "Extra usage was on. Delete this file once it is off.\n");
+            let kept = kept.map_or_else(|e| format!(" (this could not be written down: {e})"), |()| String::new());
+            let paid = if paid { " and may have paid for this request" } else { "" };
+            return Err(format!("extra usage is on for this Claude account{paid}; {}{kept}", how_to_open(&file)));
         }
         Ok(())
     }
@@ -453,6 +494,7 @@ impl Reading {
                 "text" | "thinking" | "redacted_thinking" => {}
                 "tool_use" => {
                     let name = text(&e["content_block"]["name"]);
+                    self.on_its_own |= name != EXEC;
                     let name = name.strip_prefix("mcp__skein__").map_or(name.clone(), str::to_string);
                     self.calls.insert(at, [text(&e["content_block"]["id"]), name, String::new()]);
                 }
@@ -498,10 +540,9 @@ impl Reading {
             _ if self.model.is_some() => ReplyStatus::Incomplete,
             _ => ReplyStatus::NoReply,
         };
-        let billing = if self.paid {
-            BillingOutcome::Unknown { reason: "extra_usage".to_string(), reported_cost_picos: None }
-        } else {
-            BillingOutcome::NotMetered
+        let billing = match self.unknown_cost {
+            Some(why) => BillingOutcome::Unknown { reason: why.to_string(), reported_cost_picos: None },
+            None => BillingOutcome::NotMetered,
         };
         let count = |key: &str| self.usage.get(key).and_then(Value::as_u64);
         let (cached, written) = (count("cache_read_input_tokens"), count("cache_creation_input_tokens"));

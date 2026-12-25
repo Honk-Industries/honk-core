@@ -82,7 +82,9 @@ skein ask "Where are timeouts handled?"
 
 **Whatever the model reads, the provider sees.** Some files stay closed because their names usually mean secrets: `.env*`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.credentials.json`, `.git/config`, `.docker/config.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` and its kind, and the folders `.ssh`, `.aws`, `.gnupg`, `.kube`, `.hermes` and `Keychains`. The list is partial. A key in any other file can be sent, and so can one that was ever committed.
 
-**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing goes on once extra usage is reported. What exactly is sent, and who pays in the end, is up to Claude Code and Anthropic.
+**A file can try to mislead the model.** Commands only read and have no network, which limits what that can lead to. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
+
+**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing more is sent, in any thread, once extra usage is reported, until you delete the file it names. What exactly is sent, and who pays in the end, is up to Claude Code and Anthropic.
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 

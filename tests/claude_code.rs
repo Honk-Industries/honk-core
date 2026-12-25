@@ -180,13 +180,30 @@ fn only_a_plan_pays() {
     ] {
         let home = Home::new(json!([{"calls": [exec("ls")], "usage": usage}, {"text": "More."}]));
         let (ok, _, err) = home.skein(&["ask", "-n", "t", "?"]);
-        assert!(!ok && err.contains("extra usage is on"), "{err}");
+        assert!(!ok && err.contains("extra usage is on") && err.contains("rm '"), "{err}");
         // It counts against the request it was about, and the command does not run.
         let replies = home.replies();
         let billing = serde_json::to_string(&replies[0].billing).unwrap();
         assert!(billing.contains(cost), "{billing}");
         assert_eq!((replies.len(), home.results().len(), home.steps_begun()), (1, 0, 1), "it goes no further");
+
+        // Nor does anything else, in any thread, until he has looked at his account and says so.
+        for words in [&["ask", "-n", "new", "?"][..], &["reply", "t", "?"], &["retry", "t"]] {
+            let (ok, _, err) = home.skein(words);
+            assert!(!ok && err.contains("extra usage was on"), "{words:?}: {err}");
+        }
+        assert!(home.skein(&["config"]).1.contains("extra usage was on"));
+        assert_eq!((home.handed().len(), home.steps_begun()), (1, 1), "nothing more was sent");
+        fs::remove_file(home.0.join(".local/state/skein/claude-extra-usage")).unwrap();
+        let (ok, out, err) = home.skein(&["retry", "t"]);
+        assert!(ok && out == "More.\n", "{err}");
     }
+    // Without a word about who pays, no command runs. Later silence means that nothing changed.
+    let home = Home::new(json!([{"calls": [exec("ls")], "usage": false}, {"text": "More."}]));
+    let (ok, _, err) = home.skein(&["ask", "-n", "t", "?"]);
+    assert!(!ok && err.contains("did not say who pays") && home.results().is_empty(), "{err}");
+    let billing = serde_json::to_string(&home.replies()[0].billing).unwrap();
+    assert!(billing.contains("payer_not_reported") && home.steps_begun() == 1, "{billing}");
     let home = Home::new(json!([{"text": "Fine.", "usage": {"status": "allowed", "overageStatus": "rejected"}}]));
     assert!(home.skein(&["ask", "-n", "t", "?"]).0);
 }
@@ -203,12 +220,20 @@ fn no_tool_is_its_own() {
         (json!({"name": "Bash", "input": {"command": "ls"}}), "unsupported_tool_requested"),
         (json!({"name": "mcp__skein__exec", "input": {"cmd": "ls"}}), "invalid_tool_arguments"),
     ] {
-        let home = Home::new(json!([{"calls": [call]}, {"text": "I see."}]));
+        let home = Home::new(json!([{"calls": [exec("ls")]}, {"calls": [call]}, {"text": "I see."}]));
         let (ok, out, err) = home.skein(&["ask", "-n", "t", "?"]);
         assert!(ok && out == "I see.\n", "{err}");
-        assert!(home.results()[0].contains(why), "{:?}", home.results());
+        assert!(home.results()[1].contains(why), "{:?}", home.results());
         assert!(home.handed()[1][2].contains(why), "{:?}", home.handed());
     }
+
+    // Called by its short name, the tool is unknown to Claude Code. Skein ran the command, so the
+    // model has to be shown its result all the same.
+    let short = json!({"name": "exec", "input": {"command": "cat a.txt"}});
+    let home = Home::new(json!([{"calls": [short]}, {"text": "Forty-two."}]));
+    let (ok, out, err) = home.skein(&["ask", "-n", "t", "?"]);
+    assert!(ok && out == "Forty-two.\n", "{err}");
+    assert!(home.handed()[1][2].contains("forty-two"), "{:?}", home.handed());
 
     // Whatever it tries by itself, the system refuses.
     let home = Home::new(json!([]));
