@@ -1413,7 +1413,7 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
         }
         gap(&mut page);
         if is_change(verb) && out.iter().any(|l| l.starts_with("@@")) {
-            hunks(&mut page, a, out.iter().map(String::as_str), (verb != "deleted").then_some(arg.as_str()), w);
+            hunks(&mut page, a, out.iter().map(String::as_str), (verb != "deleted").then_some(arg.as_str()), false, w);
             return page;
         }
         // Only a line that this command is known to have shown, or a file it listed. Whatever else looks
@@ -1699,12 +1699,21 @@ fn is_at(file: &[String], n: usize, text: &str) -> Option<usize> {
 }
 
 /// The lines of a patch behind its names, numbered as they were after the change. In each part of it
-/// the number where the change begins opens the file there, wherever that line is by now.
-fn hunks<'a>(page: &mut Page, a: &Agent, lines: impl Iterator<Item = &'a str>, file: Option<&str>, w: usize) {
+/// the number where the change begins opens the file there, wherever that line is by now. The first
+/// of them is returned; under the name of the file (`named`) it is no link, as the name leads there.
+fn hunks<'a>(
+    page: &mut Page,
+    a: &Agent,
+    lines: impl Iterator<Item = &'a str>,
+    file: Option<&str>,
+    named: bool,
+    w: usize,
+) -> Option<usize> {
     const NO: usize = 5;
     // The number of the next line, and whether the way to the file is still to be shown.
     let (mut n, mut first, mut to_come) = (0, true, false);
     let there = file.and_then(crate::code::read);
+    let mut top = None;
     for l in lines {
         // `@@ -12,7 +12,8 @@`
         if let Some(from) =
@@ -1725,10 +1734,13 @@ fn hunks<'a>(page: &mut Page, a: &Agent, lines: impl Iterator<Item = &'a str>, f
         let row = [vec![p(S::Plain, pad), p(S::Dim, no), p(S::Plain, " ")], rows.next().unwrap_or_default()].concat();
         let begins = is_now && std::mem::take(&mut to_come);
         let line = there.as_ref().filter(|_| begins).and_then(|f| is_at(f, n, text.get(1..)?));
-        opens_file(page, a, row, file.filter(|_| line.is_some()), line.unwrap_or(1));
+        let more = line.is_some() && (top.is_some() || !named);
+        top = top.or(line);
+        opens_file(page, a, row, file.filter(|_| more), line.unwrap_or(1));
         put(page, rows.map(|r| [vec![p(S::Plain, " ".repeat(NO + 1))], r].concat()).collect());
         n += usize::from(is_now);
     }
+    top
 }
 
 /// What `skein diff` says, and then prints. `undone`: since it said so.
@@ -1794,8 +1806,13 @@ pub fn diff(a: &Agent, text: &str, undone: bool, w: usize) -> Page {
             p(S::Bold, name.as_str()),
             p(S::Dim, format!("  {}", counts(count(lines, '+'), count(lines, '-')))),
         ];
-        opens_file(&mut page, a, row, there, 1);
-        hunks(&mut page, a, lines.iter().copied(), there, w);
+        let head = page.len();
+        page.push(Line::default());
+        let top = hunks(&mut page, a, lines.iter().copied(), there, true, w);
+        let below = page.split_off(head + 1);
+        page.pop();
+        opens_file(&mut page, a, row, there, top.unwrap_or(1));
+        page.extend(below);
     }
     page
 }
