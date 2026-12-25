@@ -366,7 +366,9 @@ fn turn(
         live: Some(live),
     };
     let op = random_hex()?;
-    let done = execute(&p.settled.cfg, &op, go, Some(dir), CrashStep::None, CancelBoundary::None, extras);
+    let found = if p.taken { Ok(()) } else { setup::find_files(&p.settled.cfg) };
+    let done =
+        found.and_then(|()| execute(&p.settled.cfg, &op, go, Some(dir), CrashStep::None, CancelBoundary::None, extras));
     let begun = began.borrow().is_none();
     match done {
         Ok(_) => Ok(true),
@@ -866,6 +868,7 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
     let names = role::routes(&config, role)?;
     let one = |(i, name): (usize, String)| {
         let read = role::settings(&config, role, Some(&name), Path::new("/"))
+            .and_then(|s| setup::find_files(&s.0).map(|()| s))
             .map_err(|e| setup::first_trouble(&config.join("routes"), &name, e));
         let own = read.as_ref().ok().and_then(|(c, _)| c.route.reasoning_effort.clone());
         let takes = read.as_ref().map(|(c, _)| c.route.levels()).unwrap_or_default();

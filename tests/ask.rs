@@ -328,7 +328,11 @@ fn the_advice_after_a_failure_works() {
     );
     let refused = home.skein(&["ask", "x"]);
     assert!(refused.status.code() == Some(2) && !text(&refused.stderr).contains("try:"), "{refused:?}");
+    assert!(text(&refused.stderr).contains("the key's file is missing: /nonexistent/key"), "{refused:?}");
     assert_eq!(home.threads().len(), before);
+    // Whoever only looks is told the same.
+    let said = text(&home.skein(&["model"]).stdout);
+    assert!(said.contains("mock  cannot be used: the key's file is missing"), "{said}");
 }
 
 #[test]

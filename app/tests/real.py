@@ -640,6 +640,11 @@ def beginning(url):
     t.key("Enter")
     ok("and then it goes, without beginning anew", t.until("It is\\."), t.screen())
     t.close()
+    # The plan is confirmed, and only the sign-in is missing.
+    json.dump({"base_url": "https://api.openai.com/v1", "model": "x", "billing": "subscription", "stream": True, "credential_file": conf + "/chatgpt.json", "credits_blocked_on": "2026-12-24"}, open(conf + "/routes/mock.json", "w"))
+    t = Window(h, desk=False)
+    ok("without a sign-in it does not promise a new thread", t.until("cannot ask yet: skein login chatgpt in the shell") and "a new thread in" not in t.flat(), t.screen())
+    t.close()
     shutil.rmtree(conf)
     shutil.rmtree(h.state)
 

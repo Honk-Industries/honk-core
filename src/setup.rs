@@ -50,7 +50,7 @@ fn private_folder(folder: &Path) -> Result<(), Fail> {
 }
 
 /// A file that the route names has to be there.
-fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
+pub fn find_files(cfg: &SkeinConfig) -> Result<(), String> {
     let gone = |file: &&String| !Path::new(file).is_file();
     if let Some(program) = cfg.route.claude_code.as_ref().filter(gone) {
         return Err(format!("Claude Code is not at {program}"));
