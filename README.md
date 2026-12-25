@@ -19,7 +19,9 @@ An answer, with what was run for it and what it cost:
 
 ![A question, the command that was run, the answer with the lines it names, and the cost](art/screens/answer.webp)
 
-Enter on a line it names opens the file there. The bar marks lines that came up in the thread:
+What you read is printed. It belongs to your terminal, so scroll it, search it, copy it. When you want to look closer, press →. Now ↑↓ choose a file or an output, Enter opens it, and ← comes back. It is the same on every page. What isn't underlined there isn't a link: Skein couldn't be sure where it leads.
+
+A file opens at the line that was meant, and says so if that line has moved or changed since. The bar marks what came up in the thread:
 
 ![Source code, open at the line the answer named](art/screens/line.webp)
 
@@ -39,16 +41,18 @@ The application is real; a script stood in for the model.
 
 ## Where it is
 
-Early, on macOS (arm64). In the shell and in an application, it can:
+Early, on macOS (arm64), in the shell and as an application.
 
-- ask, follow up, say something while it works, stop, and go on working when the window closes;
-- use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter;
-- change model or effort within a thread, and show what it cost and how full it is;
-- say, when you come back to an answer, which of the lines it names have changed since.
+- Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
+- Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
+- See what a thread cost and how full it is.
+- Come back to an old answer, and be told which of its sources have changed.
 
-**The Claude plan is new.** On 2026-12-24 it was tried on a real plan with extra usage off: a question, a command, a follow-up and stopping midway all worked. Not yet seen for real: renewing the sign-in, a used-up plan, and extra usage being on. The token count of a stopped reply is too low, because Claude Code hasn't reported the rest by then.
+It can't edit files, on purpose, for now. A while of daily use decides whether that comes next.
 
-It can't edit files yet. After better roles comes a week of daily use, which decides whether editing or helpers are next. Check the answers: on one harder question, neither of two was fully correct.
+**The Claude plan is new.** It has worked on a real one, with extra usage off. Nobody has yet seen it renew a sign-in, reach the end of a plan, or meet extra usage. After a stopped reply the token count is too low, because Claude Code hadn't told the rest.
+
+**Check the answers.** Skein is careful about what it did, not about whether the model is right. On one harder question, neither of two answers was fully correct.
 
 ## Try it
 
@@ -106,7 +110,7 @@ A **role** says what the model is told, what it may read and which routes may se
 }
 ```
 
-Without a `view` it sees no files. Such a role is `talk`, for what has nothing to do with a folder: `{"routes": ["claude", "luna"], "system_prompt": "Be brief."}`. `skein config` writes both where there are no roles yet. `/role` chooses one for the next thread, and in the shell it is `skein ask -r talk`.
+Without a `view` it sees no files. Such a role is `talk`, for what has nothing to do with a folder: `{"routes": ["claude", "luna"], "system_prompt": "Be brief."}`. `skein config` writes both if there are none. `/role` or `skein ask -r talk` chooses one.
 
 Then, in the folder you want to ask about:
 
@@ -122,7 +126,7 @@ skein ask "Where are timeouts handled?"
 
 **A file can try to mislead the model.** Commands only read and have no network, which limits what that can lead to. It doesn't keep what was read private: that goes to the provider and can turn up in an answer.
 
-**On a Claude plan, some things are only observed.** Skein enforces that a plan is signed in, that Claude Code has no tools of its own, and that nothing more is sent, in any thread, once extra usage is reported, until you delete the file it names. What exactly is sent, how often after a refusal, and who pays in the end, is up to Claude Code and Anthropic.
+**On a Claude plan, some things are only observed.** Skein makes sure that a plan is signed in and that Claude Code has no tools of its own. Once extra usage is reported it sends nothing more, in any thread, until you delete the file it names. What exactly is sent, how often after a refusal, and who pays in the end, is up to Claude Code and Anthropic.
 
 On a paid route a thread warns at $1 and stops at $5, by estimate. Only a limit on the provider's own key is a real cap.
 
