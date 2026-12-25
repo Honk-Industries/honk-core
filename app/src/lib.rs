@@ -52,7 +52,7 @@ pub const VERBS: &[Verb] = &[
         "what all threads have used, by day, model and who was asked. With a name, that thread, with its exact tokens",
     ),
     v("diff", "[NAME]", "the last change in a thread, which /undo takes back"),
-    v("undo", "[NAME]", "take back the last change: its files are as they were before"),
+    v("undo", "[NAME]", "take back the last change: its files are as before"),
     v("refs", "[NAME]", "whether the lines its answers name still say the same"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
     v("name", "WORDS", "give the thread another name"),

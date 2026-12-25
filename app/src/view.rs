@@ -270,7 +270,9 @@ fn tool_rows(
             // A sentence has a row of its own, and the command keeps its room.
             long = Some(e);
         } else {
-            right.extend((!e.is_empty()).then(|| p(if ok { S::Dim } else { S::Bad }, e)));
+            // What he did himself is no failure.
+            let style = if ok || e.starts_with("you stopped it") { S::Dim } else { S::Bad };
+            right.extend((!e.is_empty()).then(|| p(style, e)));
         }
         if ms >= 1000 {
             right.push(p(S::Dim, dur(ms)));
@@ -419,24 +421,19 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             let came = if o.is_empty() { "no output".into() } else { plural(o.len(), "line") };
             let end_ref = end.as_ref().map(|(e, ok)| (if *ok && e == "exit 0" { &came } else { e }.as_str(), *ok));
             steps.extend(tool_rows(verb, arg, end_ref, *ms, *cut, detail_no(a, idx), (sw, full.saturating_sub(2))));
-            // A small change is shown whole, and of a larger one how large it is. Its number opens it
-            // with the lines around it. Other output is shown only when something went wrong.
-            let show = match (is_change(verb), end) {
-                (true, _) => 10,
-                (_, Some((_, false))) => 4,
-                _ => 0,
-            };
-            let mut tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
             if is_change(verb) {
-                tail.retain(|l| l.starts_with(['+', '-']));
-                tail.truncate(if tail.len() > show { 0 } else { show });
-            }
-            for l in &tail[tail.len().saturating_sub(show)..] {
+                steps.extend(small_change(o, sw.saturating_sub(9)).into_iter().map(|r| {
+                    let mut row = vec![p(S::Plain, " ".repeat(9))];
+                    row.extend(r);
+                    row
+                }));
+            } else if let Some((_, false)) = end {
+                // Other output is shown only when something went wrong.
                 let col = if verb == "ran" { 2 } else { 9 };
-                steps.push(vec![
-                    p(S::Plain, " ".repeat(col)),
-                    p(diff_style(verb, l), cut_line(l, sw.saturating_sub(col))),
-                ]);
+                let tail = o.iter().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
+                for l in &tail[tail.len().saturating_sub(4)..] {
+                    steps.push(vec![p(S::Plain, " ".repeat(col)), p(S::Dim, cut_line(l, sw.saturating_sub(col)))]);
+                }
             }
         }
         Entry::Judged { what, why, back } => {
@@ -468,6 +465,10 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
             if !way.is_empty() {
                 out.extend(prose(way, S::Plain, 2, w));
             }
+            // Work that breaks off leaves files as they are at that moment.
+            if matches!(a.entries.get(idx + 1), None | Some((_, Entry::You { steer: false, .. }))) {
+                out.extend(changed(a, idx).into_iter().flat_map(|c| prose(&format!("{c}."), S::Dim, 2, w)));
+            }
             out.extend(goes_on(a, idx, w));
         }
         Entry::Stopped(by) => {
@@ -476,12 +477,14 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
                 Some(when) => (S::Dim, format!("You stopped it{when}")),
                 None => (S::Bad, format!("Stopped: {by}")),
             };
-            out.extend(marked("–", style, &format!("{by}. Everything up to here is kept.{say}"), w));
+            let seen = changed(a, idx).map_or(String::new(), |c| c + ". ");
+            out.extend(marked("–", style, &format!("{by}. {seen}Everything up to here is kept.{say}"), w));
             out.extend(goes_on(a, idx, w));
         }
         Entry::End { ms, waited, spend } => {
             // Time the owner took is not time the work took.
-            let mut t = changed(a, idx) + &format!("{} · {}", dur(ms.saturating_sub(*waited)), brief(spend));
+            let seen = changed(a, idx).map_or(String::new(), |c| c + " · ");
+            let mut t = seen + &format!("{} · {}", dur(ms.saturating_sub(*waited)), brief(spend));
             if *waited >= 1000 {
                 t += &format!(" · waited {} for you", dur(*waited));
             }
@@ -509,6 +512,31 @@ fn goes_on(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
 
 fn cut_line(l: &str, w: usize) -> String {
     cut(&crate::text::clean(l).replace('\n', " "), w)
+}
+
+/// The lines of a small change, whole: cut off, two that differ further on would look the same. Of a
+/// larger one there is only its size, and its number opens it with the lines around it.
+fn small_change(patch: &[String], w: usize) -> Vec<Row> {
+    let lines: Vec<_> = patch.iter().filter(|l| l.starts_with(['+', '-'])).map(|l| crate::text::clean(l)).collect();
+    if lines.len() > 10 {
+        return Vec::new();
+    }
+    // What all are indented by goes first when there is no room for it.
+    let indent = |l: &String| l[1..].len() - l[1..].trim_start_matches(' ').len();
+    let full = lines.iter().filter(|l| !l[1..].trim().is_empty());
+    let shared = if lines.iter().any(|l| width(l) > w) { full.map(indent).min().unwrap_or(0) } else { 0 };
+    let mut out = Vec::new();
+    for l in &lines {
+        let text = l[1..].get(shared..).unwrap_or("");
+        for (i, r) in wrap_row(&vec![p(diff_style("edited", l), text)], w.saturating_sub(1)).into_iter().enumerate() {
+            let sign = p(diff_style("edited", l), if i == 0 { &l[..1] } else { " " });
+            out.push([vec![sign], r].concat());
+        }
+    }
+    if out.len() > 16 {
+        return Vec::new();
+    }
+    out
 }
 
 fn diff_style(verb: &str, l: &str) -> S {
@@ -544,7 +572,7 @@ pub fn counts(added: u64, removed: u64) -> String {
 /// What Skein itself saw of the turn that ends here: how many files were changed, and if no other
 /// command ran after the one that changed them last. Whatever the answer says of tests, only that same
 /// command can have tested it then.
-fn changed(a: &Agent, end: usize) -> String {
+fn changed(a: &Agent, end: usize) -> Option<String> {
     let (mut files, mut ran) = (std::collections::HashSet::new(), false);
     for (_, e) in a.entries[..end].iter().rev() {
         match e {
@@ -559,8 +587,8 @@ fn changed(a: &Agent, end: usize) -> String {
         }
     }
     match files.len() {
-        0 => String::new(),
-        n => format!("{} changed{} · ", plural(n, "file"), if ran { "" } else { ", no command since" }),
+        0 => None,
+        n => Some(format!("{} changed{}", plural(n, "file"), if ran { "" } else { ", no command since" })),
     }
 }
 

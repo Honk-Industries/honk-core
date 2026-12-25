@@ -266,6 +266,8 @@ pub struct App {
     read: HashMap<String, usize>,
     since: Ms,
     note: Option<String>,
+    /// Whether what stands on the line was written there by Ctrl-C.
+    offered: bool,
     /// Which of the places found is chosen.
     pick: usize,
     /// The place found that he has chosen, wherever it stands in the list by now.
@@ -327,6 +329,7 @@ impl App {
             read: HashMap::new(),
             since,
             note: None,
+            offered: false,
             pick: 0,
             picked: None,
             stands: None,
@@ -1624,6 +1627,10 @@ impl App {
             self.pick = 0;
             self.picked = None;
         }
+        // What Ctrl-C wrote is not his. Whoever goes on typing has thought of something else.
+        if std::mem::take(&mut self.offered) && matches!(&k, Key::Text(t) | Key::Paste(t) if !t.starts_with(' ')) {
+            *self.editor() = Editor::default();
+        }
         let empty = self.line().is_empty();
         match k {
             // As in every pager.
@@ -1733,7 +1740,10 @@ impl App {
                 } else {
                     let who = self.place().who().map(str::to_string);
                     match who.filter(|w| self.m.is_busy(w) || !self.m.asks_of(w).is_empty()) {
-                        Some(_) => self.editor().set("/stop"),
+                        Some(_) => {
+                            self.editor().set("/stop");
+                            self.offered = true;
+                        }
                         None => self.note = Some("Nothing to stop here. Ctrl-D leaves.".into()),
                     }
                 }
@@ -2235,6 +2245,15 @@ impl App {
         let Some(word) = line.strip_prefix('/').filter(|w| !w.contains(' ')) else { return Vec::new() };
         let fits: Vec<&Verb> = self.verbs().into_iter().filter(|v| v.name.starts_with(word)).collect();
         let most = (self.term.h / 3).clamp(3, 12);
+        // The one he means is described whole.
+        if let [v] = fits[..] {
+            let head = format!("  {:<20}", format!("/{} {}", v.name, v.args));
+            let rows = wrap_row(&vec![(S::Dim, v.does.to_string())], self.term.w.saturating_sub(head.len()).max(20));
+            let blank = " ".repeat(head.len());
+            let row =
+                |(i, r): (usize, Row)| [vec![(S::Plain, if i == 0 { &head } else { &blank }.clone())], r].concat();
+            return rows.into_iter().enumerate().map(row).collect();
+        }
         let mut out: Vec<Row> = fits
             .iter()
             .take(most)

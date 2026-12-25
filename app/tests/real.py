@@ -791,6 +791,32 @@ def editing(url):
     t.type("/undo")
     t.key("Enter", wait=0.6)
     ok("of a long request, only the first words are said again", t.until("undone +one is as it was before “Make a file called one, and …”\\."), t.screen())
+    # Two lines that differ only at their end.
+    far = "x" * 60 + " and then " + "y" * 30
+    open(h.work + "/long", "w").write(" " * 12 + far + " old\n")
+    Model.replies[:] = [{"command": "perl -pi -e 's/old/new/' long"}, "Changed."]
+    t.type("Change the long one")
+    t.key("Enter", wait=0)
+    ok("a small change is shown whole, where its lines differ too", t.until("Changed\\.\\s+● 1 file changed") and re.search("-x{60}.*y{30} old.*\\+x{60}.*y{30} new", re.sub("\\s+│?\\s*", " ", t.screen()), re.S), t.screen())
+    # Broken off in the middle of it.
+    Model.replies[:] = [{"command": "echo 1 > half"}, {"command": "sleep 60"}, "Never."]
+    t.type("Make half of it")
+    t.key("Enter", wait=0)
+    t.until("running sleep 60")
+    t.key("C-c", wait=0.3)
+    t.type("wait")
+    ok("whoever types after Ctrl-C has thought of something else", t.until("% wait"), t.screen())
+    t.key("C-c", wait=0.3)
+    t.key("C-c", wait=0.3)
+    t.key("C-c", wait=0)
+    ok("work that breaks off says that files were changed", t.until("You stopped it\\. 1 file changed\\. Everything up to here is kept"), t.screen())
+    Model.replies[:] = [{"command": "echo 2 > half"}, "FAIL"]
+    t.type("Again")
+    t.key("Enter", wait=0)
+    ok("also where a request failed", t.until("HTTP 503\\s+1 file changed, no command since\\."), t.screen())
+    t.type("/undo")
+    ok("the one command he means is described whole", "as before" in t.flat(), t.screen())
+    t.key("C-u")
     t.close()
     os.makedirs(h.dir + "/tools")
     json.dump({"routes": ["mock"], "view": {"read": [".", h.dir + "/tools"], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
