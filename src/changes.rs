@@ -15,7 +15,6 @@ use crate::exec::{is_hidden, End, View, PATH};
 use crate::http_client::ReplyStatus;
 use crate::interrupt::is_cancelled;
 use crate::journal::{Journal, Outcome, Record};
-use crate::terms::Terms;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -605,6 +604,8 @@ pub struct Work {
     pub lost: Vec<String>,
     /// Why a later turn may have changed something as well, of which nothing is known.
     pub later: Option<String>,
+    /// The folders its commands could change, whatever the thread may change now.
+    pub writes: Vec<String>,
     pub undone: bool,
 }
 
@@ -634,7 +635,9 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
         doubt: Option<String>,
         ignored: Vec<String>,
         lost: Vec<String>,
+        writes: Vec<String>,
     }
+    let mut writes: &[String] = &[];
     let is_empty = |t: &Turn| t.files.is_empty();
     let (mut turns, mut undone) = (vec![Turn::default()], None);
     let mut answered = false;
@@ -647,9 +650,12 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
             Record::Say { note, text, .. } if note.is_none() || answered => {
                 turns.push(Turn { asked: text, ..Turn::default() });
             }
+            Record::Terms(t) => writes = &t.writes,
             Record::Changed { id, files, doubt, ignored, lost } => {
                 let Some(turn) = turns.last_mut() else { continue };
                 turn.commands.push(id.clone());
+                let new: Vec<_> = writes.iter().filter(|w| !turn.writes.contains(w)).cloned().collect();
+                turn.writes.extend(new);
                 turn.ignored.extend_from_slice(ignored);
                 turn.lost.extend_from_slice(lost);
                 turn.doubt = turn.doubt.take().or(doubt.clone());
@@ -696,6 +702,7 @@ pub fn last(records: &[Record], folder: &Path) -> Option<Work> {
         ignored: t.ignored,
         lost: t.lost,
         later,
+        writes: t.writes,
         undone: is_undone,
     })
 }
@@ -730,10 +737,9 @@ fn now(c: &Change, disk: &mut Disk) -> io::Result<(Now, Option<Stamp>)> {
 
 impl Work {
     /// Whether it still stands, by the files as they are now and not by what is on record.
-    pub fn standing(&self, terms: &Terms) -> String {
-        let folder = Path::new(&terms.folder);
+    pub fn standing(&self, folder: &Path) -> String {
         let (mut back, mut other) = (Vec::new(), Vec::new());
-        let mut disk = Disk::new(&terms.writes);
+        let mut disk = Disk::new(&self.writes);
         for c in &self.files {
             match now(c, &mut disk) {
                 Ok((Now::AsBefore, _)) => back.push(below(&c.path, folder)),
@@ -765,17 +771,16 @@ impl Work {
 pub fn undo(j: &mut Journal) -> Result<(Work, Vec<String>), String> {
     recover(j)?;
     let thread = j.dir().ok_or("this thread is not kept")?.to_path_buf();
-    let (folder, writes) =
-        j.thread().terms().map_or(Default::default(), |t| (PathBuf::from(&t.folder), t.writes.clone()));
+    let folder = j.thread().terms().map_or(PathBuf::new(), |t| PathBuf::from(&t.folder));
     let work = last(&j.thread().records, &folder).filter(|w| !w.undone);
     let work = work.ok_or("no change of this thread is left to undo")?;
     let refuse = |why: String| Err(format!("nothing was undone: {why}"));
-    let Some(_held) = hold(&writes, None)? else {
+    let Some(_held) = hold(&work.writes, None)? else {
         return refuse("another thread is changing files in this folder. Try again when its command is done".into());
     };
     let (mut back, mut todo) = (Vec::new(), Vec::new());
     let mut done = Vec::new();
-    let mut disk = Disk::new(&writes);
+    let mut disk = Disk::new(&work.writes);
     for c in &work.files {
         let name = below(&c.path, &folder);
         let now = match now(c, &mut disk) {

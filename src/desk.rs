@@ -559,7 +559,7 @@ pub fn diff(g: &Given) -> Result<i32, Fail> {
     if !work.asked.is_empty() {
         note(&format!("  for “{}”", one_line(&work.asked)));
     }
-    note(&format!("  {}", one_line(&work.standing(terms))));
+    note(&format!("  {}", one_line(&work.standing(Path::new(&terms.folder)))));
     beside(&work, Path::new(&terms.folder));
     let patch: String = work.files.iter().map(|c| c.unified(&place.dir, &terms.folder)).collect();
     // For a program it stays what it is, so that patch(1) takes it.

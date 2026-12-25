@@ -13,6 +13,7 @@ use skein::context::Context;
 use skein::durability::random_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
 use skein::events::{plain, Reason, Teller};
+use skein::exec::View;
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
 use skein::interrupt::{install_signal_handlers, is_cancelled};
@@ -820,13 +821,48 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
         ))
         .hint(format!("skein show {}", from.typed())));
     };
+    // In another role it is as if that one had begun in the same folder. The thread itself keeps its own.
+    let other = match g.value("-r").filter(|r| *r != role) {
+        Some(other) => {
+            let config = home()?.join(".config/skein");
+            no_role_yet(&config, other)?;
+            let old =
+                t.terms().ok_or("this thread is from before Skein recorded what it may read, so it keeps its role")?;
+            let folder = Path::new(&old.folder);
+            // What stops the thread itself, such as a folder that was moved, stops its copy.
+            Terms::next(Some(old), &config, role, Wish::default(), folder)
+                .map_err(|e| format!("{} itself cannot go on now: {e}", from.name))?;
+            let (routes, allowed) = (role::routes(&config, other)?, role::routes(&config, role)?);
+            // What was read under one role goes only to whoever that role lets see it.
+            if let Some(r) = routes.iter().find(|r| !allowed.contains(r)) {
+                return Err(
+                    format!("role {other} may send this thread to {r}, which role {role} does not allow").into()
+                );
+            }
+            // The same model, if that role has it.
+            let route = routes.first().filter(|_| !routes.contains(&old.route.name));
+            let wish = Wish { route: route.map(String::as_str), here: true, ..Wish::default() };
+            let new = Terms::next(Some(old), &config, other, wish, folder)?;
+            if let Some(view) = &new.cfg.view {
+                View::open(view, new.cfg.route.credential_file.as_deref())?;
+            }
+            if route.is_some() {
+                note(&format!(
+                    "role {other} does not have {}: the copy goes on with {}",
+                    old.route.name, new.terms.route.name
+                ));
+            }
+            Some((other, new.terms))
+        }
+        None => None,
+    };
     let to = fresh_thread(
-        role,
+        other.as_ref().map_or(role, |o| o.0),
         &if check_name("name", &from.name).is_ok() { from.name.clone() } else { slug(&from.name, 24) },
     )?;
-    Journal::fork(&from.dir, &to.dir).inspect_err(|_| {
-        // Only if nothing was written.
-        let _ = std::fs::remove_dir(&to.dir);
+    Journal::fork(&from.dir, &to.dir, other).inspect_err(|_| {
+        // It was not there before, and nobody has seen it.
+        let _ = std::fs::remove_dir_all(&to.dir);
     })?;
     say(&format!("{}\n", clean(&to.name)))?;
     Ok(0)

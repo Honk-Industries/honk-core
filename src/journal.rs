@@ -239,7 +239,7 @@ pub enum Next {
     /// The operator's next message.
     Wait,
     CallModel,
-    /// Calls the model asked for that were never started.
+    /// Calls the model asked for that were never started, and under the reach the thread still has.
     RunTools(Vec<ToolCall>),
 }
 
@@ -391,12 +391,21 @@ impl Thread {
     }
 
     pub fn next(&self) -> Next {
+        let reach = |t: Option<&Terms>| t.map(|t| (t.folder.clone(), t.reads.clone(), t.writes.clone()));
         for (i, r) in self.records.iter().enumerate().rev() {
             match r {
                 Record::Say { .. } => return Next::CallModel,
                 Record::Receipt { outcome: Outcome::Model(reply), .. } if reply.status == ReplyStatus::Completed => {
                     if reply.tool_calls.is_empty() {
                         return Next::Wait;
+                    }
+                    // What it asked for where it could only read is not run where it can write.
+                    let then = self.records[..i].iter().rev().find_map(|r| match r {
+                        Record::Terms(t) => Some(t),
+                        _ => None,
+                    });
+                    if reach(then) != reach(self.terms()) {
+                        return Next::CallModel;
                     }
                     let pending: Vec<ToolCall> = reply
                         .tool_calls
@@ -792,8 +801,9 @@ impl Journal {
         })
     }
 
-    /// Copy a thread's records into a new thread with an identity of its own.
-    pub fn fork(from: &Path, to: &Path) -> Result<(), String> {
+    /// Copy a thread's records into a new thread with an identity of its own. `role`: another one than
+    /// it had, with what goes for it there.
+    pub fn fork(from: &Path, to: &Path, role: Option<(&str, Terms)>) -> Result<(), String> {
         let (t, tail) = read(from)?;
         // A last record that was cut short is not taken over.
         if let Tail::Corrupt { detail, .. } = tail {
@@ -803,7 +813,9 @@ impl Journal {
             return Err("the new thread already exists".to_string());
         }
         let origin = Origin { thread: t.id().to_string(), records: t.records.len() as u64 - 1 };
-        let mut new = Self::open_or_begin(to, t.role(), Some(origin))?;
+        let own = t.role().map(str::to_string);
+        let (role, terms) = role.map_or((own.as_deref(), None), |(r, terms)| (Some(r), Some(terms)));
+        let mut new = Self::open_or_begin(to, role, Some(origin))?;
         for r in &t.records {
             // The files a change refers to are the thread's own.
             let Record::Changed { files, .. } = r else { continue };
@@ -814,7 +826,8 @@ impl Journal {
             }
         }
         // With their own times, or none.
-        t.records.into_iter().zip(t.times).skip(1).try_for_each(|(r, at)| new.put(r, at))
+        t.records.into_iter().zip(t.times).skip(1).try_for_each(|(r, at)| new.put(r, at))?;
+        terms.map_or(Ok(()), |terms| new.append(Record::Terms(terms)))
     }
 
     /// Append one record durably. A record that does not fit the thread is refused unwritten.

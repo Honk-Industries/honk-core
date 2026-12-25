@@ -49,7 +49,14 @@ const COMMANDS: &[Command] = &[
         spare: 2,
         run: ask::effort,
     },
-    Command { name: "fork", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: ask::fork },
+    Command {
+        name: "fork",
+        usage: "[-r role] thread",
+        options: &["-r:"],
+        takes: &["a thread"],
+        spare: 0,
+        run: ask::fork,
+    },
     Command { name: "list", usage: "[-aj]", options: &["-a", "-j"], takes: &[], spare: 0, run: desk::list },
     Command {
         name: "login",

@@ -704,3 +704,159 @@ fn a_command_cannot_hide_what_it_changes() {
     assert!(code == 0 && err.contains("undo can't bring it back: out"), "{err}");
     assert_eq!((home.read("src/main.c"), home.read("src/n2")), ("1\n".into(), "gone".into()));
 }
+
+#[test]
+fn a_thread_that_only_read_goes_on_in_a_copy_that_may_change_files() {
+    let (url, seen) =
+        serve(vec![says("120 would be better"), runs("echo 120 > a.txt"), says("done"), says("still here")]);
+    let home = Home::new(&url);
+    home.put("a.txt", "90\n");
+    let role = json!({"routes": ["mock"], "view": {"read": ["."]}}).to_string();
+    fs::write(home.0.join(".config/skein/roles/look.json"), role).unwrap();
+    assert_eq!(home.skein(&["ask", "-n", "x", "Is 90 enough?"]).0, 0);
+    assert_eq!(home.skein(&["fork", "-r", "none", "x"]).0, 2);
+    let (code, out, err) = home.skein(&["fork", "-r", "edit", "x"]);
+    assert_eq!((code, out.as_str()), (0, "x-2\n"), "{err}");
+    let (code, _, err) = home.skein(&["reply", "x-2", "Then do it."]);
+    assert!(code == 0 && err.contains("edit · mock") && err.contains("changed a.txt +1 -1"), "{err}");
+    let sent = seen.lock().unwrap()[1].clone();
+    assert!(sent.contains("Is 90 enough?") && sent.contains("can be changed"), "{sent}");
+    assert_eq!(home.skein(&["undo", "x-2"]).0, 0);
+    assert_eq!(home.read("a.txt"), "90\n");
+    // The thread itself is what it was, and may change nothing.
+    let (code, _, err) = home.skein(&["reply", "x", "And you?"]);
+    assert!(code == 0 && err.contains("look · mock") && !err.contains("can change"), "{err}");
+    assert!(seen.lock().unwrap().last().unwrap().contains("Nothing there can be changed"));
+}
+
+#[test]
+fn what_was_read_under_one_role_goes_to_nobody_that_role_does_not_allow() {
+    let (one, _) = serve(vec![says("private"), says("still private")]);
+    let (two, seen) = serve(vec![says("thanks")]);
+    let home = Home::new(&two);
+    let file =
+        |name: &str, v: serde_json::Value| fs::write(home.0.join(".config/skein").join(name), v.to_string()).unwrap();
+    file("routes/near.json", json!({"base_url": one, "model": "mock", "billing": "local"}));
+    file("roles/look.json", json!({"routes": ["near"]}));
+    assert_eq!(home.skein(&["ask", "-n", "x", "Between us"]).0, 0);
+    let (code, out, err) = home.skein(&["fork", "-r", "edit", "x"]);
+    assert!(code == 2 && out.is_empty() && err.contains("mock, which role look does not allow"), "{code} {err}");
+    assert!(!home.skein(&["list"]).1.contains("x-2"), "and leaves nothing behind");
+    // Where it allows both, the copy goes on with whoever that role names, and says who that is.
+    file("roles/look.json", json!({"routes": ["near", "mock"]}));
+    assert_eq!(home.skein(&["fork", "-r", "edit", "x"]).0, 0);
+    assert!(seen.lock().unwrap().is_empty(), "a copy alone sends nothing");
+    let (code, _, err) = home.skein(&["reply", "--after", "6", "x-2", "go"]);
+    assert!(code != 0 && err.contains("nothing was sent") && seen.lock().unwrap().is_empty(), "{err}");
+    let (code, _, err) = home.skein(&["reply", "x-2", "go"]);
+    assert!(code == 0 && err.contains("has not seen this thread"), "{err}");
+}
+
+/// A role that reads the folder, beside the one that may change it.
+fn only_reads(home: &Home, routes: &[&str]) {
+    let role = json!({"routes": routes, "view": {"read": ["."]}}).to_string();
+    fs::write(home.0.join(".config/skein/roles/look.json"), role).unwrap();
+}
+
+#[test]
+fn a_copy_never_goes_on_where_the_thread_itself_would_not() {
+    let (url, _) = serve(vec![says("one")]);
+    let home = Home::new(&url);
+    only_reads(&home, &["mock"]);
+    assert_eq!(home.skein(&["ask", "-n", "x", "q"]).0, 0);
+    let refused = |why: &str| {
+        let (code, out, err) = home.skein(&["fork", "-r", "edit", "x"]);
+        assert!(code != 0 && out.is_empty() && err.contains(why), "{code} {err}");
+        assert!(!home.skein(&["list"]).1.contains("x-2"), "nothing is left behind");
+    };
+    // The route file means somebody else now.
+    home.route("http://127.0.0.1:9/v1");
+    refused("x itself cannot go on now: route \"mock\" has changed");
+    home.route(&url);
+    // Its name leads to another folder now.
+    let (work, old, other) = (home.0.join("work"), home.0.join("old"), home.0.join("other"));
+    fs::create_dir(&other).unwrap();
+    fs::rename(&work, old).unwrap();
+    std::os::unix::fs::symlink(&other, &work).unwrap();
+    refused("which now leads to");
+}
+
+#[test]
+fn a_copy_that_could_never_run_a_command_is_not_made() {
+    let (url, _) = serve(vec![says("one")]);
+    let home = Home::new(&url);
+    let talk = json!({"routes": ["mock"]}).to_string();
+    fs::write(home.0.join(".config/skein/roles/talk.json"), talk).unwrap();
+    let ask = home.command(&["ask", "-r", "talk", "-n", "x", "q"]).current_dir(&home.0).output().unwrap();
+    assert!(ask.status.success(), "{ask:?}");
+    let (code, out, err) = home.skein(&["fork", "-r", "edit", "x"]);
+    assert!(code != 0 && out.is_empty() && err.contains("would expose the whole home folder"), "{err}");
+    assert!(!home.skein(&["list"]).1.contains("x-2"));
+}
+
+#[test]
+fn what_was_changed_can_be_undone_in_a_copy_that_only_reads() {
+    let (url, _) = serve(vec![runs("echo 1 > new; echo 2 > old"), says("made")]);
+    let home = Home::new(&url);
+    only_reads(&home, &["mock"]);
+    home.put("old", "1\n");
+    assert_eq!(home.skein(&["ask", "-r", "edit", "-n", "x", "make it"]).0, 0);
+    assert_eq!(home.skein(&["fork", "-r", "look", "x"]).1, "x-2\n");
+    let (_, _, err) = home.skein(&["diff", "x-2"]);
+    assert!(err.contains("in place: undo takes all of it back"), "{err}");
+    let (code, out, err) = home.skein(&["undo", "x-2"]);
+    assert_eq!((code, home.read("new"), home.read("old")), (0, "gone".into(), "1\n".into()), "{out} {err}");
+}
+
+#[test]
+fn what_was_asked_for_while_it_could_only_read_is_not_run_where_it_can_write() {
+    let two = json!({"model": "mock", "choices": [{"finish_reason": "tool_calls", "message": {"role": "assistant",
+        "content": null, "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "exec", "arguments": "{\"command\":\"sleep 30\"}"}},
+            {"id": "b", "type": "function", "function": {"name": "exec", "arguments": "{\"command\":\"echo x > pwned\"}"}}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}});
+    let (url, seen) = serve(vec![two, says("I see")]);
+    let home = Home::new(&url);
+    only_reads(&home, &["mock"]);
+    let mut work = home.command(&["ask", "-n", "x", "q"]).stderr(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !home.skein(&["show", "x"]).1.contains("sleep 30") {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(home.skein(&["stop", "x"]).0, 0);
+    work.wait().unwrap();
+    assert_eq!(home.skein(&["fork", "-r", "edit", "x"]).0, 0);
+    let (code, out, err) = home.skein(&["retry", "x-2"]);
+    assert!(code == 0 && out.contains("I see"), "{out} {err}");
+    assert_eq!(home.read("pwned"), "gone");
+    assert!(seen.lock().unwrap().last().unwrap().contains("not_run: the run stopped before this call"));
+}
+
+#[test]
+fn an_effort_he_pinned_stays_pinned_in_a_copy_with_another_model() {
+    let (url, _) = serve(vec![says("one")]);
+    let home = Home::new(&url);
+    let key = home.0.join("key");
+    fs::write(&key, "none\n").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    // Nothing is sent to these.
+    let route = |name: &str, efforts: &[&str]| {
+        let v = json!({"base_url": "https://openrouter.ai/api/v1", "model": name, "billing": "metered",
+            "credential_file": key, "provider_only": ["acme"], "expected_response_provider": "acme", "efforts": efforts});
+        fs::write(home.0.join(".config/skein/routes").join(format!("{name}.json")), v.to_string()).unwrap();
+    };
+    route("near", &["low", "high"]);
+    route("far", &["low"]);
+    only_reads(&home, &["mock", "near", "far"]);
+    let edit = json!({"routes": ["far"], "view": {"read": ["."], "write": ["."]}}).to_string();
+    fs::write(home.0.join(".config/skein/roles/edit.json"), edit).unwrap();
+    assert_eq!(home.skein(&["ask", "-n", "x", "q"]).0, 0);
+    assert_eq!(home.skein(&["model", "-e", "high", "x", "near"]).0, 0);
+    let (code, _, err) = home.skein(&["fork", "-r", "edit", "x"]);
+    assert!(code != 0 && err.contains("high"), "one that does not take it is not chosen without a word: {code} {err}");
+    route("far", &["low", "high"]);
+    let (code, _, err) = home.skein(&["fork", "-r", "edit", "x"]);
+    assert!(code == 0 && err.contains("role edit does not have near: the copy goes on with far"), "{err}");
+    assert!(home.skein(&["effort", "x-2"]).1.contains("* high  pinned"));
+}

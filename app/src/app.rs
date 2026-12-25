@@ -1419,13 +1419,22 @@ impl App {
                     (Do::Nothing, "No role may change files yet: skein config in the shell adds one".into())
                 }
                 Some(r) if r.current => {
-                    (Do::Nothing, format!("The next new thread is in role {} already · ↑ ↓ choose", r.name))
+                    let what = self.model_of().map_or("The next new thread", |a| &a.name);
+                    (Do::Nothing, format!("{what} is in role {} already · ↑ ↓ choose", r.name))
                 }
                 Some(Choice { name: r, trouble: Some(why), .. }) => (Do::Nothing, format!("{r} cannot be used: {why}")),
-                Some(r) => {
-                    let hint = format!("Enter begins the next new thread in role {}. A thread keeps its role", r.name);
-                    (Do::Act(Act::Role { role: r.name.clone() }), hint)
-                }
+                Some(r) => match self.model_of() {
+                    Some(a) if a.busy() => (Do::Nothing, format!("{} is still at work.", a.name)),
+                    // What was said and read under one role stays under it. A copy goes on under the other.
+                    Some(a) => (
+                        Do::Act(Act::Fork { who: a.who.clone(), name: String::new(), role: Some(r.name.clone()) }),
+                        format!("Enter goes on in a copy of {} in role {}. {0} stays as it is", a.name, r.name),
+                    ),
+                    None => {
+                        let hint = format!("Enter begins the next new thread in role {}", r.name);
+                        (Do::Act(Act::Role { role: r.name.clone() }), hint)
+                    }
+                },
                 None if self.world.roles().is_empty() => {
                     no("There are no roles yet: skein config in the shell writes them.")
                 }
@@ -1539,7 +1548,7 @@ impl App {
                     return (Do::Nothing, format!("{} is still at work.", a.name));
                 }
                 (
-                    Do::Act(Act::Fork { who: a.who.clone(), name: String::new() }),
+                    Do::Act(Act::Fork { who: a.who.clone(), name: String::new(), role: None }),
                     format!("Enter goes on in a copy of {}. It stays as it is", a.name),
                 )
             }
@@ -2091,6 +2100,9 @@ impl App {
     fn roles(&self, part: &str) -> Vec<Choice> {
         let mut all = self.world.roles();
         all.retain(|r| r.name.starts_with(part.trim()));
+        if let Some(own) = self.model_of().and_then(|a| self.world.role_of(&a.who)) {
+            all.iter_mut().for_each(|r| r.current = r.name == own);
+        }
         all
     }
 
@@ -2151,7 +2163,11 @@ impl App {
         }
         if let Some(choices) = self.choosing(line) {
             let mut all: Vec<Vec<Row>> = Vec::new();
-            let words = if line.starts_with("/role") { "  · chosen" } else { "  · answers now" };
+            let words = match line.starts_with("/role") {
+                true if self.model_of().is_some() => "  · this thread",
+                true => "  · chosen",
+                false => "  · answers now",
+            };
             for (i, r) in choices.into_iter().enumerate() {
                 let now = if r.current { words } else { "" };
                 let row = vec![(S::Plain, "  ".to_string()), (S::Plain, r.name.clone()), (S::Dim, now.to_string())];

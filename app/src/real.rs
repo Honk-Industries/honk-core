@@ -13,6 +13,8 @@ pub const VERSION: u64 = 1;
 pub struct Story {
     name: String,
     at: Ms,
+    /// Whether the clock still stands at the moment of copying.
+    copied: bool,
     pub events: Vec<Event>,
     /// The last record it was told of.
     pub seq: u64,
@@ -21,6 +23,8 @@ pub struct Story {
     /// Where its `Open` stands, once something was said.
     open: Option<usize>,
     role: String,
+    /// What it may do beyond reading its folder, as last told.
+    sees: String,
     folder: String,
     reach: String,
     route: Option<String>,
@@ -88,11 +92,13 @@ impl Story {
         Self {
             name: name.into(),
             at: began,
+            copied: false,
             events: Vec::new(),
             seq: 0,
             partial: None,
             open: None,
             role: String::new(),
+            sees: String::new(),
             folder: String::new(),
             reach: String::new(),
             route: None,
@@ -139,7 +145,10 @@ impl Story {
         self.seq = v["seq"].as_u64().unwrap_or(self.seq);
         let ms = v["ms"].as_u64().unwrap_or(0);
         // A clock that was set back does not turn the conversation round.
-        self.at = v["at"].as_u64().map_or(self.at.saturating_add(ms), |at| at.max(self.at));
+        self.at =
+            v["at"].as_u64().map_or(self.at.saturating_add(ms), |at| if self.copied { at } else { at.max(self.at) });
+        // What a copy took over happened before the copy was made.
+        self.copied = v["forked_from"].is_object() || (self.copied && v["at"].is_null());
         if v["event"] != "stopped" {
             self.settle();
         }
@@ -340,15 +349,21 @@ impl Story {
         // Of one that sees no files, the folder says nothing.
         let at = if reads.is_empty() { String::new() } else { format!("{folder} · ") };
         let reach = format!("{at}{}{sees}", self.role);
-        let moved = folder != self.folder;
-        (self.folder, self.reach) = (folder, reach.clone());
+        let (moved, other) = (folder != self.folder, sees != self.sees);
+        let may = if sees.is_empty() { "can only read this folder" } else { sees.trim_start_matches(" · ") };
+        let (what, now) = match (moved, other) {
+            (true, true) if !sees.is_empty() => ("folder", format!("from here on {folder} · {may}")),
+            (true, _) => ("folder", format!("from here on {folder}")),
+            _ => ("reach", may.to_string()),
+        };
+        (self.folder, self.reach, self.sees) = (folder, reach.clone(), sees);
         self.answers = Some((model.into(), text(v, "base_url")?.into()));
         if self.open.is_some() {
             if self.route.as_ref() != Some(&route) {
                 self.put(Ev::Route(route.clone()));
             }
-            if moved {
-                self.put(Ev::Moved { folder: self.folder.clone(), reach });
+            if moved || other {
+                self.put(Ev::Moved { what, now, reach });
             }
         }
         self.route = Some(route);

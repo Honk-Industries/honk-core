@@ -1246,7 +1246,7 @@ fn the_engine_refuses_an_older_copy_instead_of_sending_again() {
 
     // A fork goes on, and only the operator's own command sends the message again.
     let new = r.home.0.join("new");
-    Journal::fork(&old, &new).unwrap();
+    Journal::fork(&old, &new, None).unwrap();
     assert_eq!(r.requests(), 1);
     r.run(&new, &[]).unwrap();
     r.run(&thread, &["--prompt", "the original goes on too"]).unwrap();

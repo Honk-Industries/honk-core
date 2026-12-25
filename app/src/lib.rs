@@ -44,7 +44,7 @@ pub const VERBS: &[Verb] = &[
     v("unsend", "", "take back the last thing that was not read yet"),
     v("report", "", "what happened while you were away"),
     v("model", "[NAME]", "choose the model, its provider and who pays, for this thread or for a new one"),
-    v("role", "[NAME]", "choose what the next new thread may read and is told"),
+    v("role", "[NAME]", "choose what a new thread may do, or a copy of this one"),
     v("effort", "[LEVEL]", "pin how hard the model thinks, for this thread or for a new one"),
     v(
         "cost",

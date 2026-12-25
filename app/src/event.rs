@@ -103,9 +103,11 @@ pub enum Ev {
     },
     /// From here on another model answers.
     Route(String),
-    /// From here on it is about another folder.
+    /// From here on it is about another folder, or may do other things there. `what` changed, and how
+    /// it is `now`.
     Moved {
-        folder: String,
+        what: &'static str,
+        now: String,
         reach: String,
     },
     Text(String),
@@ -235,10 +237,11 @@ pub enum Act {
         who: String,
         name: String,
     },
-    /// Go on in a copy. Its name is known once it is there.
+    /// Go on in a copy, perhaps in another role. Its name is known once it is there.
     Fork {
         who: String,
         name: String,
+        role: Option<String>,
     },
     PutAway {
         who: String,
@@ -386,6 +389,10 @@ pub trait World {
         Vec::new()
     }
     /// The one he chose for the next, if it is not the usual one.
+    /// The role of a thread, if this world has roles.
+    fn role_of(&self, _who: &str) -> Option<String> {
+        None
+    }
     fn role(&self) -> Option<String> {
         None
     }

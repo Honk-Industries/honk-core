@@ -134,7 +134,7 @@ pub enum Entry {
         what: String,
         of: Vec<String>,
     },
-    Moved(String),
+    Moved(&'static str, String),
     Lost(String),
     Prose(String),
     Tool {
@@ -489,9 +489,9 @@ impl Model {
             }
             Ev::Differs(what) => put(a, Entry::Differs(what.clone())),
             Ev::Undone { what, of } => put(a, Entry::Undone { what: what.clone(), of: of.clone() }),
-            Ev::Moved { folder, reach } => {
+            Ev::Moved { what, now, reach } => {
                 a.reach.clone_from(reach);
-                put(a, Entry::Moved(folder.clone()));
+                put(a, Entry::Moved(what, now.clone()));
             }
             Ev::Partial(t) => a.partial = Some(t.clone()),
             Ev::Text(t) => {

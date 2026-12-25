@@ -404,7 +404,7 @@ pub fn entry_rows(a: &Agent, idx: usize, w: usize) -> Vec<Row> {
         Entry::Route(r) => steps.extend(headed("model", S::Dim, &format!("from here on {r}"), sw)),
         Entry::Differs(what) => steps.extend(headed("reported", S::Bad, what, sw)),
         Entry::Undone { what, .. } => steps.extend(headed("undone", S::Bold, what, sw)),
-        Entry::Moved(f) => steps.extend(headed("folder", S::Dim, &format!("from here on {f}"), sw)),
+        Entry::Moved(what, now) => steps.extend(headed(what, S::Dim, now, sw)),
         Entry::Tool { .. } if span(a, idx) > 1 => {
             let n = span(a, idx);
             let names: Vec<String> = a.entries[idx..idx + n]

@@ -616,7 +616,11 @@ impl World for Skein {
                 }
                 (done, who)
             }
-            Act::Fork { who, .. } => (self.tell(&["fork", who], ""), who),
+            Act::Fork { who, role, .. } => {
+                let role = role.iter().flat_map(|r| ["-r", r]);
+                let args: Vec<_> = ["fork"].into_iter().chain(role).chain([who.as_str()]).collect();
+                (self.tell(&args, ""), who)
+            }
             Act::PutAway { who } => {
                 self.tell(&["put-away", who], "")?;
                 if let Some(a) = self.all.iter_mut().find(|a| a.name == *who) {
@@ -672,8 +676,8 @@ impl World for Skein {
                 (self.fresh, self.may) = (self.begins(), self.may());
             }
             Act::Start { name, text }
-        } else if matches!(act, Act::Fork { .. }) {
-            Act::Fork { who, name }
+        } else if let Act::Fork { role, .. } = act {
+            Act::Fork { who, name, role: role.clone() }
         } else {
             act
         };
@@ -862,6 +866,10 @@ impl World for Skein {
             r.current = r.goes_by && r.trouble.is_none();
         }
         all
+    }
+
+    fn role_of(&self, who: &str) -> Option<String> {
+        self.get(who).map(|a| a.role.clone())
     }
 
     fn role(&self) -> Option<String> {

@@ -28,6 +28,7 @@
 .Op Ar thread Op Ar effort
 .Nm
 .Cm fork
+.Op Fl r Ar role
 .Ar thread
 .Nm
 .Cm list
@@ -159,6 +160,10 @@ goes by the route again.
 Nothing is sent.
 .It Cm fork
 Copy a thread and print the name of the copy.
+With
+.Fl r
+the copy goes on in another role, for example one that may change files.
+This is refused if that role names a route which the thread's own does not.
 A thread that was moved or restored continues only as a copy.
 .It Cm list
 List the threads, one per line: name, state, time and question.
@@ -209,7 +214,8 @@ A record cut short by a crash is removed.
 .It Cm role
 List the roles: what each may read, the routes that may see it, and what its
 model is told.
-A thread keeps the role it began in.
+A thread keeps the role it began in; a copy can have another one, see
+.Cm fork .
 .It Cm rm
 Delete a thread for good, with its draft.
 Its name has to be written out.

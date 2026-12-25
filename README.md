@@ -99,6 +99,8 @@ skein diff names      # what the last turn changed, and whether it is still in p
 skein undo names      # and back
 ```
 
+If you have talked it over with a model that only reads, go on from there: `skein fork -r edit names` makes a copy of the thread that may change files. In the application it's `/role edit`.
+
 It works on the files as they are, committed or not, and undo brings back exactly those. If you have changed one of them since, or while the model was at work, undo touches nothing and says why. Files that git ignores aren't followed: new and deleted ones are named, and stay as they are.
 
 It can also build and test, as far as that needs no network. After an undo, build from clean: what was built stays. `skein config` lets the role read `~/.cargo/registry` and the tools that `mise` installed, if you have them. Others you add to its `read`.

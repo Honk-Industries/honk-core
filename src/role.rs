@@ -101,12 +101,13 @@ pub fn context_limit(folder: &Path, route: &str) -> Option<u64> {
 /// that route.
 pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> Result<(SkeinConfig, String), String> {
     let file: RoleFile = load(folder, "role", role)?;
+    let first = file.routes.first().ok_or_else(|| format!("role {role:?} names no route"))?;
     let route_name = match route {
         Some(name) if file.routes.iter().any(|r| r == name) => name,
         Some(name) => {
             return Err(format!("role {role:?} may not use route {name:?}, only: {}", file.routes.join(", ")))
         }
-        None => file.routes.first().ok_or_else(|| format!("role {role:?} names no route"))?,
+        None => first,
     };
     let route_name = route_name.to_string();
     let route: RouteConfig = load(folder, "route", &route_name)?;

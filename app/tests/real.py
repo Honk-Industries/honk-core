@@ -787,7 +787,7 @@ def editing(url):
     Model.replies[:] = [{"command": "echo 1 > one"}, "Done."]
     t.type("Make a file called one, and say why it is there and what for")
     t.key("Enter", wait=0)
-    t.until("Done\\.")
+    t.until("Done\\.\\s+● 1 file changed")
     t.type("/undo")
     t.key("Enter", wait=0.6)
     ok("of a long request, only the first words are said again", t.until("undone +one is as it was before “Make a file called one, and …”\\."), t.screen())
@@ -1220,10 +1220,29 @@ def acting(h):
     ok("/fork says what stays", "goes on in a copy of five. It stays as it is" in t.flat(), t.screen())
     t.key("Enter", wait=0)
     ok("the copy is open", t.until("Say something to five-2"), t.screen())
+    ends = [[l for l in h.run("show", n)[1].splitlines() if l[:1] in "●%"] for n in ("five", "five-2")]
+    ok("what was copied keeps its times", ends[0] == ends[1] and any("ms" in l for l in ends[0]), ends)
     Model.replies[:] = ["The other way."]
     t.type("Another way?")
     t.key("Enter", wait=0)
     ok("it knows all that was said, and goes on by itself", t.until("The other way.") and said() == was + ["Another way?"] and "Another way?" not in h.run("show", "five")[1], (was, said()))
+    t.type("/show five")
+    t.key("Enter", wait=0.4)
+
+    # The same conversation, where more may be done.
+    json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
+    t.type("/role")
+    ok("in a thread, /role shows the one it has", t.until(r"look +· this thread"), t.screen())
+    t.type(" edit")
+    ok("and that another one goes on in a copy", t.until("Enter goes on in a copy of five in role edit. five stays as it is"), t.screen())
+    t.key("Enter", wait=0)
+    ok("the copy is open, and says what it may do", t.until("Say something to five-3") and "role edit · can change files here only" in t.history(), t.screen())
+    Model.replies[:] = [{"command": "echo 1 > made"}, "Made."]
+    t.type("Then do it")
+    t.key("Enter", wait=0)
+    ok("there it is done", t.until("Made\\.") and t.until("1 file changed, no command since"), t.screen())
+    ok("and where its reach changed, that is said", re.search("reach +can change files here only", h.run("show", "five-3")[1]), h.run("show", "five-3")[1])
+    os.remove(h.dir + "/.config/skein/roles/edit.json")
     t.type("/show five")
     t.key("Enter", wait=0.4)
 
