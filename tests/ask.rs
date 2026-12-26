@@ -250,6 +250,7 @@ fn every_command_explains_itself_and_does_nothing_else() {
         (&["lst"], "unknown command \"lst\"; try: skein list -h"),
         (&["shwo"], "unknown command \"shwo\"; try: skein show -h"),
         (&["compact"], "unknown command \"compact\"; try: skein shorten -h"),
+        (&["ls"], "unknown command \"ls\"; try: skein list -h"),
         (&["zebra"], "unknown command \"zebra\"; try: skein -h"),
         (&["-x"], "unknown option -x"),
         (&[], "the application needs a terminal; try: skein -h"),

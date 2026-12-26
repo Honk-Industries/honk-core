@@ -50,7 +50,7 @@ Early, on macOS (arm64), in the shell and as an application. Helpers are new. Wi
 - Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
 - Let the model send helpers, side by side: small models that read a lot, or a strong one for a second opinion. Or send them yourself. You see what each does and costs, and can open, stop or question any of them.
-- Have helpers read public pages, from an address you give, or find them through a search service you have an account with. Those see none of your files, so there is little they could give away. What an answer cites opens as it was read, at the words it quotes. Reading has been tried with a real model, searching only against a service that is a script.
+- Have helpers read public pages, from an address you give, or find them through a search service you have an account with. Those see none of your files, so there is little they could give away. What an answer cites opens as it was read, where the words it quotes seem to stand. Reading has been tried with a real model, searching only against a service that is a script.
 
 Commands get neither the network nor your home folder, so what needs those can't be built or tested. The Claude plan is new: nobody has yet seen it renew a sign-in, reach its end, or meet extra usage.
 

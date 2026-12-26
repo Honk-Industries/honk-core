@@ -248,20 +248,24 @@ fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
     (c.run)(&given)
 }
 
-/// What somebody means who slips once, or knows it by another program's name for it.
+/// What somebody means who slips once, or knows it by another program's name for it, or the shell's.
 fn meant(word: &str) -> Option<&'static str> {
     let name = match word {
-        "agents" | "helpers" | "resume" | "sessions" | "status" | "threads" => "list",
+        "agents" | "helpers" | "ls" | "ps" | "resume" | "sessions" | "status" | "threads" => "list",
+        "cat" => "show",
         "clear" | "new" => "ask",
         "compact" => "shorten",
+        "cp" => "fork",
         "delete" => "rm",
+        "kill" => "stop",
+        "mv" => "name",
         "permissions" => "role",
         "provider" => "model",
         "rename" => "name",
         "rewind" => "undo",
         "think" => "effort",
         "refs" | "sources" => "show",
-        "tokens" | "usage" => "cost",
+        "context" | "tokens" | "usage" => "cost",
         _ => {
             // One letter too many, too few or wrong, or two the wrong way round.
             let near = |name: &str| {

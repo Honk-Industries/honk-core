@@ -575,11 +575,6 @@ fn diff_style(verb: &str, l: &str) -> S {
     }
 }
 
-/// Whether anything in it changed a file.
-pub fn changed_files(a: &Agent) -> bool {
-    a.entries.iter().any(|(_, e)| matches!(e, Entry::Tool { verb, .. } if is_change(verb)))
-}
-
 /// Whether a step says what became of a file, and not what the model did.
 fn is_change(verb: &str) -> bool {
     matches!(verb, "created" | "edited" | "deleted")
@@ -2275,7 +2270,7 @@ fn pages_read(page: &mut Page, a: &Agent, w: usize, all: bool, pages: Option<&Pa
         }
     }
     for t in pages.iter().flat_map(|p| said.iter().map(move |t| (t, p))) {
-        check_quotes(t.0, a, own, t.1, &mut found, &mut loose);
+        check_quotes(t.0, a, own, t.1, &mut found);
     }
     let mut once = std::collections::HashSet::new();
     wrong.retain(|t| once.insert(t.clone()));
@@ -2298,38 +2293,23 @@ fn pages_read(page: &mut Page, a: &Agent, w: usize, all: bool, pages: Option<&Pa
     n
 }
 
-/// Whether the words that an answer quotes stand on a page it names in the same paragraph. Nothing is said where one of
-/// these pages is not known.
-fn check_quotes(
-    t: &str,
-    a: &Agent,
-    own: Option<&str>,
-    pages: &Pages,
-    found: &mut [(String, String, Target)],
-    loose: &mut Vec<String>,
-) {
+/// Says where words like those that an answer quotes stand on a page it names in the same paragraph. Whether they are
+/// the same, and that they stand nowhere, is not said: `C` and `C++` or `[T]he` and `the` are for a reader to compare.
+fn check_quotes(t: &str, a: &Agent, own: Option<&str>, pages: &Pages, found: &mut [(String, String, Target)]) {
     for t in t.split("\n\n") {
         let named: Vec<_> = pages_in(t, a, own)
             .into_iter()
             .filter_map(|x| if let Target::Page(who, file, ..) = x { Some((who, file)) } else { None })
             .collect();
-        let texts: Option<Vec<_>> = named.iter().map(|n| Some((n, pages.get(n)?.as_ref()?))).collect();
-        let Some(texts) = texts.filter(|x| !x.is_empty()) else { continue };
-        // Then the words may be from there.
-        let other = addresses(t).into_iter().any(|x| x.is_none_or(|x| read_there(a, x).is_none()));
         for q in quotes(t) {
-            let at = texts.iter().find_map(|(n, text)| Some((*n, text.line_of(&q)?)));
-            let Some(((who, file), line)) = at else {
-                if other || has_loose_accents(&q) || texts.iter().any(|x| x.1.loose_accents) {
-                    continue;
-                }
-                loose.push(format!("“{}” was not found in what was read of the page named beside it.", cut(&q, 60)));
+            let Some(((who, file), line)) = named.iter().find_map(|n| Some((n, pages.get(n)?.as_ref()?.line_of(&q)?)))
+            else {
                 continue;
             };
             let its =
                 |x: &&mut (String, String, Target)| matches!(&x.2, Target::Page(w, f, ..) if w == who && f == file);
-            if let Some(x) = found.iter_mut().find(its).filter(|x| !x.1.contains(" quotes ")) {
-                x.1 += &format!(" What an answer quotes stands at line {line}.");
+            if let Some(x) = found.iter_mut().find(its).filter(|x| !x.1.contains(" quoted ")) {
+                x.1 += &format!(" Words like those quoted stand at line {line}.");
             }
         }
     }
@@ -2464,13 +2444,12 @@ fn quotes(t: &str) -> Vec<String> {
             if opens {
                 open = Some(i + 1);
             } else if let Some(from) = open.take_if(|_| closes) {
-                // What was left out of it stands between two parts.
-                out.extend(t[from..i].replace("...", "…").split('…').map(|q| q.trim().to_string()));
+                out.push(t[from..i].replace(". . .", "…").replace("...", "…"));
             }
         }
     }
     let letters = |q: &str| q.chars().filter(|c| c.is_alphanumeric()).count();
-    out.retain(|q| q.chars().count() >= 20 && letters(q) >= 12);
+    out.retain(|q| q.split('…').any(|q| q.trim().chars().count() >= 20 && letters(q) >= 12));
     out
 }
 
@@ -2499,10 +2478,10 @@ pub fn rests_on(a: &Agent) -> Vec<(String, String)> {
     out
 }
 
-/// The words of a text, one blank between two and small, and not where a link leads: how words were set says nothing
-/// about whether they stand there. What makes a number another one stays with it, and so do signs that mean something.
+/// The words of a text, one blank between two and small, and not where a link leads. Marks that only set a sentence are
+/// left out. Every other sign stays, as it can make something else of a word or a number.
 fn bare(t: &str) -> String {
-    let t = t.replace(['*', '`', '\\'], "").to_lowercase();
+    let t = t.to_lowercase();
     let mut plain = String::new();
     for (i, part) in t.split("](").enumerate() {
         plain.push_str(if i == 0 { part } else { part.split_once(')').map_or(part, |x| x.1) });
@@ -2514,43 +2493,51 @@ fn bare(t: &str) -> String {
         let rest = part.split_once('⟧').filter(|x| x.0.bytes().all(|b| b.is_ascii_digit()));
         text.push_str(rest.map_or(part, |x| x.1));
     }
-    let all: Vec<char> = text.trim_start().trim_start_matches(['>', '#', ' ']).chars().collect();
+    let is = |c: Option<&char>, f: fn(&char) -> bool| c.is_some_and(f);
+    let digit = |c: &char| c.is_ascii_digit();
+    let word = |c: &char| c.is_alphanumeric();
+    let mut all: Vec<char> = text.trim_start().trim_start_matches(['>', '#', ' ']).chars().collect();
+    let beside = |all: &[char], i: usize| (i.checked_sub(1).and_then(|i| all.get(i)).copied(), all.get(i + 1).copied());
+    let set = |i: usize| {
+        let (before, after) = beside(&all, i);
+        "*`\\".contains(all[i]) && !(is(before.as_ref(), digit) && is(after.as_ref(), digit))
+    };
+    all = (0..all.len()).filter(|&i| !set(i)).map(|i| all[i]).collect();
     let mut out = String::new();
     for (i, &c) in all.iter().enumerate() {
-        let is = |c: Option<&char>, f: fn(char) -> bool| c.is_some_and(|&c| f(c));
-        let (before, after) = (i.checked_sub(1).and_then(|i| all.get(i)), all.get(i + 1));
-        let digit = |c: char| c.is_ascii_digit();
-        if c.is_alphanumeric()
-            || c == '_' && is(before, char::is_alphanumeric) && is(after, char::is_alphanumeric)
+        let (before, after) = beside(&all, i);
+        let (before, after) = (before.as_ref(), after.as_ref());
+        if word(&c)
+            || c == '_' && is(before, word) && is(after, word)
             || ".,:/".contains(c) && is(before, digit) && is(after, digit)
+            || c == '.' && is(after, digit) && !is(before, word)
+            || c == '#' && (is(before, word) || is(after, word))
         {
             out.push(c);
-        } else if "-−".contains(c) && is(after, digit) && !is(before, char::is_alphanumeric) {
+        } else if "-−–".contains(c) && is(after, |c| c.is_ascii_digit() || "$€£¥.".contains(*c)) && !is(before, word)
+        {
             out.push_str(" -");
-        } else if "%$€£¥=+<>≤≥≠±×÷°!".contains(c) && !(c == '!' && !is(after, |c| c == '=')) {
-            out.extend([' ', c, ' ']);
-        } else {
+        } else if c.is_whitespace()
+            || c == '!' && !is(after, |c| *c == '=')
+            || ".,:;/?'\"‘’“”„«»()[]{}|—–-−‐‑#_…•·".contains(c)
+        {
             out.push(' ');
+        } else {
+            out.extend([' ', c, ' ']);
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// An accent that is written as a sign of its own. The same letter can be written as one, and then looks like another.
-fn has_loose_accents(t: &str) -> bool {
-    t.contains(|c| ('\u{300}'..='\u{36f}').contains(&c))
 }
 
 /// A page to look for words in: its words, and where each line of it ends among them.
 pub struct Bare {
     all: String,
     ends: Vec<usize>,
-    loose_accents: bool,
 }
 
 impl Bare {
     pub fn of(text: &str) -> Self {
-        let mut b = Self { all: " ".into(), ends: Vec::new(), loose_accents: has_loose_accents(text) };
+        let mut b = Self { all: " ".into(), ends: Vec::new() };
         for l in text.lines() {
             let words = bare(l);
             if !words.is_empty() {
@@ -2562,11 +2549,16 @@ impl Bare {
         b
     }
 
-    /// The line at which these words begin, if they stand there, whole.
+    /// The line at which these words begin, if they stand there, whole: each part between two `…`, one after the other.
     fn line_of(&self, words: &str) -> Option<usize> {
-        let words = Some(bare(words)).filter(|w| !w.is_empty())?;
-        let at = self.all.find(&format!(" {words} "))? + 1;
-        self.ends.iter().position(|&end| at < end).map(|i| i + 1)
+        let (mut first, mut from) = (None, 0);
+        for part in words.split('…').map(bare).filter(|p| !p.is_empty()) {
+            let at = from + self.all[from..].find(&format!(" {part} "))? + 1;
+            first = first.or(Some(at));
+            from = at + part.len();
+        }
+        let first = first?;
+        self.ends.iter().position(|&end| first < end).map(|i| i + 1)
     }
 }
 
@@ -2581,7 +2573,7 @@ pub fn read_page(r: &Read, w: usize) -> (Page, usize) {
         put(&mut page, prose(&t, S::Bad, 2, measure(w)));
     }
     if r.quoted {
-        let t = format!("Words that the answer quotes stand at line {}.", r.at.0);
+        let t = format!("Words like those that the answer quotes stand at line {}.", r.at.0);
         put(&mut page, prose(&t, S::Plain, 2, measure(w)));
     }
     gap(&mut page);
@@ -3353,39 +3345,36 @@ mod tests {
             "A child inherits all of … rules, and cannot undo them.",
         ] {
             let rows = its(&format!("It says “{q}” ({url})."));
-            assert!(rows.contains("What an answer quotes stands at line 3.") && !rows.contains("not found"), "{rows}");
+            assert!(rows.contains("Words like those quoted stand at line 3."), "{rows}");
         }
-        let rows = its(&format!("It says \"a child can undo all of these rules\" ({url})."));
-        assert!(
-            rows.contains("“a child can undo all of these rules” was not found in what was read of the page"),
-            "{rows}"
-        );
+        // Of what stands there in no such words, nothing is said. Each part of a quotation counts.
+        for q in ["a child can undo all of these rules", "a child inherits all of these rules … unless it is root"] {
+            assert!(!its(&format!("It says \"{q}\" ({url}).")).contains("quoted"), "{q}");
+        }
         // Words, and not only their letters: half a word, another number and another sign are something else.
-        let page = "A child is unable to write to files in this folder.\nThe limit is 15 GB for each process.\nSet the value to 20 before you start it.\nEvery rule of its parent⟦3⟧ holds for a child too.\nThe cafe\u{301} is open for every child on that day.\n";
+        let page = "A child is unable to write to files in this folder.\nThe limit is 15 GB for each process.\nSet the value to 20 before you start it.\nEvery rule of its parent⟦3⟧ holds for a child too.\nThe cafe\u{301} is open for every child on that day.\nIt was –20 °C on that day in the north.\nThey had a net income of -$5.2 million.\nThe price rose by .5 percent in a year.\nThe tool was written in C# for that day.\n";
         let says = |answer: &str| {
             let m = swarm(answer);
             let pages: Pages = [(("t/kernel".to_string(), "1.txt".to_string()), Some(Bare::of(page)))].into();
             all_of(&refs_in_app(m.get("t").unwrap(), 1000, 100, Some(&pages)))
         };
-        assert!(says(&format!("\"every rule of its parent holds for a child\" ({url})")).contains("stands at line 4."));
+        assert!(says(&format!("\"every rule of its parent holds for a child\" ({url})")).contains("stand at line 4."));
         for q in [
             "able to write to files in this folder",
             "the limit is 1.5 GB for each process",
             "set the value to -20 before you start it",
             "—————————————————————— yes",
+            "the cafe is open for every child on that day",
+            "it was 20 °C on that day in the north",
+            "they had a net income of $5.2 million",
+            "the price rose by 5 percent in a year",
+            "the tool was written in C for that day",
         ] {
-            assert!(!says(&format!("\"{q}\" ({url})")).contains("stands at"), "{q}");
+            assert!(!says(&format!("\"{q}\" ({url})")).contains("stand at"), "{q}");
         }
-        // Where something else beside it is not known, or could be written in two ways, nothing is claimed.
-        for t in [
-            "\"something that another page says\" (https://unread.example/b), unlike {U}.",
-            "\"the café is open for every child on that day\" ({U})",
-        ] {
-            let rows = says(&t.replace("{U}", url));
-            assert!(!rows.contains("not found") && !rows.contains("stands at"), "{rows}");
-        }
+        assert!(says(&format!("\"it was -20 °C on that day in the north\" ({url})")).contains("stand at line 6."));
         // In another paragraph it may be quoted from anywhere.
-        assert!(!its(&format!("You said \"a child can undo all of these rules\".\n\nSee {url}.")).contains("not found"));
+        assert!(!its(&format!("\"A child inherits all of these rules\".\n\nSee {url}.")).contains("quoted"));
     }
 
     #[test]
@@ -3452,7 +3441,11 @@ mod tests {
         let near = || Some((a, names_page(a, None, "t/kernel", "1.txt").unwrap()));
         let r = Read::of("  https://a.example/\n  as it was\n", text, (0, 0), near());
         let (page, at) = read_page(&r, 80);
-        assert!(all_of(&page).contains("Words that the answer quotes stand at line 4."), "{}", all_of(&page));
+        assert!(
+            all_of(&page).contains("Words like those that the answer quotes stand at line 4."),
+            "{}",
+            all_of(&page)
+        );
         assert!(all_of(&page[at..].to_vec()).starts_with(" │ 4  A child inherits"), "{}", all_of(&page));
         // Where a line is named, that counts, and nothing is said of quotations.
         let (page, at) = read_page(&Read::of("https://a.example/", text, (3, 3), near()), 80);

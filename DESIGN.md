@@ -80,7 +80,7 @@ Each is held by the tests named with its section. What nothing holds is a goal.
 - It picks an address by number and can write none. The numbers come from his words and from links on pages it opened. No page can write one.
 - An address is `https` and leads to public numbers only: the one checked is the one called. Another site is never followed to.
 - A task that copies what stands only in private material is refused. This catches carelessness, not intent: a lead can say it in other words, and which links are picked tells a site a little.
-- A page is kept with its address and time. What was cut off, can't be read or seems to be made by scripts is said. What an answer calls it, name or address, opens it as it was read; nothing is fetched. Cited lines and quoted words are checked for being there, not for being true, and a cited page nobody opened is shown as that.
+- A page is kept with its address and time. What was cut off, can't be read or seems to be made by scripts is said. What an answer calls it, name or address, opens it as it was read; nothing is fetched. Where words like the quoted ones stand is shown. Whether they are the same, a reader compares. A cited page nobody opened is shown as that.
 - Helpers of one turn share what they fetch and what failed. Trouble at one site holds nobody up for longer than 45 seconds a page.
 
 ### Searching

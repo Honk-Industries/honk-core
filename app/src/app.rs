@@ -1244,6 +1244,8 @@ impl App {
                 format!("Enter: {} gets this before its next step · {tab}", a.short())
             };
             (tell(after), hint)
+        } else if self.file_start(false).is_some() {
+            (tell(false), format!("Enter sends this to {} · Tab completes", a.short()))
         } else {
             (tell(false), format!("Enter sends this to {}, which goes on from there", a.short()))
         }
@@ -1252,10 +1254,11 @@ impl App {
     fn start(&self, words: &str) -> (Do, String) {
         let name = self.new_name(words);
         let about = self.world.folder().map_or(String::new(), |f| format!(" in {f}"));
-        (
-            Do::Act(Act::Start { name: name.clone(), text: words.into(), with: Vec::new() }),
-            format!("Enter starts this as a new thread{about}: {name}"),
-        )
+        let hint = match self.file_start(false) {
+            Some(_) => "Enter starts this as a new thread · Tab completes".into(),
+            None => format!("Enter starts this as a new thread{about}: {name}"),
+        };
+        (Do::Act(Act::Start { name, text: words.into(), with: Vec::new() }), hint)
     }
 
     /// What Enter does, who needs him, and the keys worth knowing right here. Where they do not
@@ -1423,6 +1426,7 @@ impl App {
             ("compact", "shorten"),
             ("context", "cost"),
             ("delete", "rm"),
+            ("ls", "list"),
             ("new", "ask"),
             ("permissions", "role"),
             ("provider", "model"),
@@ -1761,9 +1765,6 @@ impl App {
                 let a = which!();
                 if self.m.is_busy(&a.who) {
                     return (Do::Nothing, format!("{} is at work. Stop it first.", a.name));
-                }
-                if here.is_some_and(|h| h.who == a.who) && !view::changed_files(a) {
-                    return (Do::Nothing, format!("{} has changed no files.", a.name));
                 }
                 (
                     Do::Act(Act::Undo { who: a.who.clone() }),
@@ -2579,7 +2580,7 @@ impl App {
         if let Some((.., fits)) = self.file_start(false).filter(|f| !f.1.is_empty()) {
             let mut out: Vec<Row> = fits.iter().take(6).map(|f| vec![(S::Dim, format!("  {f}"))]).collect();
             if fits.len() > 6 {
-                out.push(vec![(S::Dim, "  and more · Tab completes".into())]);
+                out.push(vec![(S::Dim, "  and more".into())]);
             }
             return out;
         }
@@ -2884,7 +2885,13 @@ impl App {
 
     fn paint_page(&mut self) {
         let Some(page) = self.page() else { return };
-        let h = self.body_height();
+        let mut h = self.body_height();
+        if self.term.h > TALL {
+            // The line would be far from what it speaks of. What is offered above it covers the page and moves nothing.
+            let offered = self.palette().len();
+            let near = (h + offered).min(NEAR.max(page.len() + 1)).saturating_sub(offered);
+            h = near.max(h.min(NEAR / 2));
+        }
         // What stays at the top covers what is out of sight, and is not that itself.
         let pin = self.pin(h).min(page.len());
         let Some(s) = self.stack.last_mut() else { return };
@@ -2933,9 +2940,7 @@ impl App {
             }
             rows.push(row);
         }
-        // In a very tall window the line would be far from what it speaks of.
-        let floor = if self.term.h > TALL { h.min(NEAR.max(rows.len() + 1)) } else { h };
-        rows.resize(floor, Row::new());
+        rows.resize(h, Row::new());
         let at = (rows.len() + cur.0, cur.1);
         rows.extend(bottom);
         self.term.draw(&rows, at);

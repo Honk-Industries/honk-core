@@ -775,6 +775,12 @@ def sizes():
     ok("a larger window shows more", count(used[80]) < count(used[160]) and "I never ran the change" in used[200] and "I never ran" not in used[80], used[200])
     line = next(i for i, l in enumerate(used[420].split("\n")) if l.startswith("%"))
     ok("in a very tall window the line stays near what it speaks of", 38 < line < 98, line)
+    t = T(200, 100, "desk")
+    line = lambda: next((i for i, l in enumerate(t.screen().split("\n")) if l.startswith("%")), None)
+    before = line()
+    t.type("/", wait=0.2)
+    ok("and what is offered above it does not move it", "/ask" in t.screen() and line() == before, (before, line(), t.screen()))
+    t.close()
     ok("prose keeps a width that can be read", max(len(l.rstrip()) for l in used[420].split("\n") if "─" not in l) <= 160, used[420])
 
 
@@ -926,6 +932,7 @@ def reading():
     t.key("Enter")
     ok("and then it says so", t.until("from here on gpt-6.3-astra"), t.screen())
     t.type("see @src/spa")
+    ok("and the line says that Tab completes it", "src/spawn.rs" in t.screen() and "Tab completes" in t.screen(), t.screen())
     t.key("Tab")
     ok("@ and Tab complete a file", "% see @src/spawn.rs" in t.screen(), t.screen())
     t.close()
