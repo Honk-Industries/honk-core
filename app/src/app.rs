@@ -100,6 +100,10 @@ impl Place {
     }
 }
 
+/// A window with more rows than this is very tall. Then a short page has its line after this many.
+const TALL: usize = 60;
+const NEAR: usize = 40;
+
 struct Screen {
     place: Place,
     sel: Option<Target>,
@@ -1571,7 +1575,11 @@ impl App {
             "stop" => {
                 let a = which!();
                 if !self.m.is_busy(&a.who) && self.m.asks_of(&a.who).is_empty() {
-                    return (Do::Nothing, format!("{} is not running: {}.", a.name, a.state.word()));
+                    let how = match a.state.word() {
+                        how @ ("finished" | "failed" | "stopped") => format!("it {how}"),
+                        how => how.to_string(),
+                    };
+                    return (Do::Nothing, format!("{} is not at work: {how}.", a.name));
                 }
                 let n = self.m.helpers(&a.who).iter().filter(|w| w.busy() || w.ask.is_some()).count();
                 let with = if n > 0 { format!(" and {}", view::plural(n, "helper")) } else { String::new() };
@@ -1753,6 +1761,9 @@ impl App {
                 let a = which!();
                 if self.m.is_busy(&a.who) {
                     return (Do::Nothing, format!("{} is at work. Stop it first.", a.name));
+                }
+                if here.is_some_and(|h| h.who == a.who) && !view::changed_files(a) {
+                    return (Do::Nothing, format!("{} has changed no files.", a.name));
                 }
                 (
                     Do::Act(Act::Undo { who: a.who.clone() }),
@@ -2922,7 +2933,9 @@ impl App {
             }
             rows.push(row);
         }
-        rows.resize(h, Row::new());
+        // In a very tall window the line would be far from what it speaks of.
+        let floor = if self.term.h > TALL { h.min(NEAR.max(rows.len() + 1)) } else { h };
+        rows.resize(floor, Row::new());
         let at = (rows.len() + cur.0, cur.1);
         rows.extend(bottom);
         self.term.draw(&rows, at);

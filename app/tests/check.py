@@ -773,6 +773,8 @@ def sizes():
         t.close()
     count = lambda s: sum(1 for l in s.split("\n") if l.strip())
     ok("a larger window shows more", count(used[80]) < count(used[160]) and "I never ran the change" in used[200] and "I never ran" not in used[80], used[200])
+    line = next(i for i, l in enumerate(used[420].split("\n")) if l.startswith("%"))
+    ok("in a very tall window the line stays near what it speaks of", 38 < line < 98, line)
     ok("prose keeps a width that can be read", max(len(l.rstrip()) for l in used[420].split("\n") if "─" not in l) <= 160, used[420])
 
 

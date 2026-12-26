@@ -743,6 +743,10 @@ def elsewhere(url):
     t.type("/show old")
     t.key("Enter")
     ok("while it goes on he reads something else, and nothing is said", t.until("Say something to old") and "Ctrl-N" not in t.screen(), t.screen())
+    for typed, why in (("/undo", "old has changed no files."), ("/stop", "old is not at work: it finished.")):
+        t.type(typed)
+        ok(f"{typed} is not offered where there is nothing for it", t.until(re.escape(why)), t.screen())
+        t.key("C-u")
     Model.hold.set()
     ok("when it has ended, the edge says so", t.until(f"Ctrl-N {slow} finished"), t.screen())
     ok("and so does the tab", title() == f"skein: {slow} finished", title())

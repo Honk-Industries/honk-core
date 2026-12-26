@@ -575,6 +575,11 @@ fn diff_style(verb: &str, l: &str) -> S {
     }
 }
 
+/// Whether anything in it changed a file.
+pub fn changed_files(a: &Agent) -> bool {
+    a.entries.iter().any(|(_, e)| matches!(e, Entry::Tool { verb, .. } if is_change(verb)))
+}
+
 /// Whether a step says what became of a file, and not what the model did.
 fn is_change(verb: &str) -> bool {
     matches!(verb, "created" | "edited" | "deleted")
