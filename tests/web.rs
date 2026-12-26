@@ -483,11 +483,17 @@ fn a_page_says_what_of_it_can_not_be_read() {
         "/unknown" => (200, "content-type: text/html; charset=shift_jis".into(), "<p>\u{fffd}\u{fffd}2".into()),
         "/old" => (200, "content-type: text/html; charset=windows-1252".into(), "<p>\u{80}50, 10\u{96}20 seats".into()),
         "/script" => page(&format!("<div id=root></div><script>{}</script>You need scripts.", "a();".repeat(900))),
+        // As a large folder on GitHub: some of the list is there, the rest is for a script.
+        "/list" => {
+            let rest = json!({"items": vec!["another name in the list"; 1000]});
+            page(&format!("<p>{}<script type=\"application/json\">{rest}</script>", "a name in the list ".repeat(50)))
+        }
         _ => page(&format!("<header>Withdrawn in 2024</header><main>{}</main>", "It can hold five. ".repeat(20))),
     });
     let home = Home::new(&url, &at, json!({}));
-    let own = "https://a.example/unknown https://a.example/script https://a.example/main https://a.example/old";
-    home.send(own, "open 1; open 2; open 3; run tail -1 3.txt; open 4; say done");
+    let own = "https://a.example/unknown https://a.example/script https://a.example/main https://a.example/old \
+               https://a.example/list";
+    home.send(own, "open 1; open 2; open 3; run tail -1 3.txt; open 4; open 5; say done");
     let r = home.results("t/w");
     assert!(text(&r[0]["doubt"]).starts_with("2 characters of it cannot be read"), "{}", r[0]);
     assert!(text(&r[1]["doubt"]).contains("perhaps scripts make this page"), "{}", r[1]);
@@ -496,6 +502,7 @@ fn a_page_says_what_of_it_can_not_be_read() {
     );
     assert_eq!(r[3]["output"], "Withdrawn in 2024\n");
     assert_eq!(r[4]["output"], "1: €50, 10–20 seats");
+    assert!(text(&r[5]["doubt"]).contains("a long list or discussion may be missing parts"), "{}", r[5]);
 }
 
 #[test]
@@ -641,6 +648,39 @@ fn a_killed_helper_holds_up_nobody_and_what_it_left_is_cleared_away() {
     assert!(text(&home.results("u/w").pop().unwrap()["output"]).contains("here it is"));
     assert!(!folder.exists());
     assert_eq!(home.left().0, 0);
+}
+
+#[test]
+fn a_shared_page_that_was_cut_short_is_fetched_again() {
+    let (url, _) = models();
+    let shelf = Arc::new(Mutex::new(PathBuf::new()));
+    let its = Arc::clone(&shelf);
+    let whole = format!("<p>{} the last word", "many words ".repeat(250));
+    let (at, web) = sites(move |_, path| {
+        // Before the other helper hears of its first page, what the first one shared loses its end.
+        let began = Instant::now();
+        while path == "/other" && began.elapsed().as_secs() < 10 {
+            let files = std::fs::read_dir(&*its.lock().unwrap()).into_iter().flatten().flatten();
+            if let Some(f) =
+                files.map(|f| f.path()).find(|f| f.extension().is_none() && f.metadata().is_ok_and(|m| m.len() > 2500))
+            {
+                std::fs::OpenOptions::new().write(true).open(f).unwrap().set_len(1500).unwrap();
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        page(if path == "/other" { "<p>another page" } else { &whole })
+    });
+    let home = Home::new(&url, &at, json!({}));
+    *shelf.lock().unwrap() = home.dir("t").join("web");
+    home.send_all(
+        "https://a.example/ https://b.example/other",
+        json!([{"name": "w0", "task": "open 1; say done", "web": true},
+               {"name": "w1", "task": "open 2; open 1; say done", "web": true}]),
+    );
+    let got = home.results("t/w1");
+    assert!(text(&got[1]["output"]).contains("the last word"), "{got:?}");
+    assert_eq!(asked(&web).iter().filter(|a| a.contains("a.example")).count(), 2);
 }
 
 #[test]

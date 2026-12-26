@@ -469,12 +469,13 @@ found only in files or in the output of commands, and you are told which: write
 them yourself if they may go out.
 Common words pass, and so does what the model says in words of its own.
 Its commands are a few that search text, such as
-.Xr grep 1
+.Ic grep
 and
-.Xr sed 1 .
+.Ic sed .
 The answer says which address and which day each page it cites is from.
-There is no search, pages that need scripts come back empty, and only text is
-read, up to 4 MB.
+There is no search, and only text is read, up to 4 MB.
+No script of a page is run: such a page comes back empty or, as a large folder
+on GitHub, without its end, and the helper is told.
 .Pp
 When the work on a thread is stopped, or ends otherwise, so does that of its
 helpers.
@@ -892,6 +893,19 @@ and
 .Pa id_rsa ,
 are closed to the commands by name only.
 The list is partial: a secret in any other file is sent.
+.Pp
+A command can see the arguments and the environment of your other programs, and
+no rule of the sandbox prevents it: do not put a secret there.
+.Pp
+That an old or a second copy of a thread is refused holds within one home folder
+only.
+.Pp
+.Nm
+trusts the certificate authorities compiled into it, not those of the system: a
+server with a certificate of your own making is refused.
+.Pp
+OpenRouter is told the name Skein with each request, and nothing about you.
+It may count how much Skein is used, in public.
 .Pp
 In a role whose view has
 .Cm write ,

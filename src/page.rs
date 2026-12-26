@@ -18,6 +18,8 @@ pub struct Text {
     pub labels: Vec<(usize, String)>,
     /// How many parts the page hides, by its own word.
     pub hidden: u32,
+    /// Bytes of data in it that only its scripts would show.
+    pub for_scripts: usize,
 }
 
 /// Around the number of a link. No page can write these itself.
@@ -558,6 +560,7 @@ pub fn html(page: &str, links: &mut Links) -> Text {
     let page: String = page.chars().filter(sound).collect();
     let mut parts = Tokenizer::new(&page);
     let mut render = Render::new(links);
+    let mut is_data = false;
     while let Some(Ok(token)) = parts.next() {
         match token {
             Token::StartTag(tag) => {
@@ -570,9 +573,14 @@ pub fn html(page: &str, links: &mut Links) -> Text {
                     _ => State::Data,
                 });
                 let attr = |n: &str| tag.attributes.get(n.as_bytes()).map(|v| String::from_utf8_lossy(v).into_owned());
+                is_data = name == "script" && attr("type").is_some_and(|t| t.trim() == "application/json");
                 render.open(&name, &attr);
             }
-            Token::EndTag(tag) => render.close(&String::from_utf8_lossy(&tag.name)),
+            Token::EndTag(tag) => {
+                is_data = false;
+                render.close(&String::from_utf8_lossy(&tag.name));
+            }
+            Token::String(words) if is_data => render.done.for_scripts += words.len(),
             Token::String(words) => render.say(&String::from_utf8_lossy(&words)),
             _ => {}
         }

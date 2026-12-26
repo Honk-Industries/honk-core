@@ -643,15 +643,17 @@ fn sweep(dir: &Path) -> io::Result<()> {
 
 fn write(file: &Path, got: &Got) -> io::Result<()> {
     let new = file.with_extension("new");
-    fs::write(&new, [serde_json::to_vec(got)?.as_slice(), b"\n", &got.body].concat())?;
+    fs::write(&new, [serde_json::to_vec(&(got.body.len(), got))?.as_slice(), b"\n", &got.body].concat())?;
     fs::rename(new, file)
 }
 
 fn read(file: &Path) -> Option<Got> {
     let raw = fs::read(file).ok()?;
     let ends = raw.iter().position(|b| *b == b'\n')?;
-    let got: Got = serde_json::from_slice(&raw[..ends]).ok()?;
-    Some(Got { body: raw[ends + 1..].to_vec(), ..got })
+    let (long, got): (usize, Got) = serde_json::from_slice(&raw[..ends]).ok()?;
+    let body = raw[ends + 1..].to_vec();
+    // A page that lost its end would pass for a whole one.
+    (body.len() == long).then_some(Got { body, ..got })
 }
 
 // ---- opening one ----
@@ -672,8 +674,9 @@ pub fn tool_schema() -> Value {
                 "required": ["number"],
                 "properties": {
                     "number": {"type": "integer", "minimum": 1},
-                    "look_for": {"type": "string", "description": "Words that stand near what you look for, if your \
-                        task does not name them. They only choose what you are shown, and are sent to nobody."}
+                    "look_for": {"type": "string", "description": "Other words that the page may use for what you \
+                        look for, a few of them: parts of it are found by their words, not by what they mean. They \
+                        only choose what you are shown, and are sent to nobody."}
                 }
             }
         }
@@ -775,6 +778,13 @@ pub(crate) fn open(
     if text.text.len() < 400 && got.body.len() > 8 * text.text.len() + 1000 {
         doubt.push("there is hardly any text in it: perhaps scripts make this page, and none was run".to_string());
     }
+    // GitHub sends only some names of a large folder as a list, and all of them as data.
+    if text.for_scripts > 20_000.max(text.text.len() + text.rest.len()) {
+        doubt.push(format!(
+            "it also holds {} kB of data that only its scripts would show: a long list or discussion may be missing parts",
+            text.for_scripts / 1000
+        ));
+    }
     let lost = text.text.matches(char::REPLACEMENT_CHARACTER).count();
     if lost > 0 {
         doubt.push(format!(
@@ -846,7 +856,10 @@ fn as_text(got: &Got, links: &mut Links) -> Result<page::Text, String> {
             .strip_prefix("application/")
             .is_some_and(|k| names.iter().any(|n| k == *n || k.ends_with(&format!("+{n}"))));
     if !of_text && !is_html || got.body.contains(&0) && !is_html {
-        return Err(format!("it is no page of text but {}", if kind.is_empty() { "something else" } else { kind }));
+        return Err(match of_text {
+            true => "it holds bytes that are not text".to_string(),
+            false => format!("it is no page of text but {}", if kind.is_empty() { "something else" } else { kind }),
+        });
     }
     let said = |s: &str| s.split("charset=").nth(1).map(|c| c.trim_start_matches(['"', '\'']).to_string());
     let charset = said(&got.kind).or_else(|| said(&begins).filter(|_| is_html)).unwrap_or_default();
