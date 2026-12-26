@@ -63,6 +63,8 @@
 .Nm
 .Cm role
 .Op Fl j
+.Op Fl e Op Fl r Ar role
+.Op Ar role
 .Nm
 .Cm refresh
 .Op Ar route
@@ -269,8 +271,17 @@ Finish a thread that failed or was stopped.
 The last request is sent again if it has no answer.
 A record cut short by a crash is removed.
 .It Cm role
-List the roles: what each may read, the routes that may see it, and what its
-model is told.
+List the roles: what each is for, what it may read, and the routes that may see
+that.
+With a name, show all that a thread in this role could do in this folder, and
+what its model is told.
+.Fl e
+opens it in your editor.
+One that is not yours yet, because it is new, belongs to the project or comes
+with Skein, is written to your own roles first, like the role that
+.Fl r
+names, or
+.Cm look .
 A thread keeps the role it began in; a copy can have another one, see
 .Cm fork .
 .It Cm rm
@@ -490,7 +501,11 @@ The threads.
 Settings are JSON files.
 A name that is not known is an error, and nothing is sent.
 .Cm config
-writes a route for each plan you have, and two roles.
+writes a route for each plan you have, and two roles:
+.Cm look ,
+which reads the folder you are in, and
+.Cm edit ,
+which may change it.
 .Pp
 A route is one way to reach one model:
 .Pp
@@ -588,9 +603,44 @@ A provider may know others, and some make a request dearer.
 It is kept in the thread, so never put a key into it.
 .El
 .Pp
-A role says what a model is for:
+A role says what a model is for, and what it may do.
+.Pp
+What it is told can stand in a file of its own beside the settings, such as
+.Pa roles/review.md .
+If its first line begins with
+.Sq # ,
+that says what the role is for, and the model is not told.
+Such a file alone is a role like
+.Cm look .
+.Pp
+A project can bring roles in
+.Pa .skein/roles ,
+at the top of its repository or in a folder of it.
+Some come with Skein:
+.Cm audit ,
+.Cm plan ,
+.Cm research
+and
+.Cm review .
+Yours go before those of the project, and these before those of Skein.
+Roles that are not yours are always like one of yours.
+They say what to do, and can lower its limits, wish for an effort, or take its
+view away with
+.Li null .
+Who sees the files, what may be changed and what may be spent stands only in
+your own.
 .Pp
 .Bl -tag -width Ds -compact
+.It Cm like
+One of your roles that has
+.Cm routes .
+What is not said here is as it is there, limit by limit, and what the model is
+told there comes first.
+.It Cm about
+What the role is for, if no heading says it.
+.It Cm effort
+How hard the model is to think, where it takes that effort.
+An effort you choose yourself goes before it.
 .It Cm routes
 The names of the routes that may see what this role reads.
 The first is used unless you choose another.
@@ -704,6 +754,11 @@ Ask a question and a second one:
 Ask about a change and save the answer:
 .Pp
 .Dl $ git diff | skein ask \(dqWhat could break?\(dq > answer.md
+.Pp
+Have what is not committed looked through, and write a role of your own:
+.Pp
+.Dl $ skein ask -r review \(dqWhat is wrong with this change?\(dq
+.Dl $ skein role -e -r edit docs
 .Pp
 Ask about a picture:
 .Pp
@@ -820,6 +875,7 @@ the files of that folder can be changed, but not
 .Pa .githooks ,
 .Pa .claude ,
 .Pa .codex ,
+.Pa .skein ,
 .Pa .agents ,
 .Pa .cursor ,
 .Pa .gemini ,
@@ -901,6 +957,19 @@ and
 exit 1 and the work goes on.
 .Cm show
 prints the answer later.
+.Pp
+On Linux and
+.Fx
+there is no sandbox yet that would keep commands to their folders, so none run
+there, and neither does Claude Code: a role talks if its
+.Cm view
+is
+.Li null .
+.Pp
+A terminal that does not wrap its lines anew when its window changes, such as
+xterm, keeps what was printed as wide as it was.
+In tmux, a line about the work can stay behind above when a window with little
+in it becomes much narrower.
 .Pp
 In a shell loop that reads standard input,
 .Cm ask

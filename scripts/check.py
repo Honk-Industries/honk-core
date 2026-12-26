@@ -549,9 +549,8 @@ def gate(args: argparse.Namespace) -> int:
             "cli_subcommand_contracts": ["list -j", "show -j", "show -fj", "ask -d -n --typed --after", "reply -d --typed --after", "retry -d --after", "stop"],
             "operational_daemons": 0,
             "privileged_os_interfaces": 0,
-            "verified_target_platforms": ["macos-arm64-apfs", "freebsd-15.2-amd64-zfs"],
-            "unverified_target_platforms": ["linux"],
-            "platform_verification_notes": "macOS arm64 APFS and FreeBSD 15.2 amd64 ZFS accepted for tested Phase 1 scope; FreeBSD OS containment unimplemented and not certified; physical power-loss durability unverified on both platforms; Linux unverified.",
+            "tested_here": "macos-arm64",
+            "tested_by_hand": "talking, following and stopping on Linux arm64 and FreeBSD arm64, where no commands run",
             "dependency_evidence_limitations": {
                 "spdx_verification_complete": deps["spdx_verification_complete"],
                 "unavailable_evidence": deps["spdx_unavailable_evidence"],

@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use skein::claude_code;
 use skein::config::{day, Billing, SkeinConfig};
 use skein::credential::save_key;
+use skein::exec;
 use skein::models::ON_PLANS;
 use skein::role::{self, short};
 use std::fs;
@@ -236,9 +237,10 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     let first = names(&roles).is_empty();
     let chatgpt = config.join("chatgpt.json");
     // All the models of a plan that no route of his is on yet.
-    for (is_claude, sign, wanted) in
-        [(true, "\"claude_code\"", installed_claude().is_some()), (false, "chatgpt.json", first || chatgpt.is_file())]
-    {
+    for (is_claude, sign, wanted) in [
+        (true, "\"claude_code\"", installed_claude().is_some() && exec::POSSIBLE),
+        (false, "chatgpt.json", first || chatgpt.is_file()),
+    ] {
         if wanted && !names(&routes).iter().any(|r| text(r).contains(sign)) {
             for (name, model, context, _) in ON_PLANS.iter().filter(|m| m.1.starts_with("claude-") == is_claude) {
                 write_new(&config, &format!("routes/{name}.json"), &plan_route(&config, model, *context, false)?)?;
@@ -278,17 +280,22 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
         } else {
             all.extend(paid.into_iter().chain(plan));
         }
-        let role = json!({"routes": all, "view": {"read": ["."]},
+        let mut role = json!({"routes": all, "view": {"read": ["."]},
             "system_prompt": "Answer from the files, and name the file and line for each claim. If the folder has an AGENTS.md, read it first.",
             "limits": {"max_requests": 20, "max_tool_calls": 40, "max_wall_seconds": 600}});
+        if !exec::POSSIBLE {
+            say("On this system Skein only talks for now: there is no sandbox yet to run commands in.\n")?;
+            role = json!({"routes": role["routes"], "view": null,
+                "system_prompt": "You cannot see any files. Go by what is in the question, and say what you would have to see."});
+        }
         write_new(&config, "roles/look.json", &role)?;
         let role = json!({"routes": role["routes"], "system_prompt": "Be brief. Say so when you are not sure."});
         write_new(&config, "roles/talk.json", &role)?;
     }
 
-    if !may_change(&config) {
+    if exec::POSSIBLE && !may_change(&config) {
         // The only one that may change files. Nothing uses it unless he names it.
-        if let Ok(routes) = role::routes(&config, "look") {
+        if let Ok(routes) = role::routes(&config, "look", Path::new("/")) {
             // Where tools that build keep their parts, if they do so in his home.
             let mut read = vec![".".to_string()];
             read.extend([".cargo/registry", ".local/share/mise/installs"].iter().filter_map(|f| {
@@ -311,8 +318,8 @@ pub fn config(_: &Given) -> Result<i32, Fail> {
     // The routes with what is to be said of each, and the roles for which it is so.
     let mut found: Vec<(String, String, Vec<String>)> = Vec::new();
     let mut usable = false;
-    for role in names(&roles) {
-        let its = match role::routes(&config, &role) {
+    for role in role::his(&config) {
+        let its = match role::routes(&config, &role, Path::new("/")) {
             Ok(routes) => routes,
             Err(e) => {
                 say(&format!("{role}: cannot be used: {}\n", one_line(&e)))?;
@@ -372,6 +379,12 @@ fn read_secret(prompt: &str) -> Result<String, Fail> {
         std::io::stdin().read_line(&mut line).map_err(|e| format!("standard input: {e}"))?;
         return Ok(line.trim().to_string());
     }
+    hidden(prompt)
+}
+
+/// A line that is typed and not shown. Ctrl-C gives the terminal back as it was.
+#[cfg(not(target_os = "linux"))]
+fn hidden(prompt: &str) -> Result<String, Fail> {
     extern "C" {
         fn readpassphrase(
             prompt: *const libc::c_char,
@@ -387,6 +400,42 @@ fn read_secret(prompt: &str) -> Result<String, Fail> {
     }
     let text = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|e| e.to_string())?;
     Ok(text.to_str().map_err(|_| "this is no key")?.trim().to_string())
+}
+
+/// The same where the system has nothing for it. Ctrl-C ends the line like Enter, and other signals wait
+/// until the echo is back.
+#[cfg(target_os = "linux")]
+fn hidden(prompt: &str) -> Result<String, Fail> {
+    let bad = |e: std::io::Error| Fail::from(format!("read the key: {e}"));
+    const CTRL_C: u8 = 3;
+    let (mut was, mut blocked): (libc::termios, libc::sigset_t) = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(0, &mut was) } != 0 {
+        return Err(bad(std::io::Error::last_os_error()));
+    }
+    let mut quiet = was;
+    quiet.c_lflag &= !(libc::ECHO | libc::ISIG);
+    quiet.c_cc[libc::VEOL] = CTRL_C;
+    let mut buf = [0u8; 1024];
+    let read = unsafe {
+        let mut all: libc::sigset_t = std::mem::zeroed();
+        libc::sigfillset(&mut all);
+        libc::sigprocmask(libc::SIG_BLOCK, &all, &mut blocked);
+        let mut n = libc::tcsetattr(0, libc::TCSAFLUSH, &quiet) as isize;
+        if n == 0 {
+            eprint!("{prompt}");
+            n = libc::read(0, buf.as_mut_ptr().cast(), buf.len());
+        }
+        let read = if n < 0 { Err(std::io::Error::last_os_error()) } else { Ok(n as usize) };
+        libc::tcsetattr(0, libc::TCSAFLUSH, &was);
+        eprintln!();
+        libc::sigprocmask(libc::SIG_SETMASK, &blocked, std::ptr::null_mut());
+        read
+    };
+    let line = std::str::from_utf8(&buf[..read.map_err(bad)?]).map_err(|_| "this is no key")?.trim();
+    match line.bytes().any(|b| b.is_ascii_control()) {
+        true => Err("nothing was saved".into()),
+        false => Ok(line.to_string()),
+    }
 }
 
 /// Save a key, or hand the terminal to the program that signs in, of which Skein sees nothing.
@@ -426,27 +475,6 @@ pub fn login(g: &Given) -> Result<i32, Fail> {
     // What is still missing comes next, while he is at it.
     if is_for_a_person() {
         config(g)?;
-    }
-    Ok(0)
-}
-
-/// The roles there are.
-pub fn roles(g: &Given) -> Result<i32, Fail> {
-    let config = home()?.join(".config/skein");
-    let all: Vec<_> =
-        names(&config.join("roles")).into_iter().map(|name| (role::about(&config, &name), name)).collect();
-    if g.has("-j") {
-        let one = |(about, name): &(Result<String, String>, String)| {
-            json!({"name": name, "about": about.as_ref().ok().map(|a| one_line(a)),
-                "trouble": about.as_ref().err().map(|e| one_line(e))})
-        };
-        let rows: Vec<Value> = all.iter().map(one).collect();
-        return say(&format!("{}\n", json!({"skein_role": 1, "roles": rows}))).map(|()| 0).map_err(Fail::from);
-    }
-    let wide = all.iter().map(|(_, name)| name.len()).max().unwrap_or(0);
-    for (about, name) in &all {
-        let what = about.as_ref().map_or_else(|e| format!("cannot be used: {e}"), String::clone);
-        say(&format!("{name:wide$}  {}\n", one_line(&what)))?;
     }
     Ok(0)
 }

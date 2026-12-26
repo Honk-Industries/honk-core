@@ -8,7 +8,7 @@
 use crate::claude_code;
 use crate::config::{Billing, RouteConfig, SkeinConfig};
 use crate::exec::plain_path;
-use crate::role::settings;
+use crate::role::{settings, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -28,6 +28,9 @@ pub struct Terms {
     /// Those whose files they may change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<String>,
+    /// Who wrote its role, if not the operator, and which of his it is like.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
     pub route: Route,
 }
 
@@ -163,6 +166,7 @@ impl Terms {
             system: cfg.system_prompt.clone(),
             reads: cfg.view.as_ref().map(|v| v.read.clone()).unwrap_or_default(),
             writes: cfg.view.as_ref().map(|v| v.write.clone()).unwrap_or_default(),
+            origin: cfg.origin.clone(),
             route: Route::of(route, &cfg.route),
         }
     }
@@ -176,6 +180,22 @@ impl Terms {
         let mut terms = Self::of(&cfg, folder, route);
         terms.route.effort_pinned = effort.is_some();
         Ok(Settled { terms, cfg, kept_words: false })
+    }
+
+    /// Whether its folder and its route are what they were, whatever has become of its role. `like`: a
+    /// role of his that allows the route.
+    pub fn stands(&self, config: &Path, like: &str) -> Result<(), String> {
+        let folder = resolved(Path::new(&self.folder))?;
+        if folder != self.folder {
+            return Err(format!("{} now leads to {folder}", self.folder));
+        }
+        let (cfg, name) = settings(config, like, Some(&self.route.name), Path::new(&folder))?;
+        let (effort, effort_pinned) = (self.route.effort.clone(), self.route.effort_pinned);
+        let now = Route { effort, effort_pinned, ..Route::of(name, &cfg.route) };
+        match now.is(&self.route) {
+            true => Ok(()),
+            false => Err(format!("route {:?} has changed: {}", now.name, now.changes(&self.route))),
+        }
     }
 
     /// The effort this thread is pinned to.
@@ -224,6 +244,14 @@ impl Terms {
         }
         let route = wish.route.unwrap_or(&old.route.name);
         let (mut cfg, route) = settled(config, role, Some(route), &old.folder, wish.helper)?;
+        if cfg.origin != old.origin {
+            return Err(format!(
+                "role {role:?} is another one now: it is {}, and this thread began with {}: accept that with -C {}",
+                Origin::words(cfg.origin.as_ref()),
+                Origin::words(old.origin.as_ref()).replace("your own", "one of yours"),
+                old.folder
+            ));
+        }
         let effort = effort.filter(|e| *e != UNPINNED);
         pin(&mut cfg, &route, effort).map_err(|e| match wish.effort {
             None => format!("{e}, which this thread is pinned to: choose another, or {UNPINNED}, with -e"),

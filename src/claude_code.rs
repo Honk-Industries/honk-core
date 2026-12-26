@@ -193,6 +193,9 @@ impl Drop for Session {
 
 impl Session {
     fn start(program: &str, request: &Value) -> Result<Self, String> {
+        if !crate::exec::POSSIBLE {
+            return Err("a route through Claude Code needs macOS for now".into());
+        }
         let real = |p: &Path| plain_path(&p.canonicalize().unwrap_or(p.to_path_buf()));
         let home = &homes(std::env::var_os("HOME").as_deref())?[1];
         let program = real(program.as_ref())?;

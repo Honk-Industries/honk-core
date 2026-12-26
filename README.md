@@ -57,7 +57,9 @@ Commands get neither the network nor your home folder, so what needs those can't
 
 ## Try it
 
-You need Rust.
+Commands run on macOS only so far. On Linux and FreeBSD Skein just talks, and says so.
+
+There is nothing to download yet, so you need Rust.
 
 ```sh
 cargo build --release --locked
@@ -65,6 +67,15 @@ install -m 755 target/release/skein target/release/skein-app login/skein-login ~
 install -d ~/.local/share/man/man1 && install -m 644 skein.1 ~/.local/share/man/man1/
 install -m 644 _skein /opt/homebrew/share/zsh/site-functions/   # Tab in zsh, or any folder of its fpath
 ```
+
+To install it somewhere without Rust, make an archive there is nothing to do with but unpack:
+
+```sh
+scripts/release.py out                              # from the last commit, with its SHA-256 beside it
+tar -xzf out/skein-*.tar.gz --strip-components 1 -C ~/.local
+```
+
+The same line upgrades it. If `~/.local/bin` is a link, the `tar` of macOS refuses, and wants a `-P` as well. To remove it, delete those files: your settings and threads are in `~/.config/skein` and `~/.local/state/skein`, and nothing here touches them.
 
 ```sh
 skein                 # the first time, it offers to write its settings
@@ -86,6 +97,14 @@ To have something changed, use the role that may:
 skein ask -r edit -n names "Rename step to stage in lib"
 skein diff names      # what the last turn changed
 skein undo names      # and back to what was there, or it says why not
+```
+
+Some roles only say what to do: `review`, `audit`, `plan` and `research` come with Skein. A Markdown file makes one of your own, or of your project, in `.skein/roles`. Only your own settings say what a role may touch, who sees it and what it may spend.
+
+```sh
+skein role review     # all it can do, before you use it
+skein ask -r review "What is wrong with this change?"
+skein role -e docs    # write your own
 ```
 
 To have parts of it done side by side, say so, or let the model decide:

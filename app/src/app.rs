@@ -43,6 +43,8 @@ pub enum Place {
     /// What its last work changed.
     Diff(String),
     Refs(String),
+    /// All that a role can do. For a copy of that thread, or for a new one.
+    Role(Option<String>, String),
     Help,
 }
 
@@ -58,6 +60,7 @@ impl Place {
             | Self::Cost(w)
             | Self::Diff(w)
             | Self::Refs(w)
+            | Self::Role(Some(w), _)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
             | Self::Turns(w)
@@ -78,6 +81,7 @@ impl Place {
             | Self::Cost(w)
             | Self::Diff(w)
             | Self::Refs(w)
+            | Self::Role(Some(w), _)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
             | Self::Turns(w)
@@ -255,6 +259,8 @@ pub struct App {
     kept: HashMap<String, (String, bool)>,
     /// What `/cost` showed last.
     costs: String,
+    /// The role that is shown: what it can do, and what the model is told.
+    role: (Vec<(String, String)>, String),
     /// What `/diff` showed last, and how often something had been undone in that thread by then.
     diff: (String, usize),
     history: Vec<String>,
@@ -322,6 +328,7 @@ impl App {
             drafts: HashMap::new(),
             kept: HashMap::new(),
             costs: String::new(),
+            role: Default::default(),
             diff: Default::default(),
             history: Vec::new(),
             cut: Default::default(),
@@ -396,7 +403,7 @@ impl App {
                         self.world.need_all();
                     }
                     if !naming && self.line().starts_with("/ro") {
-                        self.note = self.world.need_roles().err();
+                        self.note = self.need_roles().err();
                     }
                     if !choosing && chooses(self.line()) {
                         let who = self.model_of().map_or(String::new(), |a| a.who.clone());
@@ -635,6 +642,13 @@ impl App {
                     return false;
                 }
             },
+            Place::Role(who, name) => match self.world.role_page(name, self.folder_of(who.as_deref()).as_deref()) {
+                Ok(page) => self.role = page,
+                Err(e) => {
+                    self.note = Some(e);
+                    return false;
+                }
+            },
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
             Place::Desk => self.look(None),
@@ -653,6 +667,27 @@ impl App {
             }
         }
         place.who().is_none_or(|w| self.m.get(w).is_some())
+    }
+
+    fn folder_of(&self, who: Option<&str>) -> Option<String> {
+        self.m.get(who?)?.folder.clone()
+    }
+
+    fn need_roles(&mut self) -> Result<(), String> {
+        let folder = self.folder_of(self.place().who());
+        self.world.need_roles(folder.as_deref())
+    }
+
+    /// The role that he is looking at or about to choose. One that he names and that is not there yet
+    /// can be written.
+    fn role_named(&self) -> Option<String> {
+        if let (Place::Role(_, name), true) = (self.place(), self.line().is_empty()) {
+            return Some(name.clone());
+        }
+        let part = self.line().strip_prefix("/role").filter(|p| p.is_empty() || p.starts_with(' '))?;
+        let all = self.roles(part);
+        let marked = all.get(self.at(part, &all)).map(|r| r.name.clone());
+        marked.or(Some(part.trim().to_string()).filter(|p| !p.is_empty()))
     }
 
     /// Paths mean files in the folder of the conversation he is in.
@@ -897,6 +932,7 @@ impl App {
             Place::Detail(a, i) => view::detail_page(agent(a)?, *i, w),
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
             Place::Costs => view::costs(&self.costs, w),
+            Place::Role(_, name) => view::role(name, &self.role, w),
             Place::Diff(a) => view::diff(agent(a)?, &self.diff.0, view::undone(agent(a)?) > self.diff.1, w),
             Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
             Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("hurry"), w),
@@ -942,6 +978,7 @@ impl App {
             }
             Place::Code(..) => vec!["Enter", "Tab", "│ ┊", "← →", "↑ ↓", "Ctrl-F", "Ctrl-G"],
             Place::Turns(_) | Place::Lines(..) | Place::Helpers(_) => vec!["Enter", "← →", "↑ ↓", "Ctrl-F"],
+            Place::Role(..) => vec!["Enter", "Ctrl-G", "← →", "↑ ↓", "role"],
             _ => vec!["← →", "↑ ↓", "Space", "Ctrl-F"],
         }
     }
@@ -1001,6 +1038,14 @@ impl App {
         let agent = who.and_then(|w| self.m.get(w));
         if let Some(rest) = line.strip_prefix('/').filter(|_| picture::is_command(line)) {
             return self.command(rest, agent);
+        }
+        if let (Place::Role(_, name), true) = (self.place(), line.is_empty()) {
+            // The one that is shown, or none: not another whose name begins like it.
+            if !self.world.roles().iter().any(|r| r.name == *name) {
+                return (Do::Nothing, self.legend(&format!("There is no role {name} any more")));
+            }
+            let (what, words) = self.command(&format!("role {name}"), agent);
+            return (what, self.legend(&words));
         }
         if line.is_empty() {
             // Said, and not read yet: Enter once more does not wait for the step to end.
@@ -1169,6 +1214,7 @@ impl App {
                 t.push((MORE, if marks { "Tab unmarks".into() } else { "Tab marks from here".into() }));
                 t.push((MORE, "Ctrl-G your editor".into()));
             }
+            Place::Role(..) => t.push((INTO, "Ctrl-G write it".into())),
             _ if self.stack.last().is_some_and(|s| s.sel.is_some()) => t.push((MORE, "↑↓ choose".into())),
             _ => {}
         }
@@ -1472,36 +1518,44 @@ impl App {
                     None => no("This role allows no model by that name."),
                 }
             }
-            "role" => match self.roles(args).get(self.at(args, &self.roles(args))) {
-                // Settings of an older version have none, and nothing else would tell him.
-                Some(r) if r.current && !self.can_change() => {
-                    (Do::Nothing, "No role may change files yet: skein config in the shell adds one".into())
-                }
-                Some(r) if r.current => {
-                    let what = self.model_of().map_or("The next new thread", |a| &a.name);
-                    (Do::Nothing, format!("{what} is in role {} already · ↑ ↓ choose", r.name))
-                }
-                Some(Choice { name: r, trouble: Some(why), .. }) => (Do::Nothing, format!("{r} cannot be used: {why}")),
-                Some(r) => match self.model_of() {
-                    Some(a) if a.busy() => (Do::Nothing, format!("{} is still at work.", a.name)),
-                    // What was said and read under one role stays under it. A copy goes on under the other.
-                    Some(a) => (
-                        Do::Act(Act::Fork { who: a.who.clone(), name: String::new(), role: Some(r.name.clone()) }),
-                        format!("Enter goes on in a copy of {} in role {}. {0} stays as it is", a.name, r.name),
-                    ),
-                    None => {
-                        let hint = format!("Enter begins the next new thread in role {}", r.name);
-                        (Do::Act(Act::Role { role: r.name.clone() }), hint)
+            "role" => {
+                let all = if self.at_role() { " · → all it can do" } else { "" };
+                match self.roles(args).get(self.at(args, &self.roles(args))) {
+                    // Settings of an older version have none, and nothing else would tell him.
+                    Some(r) if r.current && !self.can_change() && !matches!(self.place(), Place::Role(..)) => {
+                        (Do::Nothing, "No role may change files yet: skein config in the shell adds one".into())
                     }
-                },
-                None if self.world.roles().is_empty() => {
-                    no("There are no roles yet: skein config in the shell writes them.")
+                    Some(r) if r.current => {
+                        let what = self.model_of().map_or("The next new thread", |a| &a.name);
+                        (Do::Nothing, format!("{what} is in role {} already{all}", r.name))
+                    }
+                    Some(Choice { name: r, trouble: Some(why), .. }) => {
+                        (Do::Nothing, format!("{r} cannot be used: {why}"))
+                    }
+                    Some(r) => match self.model_of() {
+                        Some(a) if a.busy() => (Do::Nothing, format!("{} is still at work.", a.name)),
+                        // What was said and read under one role stays under it. A copy goes on under the other.
+                        Some(a) => (
+                            Do::Act(Act::Fork { who: a.who.clone(), name: String::new(), role: Some(r.name.clone()) }),
+                            format!(
+                                "Enter goes on in a copy of {} in role {}. {0} stays as it is{all}",
+                                a.name, r.name
+                            ),
+                        ),
+                        None => {
+                            let hint = format!("Enter begins the next new thread in role {}{all}", r.name);
+                            (Do::Act(Act::Role { role: r.name.clone() }), hint)
+                        }
+                    },
+                    None if self.world.roles().is_empty() => {
+                        no("There are no roles yet: skein config in the shell writes them.")
+                    }
+                    None if !self.can_change() && "edit".starts_with(args.trim()) => {
+                        no("There is no role edit yet: skein config in the shell adds it.")
+                    }
+                    None => no(&format!("There is no role {} yet. Ctrl-G writes one, like look.", args.trim())),
                 }
-                None if !self.can_change() && "edit".starts_with(args.trim()) => {
-                    no("There is no role edit yet: skein config in the shell adds it.")
-                }
-                None => no("There is no role by that name."),
-            },
+            }
             "effort" => {
                 let who = self.model_of().map_or("", |a| &a.who).to_string();
                 let Some(route) = self.routes("").into_iter().find(|r| r.goes_by) else {
@@ -1693,7 +1747,8 @@ impl App {
     fn key(&mut self, k: Key) -> Result<bool, String> {
         self.keep_up();
         let had_note = self.note.take().is_some();
-        if !matches!(k, Key::Up | Key::Down | Key::Enter) {
+        let of_role = matches!(k, Key::Right | Key::Ctrl('g')) && self.line().starts_with("/role");
+        if !matches!(k, Key::Up | Key::Down | Key::Enter) && !of_role {
             self.pick = None;
             self.picked = None;
         }
@@ -1771,6 +1826,12 @@ impl App {
                 }
             }
             Key::Left => self.editor().at = self.editor().prev(),
+            // There is nothing further in the line, but more about the role that is marked.
+            Key::Right if self.at_role() => {
+                if let Some(name) = self.role_named() {
+                    self.show_role(self.place().who().map(str::to_string), name);
+                }
+            }
             Key::Right => self.editor().at = self.editor().next(),
             Key::Home if empty => self.scroll(isize::MIN / 2),
             Key::End if empty => self.scroll(isize::MAX / 2),
@@ -2024,6 +2085,18 @@ impl App {
 
     /// Ctrl-G: the open file at its line, or what is being written, in his own editor.
     fn elsewhere(&mut self) {
+        if let Some(name) = self.role_named() {
+            let who = self.place().who().map(str::to_string);
+            let folder = self.folder_of(who.as_deref());
+            let done = self.term.lend(|| self.world.write_role(&name, folder.as_deref()));
+            self.stands = None;
+            let looked = self.need_roles();
+            if done.is_ok() {
+                self.show_role(who, name);
+            }
+            self.note = done.or(looked).err().or(self.note.take());
+            return;
+        }
         let file = match self.place() {
             Place::Code(_, path) if self.line().is_empty() => crate::code::resolve(path),
             _ => None,
@@ -2038,6 +2111,18 @@ impl App {
             Ok(Some(text)) => self.editor().set(&text),
             Ok(None) => {}
             Err(e) => self.note = Some(e),
+        }
+    }
+
+    fn show_role(&mut self, who: Option<String>, name: String) {
+        self.editor().set("");
+        // What was marked in the list there says nothing about the page.
+        self.pick = None;
+        let place = Place::Role(who, name);
+        if *self.place() == place {
+            self.has(&place);
+        } else {
+            self.go(place);
         }
     }
 
@@ -2170,6 +2255,7 @@ impl App {
                     _ => false,
                 };
                 let away = matches!(act, Act::PutAway { .. } | Act::Remove { .. });
+                let chose = matches!(act, Act::Role { .. }) && matches!(self.place(), Place::Role(..));
                 let act_kind = matches!(act, Act::Answer { pick: Some(_), .. }).then_some(true);
                 let Some(did) = self.act(act) else { return Ok(false) };
                 done(self);
@@ -2185,6 +2271,8 @@ impl App {
                     self.go(Place::Talk(name));
                 } else if let Some(w) = answered_in {
                     self.go(Place::Talk(w));
+                } else if chose {
+                    self.back();
                 } else if away && !matches!(self.place(), Place::Desk) {
                     self.go(Place::Desk);
                 }
@@ -2233,6 +2321,13 @@ impl App {
 
     fn by_key_since(&self) -> bool {
         self.hint_moved == 0
+    }
+
+    /// He is choosing a role, and the cursor stands behind what he typed.
+    fn at_role(&self) -> bool {
+        let part = self.line().strip_prefix("/role").filter(|p| p.is_empty() || p.starts_with(' '));
+        let end = self.drafts.get(&self.draft_key()).is_some_and(|e| e.at == e.text.len());
+        end && part.is_some_and(|p| !self.roles(p).is_empty())
     }
 
     /// Whose model `/model` is about.

@@ -19,7 +19,7 @@ use skein::http_client::ReplyStatus;
 use skein::journal::{self, Outcome, Record, Thread};
 use skein::notes;
 use skein::picture::Picture;
-use skein::role::{check_name, context_limit, route_file};
+use skein::role::{check_name, context_limit, route_in};
 use skein::spend::Spend;
 use skein::v1;
 use std::collections::HashMap;
@@ -235,7 +235,9 @@ fn row(p: &Place, name: &str, t: &Thread, tail: &Result<Tail, String>, working: 
     };
     let context = Context::of(t);
     let was = t.terms().map(|t| &t.route);
-    let file = was.and_then(|r| route_file(&home().ok()?.join(".config/skein"), &r.name));
+    let file = t
+        .terms()
+        .and_then(|t| route_in(&home().ok()?.join(".config/skein"), &t.route.name, &p.role, Path::new(&t.folder)));
     json!({
         // It stays the same when the name changes.
         "id": t.id(),
@@ -392,7 +394,7 @@ fn all() -> Result<Vec<Value>, String> {
 pub fn when(unix_ms: u64) -> String {
     let t = unsafe {
         let mut t: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&((unix_ms / 1000) as libc::time_t), &mut t);
+        libc::localtime_r(&((unix_ms / 1000) as _), &mut t);
         t
     };
     format!("{}-{:02}-{:02} {:02}:{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min)

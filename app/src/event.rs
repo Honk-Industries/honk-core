@@ -313,6 +313,8 @@ pub struct Choice {
     pub changed: Option<String>,
     /// Why it cannot be used.
     pub trouble: Option<String>,
+    /// A role that belongs to the project he stands in.
+    pub project: bool,
 }
 
 /// Where assignments come from and where what the owner does goes to.
@@ -395,7 +397,8 @@ pub trait World {
     fn role(&self) -> Option<String> {
         None
     }
-    fn need_roles(&mut self) -> Result<(), String> {
+    /// `folder`: where the work would be, if that is not where he stands.
+    fn need_roles(&mut self, _folder: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     /// Why no new thread could begin.
@@ -409,6 +412,14 @@ pub trait World {
     /// What all threads have used, as text.
     fn costs(&self) -> Result<String, String> {
         Err("That cannot be told here.".into())
+    }
+    /// Everything a role can do, as facts, and what the model is told in it.
+    fn role_page(&self, _name: &str, _folder: Option<&str>) -> Result<(Vec<(String, String)>, String), String> {
+        Err("That cannot be told here.".into())
+    }
+    /// Hand it to his editor, who has the terminal meanwhile. One that is not his yet is made from it.
+    fn write_role(&self, _name: &str, _folder: Option<&str>) -> Result<(), String> {
+        Err("That cannot be done here.".into())
     }
     /// What he had typed for a thread, or for a new one, and not sent.
     fn draft(&self, _who: &str) -> String {

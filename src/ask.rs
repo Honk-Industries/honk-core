@@ -12,7 +12,7 @@ use skein::config::{Billing, RouteConfig};
 use skein::context::Context;
 use skein::durability::random_hex;
 use skein::engine::{execute, CancelBoundary, CrashStep, Extras, Go, TAKEN_ALREADY};
-use skein::events::{plain, Reason, Teller};
+use skein::events::{plain, Reason};
 use skein::exec::View;
 use skein::follow::{self, Listener, News};
 use skein::frame::Tail;
@@ -140,14 +140,14 @@ struct Plan {
 }
 
 /// Before the first question there may be no settings at all, or none that came with a later version.
-fn no_role_yet(config: &Path, role: &str) -> Result<(), Fail> {
+fn no_role_yet(config: &Path, role: &str, here: &Path) -> Result<(), Fail> {
     check_name("role", role)?;
-    let file = config.join("roles").join(format!("{role}.json"));
-    if file.exists() {
+    if role::all(config, here).iter().any(|r| r == role) {
         return Ok(());
     }
     // `config` writes this one, unless another role may change files.
     let is_ours = role == "edit" && !setup::may_change(config);
+    let file = config.join("roles").join(format!("{role}.json"));
     let hint = if config.join("roles/look.json").exists() && !is_ours { "skein role" } else { "skein config" };
     Err(Fail::from(format!("there is no role {role:?} yet: {} is missing", short(&file))).hint(hint))
 }
@@ -163,7 +163,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     let say = order.say.as_deref().map(|text| (text, order.piped.as_deref(), order.pictures.as_slice()));
     let Some(name) = &order.thread else {
         let role = order.role.as_deref().unwrap_or("look");
-        no_role_yet(&config, role)?;
+        no_role_yet(&config, role, &order.folder)?;
         let settled = Terms::first(&config, role, wish, &order.folder).map_err(|e| {
             // Another one may be ready. It may also cost money, so he is only told where to look.
             let all = if order.route.is_none() { choices(None, Some(role), None) } else { Ok(Vec::new()) };
@@ -219,7 +219,15 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     let changes = t.terms().is_some_and(|t| !t.writes.is_empty());
     let helper = helpers::lead(&place.dir).map(|_| may(changes));
     let wish = Wish { helper, ..wish };
-    let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(refused)?;
+    let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(|e| {
+        // A project's role can go with a branch. A copy goes on in the one of his that it was like.
+        match t.terms().and_then(|t| Some((t.origin.as_ref()?, Path::new(&t.folder)))) {
+            Some((o, folder)) if !role::all(&config, folder).contains(&place.role) => {
+                Fail::from(e).hint(format!("skein fork -r {} {}", o.like, place.typed()))
+            }
+            _ => refused(e),
+        }
+    })?;
     may_send(&config, &place.role, order, &settled)?;
     let stranger = stranger(&t, &settled.terms.route);
     let dearer = new_price(&t, &settled.cfg.route);
@@ -258,7 +266,7 @@ fn may_send(config: &Path, role: &str, order: &Order, settled: &Settled) -> Resu
             if settled.cfg.helper { "a helper".to_string() } else { format!("role {role:?}, which sees no files,") };
         return Err(format!("{who} sends no helpers").into());
     }
-    let all = role::routes(config, role)?;
+    let all = role::routes(config, role, Path::new(&settled.terms.folder))?;
     let named: Vec<_> = order.with.iter().map(|w| helpers::named(w)).collect();
     if !order.pictures.is_empty() && named.iter().any(|(_, task)| task.is_none()) {
         return Err("a helper is sent words and no pictures; give each a task of its own (-w ROUTE:TASK)".into());
@@ -833,7 +841,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         }
         left = Some(id);
     }
-    if order.detach || !follow::POSSIBLE {
+    if order.detach {
         return say(&format!("{}\n", place.called()?)).map(|()| Some(0)).map_err(Fail::from);
     }
     let when = if later { "when it is done" } else { "before its next step" };
@@ -957,42 +965,27 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         // From here on a Ctrl-C is meant for the work, also if it comes before there is any.
         install_signal_handlers();
     }
-    let (voice, done) = if follow::POSSIBLE {
-        let after = p.after;
-        // Otherwise the name comes once there is a thread by it.
-        if warned {
-            say_header();
-        }
-        leave(p, order)?;
-        if order.detach {
-            return say(&format!("{}\n", place.called()?)).map(|()| 0).map_err(Fail::from);
-        }
-        if !warned {
-            say_header();
-        }
-        let mut window = Window { voice, dir: place.dir.clone(), asked: false };
-        let followed = follow::follow(&place.dir, after, true, &mut window);
-        let watch = format!("skein show -f {}", place.typed());
-        let done = match (followed, &window.voice.ending) {
-            (Err(e), _) => Err(Fail::failed(format!("{e}; the work may still be going on")).hint(watch)),
-            (Ok(()), Some(ending)) => ended(&place, ending),
-            (Ok(()), None) => Err(Fail::failed("nobody reads the answer, and the work goes on").hint(watch)),
-        };
-        (window.voice, done)
-    } else {
-        // Not on Linux yet: there the work ends with this process.
-        let voice = Rc::new(RefCell::new(voice));
-        let (speaking, mut teller) = (Rc::clone(&voice), Teller::default());
-        let hear = move |r: &Record| teller.tell(r).iter().for_each(|e| speaking.borrow_mut().event(e));
-        // The name comes first: whatever happens next, it leads back here.
-        let done = work(p, order, hear, say_header);
-        let voice = std::mem::take(&mut *voice.borrow_mut());
-        let done = match &voice.ending {
-            Some(ending) => ended(&place, ending),
-            None => done.map(|()| 0),
-        };
-        (voice, done)
+    let after = p.after;
+    // Otherwise the name comes once there is a thread by it.
+    if warned {
+        say_header();
+    }
+    leave(p, order)?;
+    if order.detach {
+        return say(&format!("{}\n", place.called()?)).map(|()| 0).map_err(Fail::from);
+    }
+    if !warned {
+        say_header();
+    }
+    let mut window = Window { voice, dir: place.dir.clone(), asked: false };
+    let followed = follow::follow(&place.dir, after, true, &mut window);
+    let watch = format!("skein show -f {}", place.typed());
+    let done = match (followed, &window.voice.ending) {
+        (Err(e), _) => Err(Fail::failed(format!("{e}; the work may still be going on")).hint(watch)),
+        (Ok(()), Some(ending)) => ended(&place, ending),
+        (Ok(()), None) => Err(Fail::failed("nobody reads the answer, and the work goes on").hint(watch)),
     };
+    let voice = window.voice;
 
     // Nothing to add up if nothing was begun.
     if let Ok((t, _)) = journal::read(&place.dir) {
@@ -1023,7 +1016,7 @@ fn fork_helper(from: &Path, to: &Path, role: Option<&str>) -> Result<(), String>
             let (t, _) = journal::read(from)?;
             let old = t.terms().ok_or("it does not say what it may read")?;
             let config = home()?.join(".config/skein");
-            let routes = role::routes(&config, role)?;
+            let routes = role::routes(&config, role, Path::new(&old.folder))?;
             let route = if routes.contains(&old.route.name) { Some(&old.route.name) } else { routes.first() };
             let helper = Some(if old.writes.is_empty() { Helper::Reads } else { Helper::Changes });
             let wish = Wish { route: route.map(String::as_str), here: true, helper, ..Wish::default() };
@@ -1051,23 +1044,30 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
     let other = match g.value("-r").filter(|r| *r != role) {
         Some(other) => {
             let config = home()?.join(".config/skein");
-            no_role_yet(&config, other)?;
             let old =
                 t.terms().ok_or("this thread is from before Skein recorded what it may read, so it keeps its role")?;
             let folder = Path::new(&old.folder);
+            no_role_yet(&config, other, folder)?;
             // What stops the thread itself, such as a folder that was moved, stops its copy.
-            Terms::next(Some(old), &config, role, Wish::default(), folder)
-                .map_err(|e| format!("{} itself cannot go on now: {e}", from.name))?;
-            let (routes, allowed) = (role::routes(&config, other)?, role::routes(&config, role)?);
+            let stood = old.origin.as_ref().map_or(role, |o| o.like.as_str());
+            let stands = match &old.origin {
+                None => Terms::next(Some(old), &config, role, Wish::default(), folder).map(|_| ()),
+                // A role that was not his can be gone or be another one by now. What it was like is his.
+                Some(_) => old.stands(&config, stood),
+            };
+            stands.map_err(|e| format!("{} itself cannot go on now: {e}", from.name))?;
+            let (routes, allowed) = (role::routes(&config, other, folder)?, role::routes(&config, stood, folder)?);
             // What was read under one role goes only to whoever that role lets see it.
             if let Some(r) = routes.iter().find(|r| !allowed.contains(r)) {
                 return Err(
-                    format!("role {other} may send this thread to {r}, which role {role} does not allow").into()
+                    format!("role {other} may send this thread to {r}, which role {stood} does not allow").into()
                 );
             }
             // The same model, if that role has it.
             let route = routes.first().filter(|_| !routes.contains(&old.route.name));
-            let wish = Wish { route: route.map(String::as_str), here: true, ..Wish::default() };
+            // Named, as whoever chooses a role also takes how hard it thinks.
+            let on = route.unwrap_or(&old.route.name);
+            let wish = Wish { route: Some(on), here: true, ..Wish::default() };
             let new = Terms::next(Some(old), &config, other, wish, folder)?;
             if let Some(view) = &new.cfg.view {
                 View::open(view, new.cfg.route.credential_file.as_deref())?;
@@ -1136,10 +1136,14 @@ fn choices(thread: Option<&Place>, role: Option<&str>, effort: Option<&str>) -> 
     let t = thread.map(|p| journal::read(&p.dir)).transpose()?.map(|(t, _)| t);
     let terms = t.as_ref().and_then(Thread::terms);
     let effort = effort.or(terms.and_then(Terms::pinned)).filter(|e| *e != UNPINNED);
-    no_role_yet(&config, role)?;
-    let names = role::routes(&config, role)?;
+    let here = match terms {
+        Some(t) => PathBuf::from(&t.folder),
+        None => std::env::current_dir().map_err(|e| format!("this folder: {e}"))?,
+    };
+    no_role_yet(&config, role, &here)?;
+    let names = role::routes(&config, role, &here)?;
     let one = |(i, name): (usize, String)| {
-        let read = role::settings(&config, role, Some(&name), Path::new("/"))
+        let read = role::settings(&config, role, Some(&name), &here)
             .and_then(|s| setup::find_files(&s.0).map(|()| s))
             .map_err(|e| setup::first_trouble(&config.join("routes"), &name, e));
         let own = read.as_ref().ok().and_then(|(c, _)| c.route.reasoning_effort.clone());

@@ -3,10 +3,12 @@
 # its folders, so there is no list here to keep. Nothing is sent.
 
 local config=~/.config/skein cmd=$words[2] usage word
-local -a threads routes roles efforts flags operands
+local -a threads routes efforts flags operands
 routes=($config/routes/*.json(N:t:r))
-roles=($config/roles/*.json(N:t:r))
 efforts=(none minimal low medium high xhigh max)
+
+# His, those of the project he stands in, and those that come with Skein.
+roles() { compadd -- ${(f)"$(skein role 2>/dev/null | sed 's/ .*//')"} }
 
 if (( CURRENT == 2 )); then
   compadd -- ${(f)"$(skein -h 2>/dev/null | sed -n 's/^ *skein \([a-z][a-z-]*\).*/\1/p')"}
@@ -15,8 +17,8 @@ fi
 
 case $words[CURRENT-1] in
   -m|-w) compadd -a routes; return ;;
-  -r) compadd -a roles; return ;;
-  -e) compadd -a efforts; return ;;
+  -r) roles; return ;;
+  -e) [[ $cmd == role ]] && roles || compadd -a efforts; return ;;
   -p) _files; return ;;
   -C) _files -/; return ;;
   -n) return ;;
@@ -38,7 +40,7 @@ fi
 integer i
 for (( i = 3; i < CURRENT; i++ )); do
   case $words[i] in
-    -[emnprC]) (( i++ )) ;;
+    -[emnprwC]) (( i++ )) ;;
     -*) ;;
     *) operands+=($words[i]) ;;
   esac
@@ -47,6 +49,7 @@ done
 case $cmd:$#operands in
   add:0 | refresh:0 | model:1) compadd -a routes ;;
   effort:1) compadd -a efforts ;;
+  role:0) roles ;;
   login:0) compadd claude chatgpt openrouter ;;
   (diff|effort|fork|list|model|name|put-away|reply|retry|rm|shorten|show|stop|undo|unsend):0)
     # Behind a slash, the helpers of that thread.

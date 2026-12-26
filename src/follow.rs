@@ -14,6 +14,7 @@ use crate::frame::Tail;
 use crate::http_client::Api;
 use crate::interrupt::is_cancelled;
 use crate::journal::{self, Reader, Thread};
+use crate::wake::{Queue, Woke};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -262,7 +263,7 @@ impl Ending {
         let until = Instant::now() + most;
         loop {
             let left = until.saturating_duration_since(Instant::now());
-            if self.0.wait(Some(left))?.iter().any(|e| e.filter == EXIT) {
+            if self.0.wait(Some(left))?.contains(&Woke::Ended) {
                 return Ok(true);
             }
             if left.is_zero() {
@@ -284,8 +285,8 @@ pub fn ask_to_stop(dir: &Path) -> Result<Option<Ending>, String> {
     };
     // First watched, then asked for once more: from here on the number means this process until it
     // ends, and a later run by the same number is not the one that is meant.
-    let queue = Queue::new()?;
-    let there = queue.add(pid as usize, EXIT, NOTE_EXIT).is_ok();
+    let mut queue = Queue::new()?;
+    let there = queue.process(pid)?;
     if !there || worker(dir)? != Some(pid) {
         return Ok(None);
     }
@@ -304,14 +305,14 @@ pub fn left_alone() -> bool {
 
 /// Stop this process as if he had asked for it once `parent`, which started it, is gone.
 pub fn end_with(parent: u32) -> Result<(), String> {
-    let queue = Queue::new()?;
-    let there = queue.add(parent as usize, EXIT, NOTE_EXIT).is_ok();
+    let mut queue = Queue::new()?;
+    let there = queue.process(parent as libc::pid_t)?;
     // If it was gone before it was watched, somebody else is the parent by now.
     if !there || unsafe { libc::getppid() }.unsigned_abs() != parent {
         return Err("whoever sent this helper is gone".into());
     }
     std::thread::spawn(move || {
-        while !queue.wait(None).is_ok_and(|got| got.iter().any(|e| e.filter == EXIT)) {}
+        while !queue.wait(None).is_ok_and(|got| got.contains(&Woke::Ended)) {}
         LEFT_ALONE.store(true, Ordering::SeqCst);
         unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
     });
@@ -320,65 +321,8 @@ pub fn end_with(parent: u32) -> Result<(), String> {
 
 // ---- being woken ----
 
-#[cfg(target_os = "macos")]
-use kqueue::{Queue, EXIT, NOTE_EXIT};
-
-#[cfg(target_os = "macos")]
-mod kqueue {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    use std::time::Duration;
-
-    pub const EXIT: i16 = libc::EVFILT_PROC;
-    pub const NOTE_EXIT: u32 = libc::NOTE_EXIT;
-
-    fn bad(e: std::io::Error) -> String {
-        format!("follow the thread: {e}")
-    }
-
-    pub struct Queue(OwnedFd);
-
-    impl Queue {
-        pub fn new() -> Result<Self, String> {
-            match unsafe { libc::kqueue() } {
-                -1 => Err(bad(std::io::Error::last_os_error())),
-                fd => unsafe {
-                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                    Ok(Self(OwnedFd::from_raw_fd(fd)))
-                },
-            }
-        }
-
-        pub fn add(&self, ident: usize, filter: i16, fflags: u32) -> Result<(), String> {
-            let mut e: libc::kevent = unsafe { std::mem::zeroed() };
-            (e.ident, e.filter, e.flags, e.fflags) = (ident, filter, libc::EV_ADD | libc::EV_CLEAR, fflags);
-            match unsafe { libc::kevent(self.0.as_raw_fd(), &e, 1, std::ptr::null_mut(), 0, std::ptr::null()) } {
-                0 => Ok(()),
-                _ => Err(bad(std::io::Error::last_os_error())),
-            }
-        }
-
-        /// Nothing, if a signal or the end of the time came first.
-        pub fn wait(&self, most: Option<Duration>) -> Result<Vec<libc::kevent>, String> {
-            let time = most.map(|d| libc::timespec {
-                tv_sec: d.as_secs() as libc::time_t,
-                tv_nsec: d.subsec_nanos() as libc::c_long,
-            });
-            let time = time.as_ref().map_or(std::ptr::null(), |t| t as *const libc::timespec);
-            let mut got: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
-            match unsafe { libc::kevent(self.0.as_raw_fd(), std::ptr::null(), 0, got.as_mut_ptr(), 8, time) } {
-                n if n >= 0 => Ok(got[..n as usize].to_vec()),
-                _ => match std::io::Error::last_os_error() {
-                    e if e.kind() == std::io::ErrorKind::Interrupted => Ok(Vec::new()),
-                    e => Err(bad(e)),
-                },
-            }
-        }
-    }
-}
-
 /// Sleeps until a thread's journal or live text changes, its worker ends, somebody presses Ctrl-C,
 /// or nobody reads standard output any more.
-#[cfg(target_os = "macos")]
 struct Waiter {
     queue: Queue,
     /// Watched files must stay open.
@@ -387,22 +331,19 @@ struct Waiter {
     worker: Option<libc::pid_t>,
 }
 
-#[cfg(target_os = "macos")]
 impl Waiter {
     fn new(dir: &Path) -> Result<Self, String> {
-        let queue = Queue::new()?;
+        let mut queue = Queue::new()?;
         let journal = plain_file(&dir.join(journal::FILE), OpenOptions::new().read(true))
             .map_err(|e| format!("follow the thread: {e}"))?;
-        watch(&queue, &journal)?;
-        for signal in [libc::SIGINT, libc::SIGTERM] {
-            queue.add(signal as usize, libc::EVFILT_SIGNAL, 0)?;
-        }
+        queue.file(&journal)?;
+        queue.signals()?;
         let pipe = unsafe {
             let mut s: libc::stat = std::mem::zeroed();
             libc::fstat(1, &mut s) == 0 && s.st_mode & libc::S_IFMT == libc::S_IFIFO
         };
         if pipe {
-            queue.add(1, libc::EVFILT_WRITE, 0)?;
+            queue.output()?;
         }
         Ok(Self { queue, _journal: journal, live: None, worker: None })
     }
@@ -412,14 +353,14 @@ impl Waiter {
         if self.live.is_none() {
             self.live = own_file(&dir.join(LIVE), OpenOptions::new().read(true)).ok();
             if let Some(f) = &self.live {
-                watch(&self.queue, f)?;
+                self.queue.file(f)?;
             }
         }
         // Following needs no name. Without one it looks again from time to time.
         let worker = worker(dir).unwrap_or(None);
         if worker != self.worker {
             // If that one is gone already there will be no news of it, so it is asked for again.
-            self.worker = worker.filter(|&p| self.queue.add(p as usize, EXIT, NOTE_EXIT).is_ok());
+            self.worker = worker.filter(|&p| self.queue.process(p) == Ok(true));
         }
         Ok(())
     }
@@ -428,56 +369,6 @@ impl Waiter {
     fn wait(&mut self) -> Result<bool, String> {
         // Without a worker to watch, its end would go unnoticed.
         let most = self.worker.is_none().then_some(Duration::from_secs(1));
-        let got = self.queue.wait(most)?;
-        Ok(!got.iter().any(|e| e.filter == libc::EVFILT_WRITE && e.flags & libc::EV_EOF != 0))
+        Ok(!self.queue.wait(most)?.contains(&Woke::Unread))
     }
 }
-
-#[cfg(target_os = "macos")]
-fn watch(queue: &Queue, f: &File) -> Result<(), String> {
-    use std::os::fd::AsRawFd;
-    queue.add(f.as_raw_fd() as usize, libc::EVFILT_VNODE, libc::NOTE_WRITE | libc::NOTE_EXTEND)
-}
-
-/// Not on Linux yet: there the work stays in its window.
-#[cfg(not(target_os = "macos"))]
-mod elsewhere {
-    use std::time::Duration;
-    pub const EXIT: i16 = 0;
-    pub const NOTE_EXIT: u32 = 0;
-    const NOT_HERE: &str = "following work in another process needs macOS for now";
-    pub struct Event {
-        pub filter: i16,
-    }
-    pub struct Queue;
-    impl Queue {
-        pub fn new() -> Result<Self, String> {
-            Err(NOT_HERE.to_string())
-        }
-        pub fn add(&self, _: usize, _: i16, _: u32) -> Result<(), String> {
-            Err(NOT_HERE.to_string())
-        }
-        pub fn wait(&self, _: Option<Duration>) -> Result<Vec<Event>, String> {
-            Err(NOT_HERE.to_string())
-        }
-    }
-    pub struct Waiter {
-        pub live: Option<std::fs::File>,
-    }
-    impl Waiter {
-        pub fn new(_: &std::path::Path) -> Result<Self, String> {
-            Err(NOT_HERE.to_string())
-        }
-        pub fn arm(&mut self, _: &std::path::Path) -> Result<(), String> {
-            Ok(())
-        }
-        pub fn wait(&mut self) -> Result<bool, String> {
-            Ok(false)
-        }
-    }
-}
-#[cfg(not(target_os = "macos"))]
-use elsewhere::{Queue, Waiter, EXIT, NOTE_EXIT};
-
-/// Whether work can be left to a process of its own and followed here.
-pub const POSSIBLE: bool = cfg!(target_os = "macos");

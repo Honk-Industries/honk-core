@@ -37,6 +37,9 @@ pub struct SkeinConfig {
     /// This is a helper itself.
     #[serde(skip)]
     pub helper: bool,
+    /// Who wrote the role, if not the operator.
+    #[serde(skip)]
+    pub origin: Option<crate::role::Origin>,
 }
 
 /// A route for helpers, as the model that sends them is told of it.

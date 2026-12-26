@@ -17,6 +17,8 @@
 //! - The names of this computer and user, its main disk and what software it has are visible.
 //! - Programs that insist on `/tmp` fail. Apple's `diff` does when it compares a pipe.
 
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use crate::config::ViewConfig;
 #[cfg(target_os = "macos")]
 use crate::spawn::Mark;
@@ -27,6 +29,11 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Whether this system can keep a command to its folders. Nothing runs where none can.
+pub const POSSIBLE: bool = cfg!(target_os = "macos");
+const NOT_HERE: &str = "commands need macOS for now: nothing here would keep them to their folders. A role whose \
+                        view is null only talks";
 
 /// A view whose folders exist and were checked.
 #[derive(Debug, Clone)]
@@ -97,8 +104,8 @@ impl Output {
 
 impl View {
     pub fn open(cfg: &ViewConfig, credential_file: Option<&str>) -> Result<Self, String> {
-        if !cfg!(target_os = "macos") {
-            return Err("unsupported_confinement_backend: exec needs macOS for now".to_string());
+        if !POSSIBLE {
+            return Err(NOT_HERE.to_string());
         }
         let homes = homes(std::env::var_os("HOME").as_deref())?;
         let own = homes.iter().flat_map(|h| OWN.map(|o| h.join(o))).map(|o| plain_path(&o.canonicalize().unwrap_or(o)));
@@ -340,16 +347,17 @@ const ELSEWHERE: &str = r#"(deny file-write*
   (regex #"\.[gG][iI][tT](/|$)")
   (regex #"/[hH][eE][aA][dD]$")
   (regex #"/\.[cC][aA][rR][gG][oO]$")
-  (regex #"/\.([hH][uU][sS][kK][yY]|[gG][iI][tT][hH][oO][oO][kK][sS]|[cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][eE][nN][tT][sS]|[cC][uU][rR][sS][oO][rR]|[gG][eE][mM][iI][nN][iI]|[vV][sS][cC][oO][dD][eE]|[iI][dD][eE][aA]|[zZ][eE][dD]|[dD][eE][vV][cC][oO][nN][tT][aA][iI][nN][eE][rR]|[dD][oO][cC][kK][eE][rR]|[mM][cC][pP]\.[jJ][sS][oO][nN])(/|$)"))"#;
+  (regex #"/\.([hH][uU][sS][kK][yY]|[gG][iI][tT][hH][oO][oO][kK][sS]|[cC][lL][aA][uU][dD][eE]|[cC][oO][dD][eE][xX]|[sS][kK][eE][iI][nN]|[aA][gG][eE][nN][tT][sS]|[cC][uU][rR][sS][oO][rR]|[gG][eE][mM][iI][nN][iI]|[vV][sS][cC][oO][dD][eE]|[iI][dD][eE][aA]|[zZ][eE][dD]|[dD][eE][vV][cC][oO][nN][tT][aA][iI][nN][eE][rR]|[dD][oO][cC][kK][eE][rR]|[mM][cC][pP]\.[jJ][sS][oO][nN])(/|$)"))"#;
 
 /// The same names, and those of `SECRETS`, for what is not asked of the system.
 fn is_closed(name: &str) -> bool {
-    const NAMES: [&str; 14] = [
+    const NAMES: [&str; 15] = [
         "head",
         ".husky",
         ".githooks",
         ".claude",
         ".codex",
+        ".skein",
         ".agents",
         ".cursor",
         ".gemini",
@@ -472,7 +480,6 @@ fn unlock(folder: &Path) {
 const START: &str = "s='HUP INT QUIT ABRT PIPE ALRM TERM XCPU VTALRM PROF USR1 USR2'; trap '' $s; \
                      { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -o no_rcs -c \"$2\" </dev/null";
 
-#[cfg(target_os = "macos")]
 pub const PATH: &str = "/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /// Where Apple's compiler and `make` look. They would ask a service, and there is none to ask.
 #[cfg(target_os = "macos")]
@@ -550,6 +557,6 @@ impl View {
 #[cfg(not(target_os = "macos"))]
 impl View {
     pub fn run(&self, _: &str, _: Duration, _: fn() -> bool) -> Result<Finished, String> {
-        Err("unsupported_confinement_backend: exec needs macOS for now".to_string())
+        Err(NOT_HERE.to_string())
     }
 }

@@ -520,9 +520,7 @@ fn a_role_only_works_with_its_routes_and_resolves_its_folder() {
     assert!(load(Some("mock")).unwrap_err().contains("only: plan, paid, near"));
     assert!(load(Some("near")).unwrap().stop.is_none(), "nor to a route on this machine");
     home.write("roles/look.json", &json!({"routes": ["plan"], "tools": {}}));
-    assert!(load(None)
-        .unwrap_err()
-        .contains("line 1: there is no setting \"tools\"; there is routes, helpers, system_prompt"));
+    assert!(load(None).unwrap_err().contains("line 1: there is no setting \"tools\"; man skein lists them"));
     // One wrong letter in a file he wrote, and what he meant is not buried under all settings there are.
     home.write("roles/look.json", &json!({"routes": ["near"]}));
     for (text, why) in [
@@ -1588,7 +1586,7 @@ fn a_role_without_files_gets_no_tool_and_is_chosen_by_name() {
     home.write("roles/talk.json", &json!({"routes": ["other", "mock"], "system_prompt": "Talk."}));
     home.write("roles/torn.json", &json!({"routes": ["mock"], "tools": {}}));
     let all = run(&["role"]).1;
-    assert!(all.starts_with("look  can read this folder · mock · Look.\ntalk  sees no files · other, mock · Talk.\ntorn  cannot be used: "), "{all}");
+    assert!(all.starts_with("look      can read this folder · mock · Look.\ntalk      sees no files · other, mock · Talk.\ntorn      cannot be used: "), "{all}");
     // The routes are those of the role.
     assert!(run(&["model"]).1.starts_with("* mock"));
     assert!(run(&["model", "-r", "talk"]).1.starts_with("  other  cannot be used: "));

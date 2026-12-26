@@ -5,7 +5,7 @@ use crate::cited::{follow, Seen, Stands};
 use crate::code::Ref;
 use crate::event::{Ask, Ms, Sent};
 use crate::model::{Agent, Entry, Model, Spend, State};
-use crate::text::{cut, one_line, pad, prose, prose_and_code, row_width, spread, width, wrap_row, Row, S};
+use crate::text::{clean, cut, one_line, pad, prose, prose_and_code, row_width, spread, width, wrap_row, Row, S};
 
 // How wide things are in a window is decided here and nowhere else. Code, tables, changes and what
 // commands print take all there is.
@@ -164,7 +164,7 @@ pub fn cost(s: &Spend) -> String {
 /// A clock time, not an age: it stays true while nobody redraws it.
 pub fn clock(at: Ms, now: Ms) -> String {
     let tm = |ms: Ms| unsafe {
-        let t = (ms / 1000) as libc::time_t;
+        let t = (ms / 1000) as _;
         let mut out: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut out);
         out
@@ -181,7 +181,7 @@ pub fn clock(at: Ms, now: Ms) -> String {
 }
 
 pub fn month_day(at: Ms) -> (i32, i32) {
-    let t = (at / 1000) as libc::time_t;
+    let t = (at / 1000) as _;
     let tm = unsafe {
         let mut out: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut out);
@@ -1677,6 +1677,24 @@ pub fn costs(text: &str, w: usize) -> Page {
     page
 }
 
+/// What a role can do comes first, then what the model is told in it.
+pub fn role(name: &str, (facts, told): &(Vec<(String, String)>, String), w: usize) -> Page {
+    let w = measure(w);
+    let mut page = Page::new();
+    put(&mut page, vec![vec![p(S::Bold, format!("The role {name}"))]]);
+    gap(&mut page);
+    let mut before = "";
+    for (what, is) in facts {
+        put(&mut page, labelled(if what == before { "" } else { what }, &clean(is), S::Plain, w));
+        before = what;
+    }
+    gap(&mut page);
+    let head = if told.is_empty() { "The model is told nothing before your words." } else { "The model is told" };
+    put(&mut page, vec![vec![p(S::Dim, format!("  {head}"))], Row::new()]);
+    put(&mut page, prose(&clean(told), S::Plain, 2, w));
+    page
+}
+
 pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
     let w = measure(w);
     let s = m.total(&a.who);
@@ -1797,7 +1815,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter or Ctrl-C again confirms", "="),
         ("Ctrl-D", "leave. Work goes on", "="),
         ("Ctrl-J", "a new line in your text", "="),
-        ("Ctrl-G", "your own editor, $VISUAL or $EDITOR: for what you are writing or, in a file, for that file at its line", "="),
+        ("Ctrl-G", "your own editor, $VISUAL or $EDITOR: for what you are writing, for the file that is open, at its line, or for a role you choose in /role", "="),
         ("Alt-← →", "by whole words. Ctrl-W, Ctrl-U and Ctrl-K cut, and Ctrl-Y puts back what was cut, as in a shell", "="),
         ("Space", "a page down, where there is something to read", "="),
     ] {

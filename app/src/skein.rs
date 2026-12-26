@@ -143,19 +143,26 @@ fn choices(program: &Path, who: &str, role: Option<&str>, pinned: Option<&str>) 
             new_provider: some(&r["new_provider"]),
             changed: some(&r["changed"]),
             trouble: some(&r["trouble"]),
+            project: false,
         })
     };
     list.iter().map(|r| one(r).ok_or(OTHER_VERSION.to_string())).collect()
 }
 
-fn roles(program: &Path) -> Result<Vec<Choice>, String> {
-    let all = ask(program, &["role", "-j"])?;
+fn roles(program: &Path, folder: Option<&str>) -> Result<Vec<Choice>, String> {
+    let all = ask_in(folder, program, &["role", "-j"])?;
     let v = all.first().unwrap_or(&Value::Null);
     let list = v["roles"].as_array().filter(|_| v["skein_role"] == 1).ok_or(OTHER_VERSION)?;
     let some = |v: &Value| v.as_str().map(str::to_string);
     let one = |r: &Value| {
         let (trouble, about) = (some(&r["trouble"]), some(&r["about"]));
-        Some(Choice { name: some(&r["name"])?, about: about.or(trouble.clone())?, trouble, ..Choice::default() })
+        Some(Choice {
+            name: some(&r["name"])?,
+            about: about.or(trouble.clone())?,
+            trouble,
+            project: r["project"] == true,
+            ..Choice::default()
+        })
     };
     list.iter().map(|r| one(r).ok_or(OTHER_VERSION.to_string())).collect()
 }
@@ -164,6 +171,10 @@ impl Skein {
     /// `skein` stands beside this program. Another one from the PATH could be another version.
     pub fn open() -> Result<Self, String> {
         let mut s = Self::empty()?;
+        // He chose it elsewhere. If a project here has a role by that name, he never saw that one.
+        if s.role.is_some() && roles(&s.program, None)?.iter().any(|r| r.project && Some(&r.name) == s.role.as_ref()) {
+            s.role = None;
+        }
         s.look()?;
         Ok(s)
     }
@@ -195,7 +206,7 @@ impl Skein {
 
     fn may(&self) -> Option<String> {
         let role = self.role.as_deref().unwrap_or(ROLE);
-        roles(&self.program).ok()?.into_iter().find(|r| r.name == role).map(|r| r.about)
+        roles(&self.program, None).ok()?.into_iter().find(|r| r.name == role).map(|r| r.about)
     }
 
     fn missing(&self) -> Vec<String> {
@@ -514,7 +525,20 @@ fn reason(said: &str) -> String {
 }
 
 fn ask(program: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
-    let out = Command::new(program)
+    ask_in(None, program, args)
+}
+
+/// As if he stood in that folder.
+fn at(folder: Option<&str>, program: &Path) -> Command {
+    let mut c = Command::new(program);
+    if let Some(f) = folder.filter(|f| Path::new(f).is_dir()) {
+        c.current_dir(f);
+    }
+    c
+}
+
+fn ask_in(folder: Option<&str>, program: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
+    let out = at(folder, program)
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -737,7 +761,9 @@ impl World for Skein {
             }
             Act::Role { role } => {
                 self.role = (role != ROLE).then(|| role.clone());
-                keep(NEW_ROLE, self.role.as_deref().unwrap_or(""))?;
+                // One of a project means something else, or nothing, wherever he starts next.
+                let stays = |r: &&str| !self.roles.iter().any(|c| c.name == **r && c.project);
+                keep(NEW_ROLE, self.role.as_deref().filter(stays).unwrap_or(""))?;
                 (self.fresh, self.may) = (self.begins(), self.may());
                 return Ok(Did { at: now(), id: String::new(), act });
             }
@@ -1043,9 +1069,27 @@ impl World for Skein {
         self.role.clone()
     }
 
-    fn need_roles(&mut self) -> Result<(), String> {
-        self.roles = roles(&self.program)?;
+    fn need_roles(&mut self, folder: Option<&str>) -> Result<(), String> {
+        self.roles = roles(&self.program, folder)?;
         Ok(())
+    }
+
+    fn role_page(&self, name: &str, folder: Option<&str>) -> Result<(Vec<(String, String)>, String), String> {
+        let all = ask_in(folder, &self.program, &["role", "-j", name])?;
+        let v = all.first().filter(|v| v["skein_role"] == 1).ok_or(OTHER_VERSION)?;
+        let some = |v: &Value| v.as_str().map(str::to_string).ok_or(OTHER_VERSION.to_string());
+        let facts = v["facts"].as_array().ok_or(OTHER_VERSION)?;
+        let facts = facts.iter().map(|f| Ok((some(&f[0])?, some(&f[1])?))).collect::<Result<_, String>>()?;
+        Ok((facts, some(&v["told"])?))
+    }
+
+    fn write_role(&self, name: &str, folder: Option<&str>) -> Result<(), String> {
+        let run = at(folder, &self.program).args(["role", "-e", name]).stderr(Stdio::piped()).spawn();
+        let out = run.and_then(Child::wait_with_output).map_err(|e| format!("{}: {e}", self.program.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(reason(&String::from_utf8_lossy(&out.stderr)))
     }
 
     fn costs(&self) -> Result<String, String> {

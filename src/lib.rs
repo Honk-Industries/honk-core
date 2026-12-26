@@ -26,3 +26,4 @@ mod spawn;
 pub mod spend;
 pub mod terms;
 pub mod v1;
+mod wake;

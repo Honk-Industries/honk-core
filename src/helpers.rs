@@ -485,7 +485,7 @@ fn start(errand: &Errand) -> Result<Child, String> {
     std::thread::spawn(move || unsafe {
         // Only looks, so that the number stays taken until its end is known here too.
         let mut info: libc::siginfo_t = std::mem::zeroed();
-        while libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) != 0
+        while libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) != 0
             && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
         {}
         wake();

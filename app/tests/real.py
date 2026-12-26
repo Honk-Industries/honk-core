@@ -241,7 +241,7 @@ def one_thread(url):
         z.key("Enter", wait=0.4)
         z.type(f"fpath=({check.ROOT} $fpath); autoload -Uz compinit; compinit -u -d {h.dir}/zcompdump; clear")
         z.key("Enter", wait=1)
-        for typed, whole in (("skein ref", "refresh"), (f"skein show {first[:7]}", first), (f"skein model {first} ", "mock"), ("skein ask -r l", "look"), ("skein ask Look at li", "lib/")):
+        for typed, whole in (("skein ref", "refresh"), (f"skein show {first[:7]}", first), (f"skein model {first} ", "mock"), ("skein ask -r l", "look"), ("skein role rev", "review"), ("skein ask Look at li", "lib/")):
             z.type(typed)
             z.key("Tab", wait=0)
             ok(f"zsh completes {typed!r}", z.until(re.escape(typed.rsplit(" ", 1)[0] + " " + whole)), z.screen())
@@ -615,6 +615,81 @@ def one_thread(url):
     shutil.rmtree(h.dir)
 
 
+def roles(url):
+    """A role is chosen, looked at and written without leaving."""
+    h = Home(url)
+    os.makedirs(h.work + "/.skein/roles")
+    open(h.work + "/.skein/roles/notes.md", "w").write("# Writes the notes\n\nAs CHANGES.md does.\n")
+    his = h.dir + "/.config/skein/roles/"
+    json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(his + "edit.json", "w"))
+    t = Window(h, 110, 44, desk=False, env="EDITOR='sh -c \"echo Added. >> \\$0\"'")
+    t.until("What shall we do")
+    t.type("/role", wait=0.4)
+    s = " ".join(t.screen().split())
+    ok("the roles say what they are for, what they reach and whose they are", "can read this folder · mock · like look, from this project · “Writes the notes”" in s and "Looks for faults in a change" in s and "comes with Skein" in s, t.screen())
+    t.type(" rev", wait=0.3)
+    t.key("Right", wait=0.4)
+    s = t.screen()
+    ok("→ shows all that one can do, before it is used", all(w in s for w in ("The role review", "can read ~/work", "without a network", "ends after 20 requests", "The model is told", "Ctrl-G write it")), s)
+    for w, wide in ((40, 12), (160, 50), (110, 44)):
+        t.size(w, wide)
+        ok(f"and at {w} columns", "The role review" in t.screen() and "Enter begins" in t.flat(), t.screen())
+    t.key("Enter", wait=0.4)
+    ok("Enter takes it for the next thread, and the line below says so", "role review" in t.flat() and "What shall we do" in t.screen(), t.screen())
+    n = Model.asked
+    Model.replies[:] = ["No fault found."]
+    t.type("Is it right?")
+    t.key("Enter")
+    t.until("No fault found")
+    system = Model.bodies[-1]["messages"][0]["content"]
+    ok("the model is told what the page showed", Model.asked == n + 1 and "Find what is wrong with a change" in system and "# Looks for" not in system, system)
+    # From inside a thread, it is about a copy of that one.
+    t.type("/role notes", wait=0.4)
+    t.key("Right", wait=0.4)
+    ok("in a thread it offers a copy", "Enter goes on in a copy" in t.flat(), t.screen())
+    t.key("Left", wait=0.3)
+    ok("← goes back to the thread", "Say something to" in t.screen(), t.screen())
+    t.key("Left", wait=0.4)
+    t.type("/role mine", wait=0.3)
+    ok("one that is not there can be written", "Ctrl-G writes one" in t.flat(), t.screen())
+    t.key("C-g", wait=0.8)
+    ok("he writes it in his editor and sees what became of it", t.until("The role mine") and "Added." in t.screen() and os.path.exists(his + "mine.md"), t.screen())
+    t.key("C-g", wait=0.8)
+    ok("and changes it there again", open(his + "mine.md").read().count("Added.") == 2 and t.screen().count("Added.") == 2, t.screen())
+    open(his + "mine.json", "w").write('{"like": "nobody"}')
+    t.key("C-g", wait=0.8)
+    ok("what is wrong with it is said at once", "you have no such role" in t.flat(), t.screen())
+    # Two whose names begin alike: the page takes the one it shows.
+    shutil.copy(his + "edit.json", his + "look-write.json")
+    t.key("Escape", "Escape", wait=0.3)
+    t.type("/list")
+    t.key("Enter", wait=0.4)
+    t.type("/role review")
+    t.key("Enter", wait=0.4)
+    t.type("/role", wait=0.4)
+    for _ in range(12):
+        if any(l.replace("›", "").split()[:1] == ["look"] for l in t.screen().split("\n") if "›" in l):
+            break
+        t.key("Up", wait=0.15)
+    t.key("Right", wait=0.4)
+    shown = t.screen()
+    t.key("Enter", wait=0.4)
+    ok("Enter on a page takes the role it shows, and not one whose name begins like it", "The role look" in shown and "look-write" not in t.flat() and "role review" not in t.flat(), shown + t.screen())
+    # A role he chose somewhere else is not the one a project here calls the same.
+    t.type("/role review", wait=0.3)
+    t.key("Enter", wait=0.4)
+    ok("one that comes with Skein is still chosen the next time", "role review" in t.flat(), t.screen())
+    t.close()
+    json.dump({"like": "edit"}, open(h.work + "/.skein/roles/review.json", "w"))
+    t = Window(h, 110, 44, desk=False)
+    t.until("Say something to") or t.until("What shall we do")
+    t.type("/list")
+    t.key("Enter", wait=0.4)
+    ok("but not where a project has another one by that name", "role review" not in t.flat(), t.screen())
+    t.close()
+    shutil.rmtree(h.dir)
+
+
 def widening(url):
     """The window changes while an answer is being written."""
     words = [f"w{n:03}" for n in range(400)]
@@ -659,6 +734,12 @@ def helping(url):
     t.type("Where is step five, and how many are there?")
     t.key("Enter")
     ok("each helper has a row while it works", t.until(r"finder +writing +small-mock.*\n.*counter +writing +mock.*\n.*moon +failed") and "waiting for 2 helpers" in t.screen(), t.screen())
+    first = t.tmux("display", "-p", "-t", "t", "#{window_width} #{window_height}").split()
+    # Not so narrow that tmux wraps them: it then moves as many rows out of reach, however empty the window is.
+    for w, high in ((200, 58), (130, 18), (90, 34), tuple(map(int, first))):
+        t.size(w, high)
+        rows = [len(re.findall(rf"(?m)^\W*{n} +(?:writing|failed)", t.screen())) for n in ("finder", "counter", "moon")]
+        ok(f"at {w} columns, each still has one", rows == [1, 1, 1] and "waiting for 2 helpers" in t.flat(), t.screen())
     here = int(re.search(r":(\d+)", url)[1])
     ok("each at its own provider, with its own model and effort", {w for w in Model.where if w[1] == "small-mock"} == {(other.server_port, "small-mock", "low")} and (here, "mock", None) in Model.where and other.server_port != here, Model.where)
     show(t, "live")
@@ -1217,7 +1298,7 @@ def manual(url):
     h = Home(url)
     os.rmdir(h.work + "/.git")
     json.dump({"routes": ["mock"], "view": {"read": ["."], "write": ["."]}}, open(h.dir + "/.config/skein/roles/edit.json", "w"))
-    env = {**h.env, "PATH": BIN + ":/usr/bin:/bin"}
+    env = {**h.env, "PATH": BIN + ":/usr/bin:/bin", "EDITOR": "sh -c 'echo More. >> \"$0\"'"}
     sh = lambda c: subprocess.run(["/bin/sh", "-c", c], env=env, cwd=h.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     sh("echo 'timeout = 30' > a.conf; git init -q; git add .; git -c user.name=x -c user.email=x@example.invalid commit -qm x; echo 'timeout = 3' > a.conf; printf '\\211PNG' > window.png")
     sends = lambda line: " ask " in f" {line}" or " reply " in line or " retry " in line
@@ -1225,7 +1306,7 @@ def manual(url):
         cut = " ask -d " in line
         # What is left running is still being written when it is stopped.
         Model.replies[:] = [("Half ", "of it.")] if cut else ["A timeout is set at `a.conf:1`."]
-        edits = " -r edit " in line
+        edits = " -r edit " in line and sends(line)
         if edits:
             Model.replies[:] = [{"command": "echo x > lib/stage"}, "Renamed."]
         if " audit " in line and sends(line):
@@ -1314,8 +1395,8 @@ def choosing(url):
     t.size(100, 34)
     # The application is killed, with words in two places.
     t.type("Half a thou")
-    t.close()
     t.murder()
+    t.close()
     ok("what he typed is kept for nobody else to read", len(drafts()) == 1 and os.stat(f"{h.state}/drafts/{drafts()[0]}").st_mode & 0o77 == 0, drafts())
     t = Window(h, desk=False)
     ok("the words of a thread are not those of a new one", "Half a thou" not in t.screen(), t.screen())
@@ -1853,7 +1934,7 @@ def main(parts):
 
 
 # What takes about as long as another stands beside it. Each has a model, homes and terminals of its own.
-PARTS = [["one_thread"], ["editing", "known", "typing"], ["choosing", "beginning", "manual", "many", "helping", "widening"]]
+PARTS = [["one_thread"], ["editing", "known", "typing"], ["choosing", "beginning", "manual", "many", "helping", "widening", "roles"]]
 
 if __name__ == "__main__":
     if sys.argv[2:]:

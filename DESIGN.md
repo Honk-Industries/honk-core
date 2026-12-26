@@ -10,7 +10,7 @@ An agent you can leave alone. Skein sends one person's questions to a language m
 - **View:** the folders a command can reach. The operating system enforces it.
 - **Loop:** reads the journal and picks the next step.
 - **Route:** one pinned way to reach one model.
-- **Role:** a file that names a prompt, a view, limits, and the routes that may see the data.
+- **Role:** small files that name a purpose, a prompt, a view, limits, and the routes that may see the data.
 - **Helper:** a thread that a model, its lead, sends to do a part of the work.
 
 It isn't an assistant platform, a chat gateway, a plugin marketplace or a resident service, nor a wrapper around another agent: Claude Code carries requests on one route and decides nothing. 
@@ -119,6 +119,7 @@ It only observes, or can't see:
 - A thread keeps the folder, prompt and route it began with until he says otherwise. The choice goes on record at once, so the shell and the application share it.
 - An effort can be pinned to a thread, and stays, also with another model, until he takes it off.
 - A thread keeps its role, because what was read under one may not be seen under another. More reach comes with a copy in another role, and only if the first role allows every route which that one names. What the model asked for under one reach is never run under another. A role without a view gets no tool. (`tests/edit.rs`)
+- Only his own role files grant anything: who sees the files, what may be changed, what may be spent. A role of a project, or one that comes with Skein, is *like* one of his and brings words, lower limits and a wished effort. It is only used if he names it, a project's file that is a link is refused, and commands can't write one. One step of likeness and no further, so what a role reaches is found in one other file; `skein role NAME` shows it as it would be. A thread keeps on record whose role it began in, and does not go on in another one of that name until he says so. The model never picks a role: it writes a helper's task itself. (`tests/role.rs`)
 - A project's `AGENTS.md` is a file like any other, which the prompt asks the model to read. It has no authority of Skein's.
 - A helper is an ordinary thread in its lead's folder, with a process of its own, so what shows, stops, answers and counts a thread does it for a helper too. There is no scheduler and no mailbox: the lead waits for all it sent, which costs nothing, and has their answers in one result. The same name again goes on with that helper.
 - A helper begins empty and not with a copy of the conversation, which each would pay for anew: no cache holds it for another model. The lead names the model for each, by what the routes say; `good_for` is the owner's word on that.
@@ -158,7 +159,9 @@ It only observes, or can't see:
 
 ### Platforms
 
-- macOS on Apple silicon is built and tested. Linux is wanted and untested. FreeBSD is parked until the owner says otherwise.
+- macOS on Apple silicon is where all of it works. On Linux and FreeBSD Skein talks, and follows, stops and records work; it runs no commands and uses no Claude Code there, because nothing yet keeps them to their folders, and it says so. Linux's own tools close folders and not names, so a sandbox there would promise less than `SECRETS` does. That is the owner's to decide.
+- A release is one archive with a `bin` and a `share`, unpacked in `~/.local`: no installer, no root, nothing that belongs where settings, keys and threads are. It is built from the last commit alone, and twice gives the same bytes. (`scripts/release.py`)
+- An older Skein calls a thread damaged that holds something it does not know, changes nothing in it, and a newer one reads it again. So what is new in a record is only written where it is used.
 
 ## Goals
 

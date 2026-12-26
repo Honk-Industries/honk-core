@@ -162,6 +162,7 @@ fn a_command_changes_the_files_of_the_folder_and_nothing_else() {
         "mv .cargo c",
         "echo x > .vscode/tasks.json",
         "mkdir .claude",
+        "mkdir .skein",
         "echo x > .mcp.json",
         "chflags uchg a.txt",
         // Made elsewhere, or under another name, and put in its place.
