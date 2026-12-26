@@ -26,7 +26,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - Unknown settings, unknown options and missing protection are refused before anything is sent. So is an effort the model does not take: it is never turned into another, and what a provider reports to have used instead is shown. (`src/config.rs`, `src/exec.rs`, `tests/ask.rs`, `tests/subscription.rs`)
 - A role works only with the routes it names. (`tests/ask.rs`)
 - A provider that has not seen a thread is named before it is sent one, once. What the application did not show, Skein does not send. (`tests/attended.rs`, `tests/ask.rs`)
-- The same request, sent twice by accident, counts once. (`tests/attended.rs`)
+- The same request, sent twice by accident, counts once, also while something works on the thread. The same words said again, after more was seen, are a new request. (`tests/attended.rs`)
 
 ### Money
 

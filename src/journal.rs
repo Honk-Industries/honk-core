@@ -76,6 +76,10 @@ pub enum Record {
         /// Whom he had work on it first, as he named them. So a retry knows it too.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<String>,
+        /// How many records the thread had when he said it, if that was told. The same words with the
+        /// same number are one request that arrived twice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
     },
     Intent {
         id: String,
@@ -138,6 +142,7 @@ impl Record {
             pictures: Vec::new(),
             note: None,
             with: Vec::new(),
+            after: None,
         }
     }
 }
@@ -383,6 +388,15 @@ impl Thread {
             (Some(Some(Record::Intent { .. })), None) => Ok(true),
             _ => Err("something else has happened in this thread since you looked; nothing was sent".to_string()),
         }
+    }
+
+    /// Whether this is on record: these very words, with what was sent along, by somebody who had
+    /// seen the first `after` records. Who says the same once more has seen more of them.
+    pub fn has_said(&self, after: u64, words: (&str, Option<&str>, &[Picture])) -> bool {
+        self.records.iter().any(|r| {
+            matches!(r, Record::Say { text, piped, pictures, after: Some(a), .. }
+                if *a == after && (text.as_str(), piped.as_deref(), pictures.as_slice()) == words)
+        })
     }
 
     pub fn has_note(&self, id: &str) -> bool {

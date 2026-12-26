@@ -42,14 +42,14 @@ The application is real; a script stood in for the model.
 
 ## Where it is
 
-Early, on macOS (arm64), in the shell and as an application. Helpers are new: tried a few times on a Claude plan and with DeepSeek through OpenRouter, and on the other routes only with models that follow a script.
+Early, on macOS (arm64), in the shell and as an application. Helpers are new. With Claude leading and DeepSeek reading, two real questions about this repository were answered in about two minutes each, for a cent and some of the plan. On the other routes they have only been tried with models that follow a script.
 
 - Ask, follow up, interrupt, change your mind. Close the window, and the work goes on.
 - Use a ChatGPT plan, a Claude plan, a model on your own computer, or one paid by use through OpenRouter. Change it in the middle of a thread.
 - See what a thread cost and how full it is, and make room in it.
 - Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
-- Let the model send helpers: small models that read a lot, or a strong one for a second opinion, side by side. Or send them yourself: `skein ask -w luna -w claude "..."`, in the application `/with luna,claude ...`. You see what each does and costs, and can open, stop or question any of them.
+- Let the model send helpers, side by side: small models that read a lot, or a strong one for a second opinion. Or send them yourself. You see what each does and costs, and can open, stop or question any of them.
 
 Commands get neither the network nor your home folder, so what needs those can't be built or tested. The Claude plan is new: nobody has yet seen it renew a sign-in, reach its end, or meet extra usage.
 
@@ -57,7 +57,7 @@ Commands get neither the network nor your home folder, so what needs those can't
 
 ## Try it
 
-You need Rust. The tests, `python3 scripts/check.py`, also need `tmux`.
+You need Rust.
 
 ```sh
 cargo build --release --locked
@@ -94,11 +94,20 @@ To have parts of it done side by side, say so, or let the model decide:
 skein ask -n audit "Have a small model check each folder of src for unhandled errors. Then judge what they found."
 skein list audit             # its helpers: what each does
 skein reply audit/net "Which of these can a user cause?"
+skein ask -w luna -w claude "Is this lock needed?"   # you choose who; /with luna,claude in the application
 ```
+
+What has worked best is a strong model that leads and a cheap one that reads:
+
+```sh
+skein add -n deepseek -r look deepseek/deepseek-v4.1-flash-1214@deepinfra/fp8:high
+```
+
+Then put `"helpers": ["deepseek"]` into `~/.config/skein/roles/look.json`. A strong model that may choose tends to send its own kind.
 
 `skein` alone opens the application, where `?` helps.
 
-The settings are small files in `~/.config/skein`. A **route** is one way to reach one model, and says who pays. A **role** says what the model is told, what it may read or change, and which routes may see it. Say in a route what the model is `good_for`, and the one that sends helpers knows. `man skein` has every setting, and the rest.
+The settings are small files in `~/.config/skein`. A **route** is one way to reach one model, and says who pays. A **role** says what the model is told, what it may read or change, and which routes may see it. `man skein` has every setting, and the rest.
 
 ## Before you point it at something
 

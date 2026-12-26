@@ -394,6 +394,8 @@ fn work(
             }
         }
         more = match next_question(&place, &live) {
+            // What waited was on record already. Something else can have come since.
+            Err(f) if f.error == skein::engine::NOTHING => true,
             Err(f) if !notes::waiting(&place.dir, None).is_empty() => {
                 // Nobody is there to be told, so the thread says why it was not asked.
                 let detail = f.error;
@@ -809,8 +811,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         |s: &str, p: &Option<String>, seen: &[Picture]| s == text && *p == order.piped && *seen == *order.pictures;
     // The application may send the same twice, and it counts once.
     let again = order.after.is_some_and(|n| {
-        let new = t.records.iter().skip(n as usize);
-        new.into_iter().any(|r| matches!(r, Record::Say { text, piped, pictures, .. } if same(text, piped, pictures)))
+        t.has_said(n, (text, order.piped.as_deref(), &order.pictures))
             || notes::waiting(&place.dir, None)
                 .iter()
                 .any(|w| w.after == Some(n) && same(&w.text, &w.piped, &w.pictures))

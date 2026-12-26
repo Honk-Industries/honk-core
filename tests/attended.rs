@@ -1089,6 +1089,7 @@ fn a_record_that_is_no_event_does_not_block_the_next_question() {
             pictures: Vec::new(),
             note: None,
             with: Vec::new(),
+            after: None,
         },
     );
     add(
@@ -1423,6 +1424,77 @@ fn the_same_words_sent_twice_midway_count_once() {
     assert!(h.more(&name, &now, "briefly").status.success() && h.more(&name, &now, "briefly").status.success());
     h.until(&name, "finished");
     assert_eq!(asked(&m).last().unwrap(), &["hello", "RUN sleep 1", "briefly"]);
+}
+
+fn times(h: &Home, name: &str, words: &str) -> usize {
+    h.records(name).iter().filter(|r| matches!(r, Record::Say { text, .. } if text == words)).count()
+}
+
+#[test]
+fn the_same_words_sent_at_one_moment_count_once() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 4"]);
+    waits_for(|| h.records(&name).len() > 4);
+    let now = h.records(&name).len().to_string();
+    let args = ["reply", "-d", "--later", "--after", &now, &name, "and then?"];
+    let all: Vec<Child> = (0..8).map(|_| h.command("one", &args).stdin(Stdio::null()).spawn().unwrap()).collect();
+    for mut one in all {
+        assert!(one.wait().unwrap().success());
+    }
+    waits_for(|| h.state(&name)["waiting"] == json!([]) && h.state(&name)["state"] == "finished");
+    assert_eq!((times(&h, &name, "and then?"), m.asked()), (1, 3), "two requests for the command, one for this");
+}
+
+/// The second comes while the first begins to work and has nothing on record yet.
+#[test]
+fn the_same_words_sent_while_the_work_begins_count_once() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "hello"]);
+    h.until(&name, "finished");
+    for n in 0..40u64 {
+        let (now, words) = (h.records(&name).len().to_string(), format!("and {n}?"));
+        let args = ["reply", "-d", "--after", &now, &name, &words];
+        let mut first = h.command("one", &args).stdin(Stdio::null()).spawn().unwrap();
+        thread::sleep(Duration::from_millis(n % 20));
+        let second = h.skein("one", &args);
+        assert!(first.wait().unwrap().success() && second.status.success(), "{second:?}");
+        waits_for(|| h.state(&name)["waiting"] == json!([]) && h.state(&name)["state"] == "finished");
+        assert_eq!((times(&h, &name, &words), m.asked() as u64), (1, n + 2), "{n}");
+    }
+}
+
+/// Whoever says it again, having seen more, means it.
+#[test]
+fn the_same_words_said_twice_on_purpose_count_twice() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 4"]);
+    waits_for(|| h.records(&name).len() > 5);
+    let now = h.records(&name).len();
+    for after in [now - 1, now, now] {
+        let o = h.skein("one", &["reply", "-d", "--later", "--after", &after.to_string(), &name, "next"]);
+        assert!(o.status.success(), "{o:?}");
+    }
+    waits_for(|| h.state(&name)["waiting"] == json!([]) && h.state(&name)["state"] == "finished");
+    assert_eq!((times(&h, &name, "next"), m.asked()), (2, 4));
+}
+
+#[test]
+fn the_same_words_sent_again_after_a_crash_count_once() {
+    let m = Model::new(1, Duration::ZERO);
+    let h = Home::new(&m);
+    let name = h.leave(&["-n", "t", "RUN sleep 9"]);
+    waits_for(|| h.records(&name).len() > 5);
+    let now = h.records(&name).len().to_string();
+    assert!(h.more(&name, &now, "and then?").status.success());
+    assert_eq!(unsafe { libc::kill(h.worker(&name), libc::SIGKILL) }, 0);
+    waits_for(|| !skein::follow::at_work(&h.thread(&name)).unwrap());
+    let again = h.more(&name, &now, "and then?");
+    assert!(again.status.success(), "{again:?}");
+    h.until(&name, "finished");
+    assert_eq!(times(&h, &name, "and then?"), 1);
 }
 
 #[test]

@@ -150,10 +150,18 @@ struct Step {
     request_sha256: String,
 }
 
-/// Put the next thing he said meanwhile on record. `done`: also what was to wait for the end.
+/// Put the next thing he said meanwhile on record. `done`: also what was to wait for the end. The
+/// same can have been left twice, as nobody who leaves it sees all others: only here is that certain.
 fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, String> {
     let Some(dir) = beside else { return Ok(false) };
-    let Some(n) = notes::take(dir, done, j.thread())? else { return Ok(false) };
+    let n = loop {
+        let Some(n) = notes::take(dir, done, j.thread())? else { return Ok(false) };
+        let words = (n.text.as_str(), n.piped.as_deref(), n.pictures.as_slice());
+        if !n.after.is_some_and(|a| j.thread().has_said(a, words)) {
+            break n;
+        }
+        notes::forget(dir, &n.id);
+    };
     j.append(Record::Say {
         text: n.text,
         by: n.by,
@@ -161,6 +169,7 @@ fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, Stri
         pictures: n.pictures,
         note: Some(n.id.clone()),
         with: Vec::new(),
+        after: n.after,
     })?;
     notes::forget(dir, &n.id);
     Ok(true)
@@ -554,8 +563,12 @@ pub fn execute(
             }
             // What he said before that and nobody has read comes first, as he said it.
             while heed(&mut j, beside, false)? {}
-            let by = by.or(Some(Speaker::Owner));
-            j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None, with })?
+            // Among that can be these very words, if whoever worked here was killed before reading them.
+            let words = (text, piped.as_deref(), pictures.as_slice());
+            if !with.is_empty() || !after.is_some_and(|a| j.thread().has_said(a, words)) {
+                let by = by.or(Some(Speaker::Owner));
+                j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None, with, after })?
+            }
         }
         Go::Resend => {
             let done = j.thread().next() == Next::Wait;
@@ -847,7 +860,7 @@ fn to_leave_out(cfg: &SkeinConfig, j: &Journal) -> Option<journal::Newest> {
     journal::newest(&j.thread().records, at / 4).filter(|k| context.outputs.saturating_sub(k.tokens) >= at / 10)
 }
 
-const NOTHING: &str = "nothing to retry: this thread waits for a question";
+pub const NOTHING: &str = "nothing to retry: this thread waits for a question";
 
 /// A front end sent the same request twice.
 pub const TAKEN_ALREADY: &str = "this request was taken already; nothing was done a second time";
