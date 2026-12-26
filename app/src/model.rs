@@ -3,7 +3,7 @@
 use crate::cited::Evidence;
 use crate::context::Context;
 pub use crate::event::Ms;
-use crate::event::{Act, Ask, Cost, Did, Ev, Event, Kind, Sent, World};
+use crate::event::{Act, Ask, Cost, Did, Ev, Event, Kind, Sent, Used, World};
 use std::collections::HashMap;
 
 /// How it is said that no thread has a name.
@@ -155,6 +155,7 @@ pub enum Entry {
         out: Vec<String>,
         cut: u64,
         ms: Ms,
+        used: Option<Used>,
         sent: Vec<Sent>,
     },
     Refused {
@@ -489,6 +490,7 @@ impl Model {
                         out: Vec::new(),
                         cut: 0,
                         ms: 0,
+                        used: None,
                         sent: Vec::new(),
                     },
                 );
@@ -500,8 +502,8 @@ impl Model {
                 });
                 step.into_iter().for_each(|sent| sent.clone_from(all));
             }
-            Ev::ToolEnd { id, end, ok, out, cut, ms } => {
-                if let Some(Entry::Tool { end: e, out: o, cut: c, ms: m, .. }) = a
+            Ev::ToolEnd { id, end, ok, out, cut, ms, used } => {
+                if let Some(Entry::Tool { end: e, out: o, cut: c, ms: m, used: u, .. }) = a
                     .entries
                     .iter_mut()
                     .rev()
@@ -512,6 +514,7 @@ impl Model {
                     *o = out.clone();
                     *c = *cut;
                     *m = *ms;
+                    *u = *used;
                 }
             }
             Ev::Request { id, owed } => {

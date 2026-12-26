@@ -1,6 +1,7 @@
 //! Starting confined children on macOS: descriptors, process groups and their end.
 
 use crate::exec::{End, Finished, Output};
+use crate::journal::Used;
 use std::ffi::CString;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read};
@@ -162,9 +163,12 @@ pub(crate) fn run_group(
 
     let mut output = Output::default();
     let watched = watch(&mut out, pid, limit, &mut output, max_output, cancelled);
+    group.end_leader();
+    let others = mark.others(pid);
     group.kill();
-    let status = group.reap();
+    let (status, own) = group.reap();
     let left = mark.end_all().err();
+    let used = own.zip(others.ok()).map(|(own, (others, all))| add(&own, &others, all));
     // What was already printed. This never waits for more.
     let mut chunk = [0u8; 65_536];
     for _ in 0..16 {
@@ -179,7 +183,7 @@ pub(crate) fn run_group(
         None if libc::WIFEXITED(status) => End::Exited(libc::WEXITSTATUS(status)),
         None => End::Signalled(libc::WTERMSIG(status)),
     };
-    Ok(Finished { end, output, left, kept: None })
+    Ok(Finished { end, output, left, used, kept: None })
 }
 
 extern "C" {
@@ -214,6 +218,22 @@ impl Mark {
         asked(&self.other) == 1 && asked(&self.name) == 0
     }
 
+    /// What the leader did not wait for, and so is not in its count: each with what it waited for itself.
+    /// Read before they are ended, as it is gone with them. And how many there were, with those that
+    /// ended before they could be read.
+    fn others(&self, leader: libc::pid_t) -> Result<(Vec<libc::rusage_info_v2>, usize), String> {
+        let mut pids = own_processes()?;
+        pids.retain(|&p| p != leader && self.is_on(p));
+        // Parents first, but for when the numbers begin again: one that ends meanwhile is then missed,
+        // and not counted twice.
+        pids.sort_unstable();
+        let read = |&pid: &libc::pid_t| unsafe {
+            let mut u: libc::rusage_info_v2 = std::mem::zeroed();
+            (libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut u).cast()) == 0).then_some(u)
+        };
+        Ok((pids.iter().filter_map(read).collect(), pids.len()))
+    }
+
     /// End every process that bears this mark, one by one, until there is none.
     fn end_all(&self) -> Result<(), String> {
         let until = Instant::now() + Duration::from_secs(5);
@@ -234,6 +254,25 @@ impl Mark {
             }
         }
         Ok(())
+    }
+}
+
+/// The count of the leader and of all it waited for, and that of the others. One of them is the
+/// companion of `exec::START`. How much memory any more of them held at most is not known.
+fn add(own: &libc::rusage, others: &[libc::rusage_info_v2], all: usize) -> Used {
+    let us = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
+    #[allow(deprecated)] // The other way is one more dependency.
+    let (n, d) = unsafe {
+        let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+        libc::mach_timebase_info(&mut base);
+        (u64::from(base.numer), u64::from(base.denom).max(1))
+    };
+    let ticks = |of: fn(&libc::rusage_info_v2) -> u64| others.iter().map(of).sum::<u64>() * n / d / 1000;
+    Used {
+        user_us: us(own.ru_utime) + ticks(|u| u.ri_user_time + u.ri_child_user_time),
+        system_us: us(own.ru_stime) + ticks(|u| u.ri_system_time + u.ri_child_system_time),
+        // In bytes here, in kilobytes elsewhere.
+        peak_rss_bytes: (all <= 1).then_some(own.ru_maxrss as u64),
     }
 }
 
@@ -262,20 +301,34 @@ struct Group {
 }
 
 impl Group {
-    fn kill(&self) {
+    /// By its number, as it may have left its own group. From here on it waits for nobody, so its count
+    /// is final. When a command is stopped, the rest of its group lives 2 or 3 ms longer than it.
+    fn end_leader(&self) {
         unsafe {
-            libc::kill(-self.pid, libc::SIGKILL);
-            // In case the leader left its own group.
             libc::kill(self.pid, libc::SIGKILL);
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let flags = libc::WEXITED | libc::WNOWAIT;
+            while libc::waitid(libc::P_PID, self.pid as libc::id_t, &mut info, flags) < 0
+                && Error::last_os_error().kind() == ErrorKind::Interrupted
+            {}
         }
     }
 
-    fn reap(&self) -> libc::c_int {
+    fn kill(&self) {
+        unsafe { libc::kill(-self.pid, libc::SIGKILL) };
+    }
+
+    /// How it ended, and what it and all it waited for used, if the system says so.
+    fn reap(&self) -> (libc::c_int, Option<libc::rusage>) {
         let mut status = 0;
-        while unsafe { libc::waitpid(self.pid, &mut status, 0) } < 0
-            && Error::last_os_error().kind() == ErrorKind::Interrupted
-        {}
-        status
+        let mut used: libc::rusage = unsafe { std::mem::zeroed() };
+        loop {
+            match unsafe { libc::wait4(self.pid, &mut status, 0, &mut used) } {
+                -1 if Error::last_os_error().kind() == ErrorKind::Interrupted => {}
+                -1 => return (status, None),
+                _ => return (status, Some(used)),
+            }
+        }
     }
 }
 

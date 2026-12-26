@@ -366,7 +366,7 @@ fn a_record_that_does_not_fit_is_refused_unwritten() {
     let orphan = Record::Receipt {
         id: "nobody".into(),
         duration_ms: 0,
-        outcome: Outcome::Tool(journal::ToolResult { ran: true, error: None, content: "x".into() }),
+        outcome: Outcome::Tool(journal::ToolResult { ran: true, error: None, content: "x".into(), used: None }),
     };
     assert!(j.append(orphan).is_err());
     assert_eq!(fs::read(path.join("journal.hlog")).unwrap(), before);

@@ -216,13 +216,18 @@ impl Voice {
                 }
                 note(&format!("    {:.1} s in all", *ms as f64 / 1000.0));
             }
-            Event::ToolEnd { ms, end, omitted_bytes, .. } => {
+            Event::ToolEnd { ms, end, omitted_bytes, used, .. } => {
                 let cut = match omitted_bytes {
                     0 => String::new(),
                     n => format!(", output cut for the model: {n} bytes left out"),
                 };
+                // Only what was real work. All of it is in the events.
+                let cost = used.filter(|u| u.cpu_ms() >= 1000).map_or(String::new(), |u| {
+                    let peak = u.peak_rss_bytes.map_or(String::new(), |b| format!(", {} MB of memory", b / 1_000_000));
+                    format!(", {:.1} s of processor time{peak}", u.cpu_ms() as f64 / 1000.0)
+                });
                 self.name_command();
-                note(&format!("    {}{cut}  {ms} ms", line(end)));
+                note(&format!("    {}{cut}  {ms} ms{cost}", line(end)));
             }
             Event::Reply {
                 text,

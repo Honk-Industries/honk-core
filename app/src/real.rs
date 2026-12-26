@@ -4,7 +4,7 @@
 //! step took and leave out any pauses.
 
 use crate::context::Context;
-use crate::event::{now, Cost, Ev, Event, Ms, Sent, UNKNOWN_END};
+use crate::event::{now, Cost, Ev, Event, Ms, Sent, Used, UNKNOWN_END};
 use crate::picture;
 use serde_json::Value;
 
@@ -79,6 +79,14 @@ fn sent(v: &Value) -> Vec<Sent> {
 
 fn number(v: &Value, k: &str) -> Result<u64, String> {
     v[k].as_u64().ok_or_else(|| format!("`skein` said nothing this program understands about {k:?} of an event"))
+}
+
+fn used(v: &Value) -> Result<Option<Used>, String> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let cpu = number(v, "user_us")?.saturating_add(number(v, "system_us")?) / 1000;
+    Ok(Some(Used { cpu, peak: v["peak_rss_bytes"].as_u64() }))
 }
 
 /// How full the context is, where an event or a thread says so.
@@ -258,6 +266,7 @@ impl Story {
                     out,
                     cut: number(v, "omitted_bytes")?,
                     ms,
+                    used: used(&v["used"])?,
                 });
                 self.sent.clear();
                 let all = sent(v);
@@ -334,7 +343,15 @@ impl Story {
                 let id = text(v, "id")?.to_string();
                 self.sent.clear();
                 let what = if v["cost"].is_null() {
-                    self.put(Ev::ToolEnd { id, end: UNKNOWN_END.into(), ok: false, out: Vec::new(), cut: 0, ms: 0 });
+                    self.put(Ev::ToolEnd {
+                        id,
+                        end: UNKNOWN_END.into(),
+                        ok: false,
+                        out: Vec::new(),
+                        cut: 0,
+                        ms: 0,
+                        used: None,
+                    });
                     "a command was started"
                 } else {
                     self.put(Ev::Reply {
@@ -376,7 +393,7 @@ impl Story {
     fn change(&mut self, at: &str, verb: &str, path: String, end: String, out: Vec<String>) {
         let id = format!("{at} {path}");
         self.put(Ev::Tool { id: id.clone(), verb: verb.into(), arg: path });
-        self.put(Ev::ToolEnd { id, end, ok: true, out, cut: 0, ms: 0 });
+        self.put(Ev::ToolEnd { id, end, ok: true, out, cut: 0, ms: 0, used: None });
     }
 
     /// A path as it is seen from the thread's folder.

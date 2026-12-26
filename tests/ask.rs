@@ -354,6 +354,27 @@ fn what_a_tool_was_asked_stays_on_its_line_too() {
     assert!(!err.contains(['\u{2028}', '\u{2029}']) && !err.lines().any(|l| l.starts_with("warning")), "{err}");
 }
 
+/// What it used is for the owner, and for him only where it is worth a word.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_a_command_used_is_told_to_the_owner_and_not_to_the_model() {
+    let runs = |command: &str| {
+        json!({"model": "mock", "choices": [{"message": {"content": "", "tool_calls": [
+            {"id": "a", "type": "function", "function": {"name": "exec", "arguments": json!({"command": command}).to_string()}}]}}]})
+    };
+    let work = "perl -e '1 while (times)[0] < 1.1' && /bin/echo done";
+    let (url, seen) = serve(vec![runs(work), runs("true"), says("ok")]);
+    let home = Home::new(&url);
+    home.write("roles/look.json", &json!({"routes": ["mock"], "view": {"read": ["."]}}));
+    let done = home.skein(&["ask", "?"]);
+    let notes = text(&done.stderr);
+    let told: Vec<&str> = notes.lines().filter(|l| l.contains("exit 0")).collect();
+    assert!(told[0].contains(" s of processor time, ") && told[0].ends_with(" MB of memory"), "{notes}");
+    assert!(told[1].ends_with(" ms"), "little work says nothing: {notes}");
+    let sent = seen.lock().unwrap().iter().map(Value::to_string).collect::<String>();
+    assert!(sent.contains("done") && !sent.contains("_us") && !sent.contains("peak_rss"), "{sent}");
+}
+
 /// A model once said it had read every line of a file when part of it had been cut.
 #[test]
 #[cfg(target_os = "macos")]

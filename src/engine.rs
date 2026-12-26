@@ -374,7 +374,7 @@ struct ExecArgs {
 /// what must be known of its changes.
 fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> (ToolResult, Option<String>) {
     let refuse = |ran: bool, error: String| {
-        (ToolResult { ran, content: json!({"error": error}).to_string(), error: Some(error) }, None)
+        (ToolResult { ran, content: json!({"error": error}).to_string(), error: Some(error), used: None }, None)
     };
     let args = match validate_no_duplicate_json_keys(&call.function.arguments)
         .and_then(|()| serde_json::from_str(&call.function.arguments).map_err(|e| e.to_string()))
@@ -410,7 +410,7 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> (ToolResult, Option
         content["error"] = json!(e);
     }
     let moved = done.kept.map(|at| format!("a command moved a repository or a secret away. It is in {at}"));
-    (ToolResult { ran: true, error, content: content.to_string() }, moved)
+    (ToolResult { ran: true, error, content: content.to_string(), used: done.used }, moved)
 }
 
 fn renewal_id(op_id: &str) -> String {
@@ -719,7 +719,7 @@ pub fn execute(
                         let mut took = Duration::ZERO;
                         let refuse = |error: String| {
                             let content = json!({"error": error}).to_string();
-                            ToolResult { ran: false, error: Some(error), content }
+                            ToolResult { ran: false, error: Some(error), content, used: None }
                         };
                         let result = if answer_now {
                             refuse("not_run: this turn had come to its answer".to_string())

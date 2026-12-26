@@ -94,6 +94,8 @@ fn ordinary_commands_work() {
     }
     assert_eq!(sh(&view, "exit 3").0, End::Exited(3));
     assert_eq!(sh(&view, "kill -9 $$").0, End::Signalled(9));
+    assert_eq!(sh(&view, "true; /bin/sh -c 'kill -11 $$'").0, End::Exited(139), "as a shell says it");
+    assert_eq!(sh(&view, "echo a; exit 3 # so").0, End::Exited(3));
 }
 
 #[test]
@@ -549,6 +551,38 @@ fn a_process_that_leaves_everything_ends_with_its_command() {
     mine.kill().unwrap();
     mine.wait().unwrap();
     assert_eq!(slow.join().unwrap(), (End::Exited(0), "undisturbed".to_string()));
+}
+
+/// The system adds up what a command waited for. What it did not wait for is read before it is ended.
+#[test]
+fn what_a_command_used_counts_its_children() {
+    let dir = Dir::new();
+    let view = dir.view(4096);
+    // A child that works for 0.4 s of processor time, holds 150 MB, and says what it used itself.
+    let work = r#"perl -e '$x = "x" x 150e6; 1 while (times)[0] + (times)[1] < 0.4; print((times)[0] + (times)[1])'"#;
+    let used = |command: &str, limit| {
+        let done = view.run(command, limit, never).unwrap();
+        (done.used.expect("the system says it"), done.output.text(), done.end)
+    };
+    // Also where the last one is a program, which a shell likes to become, and then what it waited for is gone.
+    for last in ["; true", " && /usr/bin/true"] {
+        let (all, own, _) = used(&format!("{work}{last}"), LIMIT);
+        let own = own.trim().parse::<f64>().unwrap() * 1000.0;
+        assert!((own - 10.0..own + 300.0).contains(&(all.cpu_ms() as f64)), "{last}: {all:?}, itself {own}");
+        assert!(all.peak_rss_bytes.is_some_and(|b| (150_000_000..400_000_000).contains(&b)), "{last}: {all:?}");
+    }
+    let (little, ..) = used("true", LIMIT);
+    assert!(little.cpu_ms() < 200 && little.peak_rss_bytes.is_some_and(|b| b < 50_000_000), "{little:?}");
+    // Stopped, so nobody waited for it. In the group, and after it has left everything.
+    // One that has left, and has itself waited for what did the work.
+    let through = "perl -MPOSIX -e 'fork and exit; setsid; if (!fork) { 1 while (times)[0] < 0.5; exit } wait; sleep 60'; sleep 60";
+    let away = "perl -MPOSIX -e 'fork and exit; setsid; fork and exit; 1 while 1'; sleep 60";
+    for command in [&format!("{}; true", work.replace("0.4", "60")), away, through] {
+        let (cut, _, end) = used(command, Duration::from_millis(1500));
+        assert_eq!(end, End::TimedOut);
+        assert!((450..5000).contains(&cut.cpu_ms()), "{command}: {cut:?}");
+        assert_eq!(cut.peak_rss_bytes, None, "nobody knows how much it held");
+    }
 }
 
 #[test]

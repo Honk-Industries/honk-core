@@ -20,6 +20,7 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use crate::config::ViewConfig;
+use crate::journal::Used;
 #[cfg(target_os = "macos")]
 use crate::spawn::Mark;
 use serde_json::{json, Value};
@@ -66,6 +67,7 @@ pub struct Finished {
     pub output: Output,
     /// Why something it started may still be running.
     pub left: Option<String>,
+    pub used: Option<Used>,
     /// Its temporary folder, if that was not deleted, because it moved a `.git` or a secret there.
     pub kept: Option<String>,
 }
@@ -476,9 +478,11 @@ fn unlock(folder: &Path) {
 /// all cores together can give: only a process that outlives its command ever reaches it.
 /// Not `/bin/sh` for the command itself: Apple's writes here-documents outside `$TMPDIR`. There `-f`
 /// would not leave out the start files but the meaning of `*`.
+/// The `trap` keeps zsh from becoming the last program of the command: macOS then forgets what zsh had
+/// waited for, and `make && ls` would seem to have used nothing.
 #[cfg(target_os = "macos")]
 const START: &str = "s='HUP INT QUIT ABRT PIPE ALRM TERM XCPU VTALRM PROF USR1 USR2'; trap '' $s; \
-                     { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -o no_rcs -c \"$2\" </dev/null";
+                     { read -r _; kill -9 0; } <&0 >&- 2>&- & trap - $s; ulimit -c 0 -f 131072 -t \"$1\" && exec /bin/zsh --emulate sh -o no_rcs -c \"trap : EXIT; $2\" </dev/null";
 
 pub const PATH: &str = "/opt/homebrew/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 /// Where Apple's compiler and `make` look. They would ask a service, and there is none to ask.

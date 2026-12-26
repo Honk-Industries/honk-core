@@ -272,6 +272,29 @@ pub struct ToolResult {
     pub error: Option<String>,
     /// Exactly what the model is shown.
     pub content: String,
+    /// What the command used. The system says it once, when it ends. Not recorded by older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<Used>,
+}
+
+/// What a command and the processes it started used, as the system counted it. More may have been used,
+/// and nobody can tell: missing is what left the command and ended before it, and what a process had
+/// waited for before it became another program, as with `exec`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Used {
+    /// Processor time in its own code, and in the system for it, added up over all cores.
+    pub user_us: u64,
+    pub system_us: u64,
+    /// The most memory that one of the processes held, not all together. Unknown if some had to be ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_rss_bytes: Option<u64>,
+}
+
+impl Used {
+    pub fn cpu_ms(&self) -> u64 {
+        self.user_us.saturating_add(self.system_us) / 1000
+    }
 }
 
 /// What the thread needs in order to go on.

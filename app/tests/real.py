@@ -221,6 +221,14 @@ def one_thread(url):
     t.key("Enter", wait=0.3)
     s = t.screen()
     ok("a model cannot steer the terminal, nor speak as Skein", "owned" not in t.tmux("display", "-p", "-t", "t", "#{pane_title}") and "zebracrossing" in s and not re.search(r"(?m)^\? forged", s), s)
+    t.type("/show " + first)
+    t.key("Enter", wait=0.3)
+    t.type("/1")
+    t.key("Enter", wait=0.3)
+    ok("a command says what it used", re.search(r"exit 0 · \d+ ms · processor \d+ ms · memory [\d,]+ (kB|MB)", t.screen()), t.screen())
+    t.type("/cost " + first)
+    t.key("Enter", wait=0.3)
+    ok("and a thread adds it up", re.search(r"Commands +1 · \d+ ms of processor time · one process held [\d,]+ (kB|MB)", t.screen()), t.screen())
     for page in ("/cost", "/cost " + first, "/refs " + first, "/show " + first, "/show", "/help", "/list"):
         t.type(page, wait=0.05)
         t.key("Enter", wait=0.2)
@@ -557,6 +565,7 @@ def one_thread(url):
         "ahead": [say("q"), model("a", "chat"), done("a", {"status": "settled", "cost_picos": 2**63}, 2**63), say("r"), model("b", "chat"), done("b", {"status": "settled", "cost_picos": 2**63}, 2**63)],
         "guess": [say("q"), model("a", "chat"), done("a", {"status": "settled", "cost_picos": 2**63}, 1500)] + [x for i in "bcd" for x in (say(i), model(i, "chat"), done(i, {"status": "unknown", "reason": "x"}, 1500))],
         "quick": [say("q"), {"kind": "intent", "id": "t", "effect": {"effect": "tool", "function": {"name": "exec", "arguments": json.dumps({"command": "ls"})}}}, {"kind": "receipt", "id": "t", "duration_ms": 0, "outcome": {"outcome": "tool", "ran": True, "error": None, "content": json.dumps({"exit_code": 0, "output": "x"})}}, model("a", "chat"), done("a", {"status": "unknown", "reason": "x"})],
+        "used": [say("q")] + [x for i, u, ok in (("k", {"user_us": 1500000, "system_us": 500000, "peak_rss_bytes": 90000000}, True), ("l", None, True), ("n", {"user_us": 1000000, "system_us": 0}, True), ("o", None, False)) for x in ({"event": "tool", "id": i, "name": "exec", "argument": i}, {"event": "tool_end", "id": i, "ms": 5 if ok else 0, "ok": ok, "end": "exit 0" if ok else "refused", "output": "", "omitted_bytes": 0, "used": u})] + [model("a", "chat"), done("a", {"status": "unknown", "reason": "x"})],
         "later": [say("laterword"), model("a", "chat"), done("a", {"status": "unknown", "reason": "x"})],
     }
     rows = [{**row, "name": n, "began_unix_ms": i + 1} for i, n in enumerate(odd)]
@@ -578,6 +587,10 @@ def one_thread(url):
     t.type("/1")
     t.key("Enter", wait=0.4)
     ok("a recorded zero is shown as one", "exit 0 · 0 ms" in t.screen(), t.screen())
+    ok("and what nobody recorded is not", "processor" not in t.screen(), t.screen())
+    t.type("/cost used")
+    t.key("Enter", wait=0.4)
+    ok("a sum says what is missing from it, and a refused command is none", "3 · at least 3.0 s of processor time, as it is not known for 1 · one process held 90 MB" in t.flat(), t.screen())
     t.close()
 
     # A slow reading for a search ends after a newer one of the same conversation.

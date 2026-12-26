@@ -261,6 +261,7 @@ fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
             ran: true,
             error: None,
             content: json!({"output": "x\ny", "exit_code": 3, "omitted_bytes": 9}).to_string(),
+            used: Some(journal::Used { user_us: 1_500_000, system_us: 20_000, peak_rss_bytes: None }),
         }),
     };
     drop(h.thread(
@@ -319,6 +320,8 @@ fn events_say_what_was_paid_what_was_lost_and_how_it_ended() {
         (&end["ok"], &end["end"], &end["output"], &end["omitted_bytes"], &end["ms"]),
         (&json!(false), &json!("exit 3"), &json!("x\ny"), &json!(9), &json!(0))
     );
+    // The most memory of one process is not known here, and that is not a zero.
+    assert_eq!(end["used"], json!({"user_us": 1_500_000, "system_us": 20_000}));
     assert_eq!(of("reply")[4]["text"], long.as_str(), "also what is kept beside the log");
     assert_eq!(of("said")[0]["by"], "owner");
     assert!(events.iter().filter(|e| e["seq"].is_u64()).all(|e| e["at"].is_u64()), "every record has its time");
@@ -422,6 +425,7 @@ fn a_search_goes_through_everything_and_says_whether_it_found_it() {
             ran: true,
             error: None,
             content: json!({"output": "one\n  Needle here\nthree", "exit_code": 0}).to_string(),
+            used: None,
         }),
     };
     let tool = Record::Intent { id: "t".into(), effect: Effect::Tool(command("c")) };

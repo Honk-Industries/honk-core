@@ -1081,7 +1081,7 @@ fn a_role_may_be_called_helpers() {
 fn output_that_the_model_has_not_seen_is_never_left_out() {
     let tool = |n: usize| {
         let content = json!({"output": "x".repeat(8000), "part": n}).to_string();
-        let done = skein::journal::ToolResult { ran: true, error: None, content };
+        let done = skein::journal::ToolResult { ran: true, error: None, content, used: None };
         Record::Receipt { id: format!("t{n}"), duration_ms: 1, outcome: Outcome::Tool(done) }
     };
     let reply = || {

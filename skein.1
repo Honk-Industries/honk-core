@@ -922,6 +922,24 @@ In a folder that a command moved, they stay where they were moved to.
 Commands of two threads take turns in a folder, and in one below it.
 What anybody else changes while a command runs counts as the command's.
 .Pp
+What a command used is recorded when it ends, by the system's count: its
+processor time, and the most memory that one of its processes held.
+From a second of processor time on, the shell prints it while the work is
+followed.
+In the application the page of a command has it, and
+.Cm /cost
+with a thread adds it up;
+.Cm show Fl j
+has all of it.
+The processes it waited for are in it, and so are those that had to be ended
+with it, but then the memory is not known.
+More may have been used: a process that left the command and ended before it is
+missing, and so is what a script had waited for before it became another program
+with
+.Ic exec .
+What was read from the disk, and the energy, are not recorded: for the processes
+of a command, macOS does not tell them reliably.
+.Pp
 Whatever a command started ends with it, or when the work is stopped.
 If a process cannot be ended, the result of the command says so.
 If

@@ -1330,7 +1330,7 @@ pub fn head(m: &Model, a: &Agent, route: &str, w: usize) -> Vec<Row> {
 
 pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
     let mut page = Page::new();
-    if let Entry::Tool { id, verb, arg, end, out, cut, ms, .. } = &a.entries[idx].1 {
+    if let Entry::Tool { id, verb, arg, end, out, cut, ms, used, .. } = &a.entries[idx].1 {
         let end = end.as_ref().map(|(e, ok)| (e.as_str(), *ok));
         let back = is_change(verb) && taken_back(a, id);
         put(&mut page, vec![vec![p(S::Dim, format!("{verb} "))]]);
@@ -1343,7 +1343,13 @@ pub fn detail_page(a: &Agent, idx: usize, w: usize) -> Page {
                     match e {
                         crate::event::UNKNOWN_END => format!("  {e}"),
                         _ if is_change(verb) => format!("  {e}{}", if back { " · undone since" } else { "" }),
-                        _ => format!("  {e} · {}", dur(*ms)),
+                        _ => {
+                            let used = used.map_or(String::new(), |u| {
+                                let peak = u.peak.map_or("unknown".into(), bytes);
+                                format!(" · processor {} · memory {peak}", dur(u.cpu))
+                            });
+                            format!("  {e} · {}{used}", dur(*ms))
+                        }
                     },
                 )]],
             );
@@ -1769,8 +1775,35 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
         // Here what was counted and what is estimated stand apart.
         say("Context", c.words(limit).trim_start_matches("context ").into());
     }
+    if let Some(all) = commands(m, a) {
+        say("Commands", all);
+    }
     say("Energy", "not measured".into());
     page
+}
+
+/// What the commands of a thread and its helpers used together. What was refused is none.
+fn commands(m: &Model, a: &Agent) -> Option<String> {
+    let (mut n, mut unknown, mut cpu, mut peak) = (0, 0, 0, None);
+    for (_, e) in m.helpers(&a.who).into_iter().chain([a]).flat_map(|a| &a.entries) {
+        let Entry::Tool { verb, end: Some((end, _)), ms, used, .. } = e else { continue };
+        if verb != "ran" || used.is_none() && *ms == 0 && end != crate::event::UNKNOWN_END {
+            continue;
+        }
+        n += 1;
+        match used {
+            Some(u) => (cpu, peak) = (cpu + u.cpu, peak.max(u.peak)),
+            None => unknown += 1,
+        }
+    }
+    let time = match (n - unknown, unknown) {
+        (0, 0) => return None,
+        (0, _) => "how much processor time is not known".to_string(),
+        (_, 0) => format!("{} of processor time", dur(cpu)),
+        _ => format!("at least {} of processor time, as it is not known for {unknown}", dur(cpu)),
+    };
+    let peak = peak.map_or(String::new(), |b| format!(" · one process held {}", bytes(b)));
+    Some(format!("{n} · {time}{peak}"))
 }
 
 /// Rows beside others that begin in column `at`.

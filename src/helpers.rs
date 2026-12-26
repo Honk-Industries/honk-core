@@ -547,7 +547,7 @@ pub fn send(errands: &[Errand]) -> (ToolResult, u32) {
     };
     let ran = back.iter().any(|b| b.state != NOT_SENT);
     let content = json!({"helpers": back}).to_string();
-    (ToolResult { ran, error, content }, back.iter().map(|b| b.requests).sum())
+    (ToolResult { ran, error, content, used: None }, back.iter().map(|b| b.requests).sum())
 }
 
 const NOT_SENT: &str = "not sent";

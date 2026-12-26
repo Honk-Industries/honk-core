@@ -13,7 +13,7 @@ use crate::config::{is_loopback_base_url, Billing};
 use crate::context::Context;
 use crate::helpers::{self, Assignment, Back};
 use crate::http_client::{ModelReply, ReplyStatus};
-use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thread, Why};
+use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thread, Used, Why};
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::picture::Picture;
 use crate::terms::Route;
@@ -132,6 +132,8 @@ pub enum Event<'a> {
         id: &'a str,
         ms: u64,
         ok: bool,
+        /// Nothing if nobody recorded it.
+        used: Option<Used>,
         end: String,
         output: String,
         omitted_bytes: u64,
@@ -514,6 +516,7 @@ impl Teller {
                 out.push(Event::ToolEnd {
                     id,
                     ms,
+                    used: t.used,
                     ok: t.error.is_none() && code.unwrap_or(0) == 0 && back.iter().all(|b| b.state == "finished"),
                     end,
                     output,

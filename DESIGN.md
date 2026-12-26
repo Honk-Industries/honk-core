@@ -46,6 +46,7 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 - An older or second copy of a thread is refused, and `skein fork` goes on with it. This holds within one home folder only. (`tests/ask.rs`)
 - Looking at threads asks no model and writes nothing, except that `diff` completes the record of a command during which Skein was killed. (`tests/journal_v2.rs`, `app/tests/real.py`)
 - Nothing is left out of what is sent unless he says so, with `shorten` or for a route with `shorten_at`. Only a helper makes room by itself, as nobody is there to do it: near 80% full it leaves out all but the newest outputs. What goes is pictures and what commands have printed; words, commands and how they ended stay. All of it stays in the thread, each request can be made again from it to the letter, and the model is told what is missing. It costs what the cache held, so it is done seldom and much at once. No model writes a summary, which would put its words in the place of what happened; if Claude Code makes one, the request fails. (`tests/ask.rs`, `tests/route.rs`, `tests/helpers.rs`)
+- What a command used is on record: processor time and the most memory one process held, as the system counted it, which can be too little. What isn't known isn't a zero, and energy isn't worked out from it. (`tests/view.rs`, `tests/desk.rs`)
 - How full the context is stays in sight as one figure, with `~` if a part is estimated, and a warning from 80% on. (`app/tests/real.py`)
 - The owner's words and text from a pipe are recorded as what they are. (`tests/attended.rs`)
 - A picture goes along only if he names it, and the application says so before Enter. It is copied into the thread and sent with each request, to whoever answers. The model has no command that shows it one. (`tests/attended.rs`, `tests/subscription.rs`, `tests/claude_code.rs`, `app/tests/real.py`)
@@ -173,7 +174,7 @@ Nothing enforces these yet.
 - **Steer:** be asked, without the work being stopped.
 - **Change:** be asked in the same way for a wider reach. An unknown outcome outside the computer blocks other such actions until he answers.
 - **Delegate:** answers from copies of one source count as one. So far the model is only told so.
-- **Further:** energy first, which he made an aim of its own: what the work used on this computer, by the system's counters, with what they leave out. What a provider used can't be seen, and is never a zero. Then other computers over ssh with the key staying here, and shorter contexts, judged by all three measures.
+- **Further:** energy first, which he made an aim of its own: what the work used on this computer, measured and not worked out from processor time, with what the measuring leaves out. What a provider used can't be seen, and is never a zero. Then other computers over ssh with the key staying here, and shorter contexts, judged by all three measures.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, and only when it needs him.
 - Nothing moves under his hand: not the selection, the order or the scroll position.

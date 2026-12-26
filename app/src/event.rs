@@ -58,6 +58,13 @@ pub struct Sent {
     pub cost: String,
 }
 
+/// What a command used, if that is on record: processor time, and the most memory one process held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Used {
+    pub cpu: Ms,
+    pub peak: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Ev {
     /// `lead`: these are the words of the model that sends it, and not his.
@@ -117,6 +124,7 @@ pub enum Ev {
         out: Vec<String>,
         cut: u64,
         ms: Ms,
+        used: Option<Used>,
     },
     /// Who was sent in that step or, once it is over, what came of each.
     Sent {

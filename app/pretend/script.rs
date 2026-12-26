@@ -225,6 +225,7 @@ impl<'a> Tape<'a> {
         if self.cut {
             let ms = self.t - began;
             return self.put(Ev::ToolEnd {
+                used: None,
                 id,
                 end: "stopped for your message".into(),
                 ok: false,
@@ -234,7 +235,7 @@ impl<'a> Tape<'a> {
             });
         }
         let out = if out.is_empty() { Vec::new() } else { out.lines().map(str::to_string).collect() };
-        self.put(Ev::ToolEnd { id, end: end.into(), ok, out, cut, ms });
+        self.put(Ev::ToolEnd { id, end: end.into(), ok, out, cut, ms, used: None });
     }
 
     /// `None` while the owner has not chosen. Words are delivered and leave the question open,
@@ -443,6 +444,7 @@ pub fn exec_limit(w: &Pretend, begin: Ms, play: bool) -> Vec<Event> {
                     type_out(&mut t, words);
                     t.wait(400);
                     t.put(Ev::ToolEnd {
+                        used: None,
                         id,
                         end: "stopped for your message".into(),
                         ok: false,
@@ -556,6 +558,7 @@ fn photo_copy(w: &Pretend) -> Vec<Event> {
     });
     t.wait(11 * M);
     t.put(Ev::ToolEnd {
+        used: None,
         id,
         end: "outcome unknown".into(),
         ok: false,
@@ -883,7 +886,7 @@ fn heat_pumps(w: &Pretend) -> Vec<Event> {
         0 => format!("{good} finished"),
         n => format!("{good} finished, {n} failed"),
     };
-    lead.put(Ev::ToolEnd { id: id.clone(), end, ok: good == all.len(), out: text.collect(), cut: 0, ms });
+    lead.put(Ev::ToolEnd { id: id.clone(), end, ok: good == all.len(), out: text.collect(), cut: 0, ms, used: None });
     lead.put(Ev::Sent { id, all });
     lead.think(Cost::Settled(9_700_000), 41_000, 1_700, 700);
     lead.stream(Cost::Settled(7_200_000), "**Expect to pay $16,000 to $19,000 after the state rebate, and buy a cold-climate model.**\n\n\
