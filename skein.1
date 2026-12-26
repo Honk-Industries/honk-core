@@ -710,9 +710,9 @@ When one turn ends:
 .Cm max_tool_calls ,
 40;
 .Cm max_wall_seconds ,
-600; and
+600, and at most 28800, which is eight hours; and
 .Cm max_helper_requests ,
-40 for all helpers together, each of which also keeps to the other limits and
+100 for all helpers together, each of which also keeps to the other limits and
 has to be done before the time of its lead is up.
 The last request of a turn is for the answer, and so is the last fifth of its
 time, at most three minutes: the model is told to answer with what it has, and

@@ -513,6 +513,44 @@ fn an_expired_sign_in_is_renewed_once_and_recorded() {
     }
 }
 
+/// A turn can last longer than a sign-in.
+#[test]
+fn a_sign_in_that_runs_out_in_the_middle_of_a_turn_is_renewed_there() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let dir = Dir::new();
+    let asks = |id: &str, command: &str| {
+        let call = json!({"type": "function_call", "id": format!("fc_{id}"), "call_id": id, "namespace": "skein",
+            "name": "exec", "arguments": json!({"command": command}).to_string()});
+        sse(&[created("luna"), json!({"type": "response.output_item.done", "item": call}), completed(json!([]))])
+    };
+    // Each new one is good for one request and not for the one after the next command.
+    let short = |n: u8| {
+        let new =
+            json!({"access_token": format!("access-{n}"), "refresh_token": format!("refresh-{n}"), "expires_in": 7});
+        (200, new.to_string())
+    };
+    let replies = vec![asks("a", "sleep 4"), short(1), asks("b", "sleep 4"), short(2), answer("done")];
+    let (url, seen) = serve(replies);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let v =
+        json!({"access_token": "access-0", "expires_at": now + 8, "refresh_token": "refresh-0", "client_id": "app_1"});
+    let mut cfg = config(&url, &dir.private("a.json", &v.to_string()));
+    cfg["route"]["timeout_seconds"] = json!(5);
+    cfg["view"] = json!({"read": [dir.0]});
+    cfg["limits"] = json!({"max_wall_seconds": 28_800});
+    let thread = dir.0.join("thread");
+    assert_eq!(ask(&cfg, "first", &thread).unwrap().assistant_text, "done");
+
+    let seen = seen.lock().unwrap();
+    let used =
+        |i: usize| header(seen[i].split_once("\r\n\r\n").unwrap().0, "Authorization").unwrap_or("none").to_string();
+    let used: Vec<_> = (0..seen.len()).map(used).collect();
+    assert_eq!(used, ["Bearer access-0", "none", "Bearer access-1", "none", "Bearer access-2"]);
+    assert!(journal::read(&thread).unwrap().0.open_effects().is_empty());
+}
+
 #[test]
 fn nothing_is_renewed_without_a_request_that_needs_it() {
     let dir = Dir::new();

@@ -12,9 +12,10 @@
 use crate::config::ViewConfig;
 use crate::durability::{durable_sync_dir, random_hex, sha256_hex, stage_blob, verify_blob_readonly, ExclusiveLock};
 use crate::exec::{is_hidden, End, View, PATH};
+use crate::helpers;
 use crate::http_client::ReplyStatus;
 use crate::interrupt::is_cancelled;
-use crate::journal::{Journal, Outcome, Record, Speaker};
+use crate::journal::{Journal, Outcome, Record, Speaker, FILE};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -561,6 +562,9 @@ pub fn around<T>(
             *before = Some(Before::take(thread, view.writes())?);
         }
     }
+    // For whoever finds this after a kill: it began now, and not when it was asked for.
+    let list = j.dir().map(|d| d.join(COPIES).join(LIST)).and_then(|l| fs::File::options().write(true).open(l).ok());
+    let _ = list.map(|l| l.set_modified(std::time::SystemTime::now()));
     let (done, doubt) = run();
     // It has run, so whatever is wrong now does not undo that.
     let trouble = before.as_ref().map_or(Ok(()), |b| record(b, j, id.to_string(), None, doubt));
@@ -596,7 +600,12 @@ pub fn recover(j: &mut Journal) -> Result<(), String> {
     let known = |id: &str| j.thread().records.iter().any(|r| matches!(r, Record::Changed { id: i, .. } if i == id));
     let open = j.thread().open_command().filter(|(id, _)| !known(id));
     if let (Some(list), Some((id, at))) = (list, open) {
-        let until = Some(at.map_or(i64::MAX, |ms| (ms / 1000) as i64 + 600));
+        // A command runs for ten minutes at most, but it may have waited for the folder before that, and
+        // a helper works for as long as it writes to its own record.
+        let written = |f: &Path| fs::metadata(f).map_or(0, |m| m.mtime());
+        let of_helpers = helpers::of(&thread).into_iter().map(|h| written(&h.join(FILE)));
+        let last = of_helpers.fold(written(&copies.join(LIST)), i64::max);
+        let until = Some(at.map_or(i64::MAX, |ms| last.max((ms / 1000) as i64) + 600));
         match reader(&list.folders) {
             // That nothing can be told is on record then, and is no reason not to go on.
             Ok(view) => drop(record(&Before { thread, list, view }, j, id, until, Some(KILLED.into()))),

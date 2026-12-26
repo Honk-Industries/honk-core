@@ -125,7 +125,7 @@ fn a_projects_role_cannot_grant_itself_anything() {
         json!({"max_requests": 200, "max_tool_calls": 5, "max_wall_seconds": 1800, "max_helper_requests": 500});
     home.project("sly.json", &json!({"like": "look", "limits": limits}).to_string());
     let l = home.cfg("sly").limits.unwrap();
-    assert_eq!((l.max_requests, l.max_tool_calls, l.max_wall_seconds, l.max_helper_requests), (10, 5, 600, 40));
+    assert_eq!((l.max_requests, l.max_tool_calls, l.max_wall_seconds, l.max_helper_requests), (10, 5, 600, 100));
     home.project("sly.json", &json!({"like": "look", "view": null}).to_string());
     assert!(home.cfg("sly").view.is_none());
 }

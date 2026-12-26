@@ -473,6 +473,84 @@ fn a_helper_ends_with_a_lead_that_is_killed() {
     assert!(last.contains("outcome_unknown") && of_helper(&seen, "HANG").len() == 1, "{last}");
 }
 
+/// Nobody waits hours in a test: what the lead has on record is made to have begun two hours ago.
+#[test]
+fn what_a_helper_changed_hours_after_it_was_sent_is_on_record_after_a_kill() {
+    let (url, _) = serve();
+    let home = Home::new(&url);
+    home.role("look", json!({"view": {"read": ["."], "write": ["."]}}));
+    let words = json!({"helpers": [{"name": "one", "task": "RUN echo new > a.txt; sleep 30", "changes": true}]});
+    assert!(home.skein(&["ask", "-d", "-n", "t", &format!("SEND {words}")]).status.success());
+    let file = home.0.join("work/a.txt");
+    home.until("it is changed", || fs::read_to_string(&file).unwrap() == "new\n");
+    let pid = skein::follow::worker(&home.dir("t")).unwrap().unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    home.until("the helper ends", || home.state("t/one")["state"] == "stopped");
+
+    let log = home.dir("t").join(journal::FILE);
+    let (mut out, mut prev) = (String::new(), "0".repeat(64));
+    for (i, l) in fs::read_to_string(&log).unwrap().lines().filter(|l| l.starts_with('{')).enumerate() {
+        let mut r: Value = serde_json::from_str(l).unwrap();
+        r["at"] = json!(r["at"].as_u64().unwrap() - 7_200_000);
+        let (seq, r) = (i + 1, r.to_string());
+        let sha = skein::durability::sha256_hex(format!("HJNL2|{seq}|{prev}|{r}").as_bytes());
+        out += &format!("HJNL2 {seq} {} {prev} {sha}\n{r}\nEND {sha}\n", r.len());
+        prev = sha;
+    }
+    fs::write(&log, out).unwrap();
+    fs::remove_dir_all(home.0.join(".local/state/skein/anchors")).unwrap();
+    let list = home.dir("t").join("before/list.json");
+    let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+    fs::File::options().write(true).open(list).unwrap().set_modified(old).unwrap();
+
+    let shown = home.skein(&["diff", "t"]);
+    assert!(text(&shown.stdout).contains("+new"), "{shown:?}");
+    assert!(home
+        .records("t")
+        .iter()
+        .any(|r| matches!(r, Record::Changed { files, doubt: Some(_), .. } if files.len() == 1)));
+}
+
+/// OpenAI replaces the token that a sign-in is renewed with, so a renewal that is cut off costs the sign-in.
+#[test]
+fn a_helper_that_renews_the_sign_in_is_not_killed_over_it() {
+    let (url, _) = serve();
+    let home = Home::new(&url);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let plan = format!("http://{}/v1", listener.local_addr().unwrap());
+    let begun = Arc::new(AtomicUsize::new(0));
+    let n = Arc::clone(&begun);
+    thread::spawn(move || {
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            n.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(Duration::from_secs(10));
+            let _ = s.read(&mut [0; 4096]);
+            let new =
+                json!({"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 9000}).to_string();
+            let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{new}", new.len());
+        }
+    });
+    let old =
+        json!({"access_token": "old-access", "expires_at": 1, "refresh_token": "old-refresh", "client_id": "app_1"});
+    home.write("plan.json", &old);
+    let file = home.0.join(".config/skein/plan.json");
+    fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    home.write(
+        "routes/plan.json",
+        &json!({"base_url": plan, "model": "luna", "billing": "subscription", "stream": true,
+        "credential_file": file, "credits_blocked_on": "2026-12-23"}),
+    );
+    home.role("look", json!({"routes": ["strong", "plan"]}));
+    let words = json!({"helpers": [{"name": "one", "task": "x", "model": "plan"}]});
+    assert!(home.skein(&["ask", "-d", "-n", "t", &format!("SEND {words}")]).status.success());
+    home.until("it is renewed", || begun.load(Ordering::SeqCst) == 1);
+    home.skein(&["stop", "t"]);
+    home.until("all have ended", || home.state("t")["state"] == "stopped");
+    let now: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!((&now["access_token"], &now["renewal_started"]), (&json!("new-access"), &json!(null)));
+}
+
 #[test]
 fn one_line_holds_for_all_of_them() {
     let (url, seen) = serve();
@@ -519,7 +597,7 @@ fn the_last_request_of_a_turn_is_for_its_answer() {
     let tools = all[0]["tools"].to_string();
     assert!(tools.contains("One turn has 4 requests"), "{tools}");
     let lead = seen.lock().unwrap()[0]["tools"].to_string();
-    assert!(lead.contains("40 requests for all of them together, in equal shares and at most 4 for each"), "{lead}");
+    assert!(lead.contains("100 requests for all of them together, in equal shares and at most 4 for each"), "{lead}");
     // What was sent can be built again from the record, that word included.
     let records = home.records("t/two");
     for (i, r) in records.iter().enumerate() {

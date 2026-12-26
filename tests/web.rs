@@ -737,8 +737,15 @@ fn what_stands_only_in_files_does_not_go_out_with_a_task() {
     let e = of(&home.send_all("", one(json!({"give": ["reader"]}))));
     assert!(e.contains("read files, so its answer does not go"), "{e}");
     assert!(of(&home.send_all("", one(json!({"changes": true})))).contains("change no files"));
-    let e = of(&home.send_all("", json!([{"name": "w", "task": "say x"}])));
+    // Whoever goes on with one that reads the web need not say so again, and nothing private goes along then either.
+    let back = home.send_all("", json!([{"name": "w", "task": "say x"}]));
+    assert_eq!(back["helpers"][0]["answer"], "x", "{back}");
+    let e = of(&home.send_all("", json!([{"name": "w", "task": "say x", "web": false}])));
     assert!(e.contains("reads the web, and sees no files"), "{e}");
+    let e = of(&home.send_all("", json!([{"name": "w", "task": "look for 734512"}])));
+    assert!(e.contains("stands only in files"), "{e}");
+    let e = of(&home.send_all("", json!([{"name": "w", "task": "say x", "give": ["reader"]}])));
+    assert!(e.contains("read files, so its answer does not go"), "{e}");
     let e = of(&home.send_all("", json!([{"name": "reader", "task": "say x", "web": true}])));
     assert!(e.contains("reads files, and not the web"), "{e}");
     let mut c = home.command(&["reply", "t", &go("", one(json!({"give": ["user"]})))]);
@@ -753,6 +760,24 @@ fn what_stands_only_in_files_does_not_go_out_with_a_task() {
     child.stdin.take().unwrap().write_all(b"piped").unwrap();
     let o = child.wait_with_output().unwrap();
     assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("nothing from a pipe"), "{o:?}");
+}
+
+/// A lead forgot to say it twice in a real run. Eight helpers then looked for a network that they did not have.
+#[test]
+fn nobody_is_sent_to_an_address_without_the_web() {
+    let (url, seen) = models();
+    let (at, web) = sites(|_, _| page("<p>here it is"));
+    let home = Home::new(&url, &at, json!({}));
+    let own = "https://a.example/";
+    let back = home.send_all(own, json!([{"name": "w", "task": "say what https://a.example/ is about"}]));
+    assert!(text(&back["error"]).contains("\"web\": true"), "{back}");
+    assert!(!home.dir("t/w").exists() && asked(&web).is_empty());
+    // It can also be what is looked for in the files.
+    let back = home.send_all("", json!([{"name": "w", "task": "say https://a.example/", "web": false}]));
+    assert_eq!(back["helpers"][0]["state"], "finished", "{back}");
+    let tool = seen.lock().unwrap()[0]["tools"][1]["function"].clone();
+    let needed = &tool["parameters"]["properties"]["helpers"]["items"]["required"];
+    assert!(needed.as_array().unwrap().contains(&json!("web")), "{tool}");
 }
 
 #[test]

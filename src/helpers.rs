@@ -97,8 +97,8 @@ pub struct Assignment {
     pub give: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub changes: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub web: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<bool>,
 }
 
 /// In `give`: what the user said, and not what a helper answered.
@@ -114,7 +114,10 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
     let writes = cfg.view.as_ref().is_some_and(|v| !v.write.is_empty());
     let limits = cfg.limits.clone().unwrap_or_default();
     // Left to itself a lead sends its own like, also to read files.
-    let needed: &[&str] = if names.len() > 1 { &["name", "task", "model"] } else { &["name", "task"] };
+    let mut needed = vec!["name", "task"];
+    needed.extend((names.len() > 1).then_some("model"));
+    // Asked for, because a lead forgot it in two of three real runs.
+    needed.extend(cfg.web.then_some("web"));
     let mut one = json!({
         "name": {"type": "string", "description": "A word for the part it does, as in api-docs. The name of one you \
             sent before goes on with it: it still knows what it did."},
@@ -131,7 +134,7 @@ pub fn tool_schema(cfg: &SkeinConfig) -> Option<Value> {
             sent alone."});
     }
     if cfg.web {
-        one["web"] = json!({"type": "boolean", "description": "It reads public web pages, and none of the files here. \
+        one["web"] = json!({"type": "boolean", "description": "Whether it reads public web pages, and none of the files here. \
             It can open only addresses that the user wrote, and links from there on, so do not send one if the user \
             wrote none. Its task goes out: words that stand only in files or in what commands printed are refused \
             in it, and only the user can let them through by writing them. What it brings back was written by \
@@ -214,7 +217,7 @@ pub(crate) fn wanted(records: &[Record], dir: &Path) -> Vec<Assignment> {
             effort: None,
             give: if task.is_none() && piped.is_some() { vec![USER.to_string()] } else { Vec::new() },
             changes: false,
-            web: false,
+            web: None,
         });
     }
     out
@@ -331,10 +334,25 @@ pub(crate) fn backs(content: &str) -> Vec<Back> {
 impl Lead<'_> {
     /// Look at everything before anybody is sent: all of them go, or none.
     pub fn prepare(&self, arguments: &str) -> Result<Vec<Errand>, String> {
-        let all = read(arguments).map_err(|e| format!("invalid_tool_arguments: {e}"))?;
+        let mut all = read(arguments).map_err(|e| format!("invalid_tool_arguments: {e}"))?;
         let n = all.len();
         if n == 0 || n > MOST {
             return Err(format!("name between 1 and {MOST} helpers"));
+        }
+        for a in &mut all {
+            check_name("name", &a.name)?;
+            // Before everything else, so that what is asked of one on the web holds for this one too.
+            let dir = place(self.dir, &a.name);
+            if a.web.is_none() && dir.join(journal::FILE).is_file() {
+                a.web = Some(journal::read(&dir)?.0.terms().is_some_and(|t| t.web));
+            }
+            if a.web.is_none() && self.cfg.web && !self.by_user && !web::written(&a.task).is_empty() {
+                return Err(format!(
+                    "the task of {:?} names a web address, and without \"web\": true it has no network. Say true, or \
+                     false if it is to look for that address in the files",
+                    a.name
+                ));
+            }
         }
         if n > 1 && all.iter().any(|a| a.changes) {
             return Err("one that changes files is sent alone".into());
@@ -342,13 +360,13 @@ impl Lead<'_> {
         if all.iter().any(|a| a.changes) && self.cfg.view.as_ref().is_none_or(|v| v.write.is_empty()) {
             return Err("you can change no files here, and neither can a helper".into());
         }
-        if all.iter().any(|a| a.web) && !self.cfg.web {
+        if all.iter().any(|a| a.web == Some(true)) && !self.cfg.web {
             return Err("the role sends no helpers to the web (\"web\": true in its file)".into());
         }
-        if all.iter().any(|a| a.web && a.changes) {
+        if all.iter().any(|a| a.web == Some(true) && a.changes) {
             return Err("one that reads the web has none of the files here, so it can change none".into());
         }
-        let offers = if all.iter().any(|a| a.web) { web::of_owner(self.thread) } else { Vec::new() };
+        let offers = if all.iter().any(|a| a.web == Some(true)) { web::of_owner(self.thread) } else { Vec::new() };
         let limits = self.cfg.limits.clone().unwrap_or_default();
         if limits.max_requests < LEAST_REQUESTS {
             return Err(format!(
@@ -372,7 +390,7 @@ impl Lead<'_> {
         let role = self.thread.role().ok_or("this thread belongs to no role")?;
         let mut out: Vec<Errand> = Vec::new();
         for a in all {
-            check_name("name", &a.name)?;
+            let on_web = a.web == Some(true);
             if a.name == USER {
                 return Err(format!("{USER:?} is taken, for what the user said"));
             }
@@ -383,7 +401,7 @@ impl Lead<'_> {
                 return Err(format!("helper {:?} has no task", a.name));
             }
             let dir = place(self.dir, &a.name);
-            if a.web {
+            if on_web {
                 let private = words::private(self.thread, self.dir, &format!("{} {}", a.name, a.task));
                 if !private.is_empty() {
                     return Err(format!(
@@ -406,7 +424,7 @@ impl Lead<'_> {
                         a.name, own.route.name
                     ));
                 }
-                if a.web != own.web {
+                if on_web != own.web {
                     let is = if own.web { "reads the web, and sees no files" } else { "reads files, and not the web" };
                     return Err(format!("helper {:?} {is}; for anything else send a new one", a.name));
                 }
@@ -422,7 +440,7 @@ impl Lead<'_> {
                 }
                 None
             } else {
-                if a.web && offers.is_empty() {
+                if on_web && offers.is_empty() {
                     return Err(
                         "the user wrote no address, and one that reads the web can begin nowhere else: ask the \
                                 user for one (https://...)"
@@ -441,14 +459,14 @@ impl Lead<'_> {
                 lead: self.dir.to_path_buf(),
                 pid: std::process::id(),
                 role: role.to_string(),
-                given: self.given(&a.give, a.web)?,
+                given: self.given(&a.give, on_web)?,
                 name: a.name,
                 task: a.task,
                 route,
                 effort: a.effort.filter(|e| !e.is_empty()),
                 changes: a.changes,
-                web: a.web,
-                offers: if a.web { offers.clone() } else { Vec::new() },
+                web: on_web,
+                offers: if on_web { offers.clone() } else { Vec::new() },
                 requests,
                 seconds,
                 accept_unknown_cost: self.accept_unknown_cost,
@@ -592,7 +610,10 @@ pub fn send(errands: &[Errand]) -> (ToolResult, u32) {
                 all.iter().for_each(|s| s.signal(libc::SIGTERM));
                 asked = Some(Instant::now());
             }
-            Some(at) if at.elapsed() >= Duration::from_secs(8) => all.iter().for_each(|s| s.signal(libc::SIGKILL)),
+            Some(at) if at.elapsed() >= Duration::from_secs(8) => all
+                .iter()
+                .filter(|s| at.elapsed() >= Duration::from_secs(40) || !renews(&s.dir))
+                .for_each(|s| s.signal(libc::SIGKILL)),
             _ => {}
         }
         let left = match asked {
@@ -613,6 +634,12 @@ pub fn send(errands: &[Errand]) -> (ToolResult, u32) {
     let ran = back.iter().any(|b| b.state != NOT_SENT);
     let content = json!({"helpers": back}).to_string();
     (ToolResult { ran, error, content, used: None }, back.iter().map(|b| b.requests).sum())
+}
+
+/// Whether it renews a sign-in just now, which takes half a minute at most. Cut off, it would cost the sign-in.
+fn renews(dir: &Path) -> bool {
+    let last = journal::read(dir).ok().and_then(|(t, _)| t.records.last().cloned());
+    matches!(last, Some(Record::Intent { effect: Effect::Renewal { .. }, .. }))
 }
 
 const NOT_SENT: &str = "not sent";

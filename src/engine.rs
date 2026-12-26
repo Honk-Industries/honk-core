@@ -416,19 +416,23 @@ fn run_exec(view: &View, call: &ToolCall, wall: Duration) -> (ToolResult, Option
     (ToolResult { ran: true, error, content: content.to_string(), used: done.used }, moved)
 }
 
-fn renewal_id(op_id: &str) -> String {
-    format!("{op_id}-renewal")
+fn renewal_id(op_id: &str, n: u32) -> String {
+    if n > 1 {
+        format!("{op_id}-renewal{n}")
+    } else {
+        format!("{op_id}-renewal")
+    }
 }
 
 /// Renew an expired sign-in, recorded like every other effect.
 fn renew_sign_in(
     cfg: &SkeinConfig,
     file: &str,
-    op_id: &str,
+    id: String,
     j: &mut Journal,
     needed_for: Duration,
 ) -> Result<String, String> {
-    let (id, url) = (renewal_id(op_id), plan::token_url(&cfg.route.base_url));
+    let url = plan::token_url(&cfg.route.base_url);
     j.append(Record::Intent { id: id.clone(), effect: Effect::Renewal { url: url.clone() } })?;
     let began = Instant::now();
     let done = plan::renew(file, &url, needed_for);
@@ -534,10 +538,13 @@ pub fn execute(
     };
     let model_id = |n: u32| if with_tools || n > 1 { format!("{op_id}-r{n}") } else { op_id.to_string() };
     check_cancel(CancelBoundary::BeforeFirstRequest, cancel_at, "before_first_request")?;
-    let mut api_key = match (cfg.route.credential_file.as_deref(), cfg.route.billing) {
+    // A sign-in has to last for one request, not for the turn, which can be longer than any does.
+    let one_request = Duration::from_secs(cfg.route.timeout_seconds).min(max_wall);
+    let sign_in = cfg.route.credential_file.as_deref().filter(|_| cfg.route.billing == Billing::Subscription);
+    let mut api_key = match (cfg.route.credential_file.as_deref(), sign_in) {
         (None, _) => None,
-        (Some(file), Billing::Subscription) => plan::read_token(file, max_wall)?,
-        (Some(file), _) => Some(read_key(file)?),
+        (_, Some(file)) => plan::read_token(file, one_request)?,
+        (Some(file), None) => Some(read_key(file)?),
     };
 
     let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, with, offers, .. } = extras;
@@ -580,7 +587,7 @@ pub fn execute(
         j.watch(watch);
     }
     // A run that got as far as a renewal has already recorded its message.
-    if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id)) {
+    if j.thread().has_effect(&model_id(1)) || j.thread().has_effect(&renewal_id(op_id, 1)) {
         return Err(format!("duplicate op_id rejected: {op_id}"));
     }
     let beside = thread_dir.filter(|_| attended);
@@ -622,14 +629,8 @@ pub fn execute(
     // At work only while this turn is.
     let mut claude = None;
     let mut run = || -> Result<RunOutcome, Ended> {
-        if let Some(file) = cfg.route.credential_file.as_deref() {
-            // Only an expired ChatGPT sign-in gets here without a key.
-            if api_key.is_none() {
-                api_key = Some(renew_sign_in(cfg, file, op_id, &mut j, max_wall)?);
-            }
-        }
-
         let mut requests: u32 = 0;
+        let mut renewals: u32 = 0;
         // How many of the last ones a busy provider refused.
         let mut busy = 0;
         let mut tool_calls: u32 = 0;
@@ -703,6 +704,14 @@ pub fn execute(
                     if let Some(kept) = to_leave_out(cfg, &j) {
                         j.append(Record::Shortened { kept: Some(kept) })?;
                         claude = None;
+                    }
+                    if let Some(file) = sign_in {
+                        let needed = one_request.min(check_wall_remaining(start, max_wall).map_err(limit)?);
+                        api_key = plan::read_token(file, needed)?;
+                        if api_key.is_none() {
+                            renewals += 1;
+                            api_key = Some(renew_sign_in(cfg, file, renewal_id(op_id, renewals), &mut j, needed)?);
+                        }
                     }
                     let left = check_wall_remaining(start, max_wall).map_err(limit)?;
                     let timeout = Duration::from_secs(cfg.route.timeout_seconds).min(left);

@@ -154,10 +154,10 @@ pub struct RunLimitsConfig {
     /// Max commands in one run (default 40; 1..=500).
     #[serde(default = "default_max_tool_calls")]
     pub max_tool_calls: u32,
-    /// Max total wall-clock seconds for the run (default 600; 1..=1800). Helpers work within it.
+    /// Max total wall-clock seconds for the run (default 600; 1..=28800). Helpers work within it.
     #[serde(default = "default_max_wall_seconds")]
     pub max_wall_seconds: u64,
-    /// Max requests of all helpers together in one run (default 40; 0..=500).
+    /// Max requests of all helpers together in one run (default 100; 0..=500).
     #[serde(default = "default_max_helper_requests")]
     pub max_helper_requests: u32,
 }
@@ -186,7 +186,7 @@ fn default_max_wall_seconds() -> u64 {
 }
 
 fn default_max_helper_requests() -> u32 {
-    40
+    100
 }
 
 /// The only address a ChatGPT plan token may be sent to.
@@ -739,8 +739,8 @@ impl SkeinConfig {
             if lim.max_tool_calls == 0 || lim.max_tool_calls > 500 {
                 return Err(format!("limits.max_tool_calls out of bounds (1..=500): {}", lim.max_tool_calls));
             }
-            if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 1800 {
-                return Err(format!("limits.max_wall_seconds out of bounds (1..=1800): {}", lim.max_wall_seconds));
+            if lim.max_wall_seconds == 0 || lim.max_wall_seconds > 28_800 {
+                return Err(format!("limits.max_wall_seconds out of bounds (1..=28800): {}", lim.max_wall_seconds));
             }
             if lim.max_helper_requests > 500 {
                 return Err(format!("limits.max_helper_requests out of bounds (0..=500): {}", lim.max_helper_requests));

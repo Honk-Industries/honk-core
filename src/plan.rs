@@ -162,7 +162,7 @@ fn try_renew(path: &str, url: &str, needed: Duration, sent: &mut bool) -> Result
     record.insert("expires_at".into(), json!(now().saturating_add(lifetime)));
     record.remove(STARTED);
     save(path, &record)?;
-    valid_token(&record, needed).ok_or_else(|| "OpenAI returned a sign-in too short for this run".to_string())
+    valid_token(&record, needed).ok_or_else(|| "OpenAI returned a sign-in too short for one request".to_string())
 }
 
 fn unknown(path: &str) -> String {

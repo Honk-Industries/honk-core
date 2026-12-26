@@ -48,7 +48,7 @@ const PROFILE: &str = r#"(version 1)
 (allow file-write* (subpath "/dev"))"#;
 
 /// One request for each step, nothing left out, nothing on its own initiative.
-const SWITCHES: [&str; 17] = [
+const SWITCHES: [&str; 19] = [
     "CLAUDE_CODE_MAX_RETRIES=0",
     "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1",
     "CLAUDE_CODE_NO_MODEL_FALLBACK=1",
@@ -63,7 +63,11 @@ const SWITCHES: [&str; 17] = [
     "CLAUDE_CODE_DISABLE_ULTRATHINK=1",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1",
     "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0",
-    "MCP_TOOL_TIMEOUT=3600000",
+    // As long as the longest turn: a lead waits in one call for all its helpers.
+    "MCP_TOOL_TIMEOUT=28800000",
+    // And it hears nothing until they are done.
+    "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=28800000",
+    "CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT=28800000",
     // Otherwise a long result is cut, and the whole of it kept in a file.
     "MAX_MCP_OUTPUT_TOKENS=1000000",
     "CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=100000",
