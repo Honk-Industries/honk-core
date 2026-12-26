@@ -1089,6 +1089,7 @@ fn a_record_that_is_no_event_does_not_block_the_next_question() {
             pictures: Vec::new(),
             note: None,
             with: Vec::new(),
+            offers: Vec::new(),
             after: None,
         },
     );

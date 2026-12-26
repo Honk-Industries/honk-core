@@ -392,7 +392,8 @@ pub fn parse_usage_and_billing(
     (prompt_tokens, cached_tokens, completion_tokens, reasoning_tokens, billing)
 }
 
-/// The only way Skein reaches the network: no redirect, no proxy, no retry.
+/// How Skein reaches whoever answers for a model, and its price lists: no redirect, no proxy, no retry.
+/// Public pages have a way of their own (`web`).
 pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().redirects(0).try_proxy_from_env(false).timeout(timeout).build()
 }

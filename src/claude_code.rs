@@ -14,6 +14,7 @@ use crate::http_client::{parse_tool_calls_value, ModelReply, ReplyStatus};
 use crate::interrupt::{is_cancelled, sleep, wake};
 use crate::journal::Turn;
 use crate::money::BillingOutcome;
+use crate::web;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
@@ -390,6 +391,7 @@ pub fn step(
     let clean = reply.tool_calls.iter().all(|c| match c.function.name.as_str() {
         "exec" => runs(&c.function.arguments),
         helpers::NAME => helpers::read(&c.function.arguments).is_ok(),
+        web::NAME => web::is_call(&c.function.arguments),
         _ => false,
     });
     if reply.status == ReplyStatus::Completed && !reply.tool_calls.is_empty() && clean && waits {

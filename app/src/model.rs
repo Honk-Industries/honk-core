@@ -274,6 +274,7 @@ impl Agent {
             "ran" => "running",
             "read" => "reading",
             "edited" => "editing",
+            "opened" => "opening",
             "fetched" => "fetching",
             "sent" => "sending",
             other => other,

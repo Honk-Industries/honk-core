@@ -116,7 +116,7 @@ fn a_projects_role_cannot_grant_itself_anything() {
         assert!(home.about("sly").contains("a project cannot say"));
     }
     // To take away what his own role says is to grant it too.
-    for what in ["routes", "helpers", "stop"] {
+    for what in ["routes", "helpers", "web", "stop"] {
         home.project("sly.json", &json!({"like": "look", what: null}).to_string());
         assert!(home.about("sly").contains(&format!("a project cannot say {what:?}")), "{}", home.about("sly"));
     }

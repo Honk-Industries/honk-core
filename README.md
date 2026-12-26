@@ -50,6 +50,7 @@ Early, on macOS (arm64), in the shell and as an application. Helpers are new. Wi
 - Drag a screenshot into the window and ask about it.
 - Have files changed, see each change where it happened, and take a whole turn back.
 - Let the model send helpers, side by side: small models that read a lot, or a strong one for a second opinion. Or send them yourself. You see what each does and costs, and can open, stop or question any of them.
+- Have helpers read public pages, from an address you give. Those see none of your files, so there is nothing they could give away. No search yet, and so far only tried with models that follow a script.
 
 Commands get neither the network nor your home folder, so what needs those can't be built or tested. The Claude plan is new: nobody has yet seen it renew a sign-in, reach its end, or meet extra usage.
 
@@ -122,7 +123,11 @@ What has worked best is a strong model that leads and a cheap one that reads:
 skein add -n deepseek -r look deepseek/deepseek-v4.1-flash-1214@deepinfra/fp8:high
 ```
 
-Then put `"helpers": ["deepseek"]` into `~/.config/skein/roles/look.json`. A strong model that may choose tends to send its own kind.
+Then put `"helpers": ["deepseek"]` into `~/.config/skein/roles/look.json`. A strong model that may choose tends to send its own kind. With `"web": true` beside it, helpers may read public pages:
+
+```sh
+skein ask "Have a helper read https://sqlite.org/limits.html. How many columns can a table have?"
+```
 
 `skein` alone opens the application, where `?` helps.
 

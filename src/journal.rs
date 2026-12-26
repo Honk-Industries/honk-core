@@ -76,6 +76,9 @@ pub enum Record {
         /// Whom he had work on it first, as he named them. So a retry knows it too.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         with: Vec<String>,
+        /// The addresses a helper on the web may open from here on, each by the next number.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offers: Vec<String>,
         /// How many records the thread had when he said it, if that was told. The same words with the
         /// same number are one request that arrived twice.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +107,32 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         lost: Vec<String>,
     },
+    /// A public page that was read, as the model has it from here on in `NUMBER.txt`. Before its receipt.
+    /// Its links go on with the numbers after those that were known.
+    Page {
+        id: String,
+        number: u64,
+        /// The addresses it went through on its site. The page is at the last.
+        way: Vec<String>,
+        /// When the site was asked, and whether another helper had done so already.
+        read_at: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
+        /// Of what came, before it was made into text.
+        sha256: String,
+        bytes: u64,
+        /// How many parts were left out because the page hides them.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        hidden: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dated: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// Empty, if it only leads to another site.
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        links: Vec<String>,
+    },
     /// He took back what a turn had changed.
     Undone {
         files: Vec<String>,
@@ -124,6 +153,10 @@ pub enum Record {
     },
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// The outputs that are still sent: those after the first `after` records, about so many tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -142,6 +175,7 @@ impl Record {
             pictures: Vec::new(),
             note: None,
             with: Vec::new(),
+            offers: Vec::new(),
             after: None,
         }
     }
@@ -193,7 +227,7 @@ struct Stored {
     record: Record,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
@@ -343,7 +377,7 @@ impl Thread {
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
             Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
-            Record::Changed { .. } | Record::Undone { .. } | Record::Shortened { .. } => {}
+            Record::Changed { .. } | Record::Page { .. } | Record::Undone { .. } | Record::Shortened { .. } => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -632,9 +666,10 @@ pub fn newest(records: &[Record], room: u64) -> Option<Newest> {
 fn turns(records: &[Record]) -> Vec<Turn<'_>> {
     let mut out = Vec::new();
     let (short, by_him) = last_shortened(records).map_or((0, true), |s| (s.1, s.2));
+    let mut numbers = 0;
     for (i, r) in records.iter().enumerate() {
         match r {
-            Record::Say { text, by, piped, pictures, .. } => {
+            Record::Say { text, by, piped, pictures, offers, .. } => {
                 let mut words = Cow::Borrowed(text.as_str());
                 match piped {
                     // It says itself which part is whose.
@@ -644,6 +679,10 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                         words.to_mut().push_str(&format!("\n\n<stdin>\n{}\n</stdin>", p.replace("</", "<\\/")));
                     }
                     None => {}
+                }
+                if !offers.is_empty() {
+                    words.to_mut().push_str(&format!("\n\n{}", crate::web::told(offers, numbers)));
+                    numbers += offers.len();
                 }
                 if i < short && !pictures.is_empty() {
                     let names: Vec<&str> = pictures.iter().map(|p| p.name.as_str()).collect();
@@ -660,6 +699,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 }
                 out.push(Turn::User(words, if i < short { &[] } else { pictures }));
             }
+            Record::Page { links, .. } => numbers += links.len(),
             // Otherwise it would go on from files that are not so any more.
             Record::Undone { files, asked, .. } => out.push(Turn::User(
                 Cow::Owned(format!(

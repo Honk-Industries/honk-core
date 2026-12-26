@@ -125,6 +125,13 @@ fn facts(config: &Path, name: &str, role: &Role, here: &Path) -> Vec<(&'static s
                 false => format!("on {on}, {} requests a turn for all together", limits.max_helper_requests),
             },
         ));
+        out.push((
+            "the web",
+            match cfg.web {
+                true => "helpers may read public pages: those you wrote the address of, and links from there. Such a one sees none of your files".into(),
+                false => "not reached".into(),
+            },
+        ));
     }
     if spends {
         let stop = cfg.stop.as_ref().map_or(("1.00", "5.00"), |s| (&s.warn_usd, &s.stop_usd));

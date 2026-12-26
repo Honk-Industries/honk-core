@@ -1057,7 +1057,7 @@ fn a_helper_does_not_begin_without_the_one_that_sent_it() {
     assert!(home.skein(&["ask", "-n", "t", "hello"]).status.success());
     // As if that one had died in the moment after it wrote this.
     let errand = json!({"lead": home.dir("t"), "pid": 1, "role": "look", "name": "one", "task": "first",
-        "given": null, "route": "small", "effort": null, "changes": false, "requests": 5, "seconds": 60,
+        "given": null, "route": "small", "effort": null, "changes": false, "web": false, "offers": [], "requests": 5, "seconds": 60,
         "accept_unknown_cost": false});
     let mut child = home.command(&["--helper"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(errand.to_string().as_bytes()).unwrap();

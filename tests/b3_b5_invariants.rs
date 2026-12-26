@@ -279,6 +279,7 @@ fn kind(r: &Record) -> &'static str {
         Record::Changed { .. } => "changed",
         Record::Undone { .. } => "undone",
         Record::Shortened { .. } => "shortened",
+        Record::Page { .. } => "page",
         Record::End { .. } => "end",
         Record::Intent { effect: Effect::Model(_), .. } => "model_intent",
         Record::Intent { effect: Effect::Tool(_), .. } => "tool_intent",

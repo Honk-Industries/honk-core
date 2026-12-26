@@ -37,6 +37,12 @@ pub struct SkeinConfig {
     /// This is a helper itself.
     #[serde(skip)]
     pub helper: bool,
+    /// Its helpers may be sent to read public pages.
+    #[serde(skip)]
+    pub web: bool,
+    /// This is such a helper: the limits of its commands, which see its pages and nothing else.
+    #[serde(skip)]
+    pub pages: Option<ViewConfig>,
     /// Who wrote the role, if not the operator.
     #[serde(skip)]
     pub origin: Option<crate::role::Origin>,
@@ -112,6 +118,9 @@ pub struct ViewConfig {
     /// Whoever sent this helper keeps others from changing files here meanwhile.
     #[serde(skip)]
     pub held: bool,
+    /// It holds public pages, and nothing of the owner's.
+    #[serde(skip)]
+    pub pages: bool,
 }
 
 fn default_command_timeout_s() -> u64 {

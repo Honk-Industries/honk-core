@@ -6,7 +6,7 @@ use crate::follow::Live;
 use crate::http_client::{dispatch, unknown_cost, Api, ModelReply, ReplyStatus};
 use crate::money::PicoUsd;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Both ends of a pipe that wakes whoever waits for a reply. Made once and never closed, so that a
@@ -84,6 +84,34 @@ pub(crate) fn sleep(longest: Duration) -> Result<(), String> {
     }
     wait(longest.as_millis().clamp(1, 60_000) as libc::c_int);
     Ok(())
+}
+
+/// Do something that can take a while, and wait for it no longer than this or until somebody asks to stop.
+/// It then goes on by itself until it is done, and nobody hears of it.
+pub(crate) fn beside<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    longest: Duration,
+) -> Result<T, String> {
+    prepare()?;
+    let until = Instant::now() + longest;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+        wake();
+    });
+    loop {
+        match rx.try_recv() {
+            Ok(done) => return Ok(done),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("it broke off".into()),
+            Err(_) if is_cancelled() => return Err("stopped_by_owner: you stopped it".into()),
+            Err(_) => {}
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err("timed_out: stopped at its time limit".into());
+        }
+        sleep(left)?;
+    }
 }
 
 /// Send a request and wait for the reply. If the operator asks to stop meanwhile, the rest of the

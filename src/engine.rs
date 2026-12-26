@@ -6,11 +6,11 @@
 
 use crate::changes;
 use crate::claude_code;
-use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig};
+use crate::config::{validate_no_duplicate_json_keys, Billing, SkeinConfig, ViewConfig};
 use crate::context::{Context, WARN};
 use crate::credential::read_key;
 use crate::durability::{sha256_hex, trigger_sigkill};
-use crate::exec::{End, View};
+use crate::exec::{plain_path, End, PrivateFolder, View};
 use crate::follow::{attend, Live};
 use crate::helpers;
 use crate::http_client::{dispatch, Api, ModelReply, ReplyStatus, ToolCall, ToolCallFunction, NO_ANSWER};
@@ -22,6 +22,7 @@ use crate::picture::Picture;
 use crate::plan;
 use crate::spend::Spend;
 use crate::terms::Terms;
+use crate::web::{self, Shelf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
@@ -162,12 +163,14 @@ fn heed(j: &mut Journal, beside: Option<&Path>, done: bool) -> Result<bool, Stri
         }
         notes::forget(dir, &n.id);
     };
+    let offers = web::offers(j.thread(), n.by, &n.text, &[]);
     j.append(Record::Say {
         text: n.text,
         by: n.by,
         piped: n.piped,
         pictures: n.pictures,
         note: Some(n.id.clone()),
+        offers,
         with: Vec::new(),
         after: n.after,
     })?;
@@ -465,6 +468,8 @@ pub struct Extras<'a> {
     /// Helpers he sends himself with `Go::Say`, as he named them. They go before the model is asked, so
     /// that it is not up to the model.
     pub with: Vec<String>,
+    /// For a helper that reads the web: the addresses the owner wrote where it was sent from.
+    pub offers: Vec<String>,
     /// Let others follow this run and stop it, and do not wait for a reply once it is stopped. The
     /// lock that says so is kept here, so that it lasts from one question to the next.
     pub live: Option<&'a OnceCell<Arc<File>>>,
@@ -491,9 +496,34 @@ pub fn execute(
         (Some(_), None) => return Err("a stored thread needs a folder for its anchor".to_string()),
         (None, _) => None,
     };
-    let view = cfg.view.as_ref().map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
+    // One that reads the web has a folder with its pages in the place of the owner's. The first to go is
+    // the one declared last.
+    let mut shelf = None;
+    let mut folder = None;
+    if cfg.pages.is_some() {
+        let dir = thread_dir.ok_or("reading the web needs a stored thread")?;
+        let (all, own) = (Arc::new(Shelf::open(helpers::lead(dir).unwrap_or(dir))?), PrivateFolder::new()?);
+        all.minds(&own)?;
+        (shelf, folder) = (Some(all), Some(own));
+    }
+    let pages = cfg.pages.as_ref().zip(folder.as_ref()).map(|(v, f)| {
+        Ok::<_, String>(ViewConfig {
+            read: vec![plain_path(&f.0)?],
+            write: Vec::new(),
+            resolved: true,
+            pages: true,
+            ..v.clone()
+        })
+    });
+    let pages = pages.transpose()?;
+    let own_view = pages.as_ref().or(cfg.view.as_ref());
+    let view = own_view.map(|v| View::open(v, cfg.route.credential_file.as_deref())).transpose()?;
     let limits = cfg.limits.clone().unwrap_or_default();
-    let mut tools: Vec<Value> = view.iter().map(|v| v.tool_schema(limits.max_requests)).collect();
+    let mut tools: Vec<Value> = match (&view, &folder) {
+        (None, _) => Vec::new(),
+        (Some(v), None) => vec![v.tool_schema(limits.max_requests)],
+        (Some(v), Some(_)) => vec![v.pages_schema(limits.max_requests), web::tool_schema()],
+    };
     tools.extend(helpers::tool_schema(cfg).filter(|_| place.is_some()));
     let with_tools = !tools.is_empty();
     let (max_requests, max_wall) = if with_tools {
@@ -510,7 +540,7 @@ pub fn execute(
         (Some(file), _) => Some(read_key(file)?),
     };
 
-    let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, with, .. } = extras;
+    let Extras { watch, terms, by, piped, pictures, after, live, accept_unknown_cost, with, offers, .. } = extras;
     // Whoever follows this run finds it by this, and so does a stop. Declared before the journal,
     // it is also given back after it.
     let attended = live.is_some();
@@ -555,6 +585,9 @@ pub fn execute(
     }
     let beside = thread_dir.filter(|_| attended);
     changes::recover(&mut j)?;
+    if let Some(folder) = &folder {
+        j.thread().records.iter().try_for_each(|r| web::lay(&folder.0, r))?;
+    }
     let new_terms = terms.map(|t| t.0).filter(|t| j.thread().terms() != Some(t));
     match go {
         Go::Say(text) => {
@@ -567,7 +600,8 @@ pub fn execute(
             let words = (text, piped.as_deref(), pictures.as_slice());
             if !with.is_empty() || !after.is_some_and(|a| j.thread().has_said(a, words)) {
                 let by = by.or(Some(Speaker::Owner));
-                j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None, with, after })?
+                let offers = web::offers(j.thread(), by, text, &offers);
+                j.append(Record::Say { text: text.to_string(), by, piped, pictures, note: None, with, offers, after })?
             }
         }
         Go::Resend => {
@@ -742,6 +776,17 @@ pub fn execute(
                                 Ok((done, None)) => done,
                                 Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
                             }
+                        } else if let (Some(folder), Some(shelf), web::NAME) =
+                            (&folder, &shelf, call.function.name.as_str())
+                        {
+                            let began = Instant::now();
+                            let (done, page) = web::open(j.thread(), shelf, &call, &id, wall);
+                            took = began.elapsed();
+                            if let Some(page) = page {
+                                web::lay(&folder.0, &page)?;
+                                j.append(page)?;
+                            }
+                            done
                         } else if let (Some(view), Some(dir), helpers::NAME, false) =
                             (&view, thread_dir, call.function.name.as_str(), cfg.helpers.is_empty() && !his)
                         {
@@ -757,6 +802,10 @@ pub fn execute(
                             match lead.prepare(&call.function.arguments) {
                                 Err(e) => refuse(format!("not_sent: {e}")),
                                 Ok(errands) => {
+                                    if shelf.is_none() && errands.iter().any(|e| e.web) {
+                                        // Until the end of this turn, so that the next ones find what these read.
+                                        shelf = Some(Arc::new(Shelf::open(dir)?));
+                                    }
                                     let mut run = || {
                                         let began = Instant::now();
                                         let (done, requests) = helpers::send(&errands);

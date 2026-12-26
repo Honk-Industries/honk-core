@@ -67,11 +67,22 @@ Each is held by the code or test named with it. A rule that nothing holds is a g
 
 All of these are held by `tests/helpers.rs`.
 
-- A helper reaches no more than its lead: the same folders, on a route that the role names. It only reads, unless it is sent alone to change files, which are undone with the lead's turn; what he asks of it himself is undone there. It sends no helpers.
+- A helper reaches no more than its lead: the same folders, on a route that the role names. Only one on the web reaches something else, and nothing of these. It only reads, unless it is sent alone to change files, which are undone with the lead's turn; what he asks of it himself is undone there. It sends no helpers.
 - It knows its task and what the lead gives it to the letter: the owner's words, or another helper's answer. Only its last message comes back; if that is cut, both are told.
 - A thread and its helpers have one stop line, one time and one count of requests for all helpers. On a route paid by use the lead can send one, or go on with one, only if it goes by that route itself or the role's `helpers` names it. So a helper is deleted and copied only with its lead, and a record that is damaged stops all of them.
 - Those he names with a question are sent by Skein, before the lead is asked. To force a model to send them is not possible: Claude Code has no way to, and DeepSeek refuses it while it thinks.
 - He can stop one, or all with the lead. They end with a lead that is killed.
+
+### The web
+
+Reading isn't sending. Who reads the web holds nothing of the owner's, and who holds something of his does not reach it. These are held by `tests/web.rs` and `tests/page.rs`.
+
+- Only a helper reads public pages, and only if his own role says `web`. It gets no folder, none of the role's words, nothing piped, no picture, and no answer of a helper that read files. Its commands see the pages it opened and no network, and are a few programs that search text: any other could read the arguments of his programs.
+- It picks an address by number and can write none. The numbers come from his own words and from links on pages it has opened. No page can write one.
+- An address is `https`, in one spelling, and leads to public numbers only: the one that was checked is the one called. Another site is never followed to, but is a new number. Nothing goes along that says who asks.
+- Words of a task that stand only in what the lead has read in private are refused, and named. This catches what is copied without thinking, not what is reworded: common words pass unless several stand in the same order, and what a picture showed isn't known. Which links are picked also tells a site a little.
+- A page is kept as it was read, with its address and time. What it hides stays out as far as its own markup says so. What was cut off, can't be read or seems to be made by scripts is said. Lines a helper cites are checked for being there, not for being true.
+- Helpers of one turn share what they fetch, and that something failed, so none asks for what another has. Two at a time ask one site; one that is busy or silent is left alone. Trouble at one site holds nobody up for longer than 45 seconds a page. What they share ends with the turn, or is cleared away by the next one if Skein was killed.
 
 ### Behaviour
 
@@ -91,7 +102,7 @@ All of these are held by `tests/helpers.rs`.
 Here Claude Code sends the requests. It is a replaceable transport: the journal, commands, limits and permissions stay Skein's, and any thread can go on with another route. The rules above hold for the native routes. On this one Skein enforces (`src/claude_code.rs`, `tests/claude_code.rs`):
 
 - It is told nothing unless it reports a Claude plan and no key. Its environment holds none.
-- It has no tool but Skein's own, `exec` and `delegate`. Skein carries out each call, on record first.
+- It has no tool but Skein's own: `exec`, `delegate` and `open`. Skein carries out each call, on record first.
 - The system lets it start nothing but Apple's Keychain tool, and in home folders open only its own files and keychains.
 - It has to say who pays before the first command of a turn runs. Once it reports that extra usage is on, that is an error, and a file in Skein's state folder shuts every route through Claude Code until the owner, having looked at his account, deletes it.
 - Stopping ends it. It gets the conversation from the journal and keeps none.
@@ -108,9 +119,9 @@ It only observes, or can't see:
 
 ### Shape
 
-- Skein is an original program in Rust, with five direct dependencies in the core and no async runtime.
+- Skein is an original program in Rust, with six direct dependencies in the core and no async runtime. `html5gum` takes a page apart. What is made of the pieces is Skein's own, because on thirteen real pages it kept more code, headings and tables in fewer tokens than ready-made converters, and parsers that build a tree took over twenty seconds for a hostile page. It is one function from a page to its text, so another can take its place.
 - The application is a separate program with two more, for Unicode. It runs `skein` and reads versioned events, one JSON object per line, so it can do nothing a script can't, and an interface stays out of the program that holds the key. A client refuses a version or an event it doesn't know.
-- MCP servers and domain tools stay outside, as programs that a command can call.
+- MCP servers and domain tools stay outside, as programs that a command can call. A search service, when there is one, will be a route of a kind of its own, chosen as whole as one to a model, and what it finds will be numbered addresses that Skein reads itself.
 - There is one mechanism for each job. What is replaced is deleted in the same change; old data stays readable.
 - Line counts are reported, and above a threshold they ask for a look. They never fail the gate.
 
@@ -132,7 +143,7 @@ It only observes, or can't see:
 ### Storage
 
 - A thread is a hash-chained log with its larger contents beside it, named by digest and complete before a record refers to them. There is no database.
-- Contents are never shared between threads, so deleting a thread's folder deletes what it held. `rm` keeps the day, model and cost of its requests: a total that shrinks would be a lie.
+- Contents are never shared between threads, except public pages for the length of a turn, so deleting a thread's folder deletes what it held. `rm` keeps the day, model and cost of its requests: a total that shrinks would be a lie.
 - A small anchor outside the thread holds its last known position. That is how an old copy is noticed.
 - A thread's name is its folder's.
 - Drafts are the application's, one file for each thread. They are not on record.
@@ -140,7 +151,7 @@ It only observes, or can't see:
 ### Reach
 
 - The view is the permission. The text of a command isn't judged, because that can't be done reliably. Commands run under macOS's `sandbox-exec`; without such protection they are refused.
-- `exec` is the only tool that touches anything, for changes too. An editing tool would be a second way to write, and its undo would miss what a command did. The only other one is `delegate`.
+- `exec` is the only tool that touches anything, for changes too. An editing tool would be a second way to write, and its undo would miss what a command did. The only others are `delegate`, and `open` for a helper on the web, which has no folder of his.
 - Permission to change files is a role. Nothing asks for each change; it is shown where it happened, and can be undone. Such a role should be able to build and test, or its claims stay claims, so it reads the folders where tools keep their parts. Skein says what it saw, such as that nothing ran after the last change, and doesn't judge whether something was tested.
 - Two threads in one folder, or in one below it, take turns at commands that may change files. Undo keeps the changed files in the thread, but never one whose name says that it is secret. It never touches git: committing is the owner's.
 - Files that usually hold secrets are closed by name. The list is partial. What the model has read goes to the provider, and can turn up in an answer or a later command.

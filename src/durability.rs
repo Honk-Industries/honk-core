@@ -195,6 +195,12 @@ impl ExclusiveLock {
         }
     }
 
+    /// Whether what is held is still what has this name.
+    pub fn is(&self, path: &Path) -> bool {
+        let same = |a: fs::Metadata, b: fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+        self._file.metadata().is_ok_and(|a| fs::symlink_metadata(path).is_ok_and(|b| same(a, b)))
+    }
+
     fn lock(lock_path: &Path, how: libc::c_int) -> io::Result<Self> {
         if let Some(parent) = lock_path.parent() {
             fs::create_dir_all(parent)?;

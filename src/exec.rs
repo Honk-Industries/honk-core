@@ -50,6 +50,8 @@ pub struct View {
     max_output: usize,
     /// Whoever sent this helper has the folders to himself already.
     held: bool,
+    /// It holds public pages and nothing of the owner's.
+    pages: bool,
 }
 
 /// How a command ended.
@@ -163,6 +165,7 @@ impl View {
             timeout: Duration::from_secs(cfg.timeout_seconds),
             max_output: cfg.max_output_bytes,
             held: cfg.held,
+            pages: cfg.pages,
         })
     }
 
@@ -178,7 +181,25 @@ impl View {
     /// `requests`: how many the role allows for one turn. Whoever does not know that spends them all on
     /// reading.
     pub fn tool_schema(&self, requests: u32) -> Value {
-        let change = match self.writes.as_slice() {
+        self.schema(
+            requests,
+            &format!("in {}. Readable folders: {}. {}", self.folders[0], self.folders.join(", "), self.may()),
+        )
+    }
+
+    /// For the one that reads the web. The name of its folder is another one each time, and none of its
+    /// business.
+    pub fn pages_schema(&self, requests: u32) -> Value {
+        let there = format!(
+            "in the folder of the pages you opened, each a file N.txt. Beside them there is nothing to read, nothing \
+             can be changed, commands have no network, and there are no programs but {}",
+            READERS.join(", ")
+        );
+        self.schema(requests, &there)
+    }
+
+    fn may(&self) -> String {
+        match self.writes.as_slice() {
             // Otherwise "I can't" is all he hears, and nothing tells him that another role can.
             [] => "Nothing there can be changed and there is no network. If the user asks for a change, say what it \
                    would be, and that they can go on in a role that may make it: /role lists them"
@@ -189,18 +210,21 @@ impl View {
                  the settings of editors and agents. There is no network",
                 some.join(", ")
             ),
-        };
+        }
+    }
+
+    fn schema(&self, requests: u32, place: &str) -> Value {
         json!({
             "type": "function",
             "function": {
                 "name": "exec",
                 "description": format!(
-                    "Run a shell command (sh, with [[ ]] and <( )) in {}. Readable folders: {}. {change}. $TMPDIR is writable and deleted afterwards. \
+                    "Run a shell command (sh, with [[ ]] and <( )) {place}. $TMPDIR is writable and deleted afterwards. \
                      Output beyond {} bytes loses its middle, and omitted_bytes says how much. You have not \
                      seen that part: read it in smaller pieces before you say what it holds or lacks. One turn has \
                      {requests} requests, the last of them for your answer: put commands that do not depend on \
                      each other into one reply. When it is time to answer, a message from Skein says so.",
-                    self.folders[0], self.folders.join(", "), self.max_output
+                    self.max_output
                 ),
                 "parameters": {
                     "type": "object",
@@ -242,7 +266,9 @@ impl View {
 (deny file-clone (vnode-type DIRECTORY))
 {SECRETS}
 (deny file-read* file-test-existence file-write*{own}{keys})
-"#
+{}
+"#,
+            if self.pages { for_pages() } else { String::new() }
         )
     }
 }
@@ -332,6 +358,33 @@ const BASE: &str = r#"(version 1)
   (literal "/tmp") (literal "/var") (literal "/dev") (literal "/opt")
   (literal "/opt/homebrew") (literal "/Applications") (literal "/Library") (literal "/private/var/db"))
 "#;
+
+/// What a command of a web helper can start. No program that others are written in is among them: one could
+/// read the arguments of the owner's other programs, which no rule of the sandbox prevents.
+const READERS: [&str; 20] = [
+    "awk", "cat", "comm", "cut", "diff", "echo", "egrep", "fgrep", "grep", "head", "jq", "ls", "nl", "paste", "sed",
+    "sort", "tail", "tr", "uniq", "wc",
+];
+
+/// The sandbox of such a helper: a stranger may be speaking through it. So it can't tell who the owner is, what
+/// this computer is called or what is installed on it.
+fn for_pages() -> String {
+    let mine = ["/bin/sh", "/bin/bash", "/bin/zsh"].map(String::from).into_iter();
+    let all = mine.chain(READERS.iter().flat_map(|r| [format!("/bin/{r}"), format!("/usr/bin/{r}")]));
+    let all: String = all.map(|p| format!(" (literal \"{p}\")")).collect();
+    format!(
+        r#"(deny process-exec)
+(allow process-exec{all})
+(deny sysctl-read)
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name "kern.argmax"))
+(deny process-info*)
+(allow process-info* (target self))
+(deny mach-lookup)
+(allow mach-lookup (global-name (param "MARK")))
+(deny file-read-data (subpath "/private/etc") (subpath "/opt") (subpath "/usr/local") (subpath "/Applications")
+  (subpath "/Library"))"#
+    )
+}
 
 /// Skein's own folders in a home: settings and keys of every route, and all threads.
 const OWN: [&str; 2] = [".config/skein", ".local/state/skein"];
@@ -529,7 +582,7 @@ impl View {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
         argv.extend([(limit.as_secs().max(1) * cores).to_string(), command.to_string()]);
         let mut env = vec![
-            format!("PATH={}{PATH}", self.programs()),
+            if self.pages { "PATH=/usr/bin:/bin".into() } else { format!("PATH={}{PATH}", self.programs()) },
             format!("HOME={tmp_path}"),
             format!("TMPDIR={tmp_path}"),
             format!("TMPPREFIX={tmp_path}/zsh"),

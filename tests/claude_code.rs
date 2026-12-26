@@ -186,6 +186,7 @@ fn kind(r: &Record) -> char {
         Record::Changed { .. } => 'c',
         Record::Undone { .. } => 'u',
         Record::Shortened { .. } => 'k',
+        Record::Page { .. } => 'p',
         Record::End { .. } => 'e',
     }
 }

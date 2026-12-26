@@ -40,6 +40,7 @@ MAX_CORE_LOC = 10_000
 MAX_FILE_LOC = 1_000
 
 ALLOWED_DIRECT_DEPS = frozenset({
+    "html5gum",
     "libc",
     "serde",
     "serde_json",

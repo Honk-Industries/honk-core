@@ -41,6 +41,9 @@ struct RoleFile {
     /// all that are not paid by use. An empty list: no helpers.
     #[serde(default)]
     helpers: Option<Vec<String>>,
+    /// Whether helpers may be sent to read public pages. Such a one sees none of his files.
+    #[serde(default)]
+    web: Option<bool>,
     #[serde(default)]
     system_prompt: Option<String>,
     /// How hard to think, on a route whose model takes this.
@@ -99,6 +102,7 @@ pub struct Role {
     pub routes: Vec<String>,
     pub effort: Option<String>,
     helpers: Option<Vec<String>>,
+    pub web: bool,
     pub system_prompt: Option<String>,
     view: Option<ViewConfig>,
     limits: Option<RunLimitsConfig>,
@@ -335,7 +339,7 @@ pub fn open(config: &Path, name: &str, here: &Path) -> Result<Role, String> {
         let said: Value =
             settings.as_deref().map_or(Ok(Value::Null), serde_json::from_str).map_err(|e| bad(plain(&e)))?;
         let granted = |what: &str| said.get(what).is_some_and(|v| what != "view" || !v.is_null());
-        if let Some(what) = ["routes", "helpers", "view", "stop"].into_iter().find(|w| granted(w)) {
+        if let Some(what) = ["routes", "helpers", "web", "view", "stop"].into_iter().find(|w| granted(w)) {
             return Err(bad(format!(
                 "a project cannot say {what:?}: who sees the files, what may be changed and what may be spent stands \
                  only in your own roles. Name the one it is \"like\""
@@ -395,6 +399,7 @@ fn whole(
         routes: file.routes.unwrap_or_default(),
         effort: file.effort,
         helpers: file.helpers,
+        web: file.web.unwrap_or(false),
         system_prompt,
         view: file.view.flatten(),
         limits: file.limits,
@@ -498,6 +503,9 @@ impl Role {
         parts.into_iter().flatten().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 }
+
+/// The same of a helper that was sent to the web.
+pub const ON_THE_WEB: &str = "reads public pages and none of your files";
 
 /// What commands may do with files, in words.
 pub fn reach(reads: &[String], writes: &[String]) -> String {
@@ -605,8 +613,10 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
         authority: AuthorityConfig::default(),
         view,
         limits: file.limits,
+        web: file.web && !helpers.is_empty(),
         helpers,
         helper: false,
+        pages: None,
         origin,
     };
     // One role may have paid and unpaid routes. The line matters only where money is spent.

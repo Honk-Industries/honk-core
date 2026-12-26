@@ -117,6 +117,8 @@ utility sends a question to a language model and prints the answer.
 The model can run commands that read the current folder.
 They cannot use the network, and they can change files only in a role that says
 so.
+Public pages are read by helpers that see no files, and only in a role that says
+that.
 .Pp
 Each question begins a
 .Ar thread ,
@@ -455,6 +457,25 @@ and
 of the thread that sent it count these changes as its own.
 What a helper changes because you asked it to is undone there.
 .Pp
+In a role with
+.Cm web ,
+a helper can read public pages instead of files, starting from an address that
+you wrote.
+From there it goes on by the links of the pages it opens.
+It sees none of your files, and is not told what the role says or what you
+piped along.
+A task for it is refused if it copies names, numbers or phrases that the model
+found only in files or in the output of commands, and you are told which: write
+them yourself if they may go out.
+Common words pass, and so does what the model says in words of its own.
+Its commands are a few that search text, such as
+.Xr grep 1
+and
+.Xr sed 1 .
+The answer says which address and which day each page it cites is from.
+There is no search, pages that need scripts come back empty, and only text is
+read, up to 4 MB.
+.Pp
 When the work on a thread is stopped, or ends otherwise, so does that of its
 helpers.
 A helper answers whoever sent it and then ends: what you say to it during its
@@ -653,6 +674,11 @@ Name only small ones here, and it leads and judges while they do the reading.
 With
 .Li []
 it sends none.
+.It Cm web
+With
+.Li true ,
+helpers may read public pages.
+Only your own roles can say it.
 .It Cm system_prompt
 What the model is told before your words.
 .It Cm view
@@ -852,6 +878,8 @@ After a reply that was stopped, the count of its tokens is too low.
 .Pp
 A file can hold text meant to mislead the model.
 That commands only read and have no network limits what this can lead to.
+A page can mislead a helper too, which then has nothing of yours to give away;
+but its answer can be wrong, and which links it follows tells a site a little.
 It does not prevent disclosure: whatever the model has read goes to the
 provider, and can turn up in an answer or a later command.
 .Pp

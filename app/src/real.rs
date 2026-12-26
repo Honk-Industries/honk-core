@@ -252,6 +252,7 @@ impl Story {
                 let (verb, arg) = match name {
                     "exec" => ("ran", v["argument"].as_str().unwrap_or("?")),
                     "read" => ("read", v["argument"].as_str().unwrap_or("?")),
+                    "open" => ("opened", v["argument"].as_str().unwrap_or("?")),
                     _ => ("used", name),
                 };
                 self.put(Ev::Tool { id, verb: verb.into(), arg: arg.into() });
@@ -409,7 +410,13 @@ impl Story {
         };
         let reads = folders("reads").ok_or("`skein` did not say what commands may read")?;
         let writes = folders("writes").ok_or("`skein` did not say what commands may change")?;
-        let sees = if reads.is_empty() { "sees no files".into() } else { format!("can read {}", reads.join(", ")) };
+        let sees = if v["web"] == true {
+            "reads public pages, none of your files".into()
+        } else if reads.is_empty() {
+            "sees no files".into()
+        } else {
+            format!("can read {}", reads.join(", "))
+        };
         let (model, folder) = (text(v, "model")?, short(text(v, "folder")?));
         let route = text(v, "brief")?.to_string();
         // Usually it reads the folder it is about, and then that goes without saying.

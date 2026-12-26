@@ -200,6 +200,7 @@ fn reader(folders: &[String]) -> Result<View, String> {
         resolved: true,
         keys: Vec::new(),
         held: false,
+        pages: false,
     };
     View::open(&cfg, None)
 }

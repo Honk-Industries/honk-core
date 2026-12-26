@@ -17,6 +17,7 @@ use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thr
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::picture::Picture;
 use crate::terms::Route;
+use crate::web;
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -69,6 +70,9 @@ pub enum Event<'a> {
         folder: &'a str,
         reads: &'a [String],
         writes: &'a [String],
+        /// It reads public pages, and none of the files.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        web: bool,
         route: &'a str,
         model: &'a str,
         base_url: &'a str,
@@ -301,6 +305,8 @@ pub struct Teller {
     wanted: (Option<String>, Option<String>),
     /// See `Event::Reply`.
     effort_used: Option<String>,
+    /// The addresses it may open, by their numbers.
+    addresses: Vec<String>,
 }
 
 /// What a reply says of the effort and the tier, held against what was asked for. A provider can
@@ -374,6 +380,7 @@ impl Teller {
     pub fn tell<'a>(&mut self, r: &'a Record) -> Vec<Event<'a>> {
         let mut out = Vec::new();
         self.context.take(r);
+        self.addresses.extend(web::new_in(r).iter().cloned());
         match r {
             Record::Open { role, version, forked_from, .. } => out.push(Event::Began {
                 role: role.as_deref(),
@@ -386,6 +393,7 @@ impl Teller {
                     folder: &t.folder,
                     reads: &t.reads,
                     writes: &t.writes,
+                    web: t.web,
                     route: &t.route.name,
                     model: &t.route.model,
                     base_url: &t.route.base_url,
@@ -426,6 +434,10 @@ impl Teller {
                 };
                 let args: Value = serde_json::from_str(&call.function.arguments).unwrap_or_default();
                 let mut argument = Some(args[key].as_str().unwrap_or(&call.function.arguments).to_string());
+                if call.function.name == web::NAME {
+                    let known: Vec<&str> = self.addresses.iter().map(String::as_str).collect();
+                    argument = web::meant(&call.function.arguments, &known).map(str::to_string).or(argument);
+                }
                 let mut sent = Vec::new();
                 if call.function.name == helpers::NAME {
                     sent = helpers::read(&call.function.arguments).unwrap_or_default();
@@ -435,6 +447,8 @@ impl Teller {
                 out.push(Event::Tool { id, name: &call.function.name, argument, helpers: sent });
             }
             Record::Intent { effect: Effect::Renewal { .. }, .. } => {}
+            // Said with the call that opened it.
+            Record::Page { .. } => {}
             Record::Changed { id, files, doubt, ignored, lost } => {
                 let files = files.iter().map(ChangedFile::of).collect();
                 out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored, lost });

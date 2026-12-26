@@ -7,7 +7,7 @@ use skein::config::Billing;
 use skein::context::Context;
 use skein::engine::counted;
 use skein::events::{ChangedFile, Event, Reason};
-use skein::role::reach;
+use skein::role::{reach, ON_THE_WEB};
 use skein::spend::Spend;
 use skein::terms::{Route, Terms};
 use std::io::{IsTerminal, Write};
@@ -371,6 +371,6 @@ pub fn change(f: &ChangedFile, folder: &Path) -> String {
 }
 
 pub fn header(role: &str, terms: &Terms, name: &str) -> String {
-    let sees = reach(&terms.reads, &terms.writes);
+    let sees = if terms.web { ON_THE_WEB.into() } else { reach(&terms.reads, &terms.writes) };
     one_line(&format!("{role} · {} · {sees} · thread {name}", route(&terms.route)))
 }

@@ -156,8 +156,11 @@ fn no_role_yet(config: &Path, role: &str, here: &Path) -> Result<(), Fail> {
 /// short is removed from an old one.
 fn plan(order: &Order) -> Result<Plan, Fail> {
     let errand = order.errand.as_ref();
-    let may = |changes| if changes { Helper::Changes } else { Helper::Reads };
-    let helper = errand.map(|e| may(e.changes));
+    let helper = errand.map(|e| match (e.web, e.changes) {
+        (true, _) => Helper::Web,
+        (_, true) => Helper::Changes,
+        (_, false) => Helper::Reads,
+    });
     let wish = Wish { route: order.route.as_deref(), effort: order.effort.as_deref(), here: order.moves, helper };
     let config = home()?.join(".config/skein");
     let say = order.say.as_deref().map(|text| (text, order.piped.as_deref(), order.pictures.as_slice()));
@@ -216,8 +219,9 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
         None => false,
     };
     // One that was sent to do a part stays what it was, whoever speaks to it.
-    let changes = t.terms().is_some_and(|t| !t.writes.is_empty());
-    let helper = helpers::lead(&place.dir).map(|_| may(changes));
+    // A copy of one that read the web also goes on without his files.
+    let stays = |t: &&Terms| t.web || helpers::lead(&place.dir).is_some();
+    let helper = t.terms().filter(stays).map(Helper::of);
     let wish = Wish { helper, ..wish };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(|e| {
         // A project's role can go with a branch. A copy goes on in the one of his that it was like.
@@ -444,6 +448,7 @@ fn turn(
     mut hear: impl FnMut(&Record) + 'static,
     ready: impl FnOnce() + 'static,
 ) -> Result<bool, Fail> {
+    words_only(p.settled.cfg.pages.is_some(), order)?;
     if let Some(e) = &order.errand {
         // What the one that sent it has left is all it gets.
         let limits = p.settled.cfg.limits.get_or_insert_default();
@@ -483,6 +488,7 @@ fn turn(
         after: order.after.or(order.thread.is_none().then_some(0)),
         live: Some(live),
         with: order.with.clone(),
+        offers: order.errand.as_ref().map_or(Vec::new(), |e| e.offers.clone()),
     };
     let op = random_hex()?;
     let found = if p.taken { Ok(()) } else { setup::find_files(&p.settled.cfg) };
@@ -805,6 +811,16 @@ pub fn reply(g: &Given) -> Result<i32, Fail> {
     }
 }
 
+/// Whoever reads the web gets the owner's words, and nothing that comes from his files or programs.
+fn words_only(web: bool, order: &Order) -> Result<(), Fail> {
+    if web && order.errand.is_none() && (order.piped.is_some() || !order.pictures.is_empty()) {
+        return Err(
+            "this helper reads the web, so it gets no pictures and nothing from a pipe, only what you write".into()
+        );
+    }
+    Ok(())
+}
+
 /// While something works on the thread, his words wait beside it. `None`: nothing does, so they
 /// are an ordinary reply.
 fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
@@ -815,6 +831,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         return Ok(None);
     }
     let (t, _) = journal::read(&place.dir)?;
+    words_only(t.terms().is_some_and(|t| t.web), order)?;
     let same =
         |s: &str, p: &Option<String>, seen: &[Picture]| s == text && *p == order.piped && *seen == *order.pictures;
     // The application may send the same twice, and it counts once.
@@ -1018,7 +1035,7 @@ fn fork_helper(from: &Path, to: &Path, role: Option<&str>) -> Result<(), String>
             let config = home()?.join(".config/skein");
             let routes = role::routes(&config, role, Path::new(&old.folder))?;
             let route = if routes.contains(&old.route.name) { Some(&old.route.name) } else { routes.first() };
-            let helper = Some(if old.writes.is_empty() { Helper::Reads } else { Helper::Changes });
+            let helper = Some(Helper::of(old));
             let wish = Wish { route: route.map(String::as_str), here: true, helper, ..Wish::default() };
             Some((role, Terms::next(Some(old), &config, role, wish, Path::new(&old.folder))?.terms))
         }
@@ -1067,7 +1084,8 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
             let route = routes.first().filter(|_| !routes.contains(&old.route.name));
             // Named, as whoever chooses a role also takes how hard it thinks.
             let on = route.unwrap_or(&old.route.name);
-            let wish = Wish { route: Some(on), here: true, ..Wish::default() };
+            let helper = old.web.then_some(Helper::Web);
+            let wish = Wish { route: Some(on), here: true, helper, ..Wish::default() };
             let new = Terms::next(Some(old), &config, other, wish, folder)?;
             if let Some(view) = &new.cfg.view {
                 View::open(view, new.cfg.route.credential_file.as_deref())?;
