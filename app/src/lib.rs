@@ -56,7 +56,7 @@ pub const VERBS: &[Verb] = &[
     v("diff", "[NAME]", "the last change in a thread, which /undo takes back"),
     v("undo", "[NAME]", "take back the last change: its files are as before"),
     v("shorten", "[NAME]", "make room: send no more pictures and what commands printed. You still see it"),
-    v("refs", "[NAME]", "whether the lines its answers name still say the same"),
+    v("refs", "[NAME]", "what its answers rest on: the lines they name, and the pages that were read"),
     v("copy", "[code | N]", "copy the last answer, its code, or an output"),
     v("name", "WORDS", "give the thread another name"),
     v("fork", "[NAME]", "go on in a copy, and leave the thread as it is"),

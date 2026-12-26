@@ -820,7 +820,8 @@ fn cost(new: &[Record], t: &Thread) -> String {
             false => format!("{} at unknown cost", spend.unknown),
         });
     }
-    let searches = (spend.searches > 0).then(|| spend.searched_for());
+    // That nobody reports their price stands in `skein cost`, and not in every row.
+    let searches = (spend.searches > 0).then(|| crate::spend::searches(spend.searches));
     if parts.is_empty() {
         let plan = t.terms().is_some_and(|t| t.route.billing == crate::config::Billing::Subscription);
         parts.push(if plan { "on a plan" } else { "$0" }.into());

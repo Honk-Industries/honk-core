@@ -696,6 +696,12 @@ def hints():
         ok(f"{typed}: it says what may have been meant", f"Did you mean {meant}?" in t.screen(), t.screen())
         t.key("Enter")
         ok("and Enter does not do it", f"% {typed}" in t.screen() and f"Did you mean {meant}?" in t.screen(), t.screen())
+        t.key("Tab")
+        ok("and Tab writes it, with what stood behind it", "% " + (meant + typed[typed.find(" "):] if " " in typed else meant) in t.screen(), t.screen())
+        t.key("C-u")
+    for typed, meant in (("/compact", "/shorten"), ("/resume", "/list"), ("/tokens", "/cost"), ("/sources", "/refs")):
+        t.type(typed)
+        ok(f"{typed}, as other programs call it, is found", f"Did you mean {meant}?" in t.screen(), t.screen())
         t.key("C-u")
     for typed in ("/zebra", "/cist", "/x"):
         t.type(typed)

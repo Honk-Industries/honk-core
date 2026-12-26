@@ -48,6 +48,10 @@ pub struct Ask {
 /// the model that was asked for are known.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sent {
+    /// The pages its answer names: what it calls them, and the address, or none if it is what a search showed.
+    pub sources: Vec<(String, String)>,
+    /// What it names and never read.
+    pub wrong: Vec<String>,
     pub name: String,
     pub task: String,
     /// In the words of Skein. Empty while it is under way.
@@ -362,6 +366,10 @@ pub trait World {
     }
     /// No conversation is open any more.
     fn leave(&mut self) {}
+    /// Work that he left while it went on and that has ended since, and how.
+    fn ended(&self) -> &[(String, String)] {
+        &[]
+    }
     /// All of all conversations is about to be searched. Wakes the interface when it is there.
     fn need_all(&mut self) {}
     fn is_reading(&self) -> bool {
@@ -375,6 +383,11 @@ pub trait World {
     fn changes(&self) -> bool {
         false
     }
+    /// A page as a helper read it: what it is, and its text.
+    fn page(&self, _who: &str, _file: &str) -> Result<(String, String), String> {
+        Err("There are no pages here.".into())
+    }
+
     /// What `Act::Undo` would take back, as a patch.
     fn diff(&self, _who: &str) -> Result<String, String> {
         Err("There are no changes here.".into())
@@ -399,11 +412,11 @@ pub trait World {
     fn roles(&self) -> Vec<Choice> {
         Vec::new()
     }
-    /// The one he chose for the next, if it is not the usual one.
     /// The role of a thread, if this world has roles.
     fn role_of(&self, _who: &str) -> Option<String> {
         None
     }
+    /// The one he chose for the next, if it is not the usual one.
     fn role(&self) -> Option<String> {
         None
     }

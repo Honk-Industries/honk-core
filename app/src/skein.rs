@@ -66,6 +66,10 @@ pub struct Skein {
     /// The same for each helper it has at work.
     helpers: Vec<Follower>,
     coming: Option<Receiver<Coming>>,
+    /// Work that he left while it went on, with the last that was heard of how it stands.
+    away: Vec<(Follower, String)>,
+    /// What of that has ended since, and how, until he looks.
+    ended: Vec<(String, String)>,
     /// Those that could not be read for a search, with the reason.
     unread: HashMap<String, String>,
     /// The models a new thread can begin with, and the one he chose for the next.
@@ -187,6 +191,8 @@ impl Skein {
             all: Vec::new(),
             follower: None,
             helpers: Vec::new(),
+            away: Vec::new(),
+            ended: Vec::new(),
             coming: None,
             unread: HashMap::new(),
             fresh: Ok(Vec::new()),
@@ -317,6 +323,8 @@ impl Skein {
     /// The one that is open from here on.
     fn follow(&mut self, who: &str) -> Result<(), String> {
         self.leave();
+        self.away.retain(|(f, _)| f.name != who);
+        self.ended.retain(|e| e.0 != who);
         let (a, f) = self.listen_to(who)?;
         self.unread.remove(who);
         self.follower = a.fact.live.then_some(f);
@@ -465,6 +473,27 @@ impl Skein {
             }
         }
         Ok(())
+    }
+
+    /// Whether something that he left has ended. Whoever follows it says so and is gone.
+    fn listen_away(&mut self) {
+        let ended = &mut self.ended;
+        self.away.retain_mut(|(f, state)| loop {
+            match f.heard.try_recv() {
+                Ok(Ok(v)) => {
+                    if let Some(s) = v["state"].as_str().filter(|_| v["event"] == "state") {
+                        s.clone_into(state);
+                    }
+                }
+                Err(TryRecvError::Empty) => return true,
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    if ["finished", "failed", "stopped"].contains(&state.as_str()) {
+                        ended.push((f.name.clone(), state.clone()));
+                    }
+                    return false;
+                }
+            }
+        });
     }
 
     /// The provider and the new price he was shown, for Skein to compare with what holds now.
@@ -781,6 +810,13 @@ impl World for Skein {
                     // Where it stood in the list, it stays.
                     a.name.clone_from(name);
                     self.unread.remove(who);
+                    let away = self.away.iter_mut().map(|x| &mut x.0.name);
+                    for old in away.chain(self.ended.iter_mut().map(|x| &mut x.0)) {
+                        if let Some(own) = old.strip_prefix(who.as_str()).filter(|x| x.is_empty() || x.starts_with('/'))
+                        {
+                            *old = format!("{name}{own}");
+                        }
+                    }
                     let theirs = format!("{who}/");
                     for h in &mut self.all {
                         if let Some(own) = h.name.strip_prefix(&theirs) {
@@ -806,6 +842,8 @@ impl World for Skein {
                 self.tell(&["rm", who], "")?;
                 self.leave();
                 let theirs = format!("{who}/");
+                self.away.retain(|(f, _)| f.name != *who && !f.name.starts_with(&theirs));
+                self.ended.retain(|e| e.0 != *who && !e.0.starts_with(&theirs));
                 self.all.retain(|a| a.name != *who && !a.name.starts_with(&theirs));
                 self.unread.remove(who);
                 return Ok(Did { at: now(), id: String::new(), act });
@@ -844,7 +882,13 @@ impl World for Skein {
             self.hear_helpers(Duration::from_millis(300));
         } else {
             // It is on record. If it cannot be shown just now, looking again will say why.
+            let open = self.follower.as_ref().map(|f| f.name.clone()).filter(|n| *n != name);
             let _ = self.follow(&name);
+            // Where nothing else is opened by it, the one on the screen is followed as before.
+            let goes = matches!(act, Act::Start { .. } | Act::Tell { .. } | Act::Again { .. } | Act::Fork { .. });
+            if let Some(open) = open.filter(|o| !goes && self.away.iter().any(|x| x.0.name == *o)) {
+                let _ = self.follow(&open);
+            }
         }
         let act = if let Act::Start { text, with, .. } = act {
             // They were chosen for this one.
@@ -871,6 +915,7 @@ impl World for Skein {
 
     fn wake(&mut self) -> Result<bool, String> {
         let mut other = false;
+        self.listen_away();
         while let Some(coming) = &self.coming {
             match coming.try_recv() {
                 // It was asked for a while ago. What is known by now may be newer.
@@ -894,6 +939,7 @@ impl World for Skein {
     }
 
     fn look(&mut self) -> Result<(), String> {
+        self.listen_away();
         let all = ask(&self.program, &["list", "-aj"])?;
         let v = all.first().unwrap_or(&Value::Null);
         let list = v["threads"].as_array().filter(|_| v["skein_list"] == 1).ok_or(OTHER_VERSION)?;
@@ -905,6 +951,8 @@ impl World for Skein {
                 a.all = old.all.take();
             }
         }
+        // The list tells it now.
+        self.ended.clear();
         (self.all, self.asked_at) = (all, now());
         (self.fresh, self.may) = (self.begins(), self.may());
         self.unread.clear();
@@ -926,11 +974,22 @@ impl World for Skein {
     }
 
     fn leave(&mut self) {
-        for f in self.follower.take().into_iter().chain(std::mem::take(&mut self.helpers)) {
+        let open = self.follower.take();
+        let goes_on = open.as_ref().and_then(|f| self.get(&f.name)).is_some_and(|a| a.fact.state == "working");
+        for f in open.iter().chain(&self.helpers) {
             if let Some(a) = self.all.iter_mut().find(|a| a.name == f.name) {
                 (a.fact.live, a.fact.asked) = (false, now());
             }
         }
+        self.helpers.clear();
+        // Whoever follows it sleeps until it ends. More at once than this he will look up himself.
+        if let Some(f) = open.filter(|_| goes_on && self.away.len() < 8) {
+            self.away.push((f, String::new()));
+        }
+    }
+
+    fn ended(&self) -> &[(String, String)] {
+        &self.ended
     }
 
     fn need_all(&mut self) {
@@ -1109,6 +1168,17 @@ impl World for Skein {
 
     fn changes(&self) -> bool {
         self.may.as_ref().is_some_and(|m| m.contains("can change "))
+    }
+
+    fn page(&self, who: &str, file: &str) -> Result<(String, String), String> {
+        let out = Command::new(&self.program).args(["show", who, file]).stdin(Stdio::null()).output();
+        let out = out.map_err(|e| format!("{}: {e}", self.program.display()))?;
+        let [said, text] = [&out.stderr, &out.stdout].map(|t| String::from_utf8_lossy(t).into_owned());
+        if out.status.success() {
+            Ok((said, text))
+        } else {
+            Err(reason(&said))
+        }
     }
 
     fn diff(&self, who: &str) -> Result<String, String> {

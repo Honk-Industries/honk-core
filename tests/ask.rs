@@ -245,7 +245,12 @@ fn every_command_explains_itself_and_does_nothing_else() {
         (&["list", "x", "y"], "list takes a thread"),
         (&["model", "x", "y", "z"], "model takes a thread and a route; try: skein model -h"),
         (&["name", "x"], "name takes a thread and a name"),
-        (&["lst"], "unknown command \"lst\"; try: skein -h"),
+        (&["show"], "show takes a thread; try: skein show -h"),
+        (&["show", "x", "y", "z"], "show takes a thread and a page"),
+        (&["lst"], "unknown command \"lst\"; try: skein list -h"),
+        (&["shwo"], "unknown command \"shwo\"; try: skein show -h"),
+        (&["compact"], "unknown command \"compact\"; try: skein shorten -h"),
+        (&["zebra"], "unknown command \"zebra\"; try: skein -h"),
         (&["-x"], "unknown option -x"),
         (&[], "the application needs a terminal; try: skein -h"),
     ] {

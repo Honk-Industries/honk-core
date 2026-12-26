@@ -607,6 +607,26 @@ pub fn show(g: &Given) -> Result<i32, Fail> {
     }
     let place = find(&g.operands[0])?;
     let (on, data) = (g.has("-f"), g.has("-j"));
+    if let Some(page) = g.operands.get(1) {
+        if on || data || g.has("-l") {
+            return Err("a page is shown as it is, without options".into());
+        }
+        let t = journal::read(&place.dir)?.0;
+        // Also as an answer writes it, with a line.
+        let (file, line) = page.split_once(':').unwrap_or((page, "1"));
+        let line = line.split('-').next().and_then(|n| n.parse::<usize>().ok()).filter(|&n| n > 0);
+        let line = line.ok_or_else(|| Fail::from(format!("no line is called {}", one_line(page))))?;
+        let (what, text) = skein::web::shown(file, &t.records)
+            .ok_or_else(|| Fail::failed(format!("{} has read nothing it calls {}", place.typed(), one_line(file))))?;
+        let all = text.lines().count();
+        if line > all.max(1) {
+            return Err(Fail::failed(format!("{file} has no line {line}, it ends with line {all}")));
+        }
+        what.iter().for_each(|w| note(&format!("  {}", one_line(w))));
+        let rest = text.split_inclusive('\n').skip(line - 1).collect::<String>();
+        say(&format!("{rest}\n"))?;
+        return Ok(0);
+    }
     if data && g.has("-l") {
         return Err("-j and -l do not go together".into());
     }

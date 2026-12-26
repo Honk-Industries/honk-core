@@ -27,6 +27,8 @@ pub enum Place {
     Code(String, String),
     /// Lines of a file as the model was shown them, and the entry that names them.
     Saw(String, String, usize, usize, usize),
+    /// A page as a helper read it: its name there, and the lines that are cited.
+    Page(String, String, usize, usize),
     Turns(String),
     /// The turns in which one line of a file came up.
     Lines(String, String, usize),
@@ -63,6 +65,7 @@ impl Place {
             | Self::Role(Some(w), _)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
+            | Self::Page(w, ..)
             | Self::Turns(w)
             | Self::Lines(w, ..)
             | Self::Turn(w, _) => Some(w),
@@ -84,6 +87,7 @@ impl Place {
             | Self::Role(Some(w), _)
             | Self::Code(w, _)
             | Self::Saw(w, ..)
+            | Self::Page(w, ..)
             | Self::Turns(w)
             | Self::Lines(w, ..)
             | Self::Turn(w, _) => {
@@ -108,6 +112,8 @@ struct Screen {
     stood: Option<(usize, Option<usize>)>,
     /// The words that led to this turn, in small letters.
     words: Option<String>,
+    /// The page of the web that is shown there.
+    leaf: view::Read,
 }
 
 #[derive(Default, Clone)]
@@ -263,6 +269,12 @@ pub struct App {
     role: (Vec<(String, String)>, String),
     /// What `/diff` showed last, and how often something had been undone in that thread by then.
     diff: (String, usize),
+    /// The page that is about to be open: what it is, its text, and the lines that are marked.
+    leaf: view::Read,
+    /// The pages of the web that an open list of sources has looked at.
+    pages: view::Pages,
+    /// For which thread that was, and how much of it there was then.
+    looked_up: (String, usize),
     history: Vec<String>,
     /// What was cut last, and how the line stood after it. What is cut next to it joins it.
     cut: (String, Editor),
@@ -330,6 +342,9 @@ impl App {
             costs: String::new(),
             role: Default::default(),
             diff: Default::default(),
+            leaf: Default::default(),
+            pages: Default::default(),
+            looked_up: Default::default(),
             history: Vec::new(),
             cut: Default::default(),
             printed: HashMap::new(),
@@ -431,6 +446,13 @@ impl App {
                             self.changed();
                         }
                     }
+                    // An answer that has just come can name others.
+                    if let Place::Refs(w) = self.place().clone() {
+                        let n = self.m.get(&w).map_or(0, |a| a.entries.len());
+                        if self.looked_up != (w.clone(), n) {
+                            let _ = self.look_up(&w);
+                        }
+                    }
                 }
                 Wake::Time => {}
                 Wake::End => break,
@@ -485,8 +507,16 @@ impl App {
             self.term.bell();
         }
         let n = self.m.asks().len();
-        let title =
-            if n > 0 { format!("skein: {n} need{} you", if n == 1 { "s" } else { "" }) } else { "skein".into() };
+        // What a tab shows while he is in another.
+        let title = if n > 0 {
+            format!("skein: {n} need{} you", if n == 1 { "s" } else { "" })
+        } else if let Some((name, how)) = self.world.ended().last() {
+            format!("skein: {name} {how}")
+        } else if let Some((name, how)) = here.and_then(|a| Some((&a.name, &self.world.fact(&a.who)?.state))) {
+            format!("skein: {name} {}", if how == "working" { "at work" } else { how })
+        } else {
+            "skein".into()
+        };
         if title != self.title {
             self.term.title(&title);
             self.title = title;
@@ -616,6 +646,30 @@ impl App {
         }
     }
 
+    /// The pages that the answers of a thread name, as far as they are not here yet. If one cannot be had, nothing is
+    /// said about it.
+    fn look_up(&mut self, who: &str) -> Result<(), String> {
+        let Some(a) = self.m.get(who) else { return Ok(()) };
+        let (named, n) = (view::rests_on(a), a.entries.len());
+        self.looked_up = (who.to_string(), n);
+        // Of more than these it says that it did not look.
+        for (who, file) in named.into_iter().take(60) {
+            let key = (who, file);
+            // A page does not change. One that is not there may come.
+            if self.pages.get(&key).is_some_and(Option::is_some) {
+                continue;
+            }
+            self.pages.remove(&key);
+            let text = match self.world.page(&key.0, &key.1) {
+                Ok((_, text)) => Some(view::Bare::of(&text)),
+                Err(e) if e.contains("has read nothing it calls") => None,
+                Err(e) => return Err(e),
+            };
+            self.pages.insert(key, text);
+        }
+        Ok(())
+    }
+
     /// `false`, with a note, if it cannot be shown.
     fn has(&mut self, place: &Place) -> bool {
         if self.world.looked().is_none() {
@@ -642,6 +696,20 @@ impl App {
                     return false;
                 }
             },
+            // It does not change, so where it is open it stays as it is.
+            Place::Page(..) if self.stack.iter().any(|s| s.place == *place) => {}
+            Place::Page(who, file, line, end) => match self.world.page(who, file) {
+                Ok((what, text)) => {
+                    let turn = if let Place::Turn(_, t) = self.place() { Some(*t) } else { None };
+                    let near = self.place().who().and_then(|w| self.m.get(w));
+                    let near = near.map(|a| (a, view::names_page(a, turn, who, file).unwrap_or_default()));
+                    self.leaf = view::Read::of(&what, &text, (*line, *end), near);
+                }
+                Err(e) => {
+                    self.note = Some(e);
+                    return false;
+                }
+            },
             Place::Role(who, name) => match self.world.role_page(name, self.folder_of(who.as_deref()).as_deref()) {
                 Ok(page) => self.role = page,
                 Err(e) => {
@@ -652,9 +720,14 @@ impl App {
             // Asked a moment ago is good enough.
             Place::Desk if self.world.looked().is_some_and(|t| now() < t + 1000) => {}
             Place::Desk => self.look(None),
-            Place::Talk(w) | Place::Helpers(w) | Place::All(w) | Place::Turns(w) | Place::Cost(w) | Place::Refs(w) => {
-                self.look(Some(w))
+            Place::Refs(w) => {
+                self.look(Some(w));
+                if let Err(e) = self.look_up(w) {
+                    self.note = Some(e);
+                    return false;
+                }
             }
+            Place::Talk(w) | Place::Helpers(w) | Place::All(w) | Place::Turns(w) | Place::Cost(w) => self.look(Some(w)),
             // These are about something on the page he comes from, so they keep to what it showed.
             _ => {
                 if let Some(w) = place.who() {
@@ -699,6 +772,10 @@ impl App {
 
     fn go(&mut self, place: Place) {
         self.goose.dogs = None;
+        if matches!(place, Place::Refs(_)) {
+            // A name can be another thread's by now.
+            self.pages.clear();
+        }
         if !self.has(&place) {
             return;
         }
@@ -726,10 +803,18 @@ impl App {
                 cited: None,
                 stood: None,
                 words: None,
+                leaf: std::mem::take(&mut self.leaf),
             });
         }
         self.stand();
         // In the middle of the screen, where the eye is.
+        if let (Place::Page(..), h) = (&place, self.body_height()) {
+            let w = self.term.w;
+            if let Some(s) = self.stack.last_mut() {
+                let at = view::read_page(&s.leaf, w).1;
+                s.scroll = at.saturating_sub(h / 3);
+            }
+        }
         if let (Place::Code(..), Some(page)) = (&place, self.page()) {
             let h = self.body_height();
             // Below the rows that stay, or they would cover it.
@@ -818,6 +903,7 @@ impl App {
                     (None, _) => self.open_file(w, path, line, (end > line).then_some(end), None),
                 }
             }
+            Target::Page(w, file, line, end) => self.go(Place::Page(w, file, line, end)),
             Target::Line(_) => {}
         }
     }
@@ -863,6 +949,7 @@ impl App {
             cited,
             stood: Some((line, mark)),
             words: None,
+            leaf: Default::default(),
         });
         self.go(place);
     }
@@ -933,8 +1020,9 @@ impl App {
             Place::Cost(a) => view::cost_page(&self.m, agent(a)?, w),
             Place::Costs => view::costs(&self.costs, w),
             Place::Role(_, name) => view::role(name, &self.role, w),
+            Place::Page(..) => view::read_page(&self.stack.last()?.leaf, w).0,
             Place::Diff(a) => view::diff(agent(a)?, &self.diff.0, view::undone(agent(a)?) > self.diff.1, w),
-            Place::Refs(a) => view::refs_page(agent(a)?, self.m.now, w, true).0,
+            Place::Refs(a) => view::refs_in_app(agent(a)?, self.m.now, w, Some(&self.pages)),
             Place::Help => view::help(&self.verbs(), &self.useful(), self.world.knows("hurry"), w),
         })
     }
@@ -1068,8 +1156,10 @@ impl App {
                         Target::Link(_, t) => match &**t {
                             Target::Code(path, line, end, by) => view::opens(agent, path, *line, *end, *by),
                             Target::Talk(w) => format!("Enter opens {w}"),
+                            Target::Page(_, file, line, _) => view::opens_page(file, *line),
                             _ => "Enter opens the whole output".into(),
                         },
+                        Target::Page(_, file, line, _) => view::opens_page(file, *line),
                         Target::Detail(_) => "Enter opens the output".into(),
                         Target::At(..) => "Enter opens it".into(),
                         Target::Turn(_) => "Enter opens it".into(),
@@ -1226,6 +1316,11 @@ impl App {
                 t.push((STAYS, format!("Ctrl-N {name} needs you{more}")));
             }
         }
+        if let Some((name, how)) = self.world.ended().last().filter(|_| self.m.asks().is_empty()) {
+            let more = self.world.ended().len() - 1;
+            let more = if more > 0 { format!(", {more} more") } else { String::new() };
+            t.push((STAYS, format!("Ctrl-N {name} {how}{more}")));
+        }
         t.push((HELP, "? help".into()));
         let room = self.room().saturating_sub(self.as_of().map_or(0, |t| width(&t) + 2));
         loop {
@@ -1279,8 +1374,11 @@ impl App {
         match self.asks_from_here().first() {
             Some(w) => self.go(Place::Talk(w.clone())),
             None => {
+                if let Some((w, _)) = self.world.ended().last().cloned().filter(|_| self.m.asks().is_empty()) {
+                    return self.go(Place::Talk(w));
+                }
                 self.note = Some(if self.m.asks().is_empty() {
-                    "Nothing needs you.".into()
+                    "Nothing needs you, and nothing ended that you left.".into()
                 } else {
                     "This is the only one.".into()
                 })
@@ -1313,6 +1411,30 @@ impl App {
         // Something long was pasted, and is no command.
         if word.len() > 20 {
             return None;
+        }
+        // What other programs of this kind call it.
+        const ELSEWHERE: &[(&str, &str)] = &[
+            ("agents", "helpers"),
+            ("clear", "ask"),
+            ("compact", "shorten"),
+            ("context", "cost"),
+            ("delete", "rm"),
+            ("new", "ask"),
+            ("permissions", "role"),
+            ("provider", "model"),
+            ("rename", "name"),
+            ("resume", "list"),
+            ("rewind", "undo"),
+            ("sessions", "list"),
+            ("sources", "refs"),
+            ("status", "list"),
+            ("think", "effort"),
+            ("threads", "list"),
+            ("tokens", "cost"),
+            ("usage", "cost"),
+        ];
+        if let Some((_, name)) = ELSEWHERE.iter().find(|x| x.0 == word) {
+            return self.verbs().iter().find(|v| v.name == *name).map(|v| v.name);
         }
         let near = |v: &Verb| crate::text::slips(word, v.name);
         let verbs = self.verbs();
@@ -1347,7 +1469,7 @@ impl App {
             // Only named. What runs is what he types.
             (None, []) => {
                 return no(&match self.meant(word) {
-                    Some(v) => format!("There is no such command. Did you mean /{v}?"),
+                    Some(v) => format!("There is no such command. Did you mean /{v}? Tab takes it."),
                     None => "There is no such command. /help lists them.".into(),
                 })
             }
@@ -2159,6 +2281,19 @@ impl App {
             }
             return Ok(());
         }
+        // The word it offers instead of one that is none.
+        if let Some(rest) = line.strip_prefix('/').filter(|_| picture::is_command(&line)) {
+            let end = rest.find(' ').unwrap_or(rest.len());
+            let (word, after) = rest.split_at(end);
+            let is_none = !word.is_empty() && !VERBS.iter().any(|v| v.name.starts_with(word));
+            if let Some(v) =
+                self.meant(word).filter(|_| is_none && !matches!(word, "dogs" | "frank" | "wayne" | "honk"))
+            {
+                let text = format!("/{v}{}", if after.is_empty() { " " } else { after });
+                self.editor().set(&text);
+                return Ok(());
+            }
+        }
         if let Some(word) = line.strip_prefix('/').filter(|l| !l.contains(' ') && picture::is_command(&line)) {
             let fits: Vec<&str> = self.verbs().iter().map(|v| v.name).filter(|n| n.starts_with(word)).collect();
             if let Some(first) = fits.first() {
@@ -2519,19 +2654,21 @@ impl App {
         let most = (self.term.h / 3).clamp(3, 12);
         // The one he means is described whole.
         if let [v] = fits[..] {
-            let head = format!("  {:<20}", format!("/{} {}", v.name, v.args));
+            let head = format!("  {:<20} ", format!("/{} {}", v.name, v.args));
             let rows = wrap_row(&vec![(S::Dim, v.does.to_string())], self.term.w.saturating_sub(head.len()).max(20));
             let blank = " ".repeat(head.len());
             let row =
                 |(i, r): (usize, Row)| [vec![(S::Plain, if i == 0 { &head } else { &blank }.clone())], r].concat();
             return rows.into_iter().enumerate().map(row).collect();
         }
+        let head = |v: &Verb| format!("  /{} {}", v.name, v.args);
+        let widest = fits.iter().take(most).map(|v| head(v).len()).max().unwrap_or(0).clamp(20, 28);
         let mut out: Vec<Row> = fits
             .iter()
             .take(most)
             .map(|v| {
-                let head = format!("  /{} {}", v.name, v.args);
-                let pad = 20usize.saturating_sub(head.len());
+                let head = head(v);
+                let pad = widest.saturating_sub(head.len());
                 let room = self.term.w.saturating_sub(head.len() + pad + 1);
                 vec![(S::Plain, head), (S::Dim, format!("{} {}", " ".repeat(pad), cut(v.does, room)))]
             })
@@ -2688,7 +2825,7 @@ impl App {
         s.sel = first.or(last).and_then(|l| l.to.clone());
         // In a text, the first line it names, then the first file, before outputs and neighbours.
         let code = |line: bool| {
-            heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line)))
+            heads.iter().find(move |(_, t)| matches!(t, Target::Link(_, l) if matches!(**l, Target::Code(.., by) if by.is_some() || !line) || matches!(**l, Target::Page(..))))
         };
         let file = code(true).or_else(|| code(false));
         // An output is read from its start, not from the first name in it.

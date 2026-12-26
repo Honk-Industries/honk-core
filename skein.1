@@ -101,6 +101,7 @@
 .Cm show
 .Op Fl fjl
 .Ar thread
+.Op Ar page
 .Nm
 .Cm stop
 .Ar thread
@@ -317,6 +318,14 @@ afterwards.
 Print a thread and what the provider charged, or
 .Sq unknown .
 Lines of files that an answer names are listed if they are not there any more.
+With the name an answer has for a
+.Ar page
+of the web, such as
+.Ql 2.txt:14 ,
+or for what a search showed,
+.Ql s1.txt ,
+print that text as it was read, from the line named.
+Nothing is fetched for it.
 .It Cm stop
 Stop the work on a thread, and on its helpers.
 .It Cm undo

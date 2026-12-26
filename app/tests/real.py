@@ -727,6 +727,75 @@ def widening(url):
         shutil.rmtree(h.dir)
 
 
+def elsewhere(url):
+    """Work goes on while he reads something else, and says at the edge when it ended."""
+    h = Home(url)
+    h.ask("-n", "old", "What was that?", replies=["An old answer."])
+    Model.hold.clear()
+    Model.replies[:] = [("Slow", ", but done.")]
+    t = Window(h, 100, 30, desk=False)
+    title = lambda: t.tmux("display", "-p", "-t", "t", "#{pane_title}").strip()
+    t.type("Take your time")
+    t.key("Enter")
+    t.until("Slow")
+    slow = re.search(r"Say something to ([\w-]+)", t.screen())[1]
+    ok("a tab says what is at work in it", title() == f"skein: {slow} at work", title())
+    t.type("/show old")
+    t.key("Enter")
+    ok("while it goes on he reads something else, and nothing is said", t.until("Say something to old") and "Ctrl-N" not in t.screen(), t.screen())
+    Model.hold.set()
+    ok("when it has ended, the edge says so", t.until(f"Ctrl-N {slow} finished"), t.screen())
+    ok("and so does the tab", title() == f"skein: {slow} finished", title())
+    t.key("C-n")
+    ok("Ctrl-N goes there, and then it is no news any more", t.until("Slow, but done") and f"Say something to {slow}" in t.screen() and "Ctrl-N" not in t.screen(), t.screen())
+    # What he stops himself is no news, and neither is what the list has shown.
+    Model.hold.clear()
+    Model.replies[:] = [("Again", " done.")]
+    t.type("Once more")
+    t.key("Enter")
+    t.until("Again")
+    t.key("Left")
+    t.until("What shall we do")
+    t.type(f"/stop {slow}")
+    t.key("Enter", wait=1)
+    ok("what he stops himself is no news", "Ctrl-N" not in t.screen(), t.screen())
+    # While he reads one that is at work, he does something to another. The one he reads goes on being followed.
+    Model.replies[:] = [("One", " end."), ("Two", " end.")]
+    for word, text in (("One", "First of two"), ("Two", "Second of two")):
+        t.type(text)
+        t.key("Enter")
+        t.until(rf"(?m)^  {word}")
+        if word == "One":
+            first = re.search(r"Say something to ([\w-]+)", t.screen())[1]
+            t.key("Left", wait=0.5)
+    t.type(f"/stop {first}")
+    t.key("Enter", wait=1)
+    Model.hold.set()
+    ok("what he does to another thread leaves the open one followed", t.until("Two end.") and "Ctrl-N" not in t.screen(), t.screen())
+    # What was news is none any more once the list has been looked at again.
+    Model.hold.clear()
+    Model.replies[:] = [("Third", " end."), "Later."]
+    t.type("And a third")
+    t.key("Enter")
+    t.until("Third")
+    third = re.search(r"Say something to ([\w-]+)", t.screen())[1]
+    t.type("/show old")
+    t.key("Enter")
+    t.until("Say something to old")
+    Model.hold.set()
+    t.until(f"Ctrl-N {third} finished")
+    h.run("reply", "-d", third, "Go on")
+    t.type("/list")
+    t.key("Enter", wait=1)
+    ok("the list tells it, and the edge doesn't any more", "Good" in t.screen() and "Ctrl-N" not in t.screen(), t.screen())
+    Model.hold.set()
+    t.close()
+    time.sleep(0.3)
+    left = subprocess.run(["pgrep", "-f", f"show -fj {slow}"], capture_output=True, text=True).stdout
+    ok("nobody goes on listening when he has left", not left, left)
+    shutil.rmtree(h.dir)
+
+
 def helping(url):
     """A model that sends others, and what he sees of them while they work and after."""
     h = Home(url)
@@ -1966,7 +2035,7 @@ def main(parts):
 
 
 # What takes about as long as another stands beside it. Each has a model, homes and terminals of its own.
-PARTS = [["one_thread"], ["editing", "known", "typing"], ["choosing", "beginning", "manual", "many", "helping", "widening", "roles"]]
+PARTS = [["one_thread"], ["editing", "known", "typing"], ["choosing", "beginning", "manual", "many", "helping", "widening", "elsewhere", "roles"]]
 
 if __name__ == "__main__":
     if sys.argv[2:]:

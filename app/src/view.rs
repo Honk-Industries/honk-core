@@ -33,6 +33,8 @@ pub enum Target {
     Detail(usize),
     /// A file, the lines of interest, and the entry that names them, if one does.
     Code(String, usize, usize, Option<usize>),
+    /// A page of the web as a helper read it: who, what it calls it, and the lines. 0: none is named.
+    Page(String, String, usize, usize),
     /// A line of the file on the screen.
     Line(usize),
     /// A piece of a conversation, by its first entry.
@@ -163,7 +165,8 @@ pub fn cost(s: &Spend) -> String {
         parts.push(format!("{} on your plan", plural(s.plan as usize, "request")));
     }
     if s.searches > 0 {
-        parts.push(format!("{}, no price reported", searches(s.searches)));
+        // That no price is known stands on the page of its costs.
+        parts.push(searches(s.searches));
     }
     if parts.is_empty() {
         parts.push("no cost yet".into());
@@ -1179,8 +1182,7 @@ pub fn helpers(m: &Model, a: &Agent, w: usize, h: usize) -> Page {
     let w = breadth(w);
     let mut all = m.helpers(&a.who);
     // As they were sent, and not as news of them came.
-    let steps = a.entries.iter().filter_map(|(_, e)| if let Entry::Tool { sent, .. } = e { Some(sent) } else { None });
-    let order: Vec<&str> = steps.flatten().map(|s| s.name.as_str()).collect();
+    let order: Vec<&str> = steps_of(a).map(|s| s.name.as_str()).collect();
     all.sort_by_key(|x| order.iter().position(|name| *name == x.short()));
     let mut page = Page::new();
     let title = vec![p(S::Bold, "The helpers of "), p(S::YarnBold(a.yarn), a.name.clone())];
@@ -1214,6 +1216,13 @@ pub fn helpers(m: &Model, a: &Agent, w: usize, h: usize) -> Page {
                     false => last_said(m, x, w, most),
                 });
             }
+            // What its answer calls 1.txt, and nobody else does.
+            let last = steps_of(a).filter(|s| s.name == x.short() && !x.busy()).last();
+            for (file, url) in last.iter().filter(|_| most > 1).flat_map(|s| &s.sources) {
+                let what = if url.is_empty() { "what a search showed" } else { url.trim_start_matches("https://") };
+                rows.push(vec![p(S::Dim, cut(&format!("{file}  {what}"), w))]);
+            }
+            rows.extend(last.into_iter().flat_map(|s| &s.wrong).map(|t| vec![p(S::Bad, cut(t, w))]));
             rows
         };
         if w >= WIDE {
@@ -1221,18 +1230,37 @@ pub fn helpers(m: &Model, a: &Agent, w: usize, h: usize) -> Page {
             return across(who, said(w - 28 - FACTS), vec![format!("{model} · {when}"), spent], 28, w);
         }
         let head = [&mark[..], &[name, p(S::Plain, "  "), words]].concat();
-        let mut rows = spread(head, vec![p(S::Dim, format!("{model} · {spent} · {when}"))], w);
+        // Before the facts need a row of their own, the model is left out: its own page says it.
+        let facts = format!("{model} · {spent} · {when}");
+        let fits = row_width(&head) + width(&facts) + 2 <= w;
+        let facts = if fits { facts } else { format!("{spent} · {when}") };
+        let mut rows = spread(head, vec![p(S::Dim, facts)], w);
         rows.extend(said(w.saturating_sub(4)).into_iter().map(|r| [vec![p(S::Plain, "    ")], r].concat()));
         rows
     };
     let room = h.saturating_sub(page.len() + 6);
-    let all_of = |most: usize| all.iter().map(|x| of(x, most)).collect::<Vec<_>>();
-    let fits = |rows: &Vec<Vec<Row>>| rows.iter().map(|r| r.len() + 1).sum::<usize>() <= room;
-    for (x, rows) in all.iter().zip([6, 4, 2].into_iter().map(all_of).find(fits).unwrap_or_else(|| all_of(1))) {
+    let mut each: Vec<Vec<Row>> = all.iter().map(|x| of(x, 1)).collect();
+    // More of all of them, step by step and from the first on, as long as there is room.
+    let mut used: usize = each.iter().map(|r| r.len() + 1).sum();
+    for most in [2, 3, 4, 6] {
+        for (x, rows) in all.iter().zip(&mut each) {
+            let more = of(x, most);
+            if used + more.len() <= room + rows.len() {
+                used = used + more.len() - rows.len();
+                *rows = more;
+            }
+        }
+    }
+    for (x, rows) in all.iter().zip(each) {
         gap(&mut page);
         link(&mut page, rows, Target::Talk(x.who.clone()));
     }
     page
+}
+
+/// All that this thread ever sent.
+fn steps_of(a: &Agent) -> impl Iterator<Item = &Sent> {
+    a.entries.iter().filter_map(|(_, e)| if let Entry::Tool { sent, .. } = e { Some(sent) } else { None }).flatten()
 }
 
 /// Without who provides it, who pays and how hard it thinks.
@@ -1257,6 +1285,9 @@ fn sent_rows(sent: &[Sent], yarn: u8, w: usize) -> Vec<Row> {
             words.extend([s.model.clone(), plural(s.requests as usize, "request"), s.cost.clone()]);
         }
         let col = name_w + 4;
+        if good && s.requests > 0 && width(&words.join(" · ")) > w.saturating_sub(col) {
+            words.remove(0);
+        }
         for (i, r) in wrap_row(&vec![p(S::Dim, words.join(" · "))], w.saturating_sub(col)).into_iter().enumerate() {
             let lead = if i == 0 { name.to_vec() } else { vec![p(S::Plain, " ".repeat(col))] };
             out.push([lead, r].concat());
@@ -1428,7 +1459,7 @@ pub fn leads(a: &Agent) -> bool {
     let names = |t: &str| !crate::code::refs_in(t, |p| a.evidence().knows(p)).is_empty();
     (from..a.entries.len()).any(|i| match &a.entries[i].1 {
         Entry::Tool { arg, .. } => names(arg) || detail_no(a, i).is_some(),
-        Entry::Prose(t) | Entry::You { text: t, .. } => names(t),
+        Entry::Prose(t) | Entry::You { text: t, .. } => names(t) || !pages_in(t, a, None).is_empty(),
         _ => false,
     })
 }
@@ -1687,12 +1718,40 @@ pub fn diff(a: &Agent, text: &str, undone: bool, w: usize) -> Page {
 /// What `skein cost` prints, as it stands there.
 pub fn costs(text: &str, w: usize) -> Page {
     let mut page = Page::new();
-    for (i, l) in text.lines().enumerate() {
+    let table = text.lines().take_while(|l| !l.is_empty());
+    let narrow = table.clone().any(|l| width(l) > w);
+    let mut day = "";
+    // Cells stand two blanks apart. Where they do not fit side by side, each row becomes two.
+    for l in table.filter(|_| narrow).skip(1) {
+        let cells: Vec<&str> = l.split("  ").map(str::trim).filter(|c| !c.is_empty()).collect();
+        let [head @ .., settled, unknown, plan] = &cells[..] else { continue };
+        let counts = [(unknown, "unknown"), (plan, "on your plan")];
+        let more = counts.iter().filter(|c| *c.0 != "-").map(|c| format!("{} {}", c.0, c.1));
+        let settled = if *settled == "-" { "" } else { settled };
+        let (name, through) = match head {
+            [on, model, through] => {
+                if *on != day {
+                    put(&mut page, vec![vec![p(S::Bold, crate::text::clean(on))]]);
+                    day = on;
+                }
+                (format!("  {model}"), Some(through.to_string()))
+            }
+            _ => (head.join(" "), None),
+        };
+        let style = if through.is_some() { S::Plain } else { S::Bold };
+        put(&mut page, spread(vec![p(style, crate::text::clean(&name))], vec![p(style, settled.to_string())], w));
+        let more = through.into_iter().chain(more).collect::<Vec<_>>().join(" · ");
+        put(&mut page, prose(&crate::text::clean(&more), S::Dim, 4, w));
+    }
+    let rest = if narrow { text.lines().position(str::is_empty).unwrap_or(usize::MAX) } else { 0 };
+    for (i, l) in text.lines().enumerate().skip(rest) {
         let style = if i == 0 || l.starts_with("total") { S::Bold } else { S::Plain };
         put(&mut page, wrap_row(&vec![p(style, crate::text::clean(l))], w));
     }
     gap(&mut page);
     let what = "THROUGH is who was asked. SETTLED is what providers reported. UNKNOWN counts requests whose cost nobody reported. PLAN counts requests on your plan. /cost and a name shows one thread.";
+    let brief = "The sums are what providers reported. Unknown are requests whose cost nobody reported. /cost and a name shows one thread.";
+    let what = if narrow { brief } else { what };
     put(&mut page, prose(what, S::Dim, 0, measure(w)));
     page
 }
@@ -1763,7 +1822,8 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
             ),
         );
     }
-    if s.settled_n + s.unknown + s.searches > 0 {
+    // Where all is settled, that is the sum, and there is nothing to estimate.
+    if s.unknown + s.searches > 0 {
         say("Estimate", match s.estimate() {
             Some(e) => format!("~{}: settled, plus the largest settled cost for each unknown one and what searches come to by your settings. Skein compares this with the stop line; it bounds nothing", money(e)),
             None => "not possible: no cost has been settled yet".into(),
@@ -1866,7 +1926,7 @@ pub fn help(verbs: &[&crate::Verb], here: &[&str], steers: bool, w: usize) -> Pa
         ("Ctrl-F", "find anything while you type: what was said, helpers, files, lines of the open file", "find anything while you type: what was said, helpers, files, lines of the open file"),
         ("Ctrl-T", "the turns of a long thread, in your own words", "="),
         ("Ctrl-L", "", "look again: the list is as it was when you came. The open thread follows by itself"),
-        ("Ctrl-N", "the next question that needs you, wherever it is", ""),
+        ("Ctrl-N", "what needs you, or what ended after you left it", "what ended after you left it"),
         ("/goose", "sends Gossamer away, or calls her back", "="),
         ("Ctrl-O", "the whole output of the last command", "="),
         ("Ctrl-C", "clears the line. On an empty line it offers to stop the work, and Enter or Ctrl-C again confirms", "="),
@@ -2022,9 +2082,9 @@ pub fn cite_words(c: &Cite, now: Ms) -> Vec<String> {
             out.push(if c.whole() { format!("This was {it} {was}. The same text is now at {}.", at_lines(from, to)) } else { format!("What was shown of {it} is now at {}.", at_lines(from, to)) });
         }
         Stands::Changed => out.push(format!("What stood at {it} {was} is not in this file any more as it was shown.")),
-        Stands::Unsure => out.push(format!("Cannot tell whether this is still what {it} meant. This is only the number.")),
-        Stands::Unseen if c.vague > 0 => out.push(format!("It cannot be told from the outputs here whether they show {it}, so there is nothing to compare. This is only the number.")),
-        Stands::Unseen => out.push(format!("No output here shows {it}, so there is nothing to compare. This is only the number.")),
+        Stands::Unsure => out.push(format!("Cannot tell whether this is still what {it} meant. Only the number led here.")),
+        Stands::Unseen if c.vague > 0 => out.push(format!("It cannot be told from the outputs here whether they show {it}, so nothing confirms it. Only the number led here.")),
+        Stands::Unseen => out.push(format!("No output here shows {it}, so nothing confirms it. Only the number led here.")),
         Stands::Absent => out.push("This file is not here, so there is nothing to compare.".into()),
         Stands::Closed => out.push("Skein does not open this file itself, so it cannot tell whether it has changed.".into()),
     }
@@ -2090,11 +2150,18 @@ fn named(a: &Agent, path: &str) -> Vec<(usize, Ref, Cite)> {
 /// The references of a conversation as text, all or only those that do not hold any more, and
 /// whether each was found again.
 pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
+    refs_with(a, now, w, all, None)
+}
+
+/// The pages that answers name, as they were read. `None`: there is no such page.
+pub type Pages = std::collections::HashMap<(String, String), Option<Bare>>;
+
+fn refs_with(a: &Agent, now: Ms, w: usize, all: bool, pages: Option<&Pages>) -> (Page, bool) {
     let (mut page, mut sound, mut n) = (Page::new(), true, 0);
     let mut never: Vec<String> = Vec::new();
     for (i, (_, e)) in a.entries.iter().enumerate() {
         let Entry::Prose(t) = e else { continue };
-        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
+        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| is_file(a, r)) {
             let c = cite(a, &r.path, r.line, r.end, i);
             let holds = matches!(c.stands, Stands::Here(_)) && c.unseen + c.vague == 0;
             sound &= holds;
@@ -2115,13 +2182,14 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
                 &mut page,
                 prose(
                     &if words.is_empty() { "The same text stands there.".into() } else { words.join(" ") },
-                    S::Plain,
+                    if holds { S::Dim } else { S::Plain },
                     2,
                     measure(w),
                 ),
             );
         }
     }
+    n += pages_read(&mut page, a, w, all, pages);
     if !never.is_empty() {
         never.dedup();
         let words =
@@ -2129,12 +2197,137 @@ pub fn refs_page(a: &Agent, now: Ms, w: usize, all: bool) -> (Page, bool) {
         put(&mut page, prose(&words, S::Plain, 0, measure(w)));
     }
     if n == 0 && all {
-        put(&mut page, vec![vec![p(S::Plain, "No answer here names a line of a file that is here or was read.")]]);
+        put(
+            &mut page,
+            vec![vec![p(
+                S::Plain,
+                "No answer here names a line of a file that is here or was read, or a page of the web.",
+            )]],
+        );
     } else if !sound && !a.timed {
         gap(&mut page);
         put(&mut page, prose("A recorded thread does not say which folder it read. Start this where it was, or files of the same name are compared.", S::Dim, 0, measure(w)));
     }
     (page, sound)
+}
+
+/// The same with a margin, where the one that is chosen gets its mark.
+pub fn refs_in_app(a: &Agent, now: Ms, w: usize, pages: Option<&Pages>) -> Page {
+    let mut page = refs_with(a, now, w.saturating_sub(2), true, pages).0;
+    for l in page.iter_mut().filter(|l| !l.row.is_empty()) {
+        l.row.insert(0, p(S::Plain, "  "));
+        l.links.iter_mut().for_each(|x| x.0 += 1);
+    }
+    page
+}
+
+/// The pages of the web behind a conversation: those its answers name, and those its helpers rest on.
+fn pages_read(page: &mut Page, a: &Agent, w: usize, all: bool, pages: Option<&Pages>) -> usize {
+    let own = reaches(a).then_some(a.who.as_str());
+    let said: Vec<&String> =
+        a.entries.iter().filter_map(|(_, e)| if let Entry::Prose(t) = e { Some(t) } else { None }).collect();
+    let mut named: Vec<Target> = said.iter().flat_map(|t| pages_in(t, a, own)).collect();
+    let (mut wrong, mut loose) = (Vec::new(), Vec::new());
+    let is = |t: &Target, who: &str, file: &str| matches!(t, Target::Page(w, f, ..) if w == who && f == file);
+    let mut found = Vec::new();
+    for s in steps_of(a) {
+        for (file, url) in &s.sources {
+            let who = format!("{}/{}", a.who, s.name);
+            let by = if named.iter().any(|t| is(t, &who, file)) { "" } else { ", and no answer here names it" };
+            named.retain(|t| !is(t, &who, file));
+            let what = if url.is_empty() { format!("{file} of {}", s.name) } else { url.clone() };
+            let words = match url.is_empty() {
+                true => format!("What a search showed to {}, and no page that was opened.", s.name),
+                false => format!("{} read it as {file}{by}.", s.name),
+            };
+            found.push((what, words, Target::Page(who, file.clone(), 0, 0)));
+        }
+    }
+    for t in named {
+        if let Target::Page(_, file, line, end) = &t {
+            let lines = if end > line { format!("{line}-{end}") } else { line.to_string() };
+            let (what, words) = match line {
+                0 => (file.clone(), "It was read."),
+                _ => (format!("{file}:{lines}"), "It was read, and has that line."),
+            };
+            let page = pages.and_then(|p| p.get(&(a.who.clone(), file.clone())));
+            match page.map(|t| t.as_ref().map(|t| t.ends.len())) {
+                None => found.push((what, "Not looked up here.".into(), t)),
+                Some(None) if file.starts_with('s') => wrong.push(format!("{file}: it made no such search.")),
+                Some(None) => wrong.push(format!("{file}: it opened no such page.")),
+                Some(Some(n)) if *end.max(line) > n => {
+                    wrong.push(format!("{file}:{lines}: that page ends with line {n}."))
+                }
+                Some(_) => found.push((what, words.into(), t)),
+            }
+        }
+    }
+    found.dedup_by(|a, b| a.2 == b.2);
+    // Where helpers were on the web, an address that none of them cites came from somewhere else.
+    if steps_of(a).any(|s| !s.sources.is_empty() || !s.wrong.is_empty()) {
+        for url in said.iter().flat_map(|t| addresses(t)).flatten().filter(|x| read_there(a, x).is_none()) {
+            loose.push(format!("{}: no helper cites it as a page it read.", url.trim_end_matches(CLOSING)));
+        }
+    }
+    for t in pages.iter().flat_map(|p| said.iter().map(move |t| (t, p))) {
+        check_quotes(t.0, a, own, t.1, &mut found, &mut loose);
+    }
+    let mut once = std::collections::HashSet::new();
+    wrong.retain(|t| once.insert(t.clone()));
+    loose.retain(|t| once.insert(t.clone()));
+    let n = found.len() + wrong.len() + loose.len();
+    for (what, words, to) in found.into_iter().filter(|_| all) {
+        link(page, wrap_row(&vec![p(S::Bold, what)], measure(w)), to);
+        put(page, prose(&words, S::Dim, 2, measure(w)));
+    }
+    for (name, t) in steps_of(a).filter(|_| all).flat_map(|s| s.wrong.iter().map(|t| (&s.name, t))) {
+        put(page, prose(&format!("{name} names {t}."), S::Bad, 0, measure(w)));
+    }
+    for t in wrong.iter().filter(|_| all) {
+        put(page, prose(t, S::Bad, 0, measure(w)));
+    }
+    // That may still be a good one: his own, or one that a helper cites by its address.
+    for t in loose.iter().filter(|_| all) {
+        put(page, prose(t, S::Plain, 0, measure(w)));
+    }
+    n
+}
+
+/// Whether the words that an answer quotes stand on a page it names in the same paragraph. Nothing is said where one of
+/// these pages is not known.
+fn check_quotes(
+    t: &str,
+    a: &Agent,
+    own: Option<&str>,
+    pages: &Pages,
+    found: &mut [(String, String, Target)],
+    loose: &mut Vec<String>,
+) {
+    for t in t.split("\n\n") {
+        let named: Vec<_> = pages_in(t, a, own)
+            .into_iter()
+            .filter_map(|x| if let Target::Page(who, file, ..) = x { Some((who, file)) } else { None })
+            .collect();
+        let texts: Option<Vec<_>> = named.iter().map(|n| Some((n, pages.get(n)?.as_ref()?))).collect();
+        let Some(texts) = texts.filter(|x| !x.is_empty()) else { continue };
+        // Then the words may be from there.
+        let other = addresses(t).into_iter().any(|x| x.is_none_or(|x| read_there(a, x).is_none()));
+        for q in quotes(t) {
+            let at = texts.iter().find_map(|(n, text)| Some((*n, text.line_of(&q)?)));
+            let Some(((who, file), line)) = at else {
+                if other || has_loose_accents(&q) || texts.iter().any(|x| x.1.loose_accents) {
+                    continue;
+                }
+                loose.push(format!("“{}” was not found in what was read of the page named beside it.", cut(&q, 60)));
+                continue;
+            };
+            let its =
+                |x: &&mut (String, String, Target)| matches!(&x.2, Target::Page(w, f, ..) if w == who && f == file);
+            if let Some(x) = found.iter_mut().find(its).filter(|x| !x.1.contains(" quotes ")) {
+                x.1 += &format!(" What an answer quotes stands at line {line}.");
+            }
+        }
+    }
 }
 
 /// The places named from `from` on that do not have the text any more that the model was shown there.
@@ -2143,7 +2336,7 @@ pub fn gone(a: &Agent, from: usize) -> Vec<String> {
     let mut named = Vec::new();
     for (i, (_, e)) in a.entries.iter().enumerate().skip(from) {
         let Entry::Prose(t) = e else { continue };
-        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| !r.file) {
+        for r in crate::code::refs_in(t, |p| a.evidence().knows(p)).into_iter().filter(|r| is_file(a, r)) {
             let place = format!("{}:{}", r.path, r.line);
             let stands = cite(a, &r.path, r.line, r.end, i).stands;
             if matches!(stands, Stands::Changed | Stands::Absent) && !named.contains(&place) {
@@ -2210,6 +2403,312 @@ pub fn saw(a: &Agent, path: &str, line: usize, end: usize, by: usize, now: Ms, w
     page
 }
 
+/// Whether this thread went to the web. Then the names of files in it are those of pages.
+fn reaches(a: &Agent) -> bool {
+    a.entries.iter().any(|(_, e)| matches!(e, Entry::Tool { verb, .. } if verb == "opened" || verb == "searched"))
+}
+
+/// Whether that is a line of a file here, and not of a page.
+fn is_file(a: &Agent, r: &Ref) -> bool {
+    !r.file && !(is_page(&r.path) && reaches(a))
+}
+
+/// A page of the web that is open, as it was when it was read.
+#[derive(Default)]
+pub struct Read {
+    what: Vec<String>,
+    lines: Vec<String>,
+    at: (usize, usize),
+    /// Words that an answer quotes stand there.
+    quoted: bool,
+    yarn: u8,
+}
+
+impl Read {
+    /// `near`: who gave the answer that led here, and that answer. Where it names no line, its quotations say which.
+    pub fn of(what: &str, text: &str, at: (usize, usize), near: Option<(&Agent, String)>) -> Self {
+        let lines: Vec<String> = text.lines().map(crate::text::clean).collect();
+        let what = what.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let yarn = near.as_ref().map_or(0, |x| x.0.yarn);
+        let quotes = near.map(|x| quotes(&x.1)).unwrap_or_default();
+        let plain = Bare::of(if at.0 == 0 && !quotes.is_empty() { text } else { "" });
+        let found = quotes.iter().find_map(|q| plain.line_of(q));
+        match found {
+            Some(n) => Self { what, lines, at: (n, n), quoted: true, yarn },
+            None => Self { what, lines, at, quoted: false, yarn },
+        }
+    }
+}
+
+/// Without what differs between two ways to set the same words.
+fn even(t: &str) -> String {
+    let t = t.replace(['“', '”'], "\"").replace(['‘', '’'], "'").to_lowercase();
+    t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What a text has in quotation marks and is long enough to be found again. A mark opens before a word and closes
+/// behind one: the one in `14" wide` does neither.
+fn quotes(t: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in t.split("\n\n").map(even) {
+        let mut open = None;
+        for (i, _) in t.match_indices('"') {
+            let (before, after) = (t[..i].chars().next_back(), t[i + 1..].chars().next());
+            let opens = before.is_none_or(|c| c == ' ' || "([—*".contains(c)) && after.is_some_and(|c| c != ' ');
+            let closes = before.is_some_and(|c| c != ' ') && after.is_none_or(|c| !c.is_alphanumeric());
+            if opens {
+                open = Some(i + 1);
+            } else if let Some(from) = open.take_if(|_| closes) {
+                // What was left out of it stands between two parts.
+                out.extend(t[from..i].replace("...", "…").split('…').map(|q| q.trim().to_string()));
+            }
+        }
+    }
+    let letters = |q: &str| q.chars().filter(|c| c.is_alphanumeric()).count();
+    out.retain(|q| q.chars().count() >= 20 && letters(q) >= 12);
+    out
+}
+
+/// The answer that names a page: in the turn that begins at `turn`, or else the last one that does.
+pub fn names_page(a: &Agent, turn: Option<usize>, who: &str, file: &str) -> Option<String> {
+    let (from, to) =
+        turn.map_or((0, a.entries.len()), |t| (t, a.turns().into_iter().find(|&x| x > t).unwrap_or(a.entries.len())));
+    let own = reaches(a).then_some(a.who.as_str());
+    a.entries[from.min(to)..to].iter().rev().find_map(|(_, e)| {
+        let Entry::Prose(t) = e else { return None };
+        let is = |x: &Target| matches!(x, Target::Page(w, f, ..) if w == who && f == file);
+        pages_in(t, a, own).iter().any(is).then(|| t.clone())
+    })
+}
+
+/// The pages that the answers here name: whose, and what that one calls it.
+pub fn rests_on(a: &Agent) -> Vec<(String, String)> {
+    let own = reaches(a).then_some(a.who.as_str());
+    let said = a.entries.iter().filter_map(|(_, e)| if let Entry::Prose(t) = e { Some(t) } else { None });
+    let mut out: Vec<_> = said
+        .flat_map(|t| pages_in(t, a, own))
+        .filter_map(|x| if let Target::Page(who, file, ..) = x { Some((who, file)) } else { None })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The words of a text, one blank between two and small, and not where a link leads: how words were set says nothing
+/// about whether they stand there. What makes a number another one stays with it, and so do signs that mean something.
+fn bare(t: &str) -> String {
+    let t = t.replace(['*', '`', '\\'], "").to_lowercase();
+    let mut plain = String::new();
+    for (i, part) in t.split("](").enumerate() {
+        plain.push_str(if i == 0 { part } else { part.split_once(')').map_or(part, |x| x.1) });
+    }
+    // `⟦3⟧` is what Skein writes behind a link.
+    let mut parts = plain.split('⟦');
+    let mut text = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let rest = part.split_once('⟧').filter(|x| x.0.bytes().all(|b| b.is_ascii_digit()));
+        text.push_str(rest.map_or(part, |x| x.1));
+    }
+    let all: Vec<char> = text.trim_start().trim_start_matches(['>', '#', ' ']).chars().collect();
+    let mut out = String::new();
+    for (i, &c) in all.iter().enumerate() {
+        let is = |c: Option<&char>, f: fn(char) -> bool| c.is_some_and(|&c| f(c));
+        let (before, after) = (i.checked_sub(1).and_then(|i| all.get(i)), all.get(i + 1));
+        let digit = |c: char| c.is_ascii_digit();
+        if c.is_alphanumeric()
+            || c == '_' && is(before, char::is_alphanumeric) && is(after, char::is_alphanumeric)
+            || ".,:/".contains(c) && is(before, digit) && is(after, digit)
+        {
+            out.push(c);
+        } else if "-−".contains(c) && is(after, digit) && !is(before, char::is_alphanumeric) {
+            out.push_str(" -");
+        } else if "%$€£¥=+<>≤≥≠±×÷°!".contains(c) && !(c == '!' && !is(after, |c| c == '=')) {
+            out.extend([' ', c, ' ']);
+        } else {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// An accent that is written as a sign of its own. The same letter can be written as one, and then looks like another.
+fn has_loose_accents(t: &str) -> bool {
+    t.contains(|c| ('\u{300}'..='\u{36f}').contains(&c))
+}
+
+/// A page to look for words in: its words, and where each line of it ends among them.
+pub struct Bare {
+    all: String,
+    ends: Vec<usize>,
+    loose_accents: bool,
+}
+
+impl Bare {
+    pub fn of(text: &str) -> Self {
+        let mut b = Self { all: " ".into(), ends: Vec::new(), loose_accents: has_loose_accents(text) };
+        for l in text.lines() {
+            let words = bare(l);
+            if !words.is_empty() {
+                b.all += &words;
+                b.all.push(' ');
+            }
+            b.ends.push(b.all.len());
+        }
+        b
+    }
+
+    /// The line at which these words begin, if they stand there, whole.
+    fn line_of(&self, words: &str) -> Option<usize> {
+        let words = Some(bare(words)).filter(|w| !w.is_empty())?;
+        let at = self.all.find(&format!(" {words} "))? + 1;
+        self.ends.iter().position(|&end| at < end).map(|i| i + 1)
+    }
+}
+
+/// The page, and the row at which the cited lines begin.
+pub fn read_page(r: &Read, w: usize) -> (Page, usize) {
+    let mut page = Page::new();
+    for (i, t) in r.what.iter().enumerate() {
+        put(&mut page, prose(t, if i == 0 { S::Bold } else { S::Dim }, 2, measure(w)));
+    }
+    if r.at.0 > r.lines.len() {
+        let t = format!("There is no line {} here: it ends with line {}.", r.at.0, r.lines.len());
+        put(&mut page, prose(&t, S::Bad, 2, measure(w)));
+    }
+    if r.quoted {
+        let t = format!("Words that the answer quotes stand at line {}.", r.at.0);
+        put(&mut page, prose(&t, S::Plain, 2, measure(w)));
+    }
+    gap(&mut page);
+    let (digits, mut at) = (r.lines.len().max(1).to_string().len(), 0);
+    for (i, t) in r.lines.iter().enumerate() {
+        let is = (r.at.0..=r.at.1).contains(&(i + 1));
+        if is && at == 0 {
+            at = page.len();
+        }
+        let style = if is { S::Bold } else { S::Plain };
+        for (k, row) in wrap_row(&vec![p(style, t)], measure(w).saturating_sub(digits + 5)).into_iter().enumerate() {
+            let bar = if is { p(S::Yarn(r.yarn), "│") } else { p(S::Plain, " ") };
+            let n = if k == 0 { format!(" {:>digits$}  ", i + 1) } else { " ".repeat(digits + 3) };
+            put(&mut page, vec![[vec![p(S::Plain, " "), bar, p(S::Dim, n)], row].concat()]);
+        }
+    }
+    (page, at)
+}
+
+pub fn opens_page(file: &str, line: usize) -> String {
+    match (file.starts_with('s'), line) {
+        (true, _) => "Enter shows what the search brought".into(),
+        (_, 0) => "Enter opens the page as it was read".into(),
+        (_, n) => format!("Enter opens line {n} of the page as it was read"),
+    }
+}
+
+/// Whether a helper calls a page or a search that: `7.txt`, `s2.txt`.
+fn is_page(file: &str) -> bool {
+    let n = file.strip_suffix(".txt").map(|n| n.strip_prefix('s').unwrap_or(n));
+    n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The addresses in a text as it was written, each whole, with whatever closes behind it. One that stands within
+/// something else belongs to that, and is nothing by itself: an archive names what it keeps.
+fn addresses(t: &str) -> Vec<Option<&str>> {
+    let mut out: Vec<Option<&str>> = Vec::new();
+    for (at, _) in t.match_indices("https://") {
+        let begin = t[..at].rfind(char::is_whitespace).map_or(0, |n| n + 1);
+        let end = t[at..].find(char::is_whitespace).map_or(t.len(), |n| at + n);
+        let (before, said) = (&t[begin..at], &t[at..end]);
+        // `[address](address)` is shown once.
+        let linked = before.ends_with("](");
+        if linked && out.last().is_some_and(|x| x.is_some_and(|x| said.starts_with(&format!("{x})")))) {
+            continue;
+        }
+        let alone = linked || before.chars().all(|c| "([{<\"'“‘*_`|—-".contains(c));
+        out.push(alone.then(|| said.split("](").next().unwrap_or(said)));
+    }
+    out
+}
+
+/// The page behind an address, if a helper of this thread read that very one, and the address without what closes
+/// behind it.
+fn read_there<'t>(a: &Agent, mut said: &'t str) -> Option<(Target, &'t str)> {
+    let read: Vec<_> = steps_of(a).flat_map(|s| s.sources.iter().map(move |(f, url)| (&s.name, f, url))).collect();
+    loop {
+        let is = |url: &str| !url.is_empty() && url.trim_end_matches('/') == said.trim_end_matches('/');
+        if let Some((name, file, _)) = read.iter().rev().find(|x| is(x.2)) {
+            return Some((Target::Page(format!("{}/{name}", a.who), file.to_string(), 0, 0), said));
+        }
+        said = said.strip_suffix(CLOSING)?;
+    }
+}
+
+const CLOSING: fn(char) -> bool = |c| ".,:;!?)]>*_`'\"”’…".contains(c);
+
+/// The pages a text names: by address, or by the name a helper has for it, if `own` read pages.
+fn pages_in(t: &str, a: &Agent, own: Option<&str>) -> Vec<Target> {
+    let there = addresses(t).into_iter().flatten().filter_map(|said| read_there(a, said)).map(|x| x.0);
+    own_pages(t, own).into_iter().map(|x| x.0).chain(there).collect()
+}
+
+fn own_pages(t: &str, own: Option<&str>) -> Vec<(Target, std::ops::Range<usize>)> {
+    let Some(who) = own else { return Vec::new() };
+    let named = crate::code::refs_at(t, is_page).into_iter().filter(|(r, _)| is_page(&r.path));
+    let lines = |r: &Ref| if r.file { (0, 0) } else { (r.line, r.end) };
+    named.map(|(r, at)| (Target::Page(who.to_string(), r.path.clone(), lines(&r).0, lines(&r).1), at)).collect()
+}
+
+/// The addresses of one entry, while its rows go by. A row may have only a part of one, and half an address is
+/// another, so each is taken from the text as it was written.
+#[derive(Default)]
+struct Named {
+    all: Vec<(String, Option<Target>)>,
+    /// In a table they need not come in the order in which they were written.
+    table: bool,
+    next: usize,
+}
+
+impl Named {
+    /// `shown`: how many begin in its rows. If that is another number, nothing is certain.
+    fn of(a: &Agent, e: &Entry, shown: usize) -> Self {
+        let (Entry::Prose(t) | Entry::You { text: t, .. }) = e else { return Self::default() };
+        let all = addresses(t).into_iter().map(|said| match said.map(|said| (said, read_there(a, said))) {
+            Some((_, Some((to, url)))) => (url.to_string(), Some(to)),
+            Some((said, None)) => (said.to_string(), None),
+            None => (String::new(), None),
+        });
+        let all: Vec<_> = all.collect();
+        let table = t.lines().any(|l| l.trim_start().starts_with('|'));
+        Self { all: if all.len() == shown { all } else { Vec::new() }, table, next: 0 }
+    }
+
+    fn in_row(&mut self, t: &str) -> Vec<(Target, std::ops::Range<usize>)> {
+        let mut out = Vec::new();
+        for (from, _) in t.match_indices("https://") {
+            let same = |url: &str| -> usize {
+                t[from..].chars().zip(url.chars()).take_while(|(x, y)| x == y).map(|x| x.0.len_utf8()).sum()
+            };
+            // It goes on to its end, or to the end of the row.
+            let fits = |url: &str| {
+                let n = same(url);
+                let rest = &t[from + n..];
+                let rest = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+                if n == url.len() {
+                    rest.chars().all(CLOSING)
+                } else {
+                    t[from + n..].trim().is_empty()
+                }
+            };
+            let one = self.all.get(self.next).filter(|x| fits(&x.0));
+            self.next += 1;
+            let sure = !self.table || self.all.iter().filter(|x| fits(&x.0)).all(|x| Some(&x.1) == one.map(|x| &x.1));
+            if let Some((url, Some(to))) = one.filter(|_| sure) {
+                out.push((to.clone(), from..from + same(url)));
+            }
+        }
+        out
+    }
+}
+
 /// Makes the places a text names, and the numbered outputs beside its steps, open where they stand.
 /// A link can only show something. Nothing that a model writes can become an action. `from`: the
 /// entry each row belongs to.
@@ -2228,6 +2727,7 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
     };
     let changed: std::collections::HashSet<String> = a.entries.iter().filter_map(|(_, e)| is_now(e)).collect();
     let refs_at = |t: &str| crate::code::refs_at(t, |p| changed.contains(p) || a.evidence().knows(p));
+    let own = reaches(a).then_some(a.who.as_str());
     // Files read one after another stand in one row. Each name belongs to its own step.
     let mut taken = std::collections::HashSet::new();
     let mut step = |by: usize, r: &Ref| {
@@ -2239,6 +2739,12 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
     };
     // A list of lines that goes on in the next row: `a.rs:3-5,` and there `9-12`.
     let mut open: Option<(String, usize)> = None;
+    let mut shown = std::collections::HashMap::<usize, usize>::new();
+    for (l, &by) in page.iter().zip(from) {
+        *shown.entry(by).or_default() += l.row.iter().map(|x| x.1.matches("https://").count()).sum::<usize>();
+    }
+    let mut web: std::collections::HashMap<usize, Named> =
+        shown.into_iter().filter(|x| x.1 > 0).map(|(by, n)| (by, Named::of(a, &a.entries[by].1, n))).collect();
     for (line, &by) in page.iter_mut().zip(from) {
         let mut out = Row::new();
         for (s, t) in std::mem::take(&mut line.row) {
@@ -2262,11 +2768,30 @@ fn come_alive(page: &mut Page, a: &Agent, from: &[usize]) {
                     .filter(|(r, at)| !r.file && t[at.end..].trim_end() == ",")
                     .map(|(r, _)| (r.path.clone(), by));
             }
-            for (r, at) in refs {
+            let mut pages = own_pages(&t, own);
+            pages.extend(web.get_mut(&by).map(|n| n.in_row(&t)).unwrap_or_default());
+            pages.sort_by_key(|x| x.1.start);
+            let mut pages = pages.into_iter().peekable();
+            for (r, at) in refs.into_iter().filter(|(r, _)| own.is_none() || !is_page(&r.path)) {
+                while let Some((to, at)) = pages.next_if(|x| x.1.start < at.start) {
+                    out.push((s, t[done..at.start].to_string()));
+                    line.links.push((out.len(), link(to)));
+                    out.push((S::Link(a.yarn), t[at.clone()].to_string()));
+                    done = at.end;
+                }
+                if at.start < done {
+                    continue;
+                }
                 out.push((s, t[done..at.start].to_string()));
                 // A file named without a line is only a file.
                 let by = (!r.file).then(|| if quiet(&a.entries[by].1) { step(by, &r) } else { by });
                 line.links.push((out.len(), link(Target::Code(r.path, r.line, r.end, by))));
+                out.push((S::Link(a.yarn), t[at.clone()].to_string()));
+                done = at.end;
+            }
+            for (to, at) in pages {
+                out.push((s, t[done..at.start].to_string()));
+                line.links.push((out.len(), link(to)));
                 out.push((S::Link(a.yarn), t[at.clone()].to_string()));
                 done = at.end;
             }
@@ -2501,6 +3026,10 @@ pub fn one_turn(a: &Agent, from: usize, w: usize) -> Page {
             let to = Target::Talk(format!("{}/{}", a.who, line.row[at].1.trim()));
             line.links = vec![(at, Target::Link(i, Box::new(to)))];
             line.row[at].0 = S::Link(a.yarn);
+            // What only fills the column is no part of the name.
+            let name = line.row[at].1.trim_end().len();
+            let fill = line.row[at].1.split_off(name);
+            line.row.insert(at + 1, p(S::Plain, fill));
         }
     }
     gap(&mut page);
@@ -2655,6 +3184,10 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
             out.push((1 + u32::from(a.is_helper()), row(Some(a), &a.name, &a.title), Target::Talk(a.who.clone())));
         }
         let turns = a.turns();
+        if turns.len() == 1 && fits(&a.name) && !open {
+            // It is all there is of it, and stands above.
+            continue;
+        }
         for (k, &t) in turns.iter().enumerate().rev() {
             let end = turns.get(k + 1).copied().unwrap_or(a.entries.len());
             let said = a.entries[t..end].iter().find_map(|(_, e)| match e {
@@ -2674,4 +3207,293 @@ pub fn jump(m: &Model, here: Option<&str>, file: Option<&str>, query: &str, w: u
     }
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|x| (x.1, x.2)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Act, Did, Ev, Event, World};
+
+    struct Nobody;
+    impl World for Nobody {
+        fn events(&self) -> Vec<Event> {
+            Vec::new()
+        }
+        fn act(&mut self, _: Act) -> Result<Did, String> {
+            Err("nothing happens here".into())
+        }
+    }
+
+    fn step(verb: &str, arg: &str, out: &[&str]) -> Vec<Ev> {
+        let id = format!("{verb} {arg}");
+        let out = out.iter().map(|l| l.to_string()).collect();
+        let end = Ev::ToolEnd { id: id.clone(), end: "ok".into(), ok: true, out, cut: 0, ms: 1, used: None };
+        vec![Ev::Tool { id, verb: verb.into(), arg: arg.into() }, end]
+    }
+
+    /// A thread, and `kernel`, a helper of it that read a page.
+    fn swarm(answer: &str) -> Model {
+        let url = "https://docs.example/landlock.html";
+        let open = |title: &str, lead| Ev::Open {
+            title: title.into(),
+            role: "look".into(),
+            route: "m".into(),
+            reach: String::new(),
+            lead,
+            timed: true,
+        };
+        let sent = Sent {
+            name: "kernel".into(),
+            task: "Look".into(),
+            state: "finished".into(),
+            sources: vec![("1.txt".into(), url.into()), ("s1.txt".into(), String::new())],
+            wrong: vec!["7.txt: it opened no such page".into()],
+            ..Sent::default()
+        };
+        let mut all = vec![("t", open("Is it inherited?", false)), ("t", Ev::Turn)];
+        all.extend(step("sent", "1 helper", &[]).into_iter().map(|e| ("t", e)));
+        all.push(("t", Ev::Sent { id: "sent 1 helper".into(), all: vec![sent] }));
+        all.extend([("t/kernel", open("Look", true)), ("t/kernel", Ev::Turn)]);
+        let read = [
+            step("opened", url, &["A child inherits them."]),
+            step("ran", "grep -n child 1.txt", &["5:A child inherits them."]),
+        ];
+        all.extend(read.into_iter().flatten().map(|e| ("t/kernel", e)));
+        all.extend([("t/kernel", Ev::Text("They are (1.txt:5).".into())), ("t/kernel", Ev::Done)]);
+        all.extend([("t", Ev::Text(answer.into())), ("t", Ev::Done)]);
+        let events: Vec<Event> =
+            all.into_iter().enumerate().map(|(i, (who, ev))| Event { at: i as Ms, who: who.into(), ev }).collect();
+        Model::build(&Nobody, &events, 1000)
+    }
+
+    fn pages(page: &Page) -> Vec<(String, &Target)> {
+        let links = page.iter().flat_map(|l| l.links.iter().map(move |(i, t)| (l.row[*i].1.clone(), t)));
+        links
+            .filter_map(|(s, t)| if let Target::Link(_, t) = t { Some((s, &**t)) } else { None })
+            .filter(|(_, t)| matches!(t, Target::Page(..)))
+            .collect()
+    }
+
+    fn all_of(page: &Page) -> String {
+        page.iter().map(|l| l.row.iter().map(|x| x.1.as_str()).collect::<String>() + "\n").collect()
+    }
+
+    #[test]
+    fn what_an_answer_calls_a_page_opens_that_page() {
+        let m = swarm(
+            "Yes: \"a child inherits  them\" (https://docs.example/landlock.html). See https://other.example/x too.",
+        );
+        let (lead, kernel) = (m.get("t").unwrap(), m.get("t/kernel").unwrap());
+        // By its address, where a helper read it. An address that nobody read leads nowhere.
+        let page = one_turn(lead, lead.turns()[0], 100);
+        let to = Target::Page("t/kernel".into(), "1.txt".into(), 0, 0);
+        assert_eq!(pages(&page), [("https://docs.example/landlock.html".to_string(), &to)]);
+        // And by the name that the helper has for it.
+        let page = one_turn(kernel, kernel.turns()[0], 100);
+        let to = Target::Page("t/kernel".into(), "1.txt".into(), 5, 5);
+        assert_eq!(pages(&page), [("1.txt:5".to_string(), &to)]);
+        // It is a page, so no file is looked for that could have changed since.
+        assert_eq!(gone(kernel, 0), Vec::<String>::new());
+        assert!(leads(lead));
+    }
+
+    #[test]
+    fn a_long_address_is_found_in_the_first_of_its_rows() {
+        let m = swarm("It is https://docs.example/landlock.html.");
+        let lead = m.get("t").unwrap();
+        for w in [24, 34, 40, 80] {
+            assert_eq!(pages(&one_turn(lead, lead.turns()[0], w)).len(), 1, "{w}");
+        }
+    }
+
+    #[test]
+    fn what_all_threads_used_is_read_in_a_narrow_window_too() {
+        let table = "DAY         MODEL       THROUGH                  SETTLED  UNKNOWN   PLAN\n\
+                     2026-12-25  luna        openrouter.ai              $0.12        2      -\n\
+                     2026-12-26  luna        openrouter.ai              $0.01        -      -\n\
+                     2026-12-26  web search  parallel at eu.parallel.ai     -        5      -\n\
+                     total                                              $0.13        7      -\n";
+        assert!(all_of(&costs(table, 100)).starts_with(table));
+        let rows = all_of(&costs(table, 44));
+        let head = "2026-12-25\n  luna                                 $0.12\n    openrouter.ai · 2 unknown\n2026-12-26\n  luna                                 $0.01\n    openrouter.ai\n  web search\n    parallel at eu.parallel.ai · 5 unknown\n";
+        assert!(rows.starts_with(head), "{rows}");
+        assert!(rows.contains("total                                  $0.13\n    7 unknown\n"), "{rows}");
+        assert!(!rows.contains("DAY"), "{rows}");
+    }
+
+    #[test]
+    fn a_table_of_nothing_but_rules_is_no_reason_to_stop() {
+        for text in ["|---|\n|---|", "|---|---|\n|---|---|\n|---|---|", "|\n|---|"] {
+            let m = swarm(text);
+            let a = m.get("t").unwrap();
+            for w in [20, 80, 200] {
+                one_turn(a, a.turns()[0], w);
+            }
+        }
+    }
+
+    #[test]
+    fn a_quotation_is_looked_for_on_the_page_beside_it() {
+        let page =
+            "# Rules\n\nA child [inherits](https://docs.example/x) *all* of these rules,\nand cannot undo them.\n";
+        let its = |answer: &str| {
+            let m = swarm(answer);
+            let pages: Pages = [(("t/kernel".to_string(), "1.txt".to_string()), Some(Bare::of(page)))].into();
+            all_of(&refs_in_app(m.get("t").unwrap(), 1000, 100, Some(&pages)))
+        };
+        let url = "https://docs.example/landlock.html";
+        // However it is set, over two lines, and with something left out.
+        for q in [
+            "a child inherits all of these rules, and cannot undo them",
+            "A child inherits all of … rules, and cannot undo them.",
+        ] {
+            let rows = its(&format!("It says “{q}” ({url})."));
+            assert!(rows.contains("What an answer quotes stands at line 3.") && !rows.contains("not found"), "{rows}");
+        }
+        let rows = its(&format!("It says \"a child can undo all of these rules\" ({url})."));
+        assert!(
+            rows.contains("“a child can undo all of these rules” was not found in what was read of the page"),
+            "{rows}"
+        );
+        // Words, and not only their letters: half a word, another number and another sign are something else.
+        let page = "A child is unable to write to files in this folder.\nThe limit is 15 GB for each process.\nSet the value to 20 before you start it.\nEvery rule of its parent⟦3⟧ holds for a child too.\nThe cafe\u{301} is open for every child on that day.\n";
+        let says = |answer: &str| {
+            let m = swarm(answer);
+            let pages: Pages = [(("t/kernel".to_string(), "1.txt".to_string()), Some(Bare::of(page)))].into();
+            all_of(&refs_in_app(m.get("t").unwrap(), 1000, 100, Some(&pages)))
+        };
+        assert!(says(&format!("\"every rule of its parent holds for a child\" ({url})")).contains("stands at line 4."));
+        for q in [
+            "able to write to files in this folder",
+            "the limit is 1.5 GB for each process",
+            "set the value to -20 before you start it",
+            "—————————————————————— yes",
+        ] {
+            assert!(!says(&format!("\"{q}\" ({url})")).contains("stands at"), "{q}");
+        }
+        // Where something else beside it is not known, or could be written in two ways, nothing is claimed.
+        for t in [
+            "\"something that another page says\" (https://unread.example/b), unlike {U}.",
+            "\"the café is open for every child on that day\" ({U})",
+        ] {
+            let rows = says(&t.replace("{U}", url));
+            assert!(!rows.contains("not found") && !rows.contains("stands at"), "{rows}");
+        }
+        // In another paragraph it may be quoted from anywhere.
+        assert!(!its(&format!("You said \"a child can undo all of these rules\".\n\nSee {url}.")).contains("not found"));
+    }
+
+    #[test]
+    fn half_an_address_leads_nowhere() {
+        let base = "https://docs.example/landlock.html";
+        for more in [
+            "https://web.archive.org/web/2020/{U}",
+            "https://evil.example/?u={U}",
+            "http://evil.example/{U}",
+            "```{U}\ncode\n```\n\nSee https:**//x.y** and {U}/evil here.",
+        ] {
+            let m = swarm(&more.replace("{U}", base));
+            let a = m.get("t").unwrap();
+            for w in 20..110 {
+                let page = one_turn(a, a.turns()[0], w);
+                assert!(pages(&page).is_empty(), "{more} at {w}: {}", all_of(&page));
+            }
+            assert!(more.starts_with('`') || !all_of(&refs_page(a, 1000, 100, true).0).contains("1.txt.\n"), "{more}");
+        }
+        for more in [
+            "/another/document/that-is-long.html",
+            "/evil/other",
+            "?x=evil",
+            "5-is-another",
+            ";v=2",
+            ",b",
+            "'s",
+            "**/evil",
+        ] {
+            for lead in ["", "Some words before it: ", "Some words before it and then a few more of them: "] {
+                let m = swarm(&format!("{lead}{base}{more}"));
+                let a = m.get("t").unwrap();
+                for w in 20..110 {
+                    let page = one_turn(a, a.turns()[0], w);
+                    assert!(pages(&page).is_empty(), "{lead}{more} at {w}: {}", all_of(&page));
+                }
+            }
+        }
+        // What only closes behind it is no part of it, and a link that is written twice is one.
+        for text in [
+            "({U}).",
+            "**{U}**",
+            "\u{201c}{U}\u{201d}",
+            "[the page]({U})",
+            "[{U}]({U}).",
+            "<{U}>, {U}/",
+            "| a | b |\n|---|---|\n| x | {U} |",
+        ] {
+            let m = swarm(&text.replace("{U}", base));
+            let a = m.get("t").unwrap();
+            assert!(
+                !pages(&one_turn(a, a.turns()[0], 100)).is_empty(),
+                "{text}: {}",
+                all_of(&one_turn(a, a.turns()[0], 100))
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_opens_at_the_words_that_are_quoted() {
+        let m = swarm("Another page: \"a short line and nothing more\".\n\nA 14\" screen. Yes: “a child\ninherits these, and it cannot undo them” (https://docs.example/landlock.html).");
+        let a = m.get("t").unwrap();
+        let text = "# Title\n\nA short line.\nA child inherits these,   and it cannot undo them. Ever.\n";
+        let near = || Some((a, names_page(a, None, "t/kernel", "1.txt").unwrap()));
+        let r = Read::of("  https://a.example/\n  as it was\n", text, (0, 0), near());
+        let (page, at) = read_page(&r, 80);
+        assert!(all_of(&page).contains("Words that the answer quotes stand at line 4."), "{}", all_of(&page));
+        assert!(all_of(&page[at..].to_vec()).starts_with(" │ 4  A child inherits"), "{}", all_of(&page));
+        // Where a line is named, that counts, and nothing is said of quotations.
+        let (page, at) = read_page(&Read::of("https://a.example/", text, (3, 3), near()), 80);
+        assert!(all_of(&page[at..].to_vec()).starts_with(" │ 3  A short line."));
+        assert!(!all_of(&page).contains("quotes"));
+        // And one that is not there is said not to be.
+        let page = read_page(&Read::of("https://a.example/", text, (99, 99), near()), 80).0;
+        assert!(all_of(&page).contains("There is no line 99 here: it ends with line 4."), "{}", all_of(&page));
+        // An answer that does not name this page quotes something else.
+        assert_eq!(names_page(a, None, "t/kernel", "2.txt"), None);
+        // The mark of an inch opens nothing.
+        assert!(quotes(
+            "Screens of 14\" are common. It said \"no\" and a child inherits these rights always, \"yes\"."
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn what_a_helper_names_and_never_read_is_said() {
+        let m = swarm("Yes.");
+        let lead = m.get("t").unwrap();
+        let rows = all_of(&helpers(&m, lead, 100, 40));
+        assert!(
+            rows.contains("1.txt  docs.example/landlock.html") && rows.contains("7.txt: it opened no such page"),
+            "{rows}"
+        );
+        let kernel = m.get("t/kernel").unwrap();
+        assert_eq!(rests_on(kernel), [("t/kernel".to_string(), "1.txt".to_string())]);
+        let its = |lines: usize| {
+            let text = (lines > 0).then(|| Bare::of(&"x\n".repeat(lines)));
+            all_of(&refs_in_app(
+                kernel,
+                1000,
+                100,
+                Some(&[(("t/kernel".to_string(), "1.txt".to_string()), text)].into()),
+            ))
+        };
+        assert!(its(9).contains("1.txt:5\n    It was read, and has that line."), "{}", its(9));
+        assert!(its(3).contains("1.txt:5: that page ends with line 3."));
+        assert!(its(0).contains("1.txt: it opened no such page."));
+        let m = swarm("Also https://docs.example/never-read says so.");
+        let rows = all_of(&refs_page(m.get("t").unwrap(), 1000, 100, true).0);
+        assert!(rows.contains("https://docs.example/never-read: no helper cites it as a page it read."), "{rows}");
+        let rows = all_of(&refs_page(lead, 1000, 100, true).0);
+        assert!(rows.contains("kernel read it as 1.txt, and no answer here names it."), "{rows}");
+        assert!(rows.contains("What a search showed to kernel, and no page that was opened."), "{rows}");
+        assert!(rows.contains("kernel names 7.txt: it opened no such page."), "{rows}");
+    }
 }

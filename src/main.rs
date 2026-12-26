@@ -142,10 +142,10 @@ const COMMANDS: &[Command] = &[
     Command { name: "shorten", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::shorten },
     Command {
         name: "show",
-        usage: "[-fjl] thread",
+        usage: "[-fjl] thread [page]",
         options: &["-f", "-j", "-l"],
-        takes: &["a thread"],
-        spare: 0,
+        takes: &["a thread", "a page"],
+        spare: 1,
         run: desk::show,
     },
     Command { name: "stop", usage: "thread", options: &[], takes: &["a thread"], spare: 0, run: desk::stop },
@@ -237,13 +237,47 @@ fn command(c: &Command, args: &[String]) -> Result<i32, Fail> {
     if given.has("-h") || given.has("--help") {
         return voice::say(&format!("usage: {}\n", c.line())).map(|()| 0).map_err(Into::into);
     }
-    if !(c.takes.len() - c.spare..=c.takes.len()).contains(&given.operands.len()) {
-        let takes = if c.takes.is_empty() { "nothing".to_string() } else { c.takes.join(" and ") };
+    let least = c.takes.len() - c.spare;
+    if !(least..=c.takes.len()).contains(&given.operands.len()) {
+        let takes = if given.operands.len() < least { &c.takes[..least] } else { c.takes };
+        let takes = if takes.is_empty() { "nothing".to_string() } else { takes.join(" and ") };
         let quotes =
             if given.operands.len() > c.takes.len() && c.takes.contains(&"a question") { ", in quotes" } else { "" };
         return Err(help(format!("{} takes {takes}{quotes}", c.name)));
     }
     (c.run)(&given)
+}
+
+/// What somebody means who slips once, or knows it by another program's name for it.
+fn meant(word: &str) -> Option<&'static str> {
+    let name = match word {
+        "agents" | "helpers" | "resume" | "sessions" | "status" | "threads" => "list",
+        "clear" | "new" => "ask",
+        "compact" => "shorten",
+        "delete" => "rm",
+        "permissions" => "role",
+        "provider" => "model",
+        "rename" => "name",
+        "rewind" => "undo",
+        "think" => "effort",
+        "refs" | "sources" => "show",
+        "tokens" | "usage" => "cost",
+        _ => {
+            // One letter too many, too few or wrong, or two the wrong way round.
+            let near = |name: &str| {
+                let (a, b) = (word.as_bytes(), name.as_bytes());
+                let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+                let (x, y) = (&a[same..], &b[same..]);
+                x.get(1..) == Some(y)
+                    || y.get(1..) == Some(x)
+                    || x.get(1..).is_some_and(|x| y.get(1..) == Some(x))
+                    || matches!((x, y), ([p, q, r @ ..], [s, t, u @ ..]) if p == t && q == s && r == u)
+            };
+            let mut fits = COMMANDS.iter().map(|c| c.name).filter(|name| word.len() > 2 && near(name));
+            return fits.next().filter(|_| fits.next().is_none());
+        }
+    };
+    Some(name)
 }
 
 fn main() {
@@ -258,7 +292,10 @@ fn main() {
         Some(word) => match COMMANDS.iter().find(|c| c.name == word) {
             Some(c) => command(c, &args[1..]),
             None if word.starts_with('-') => Err(Fail::from(format!("unknown option {word}")).hint("skein -h")),
-            None => Err(Fail::from(format!("unknown command {word:?}")).hint("skein -h")),
+            None => {
+                let meant = meant(word).map_or("skein -h".into(), |name| format!("skein {name} -h"));
+                Err(Fail::from(format!("unknown command {word:?}")).hint(meant))
+            }
         },
     };
     std::process::exit(done.unwrap_or_else(|f| {

@@ -332,7 +332,7 @@ fn a_helper_searches_opens_what_it_found_and_all_of_it_is_on_record() {
 
     // The lead hears what was searched for from the record, and what is cited as what it is.
     assert_eq!(w["searched"][0], "\"landlock execve\", \"Landlock inherited\": 2 pages, by parallel", "{w}");
-    assert_eq!((&w["searches"], &w["cost"]), (&json!(2), &json!("$0 and 2 searches at a price nobody reported")));
+    assert_eq!((&w["searches"], &w["cost"]), (&json!(2), &json!("$0 and 2 searches")));
     let sources: Vec<&str> = w["sources"].as_array().unwrap().iter().map(text).collect();
     assert!(sources[0].starts_with("1.txt is https://docs.example/landlock, read 20"), "{sources:?}");
     assert!(
@@ -340,6 +340,17 @@ fn a_helper_searches_opens_what_it_found_and_all_of_it_is_on_record() {
             && sources[1].contains("no page that was opened")
     );
     assert_eq!(sources[2], "s9.txt: it made no such search");
+
+    // He can read it as it was read, by the name the answer has for it, without asking any site again.
+    let shown = home.skein(&["show", "t/w", "1.txt:1"]);
+    assert!(shown.stdout.starts_with(b"The page /landlock says forty-two."), "{shown:?}");
+    assert!(String::from_utf8_lossy(&shown.stderr)
+        .starts_with("  https://docs.example/landlock\n  docs.example · as it was 20"));
+    assert!(out(&home.skein(&["show", "t/w", "s1.txt"])).contains("landlock execve · Landlock inherited"));
+    let none = home.skein(&["show", "t/w", "1.txt:99"]);
+    assert!(!none.status.success() && out(&none).contains("1.txt has no line 99, it ends with line"), "{none:?}");
+    let none = home.skein(&["show", "t/w", "7.txt"]);
+    assert!(!none.status.success() && out(&none).contains("t/w has read nothing it calls 7.txt"), "{none:?}");
 
     // The key goes to the service and to nobody else, and nothing of the owner's goes anywhere.
     for r in web.lock().unwrap().iter() {

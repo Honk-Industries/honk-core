@@ -80,7 +80,7 @@ Each is held by the tests named with its section. What nothing holds is a goal.
 - It picks an address by number and can write none. The numbers come from his words and from links on pages it opened. No page can write one.
 - An address is `https` and leads to public numbers only: the one checked is the one called. Another site is never followed to.
 - A task that copies what stands only in private material is refused. This catches carelessness, not intent: a lead can say it in other words, and which links are picked tells a site a little.
-- A page is kept with its address and time. What was cut off, can't be read or seems to be made by scripts is said. Cited lines are checked for being there, not for being true.
+- A page is kept with its address and time. What was cut off, can't be read or seems to be made by scripts is said. What an answer calls it, name or address, opens it as it was read; nothing is fetched. Cited lines and quoted words are checked for being there, not for being true, and a cited page nobody opened is shown as that.
 - Helpers of one turn share what they fetch and what failed. Trouble at one site holds nobody up for longer than 45 seconds a page.
 
 ### Searching
@@ -98,7 +98,7 @@ Each is held by the tests named with its section. What nothing holds is a goal.
 `app/tests/real.py`, `app/tests/check.py`, `tests/attended.rs`
 
 - Closing the window stops no work, stopping is prompt, and leaving loses none of his words. What he says meanwhile is read before the next step.
-- Waiting costs nothing, and an idle screen is still. Nothing looks again and again, except a command that waits for its folder.
+- Waiting costs nothing, and an idle screen is still. Nothing looks again and again, except a command that waits for its folder. Work he left in an open window says once, at the edge, that it has ended.
 - After a failure, Skein names a command that goes on from there.
 - A conversation is printed and not changed afterwards. Every other page is chosen from in one way: ↑↓, Enter, ←. A name is a link only where it is certain what it leads to.
 - The window is used as it is. Another size loses no text and no place. No panels. It works without colour and in ASCII.

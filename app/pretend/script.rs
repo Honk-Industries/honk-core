@@ -839,6 +839,8 @@ fn helper(w: &Pretend, lead: &Tape, i: usize) -> (Vec<Event>, Sent, Option<Ms>) 
         _ => None,
     });
     let sent = Sent {
+        sources: Vec::new(),
+        wrong: Vec::new(),
         name: name.into(),
         task: task.into(),
         state: state.into(),

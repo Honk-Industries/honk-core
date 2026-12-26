@@ -63,6 +63,9 @@ fn text<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
 
 /// The helpers that a step names.
 fn sent(v: &Value) -> Vec<Sent> {
+    fn said(h: &Value) -> impl Iterator<Item = &str> {
+        h["sources"].as_array().into_iter().flatten().filter_map(Value::as_str)
+    }
     let words = |h: &Value, k: &str| h[k].as_str().unwrap_or_default().to_string();
     let all = v["helpers"].as_array().into_iter().flatten();
     all.map(|h| Sent {
@@ -73,8 +76,17 @@ fn sent(v: &Value) -> Vec<Sent> {
         model: words(h, "model"),
         requests: h["requests"].as_u64().unwrap_or(0),
         cost: words(h, "cost"),
+        sources: said(h).filter_map(source).collect(),
+        wrong: said(h).filter(|s| source(s).is_none()).map(str::to_string).collect(),
     })
     .collect()
+}
+
+/// `7.txt is https://…, read …`
+fn source(said: &str) -> Option<(String, String)> {
+    let (file, rest) = said.split_once(" is ")?;
+    let address = rest.split_once(", read ").map_or("", |r| r.0);
+    Some((file.to_string(), address.to_string()))
 }
 
 fn number(v: &Value, k: &str) -> Result<u64, String> {

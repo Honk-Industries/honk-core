@@ -591,7 +591,8 @@ fn table(mut t: Vec<Vec<String>>, base: S, room: usize) -> Vec<Row> {
         }
         return out;
     }
-    let head = if headed { t.remove(0) } else { Vec::new() };
+    // A table can have nothing but rules.
+    let head = if headed && !t.is_empty() { t.remove(0) } else { Vec::new() };
     for r in &t {
         for (j, c) in r.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
             let label = head.get(j).filter(|h| j > 0 && !h.is_empty() && n > 2).map(|h| format!("{h}: "));

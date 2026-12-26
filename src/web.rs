@@ -952,6 +952,24 @@ pub(crate) fn lay(folder: &Path, page: &Record) -> Result<(), String> {
     }
 }
 
+/// A page as it was read, or what a search brought, by the name its helper knows it by (`7.txt`, `s2.txt`): what
+/// it is, and its text, the lines as they were counted then.
+pub fn shown<'a>(file: &str, records: &'a [Record]) -> Option<([String; 2], &'a str)> {
+    records.iter().rev().find_map(|r| match r {
+        Record::Page { number, way, read_at, text, title, .. }
+            if !text.is_empty() && file == format!("{number}.txt") =>
+        {
+            let title = title.as_deref().map_or(String::new(), |t| format!("{t} · "));
+            Some(([way.last()?.clone(), format!("{title}as it was {}", utc(*read_at))], text.as_str()))
+        }
+        Record::Search { number, by, queries, asked_at, text, .. } if file == format!("s{number}.txt") => Some((
+            [queries.join(" · "), format!("what {by} showed of pages, none of them opened, {}", utc(*asked_at))],
+            text.as_str(),
+        )),
+        _ => None,
+    })
+}
+
 /// What an answer names as `7.txt` or `7.txt:120`, for whoever has no such files: which page that is, when
 /// it was read, and what of it is not so.
 pub fn sources(answer: &str, records: &[Record]) -> Vec<String> {
