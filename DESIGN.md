@@ -6,6 +6,8 @@ This file is the authority on what Skein is. A decision changes a sentence here,
 
 An agent you can leave alone. Skein sends one person's questions to a language model he chose, lets the model run shell commands within a reach he gave, and records what was intended, what happened and what it cost. It is a personal Unix application: one user, one computer, a working operating system.
 
+Correct work is the condition and is never traded for anything. After it come three measures: correct work per dollar, per joule and per second. They are never made into one number, and Skein is not said to be better at one of them until a comparison on real tasks has shown it.
+
 - **Journal:** the append-only record of one thread, and the only authority for what happened and what it cost.
 - **View:** the folders a command can reach. The operating system enforces it.
 - **Loop:** reads the journal and picks the next step.
@@ -13,7 +15,7 @@ An agent you can leave alone. Skein sends one person's questions to a language m
 - **Role:** small files that name a purpose, a prompt, a view, limits, and the routes that may see the data.
 - **Helper:** a thread that a model, its lead, sends to do a part of the work.
 
-It isn't an assistant platform, a chat gateway, a plugin marketplace or a resident service, nor a wrapper around another agent: Claude Code carries requests on one route and decides nothing. 
+It isn't an assistant platform, a chat gateway, a plugin marketplace or a resident service, nor a wrapper around another agent.
 
 ## Rules
 
@@ -73,7 +75,7 @@ All of these are held by `tests/helpers.rs`.
 ### Behaviour
 
 - Closing the window stops no work, and stopping is prompt. (`tests/attended.rs`)
-- Waiting costs nothing: no polling, and an idle screen is still. (`tests/attended.rs`, `app/tests/real.py`)
+- Waiting for a model, a helper or the owner costs nothing: no polling, and an idle screen is still. Only a command that waits for another thread's turn in its folder looks again, twenty times a second. (`tests/attended.rs`, `app/tests/real.py`)
 - Leaving loses none of his words, unsent drafts included. (`app/tests/real.py`)
 - After a failure, Skein names a command that goes on from there. (`tests/ask.rs`)
 - A conversation is printed, belongs to the terminal and is not changed afterwards. Every other page is chosen from in one way: ↑↓ choose, Enter opens, ← goes back. A name is a link only where it is certain what it leads to. A reference that has moved says from where. (`app/tests/real.py`, `app/tests/check.py`)
@@ -171,7 +173,7 @@ Nothing enforces these yet.
 - **Steer:** be asked, without the work being stopped.
 - **Change:** be asked in the same way for a wider reach. An unknown outcome outside the computer blocks other such actions until he answers.
 - **Delegate:** answers from copies of one source count as one. So far the model is only told so.
-- **Further:** energy per task, other computers over ssh with the key staying here, shorter contexts.
+- **Further:** energy first, which he made an aim of its own: what the work used on this computer, by the system's counters, with what they leave out. What a provider used can't be seen, and is never a zero. Then other computers over ssh with the key staying here, and shorter contexts, judged by all three measures.
 - What can be done in the application can be done in the shell, with the same word.
 - Skein calls once, and only when it needs him.
 - Nothing moves under his hand: not the selection, the order or the scroll position.
