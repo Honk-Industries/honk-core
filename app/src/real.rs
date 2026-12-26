@@ -253,6 +253,7 @@ impl Story {
                     "exec" => ("ran", v["argument"].as_str().unwrap_or("?")),
                     "read" => ("read", v["argument"].as_str().unwrap_or("?")),
                     "open" => ("opened", v["argument"].as_str().unwrap_or("?")),
+                    "search" => ("searched", v["argument"].as_str().unwrap_or("?")),
                     _ => ("used", name),
                 };
                 self.put(Ev::Tool { id, verb: verb.into(), arg: arg.into() });
@@ -319,6 +320,7 @@ impl Story {
                 };
                 self.put(Ev::Moved { what: "shorter", now: now.into(), reach: self.reach.clone() });
             }
+            "search" => self.put(Ev::Searched(number(v, "price")?)),
             "busy" => {
                 let seconds = v["seconds"].as_u64().ok_or("`skein` did not say when it asks again")?;
                 let why = text(v, "why")?.trim_end_matches('.');
@@ -410,7 +412,10 @@ impl Story {
         };
         let reads = folders("reads").ok_or("`skein` did not say what commands may read")?;
         let writes = folders("writes").ok_or("`skein` did not say what commands may change")?;
-        let sees = if v["web"] == true {
+        let sees = if let Some(who) = v["search"].as_str() {
+            let pages = if v["web"] == true { ", reads public pages" } else { "" };
+            format!("searches with {who}{pages}, none of your files")
+        } else if v["web"] == true {
             "reads public pages, none of your files".into()
         } else if reads.is_empty() {
             "sees no files".into()

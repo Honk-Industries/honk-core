@@ -18,10 +18,12 @@ pub mod money;
 pub mod name;
 pub mod notes;
 pub mod page;
+mod parallel;
 pub mod picture;
 pub mod plan;
 pub mod responses;
 pub mod role;
+pub mod search;
 #[cfg(target_os = "macos")]
 mod spawn;
 pub mod spend;

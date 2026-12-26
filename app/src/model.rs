@@ -95,6 +95,9 @@ pub struct Spend {
     pub largest: u64,
     pub unknown: u64,
     pub plan: u64,
+    /// Searches, and what they come to by the settings. Shown by number, as nobody reported a price.
+    pub searches: u64,
+    pub searched: u64,
     /// Requests on their way.
     pub open: u64,
     /// How many of them may have to be paid for, however they end.
@@ -113,6 +116,8 @@ impl Spend {
         self.largest = self.largest.max(o.largest);
         self.unknown += o.unknown;
         self.plan += o.plan;
+        self.searches += o.searches;
+        self.searched = self.searched.saturating_add(o.searched);
         self.open += o.open;
         self.owed += o.owed;
         self.tin.join(o.tin);
@@ -124,8 +129,9 @@ impl Spend {
     /// Settled, plus the largest settled cost for each unknown one. An
     /// estimate that limits nothing by itself, and `None` if there is nothing to go by.
     pub fn estimate(&self) -> Option<u64> {
-        (self.unknown == 0 || self.settled_n > 0)
-            .then(|| self.settled.saturating_add(self.unknown.saturating_mul(self.largest)))
+        (self.unknown == 0 || self.settled_n > 0).then(|| {
+            self.settled.saturating_add(self.unknown.saturating_mul(self.largest)).saturating_add(self.searched)
+        })
     }
 }
 
@@ -275,6 +281,7 @@ impl Agent {
             "read" => "reading",
             "edited" => "editing",
             "opened" => "opening",
+            "searched" => "searching",
             "fetched" => "fetching",
             "sent" => "sending",
             other => other,
@@ -550,6 +557,12 @@ impl Model {
                         Cost::NotMetered => s.plan += 1,
                         Cost::Unknown => s.unknown += 1,
                     }
+                }
+            }
+            Ev::Searched(price) => {
+                for s in [&mut a.spend, &mut a.turn_spend] {
+                    s.searches += 1;
+                    s.searched = s.searched.saturating_add(*price);
                 }
             }
             Ev::Lost(what) => put(a, Entry::Lost(what.clone())),

@@ -69,17 +69,30 @@ impl Sum {
 /// copy that knows how it ended says more than one that does not.
 fn calls(records: &[Record], times: &[Option<u64>], all: &mut Calls) {
     let mut open: HashMap<&str, (&ModelRequest, String)> = HashMap::new();
+    let mut searches: HashMap<&str, Call> = HashMap::new();
+    let day = |at: &Option<u64>| at.map_or("undated".to_string(), |at| when(at)[..10].to_string());
     for (r, at) in records.iter().zip(times) {
         match r {
             Record::Intent { id, effect: Effect::Model(m) } => {
                 // Older records do not say when they were written.
-                let day = at.map_or("undated".to_string(), |at| when(at)[..10].to_string());
-                open.insert(id, (m, day));
+                open.insert(id, (m, day(at)));
             }
             Record::Receipt { id, outcome: Outcome::Model(reply), .. } => {
                 if let Some((m, day)) = open.remove(id.as_str()) {
                     let sent = reply.status != ReplyStatus::NotSent;
                     count(all, id.clone(), sent.then(|| call(m, day, Some(reply.billing.clone()))));
+                }
+            }
+            Record::Intent { id, effect: Effect::Search(s) } => {
+                let through = one_line(&format!("{} at {}", s.by, s.url.split('/').nth(2).unwrap_or(&s.url)));
+                let (day, model) = (day(at), "web search".to_string());
+                searches.insert(id, Call { day, model, through, billing: None, on_a_plan: false });
+            }
+            Record::Receipt { id, outcome: Outcome::Search(end), .. } => {
+                if let Some(mut c) = searches.remove(id.as_str()) {
+                    let reason = "the service reports no price".to_string();
+                    c.billing = Some(BillingOutcome::Unknown { reason, reported_cost_picos: None });
+                    count(all, id.clone(), end.sent.then_some(c));
                 }
             }
             _ => {}
@@ -88,6 +101,7 @@ fn calls(records: &[Record], times: &[Option<u64>], all: &mut Calls) {
     for (id, (m, day)) in open {
         count(all, id.to_string(), Some(call(m, day, None)));
     }
+    searches.into_iter().for_each(|(id, c)| count(all, id.to_string(), Some(c)));
 }
 
 fn call(m: &ModelRequest, day: String, billing: Option<BillingOutcome>) -> Call {

@@ -47,7 +47,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        call = {"index": 0, "id": f"c{Model.asked}", "type": "function", "function": {"name": "delegate" if "helpers" in say else "open" if "number" in say else "exec", "arguments": json.dumps(say)}}
+        call = {"index": 0, "id": f"c{Model.asked}", "type": "function", "function": {"name": "delegate" if "helpers" in say else "open" if "number" in say else "search" if "queries" in say else "exec", "arguments": json.dumps(say)}}
         parts = [{"tool_calls": [call]}] if isinstance(say, dict) else [{"content": first}, {"content": say}] if first else [{"content": say}]
         usage = {"prompt_tokens": 1200, "completion_tokens": 34, "total_tokens": 1234, "prompt_tokens_details": Model.cache}
         if self.model == "paid-mock":
@@ -844,10 +844,20 @@ def helping(url):
     json.dump({"routes": ["mock"], "web": True, "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/far.json", "w"))
     out = h.ask("-r", "far", "-n", "far", "Look at https://nobody.invalid/x.", replies=[{"helpers": [{"name": "page", "task": "Read it.", "web": True}]}, {"number": 1}, "There is no such site.", "Nobody is there."])
     ok("a helper on the web says where it went and what came of it", out[1] == 0 and "https://nobody.invalid/x" in h.run("show", "far/page")[1] and "was not found" in h.run("show", "far/page")[1], (out, h.run("show", "far/page")))
+    # One that searches. The key file is not there, so nothing is sent.
+    os.makedirs(h.dir + "/.config/skein/search", exist_ok=True)
+    json.dump({"service": "parallel", "url": "https://eu.parallel.ai/v1/search", "mode": "fast", "credential_file": h.dir + "/none.key", "price_usd": "0.001", "checked_on": "2026-12-26"}, open(h.dir + "/.config/skein/search/parallel.json", "w"))
+    json.dump({"routes": ["mock"], "search": "parallel", "view": {"read": ["."]}}, open(h.dir + "/.config/skein/roles/seek.json", "w"))
+    out = h.ask("-r", "seek", "-n", "seek", "Who made the goose?", replies=[{"helpers": [{"name": "who", "task": "Find it.", "search": True}]}, {"queries": ["goose maker", "goose origin"]}, "I could not search.", "Nobody knows."])
+    shown = h.run("show", "seek/who")[1]
+    ok("a helper that searches says for what, with whom, and why it came to nothing", out[1] == 0 and "goose maker · goose origin" in shown and "eu.parallel.ai, fast" in shown and "nothing was sent" in shown, (out, shown))
     t = Window(h, 100, 34)
     t.type("/show far/page")
     t.key("Enter", wait=0.4)
     ok("so does the application, and that it sees no files", re.search(r"opened +https://nobody\.invalid/x", t.screen()) and "reads public pages, none of your files" in t.flat(), t.screen())
+    t.type("/show seek/who")
+    t.key("Enter", wait=0.4)
+    ok("and one that searches", "searched goose maker · goose origin" in t.flat() and "searches with Parallel" in t.flat(), t.screen())
     t.close()
     rows = h.run("list", lead)[1].splitlines()
     ok("in the shell they are listed with it", rows[0].split()[0] == lead and {r.split()[0] for r in rows[1:]} == {f"{lead}/{n}" for n in ("counter", "finder", "moon")}, rows)

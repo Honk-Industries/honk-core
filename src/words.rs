@@ -7,10 +7,9 @@
 //! several stand in a row as they do there, and so does what a lead says in other words or spells apart.
 
 use crate::helpers;
-use crate::journal::{self, Outcome, Record, Speaker, Thread};
+use crate::journal::{Effect, Outcome, Record, Speaker, Thread};
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
 
 /// Words anybody could have. Those with a capital are mostly names, and left out.
 const DICTIONARY: &str = "/usr/share/dict/words";
@@ -68,8 +67,43 @@ fn is_plain(number: &str) -> bool {
     number.len() <= 4 || number.trim_end_matches('0').len() <= 2 || day
 }
 
+/// What a lead had before it when it wrote its last words, besides the owner's words and what was public. `None`:
+/// nothing, so what it wrote can hold nothing of that. This is what a search goes by: not how a task looks, but
+/// what whoever wrote it could know. The words of its role and the names of its folders are left, and `private`
+/// looks for those.
+pub(crate) fn seen(t: &Thread) -> Option<&'static str> {
+    let wrote = |r: &Record| matches!(r, Record::Receipt { outcome: Outcome::Model(_), .. });
+    let until = t.records.iter().rposition(wrote).unwrap_or(t.records.len());
+    let mut sends = "";
+    t.records[..until].iter().find_map(|r| match r {
+        Record::Say { by: Some(Speaker::Owner), piped: None, pictures, .. } if pictures.is_empty() => None,
+        Record::Say { .. } => Some("what was piped in, a picture or words that may not be the user's"),
+        Record::Undone { .. } => Some("which files were changed"),
+        Record::Intent { id, effect: Effect::Tool(call) } if call.function.name == helpers::NAME => {
+            sends = id;
+            None
+        }
+        // Also a command that did not run may say what a file is called. A refusal to send says nothing new.
+        Record::Receipt { id, outcome: Outcome::Tool(result), .. } if result.ran || id != sends => {
+            let all = helpers::backs(&result.content);
+            let public = !all.is_empty() && all.iter().all(|b| b.requests == 0 || b.outside);
+            (!public).then_some("files, what commands printed, or what a helper brought from there")
+        }
+        _ => None,
+    })
+}
+
+/// Whether these are the owner's own words, in a row and to the letter.
+pub(crate) fn of_owner(t: &Thread, task: &str) -> bool {
+    let plain = |s: &str| format!(" {} ", s.split_whitespace().collect::<Vec<_>>().join(" "));
+    let task = plain(task);
+    t.records
+        .iter()
+        .any(|r| matches!(r, Record::Say { text, by: Some(Speaker::Owner), .. } if plain(text).contains(&task)))
+}
+
 /// The words of this task that stand only in what is private, as the lead wrote them.
-pub(crate) fn private(t: &Thread, dir: &Path, task: &str) -> Vec<String> {
+pub(crate) fn private(t: &Thread, task: &str) -> Vec<String> {
     // What nobody can see would only part a word.
     let task: &str = &task.chars().filter_map(crate::page::plain).collect::<String>();
     let mut own: HashSet<String> = HashSet::new();
@@ -77,10 +111,6 @@ pub(crate) fn private(t: &Thread, dir: &Path, task: &str) -> Vec<String> {
     let mut hide = |text: &str| {
         hidden.push_str(&text.to_lowercase());
         hidden.push('\n');
-    };
-    // Answers of those that read the web are public, and of nobody else.
-    let on_web = |name: &str| {
-        journal::read(&helpers::place(dir, name)).ok().and_then(|(t, _)| t.terms().map(|t| t.web)) == Some(true)
     };
     for r in &t.records {
         match r {
@@ -106,9 +136,9 @@ pub(crate) fn private(t: &Thread, dir: &Path, task: &str) -> Vec<String> {
                 }
                 all => {
                     for b in all {
-                        let web = on_web(&b.name);
+                        // Answers of those that reached the world are public, and of nobody else.
                         for text in [&b.answer, &b.unfinished].into_iter().flatten() {
-                            if web {
+                            if b.outside {
                                 own.extend(words(text));
                                 said.push_str(&format!("{text}\n"));
                             } else {

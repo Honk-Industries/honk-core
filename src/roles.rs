@@ -132,8 +132,23 @@ fn facts(config: &Path, name: &str, role: &Role, here: &Path) -> Vec<(&'static s
                 false => "not reached".into(),
             },
         ));
+        out.push((
+            "search",
+            match &cfg.search {
+                Some(s) => format!(
+                    "helpers may search with {}, {} a turn for all together. What they write goes there, made of your words \
+                     and of what is public; it {}. The price is ${} each by your settings of {}, and it reports none",
+                    s.who(),
+                    skein::spend::searches(limits.max_searches),
+                    s.keeps(),
+                    s.price_usd,
+                    s.checked_on
+                ),
+                None => "none".into(),
+            },
+        ));
     }
-    if spends {
+    if spends || cfg.search.is_some() {
         let stop = cfg.stop.as_ref().map_or(("1.00", "5.00"), |s| (&s.warn_usd, &s.stop_usd));
         out.push(("money", format!("a thread warns at ${} and stops at ${}, by estimate", stop.0, stop.1)));
     }

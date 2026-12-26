@@ -21,6 +21,7 @@ use crate::http_client::{
 use crate::money::PicoUsd;
 use crate::picture::Picture;
 use crate::responses;
+use crate::search;
 use crate::terms::Terms;
 use crate::v1;
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,26 @@ pub enum Record {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         links: Vec<String>,
     },
+    /// What a search brought, as the model has it from here on in `sNUMBER.txt`. Before its receipt. Its
+    /// addresses go on with the numbers, as those of a page do.
+    Search {
+        id: String,
+        number: u64,
+        /// The service, by the name of its settings.
+        by: String,
+        /// To the letter.
+        queries: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
+        /// When the service was asked, and whether that was done before in this turn.
+        asked_at: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
+        pages: u32,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        links: Vec<String>,
+    },
     /// He took back what a turn had changed.
     Undone {
         files: Vec<String>,
@@ -237,6 +258,8 @@ pub(crate) fn now_ms() -> u64 {
 pub enum Effect {
     Model(ModelRequest),
     Tool(ToolCall),
+    /// A request to a search service, within the call that asked for it.
+    Search(search::Sent),
     /// Renew the ChatGPT sign-in. A network request, but not inference. Its outcome is kept in the
     /// credential file, so a missing receipt here blocks nothing.
     Renewal {
@@ -252,6 +275,7 @@ impl Effect {
         match self {
             Self::Model(_) => |o| matches!(o, Outcome::Model(_)),
             Self::Tool(_) => |o| matches!(o, Outcome::Tool(_)),
+            Self::Search(_) => |o| matches!(o, Outcome::Search(_)),
             Self::Renewal { .. } => |o| matches!(o, Outcome::Renewal { .. }),
         }
     }
@@ -291,6 +315,7 @@ impl ModelRequest {
 pub enum Outcome {
     Model(Box<ModelReply>),
     Tool(ToolResult),
+    Search(search::Ended),
     /// `sent` is false if nothing left this machine.
     Renewal {
         sent: bool,
@@ -377,7 +402,8 @@ impl Thread {
             _ if self.records.is_empty() => return Err("journal does not start with open".into()),
             Record::Open { .. } => return Err("second open record".into()),
             Record::Say { .. } | Record::Terms(_) | Record::End { .. } => {}
-            Record::Changed { .. } | Record::Page { .. } | Record::Undone { .. } | Record::Shortened { .. } => {}
+            Record::Changed { .. } | Record::Undone { .. } | Record::Shortened { .. } => {}
+            Record::Page { .. } | Record::Search { .. } => {}
             Record::Intent { id, effect } => {
                 if self.effects.contains_key(id) {
                     return Err(format!("duplicate effect id rejected: {id}"));
@@ -699,7 +725,7 @@ fn turns(records: &[Record]) -> Vec<Turn<'_>> {
                 }
                 out.push(Turn::User(words, if i < short { &[] } else { pictures }));
             }
-            Record::Page { links, .. } => numbers += links.len(),
+            Record::Page { links, .. } | Record::Search { links, .. } => numbers += links.len(),
             // Otherwise it would go on from files that are not so any more.
             Record::Undone { files, asked, .. } => out.push(Turn::User(
                 Cow::Owned(format!(

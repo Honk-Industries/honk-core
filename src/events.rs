@@ -17,7 +17,7 @@ use crate::journal::{Effect, ModelRequest, Origin, Outcome, Record, Speaker, Thr
 use crate::money::{BillingOutcome, PicoUsd};
 use crate::picture::Picture;
 use crate::terms::Route;
-use crate::web;
+use crate::{search, web};
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -73,6 +73,9 @@ pub enum Event<'a> {
         /// It reads public pages, and none of the files.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         web: bool,
+        /// It searches, and what it writes for that goes to this service.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
         route: &'a str,
         model: &'a str,
         base_url: &'a str,
@@ -144,6 +147,12 @@ pub enum Event<'a> {
         /// What came of each helper. What they answered is in `output`.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         helpers: Vec<Back>,
+    },
+    /// A search was sent to a service, which does not say what it costs.
+    Search {
+        by: String,
+        /// What the settings said it costs. Only the estimate for the stop line goes by it.
+        price: PicoUsd,
     },
     /// What a command changed.
     Changed {
@@ -284,7 +293,8 @@ fn said(b: &Back) -> String {
         (None, Some(u)) => format!("It had written, before it was done:\n{u}\n"),
         _ => String::new(),
     };
-    format!("{}, {}{why}\n{words}", b.name, b.state)
+    let searched: String = b.searched.iter().map(|s| format!("searched {s}\n")).collect();
+    format!("{}, {}{why}\n{searched}{words}", b.name, b.state)
 }
 
 /// Turns records into events, one after the other.
@@ -307,6 +317,8 @@ pub struct Teller {
     effort_used: Option<String>,
     /// The addresses it may open, by their numbers.
     addresses: Vec<String>,
+    /// The service that was asked last and has not answered.
+    asking: Option<(String, PicoUsd)>,
 }
 
 /// What a reply says of the effort and the tier, held against what was asked for. A provider can
@@ -347,6 +359,8 @@ impl Teller {
             Some(_) => "a request was sent, and nothing is recorded about how it ended",
             None => "a command was started, and nothing is recorded about how it ended",
         });
+        // Whatever became of it, it was sent.
+        out.extend(self.asking.take().map(|(by, price)| Event::Search { by, price }));
         out.extend(self.open.drain(..).map(|(id, cost)| Event::Lost { id, cost }));
         last
     }
@@ -394,6 +408,7 @@ impl Teller {
                     reads: &t.reads,
                     writes: &t.writes,
                     web: t.web,
+                    search: t.search.as_ref().map(|s| s.who()),
                     route: &t.route.name,
                     model: &t.route.model,
                     base_url: &t.route.base_url,
@@ -438,6 +453,9 @@ impl Teller {
                     let known: Vec<&str> = self.addresses.iter().map(String::as_str).collect();
                     argument = web::meant(&call.function.arguments, &known).map(str::to_string).or(argument);
                 }
+                if call.function.name == search::NAME {
+                    argument = search::meant(&call.function.arguments).or(argument);
+                }
                 let mut sent = Vec::new();
                 if call.function.name == helpers::NAME {
                     sent = helpers::read(&call.function.arguments).unwrap_or_default();
@@ -448,7 +466,11 @@ impl Teller {
             }
             Record::Intent { effect: Effect::Renewal { .. }, .. } => {}
             // Said with the call that opened it.
-            Record::Page { .. } => {}
+            Record::Page { .. } | Record::Search { .. } => {}
+            Record::Intent { effect: Effect::Search(sent), .. } => {
+                let price = PicoUsd::parse_decimal_str(&sent.price_usd, false).unwrap_or_default();
+                self.asking = Some((sent.by.clone(), price));
+            }
             Record::Changed { id, files, doubt, ignored, lost } => {
                 let files = files.iter().map(ChangedFile::of).collect();
                 out.push(Event::Changed { id, files, doubt: doubt.as_deref(), ignored, lost });
@@ -537,6 +559,10 @@ impl Teller {
                     omitted_bytes,
                     helpers: back.into_iter().map(|b| Back { answer: None, unfinished: None, ..b }).collect(),
                 });
+            }
+            Outcome::Search(end) => {
+                let by = self.asking.take().filter(|_| end.sent);
+                out.extend(by.map(|(by, price)| Event::Search { by, price }));
             }
             Outcome::Renewal { error: Some(e), .. } => {
                 self.over = true;

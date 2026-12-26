@@ -208,7 +208,7 @@ pub fn written(text: &str) -> Vec<Address> {
 // ---- their numbers ----
 
 /// What a thread may open, in the order of its numbers. The first is 1.
-fn known(t: &Thread) -> Vec<&str> {
+pub(crate) fn known(t: &Thread) -> Vec<&str> {
     t.records.iter().flat_map(new_in).map(String::as_str).collect()
 }
 
@@ -216,7 +216,7 @@ fn known(t: &Thread) -> Vec<&str> {
 pub(crate) fn new_in(r: &Record) -> &[String] {
     match r {
         Record::Say { offers, .. } => offers,
-        Record::Page { links, .. } => links,
+        Record::Page { links, .. } | Record::Search { links, .. } => links,
         _ => &[],
     }
 }
@@ -440,6 +440,48 @@ fn ask(address: &Address, left: Duration) -> Result<Reply, String> {
     Ok(out)
 }
 
+/// The status of a reply, how long it asks to be left alone, and its body.
+type Answer = (u16, Option<u64>, Vec<u8>);
+
+/// One request to a service of his, with a key in one header. Also whether it was sent, if there is no answer.
+pub(crate) fn post(
+    url: &str,
+    (name, key): (&str, &str),
+    body: &Value,
+    left: Duration,
+    largest: usize,
+) -> Result<Answer, (bool, String)> {
+    let address = Address::parse(url).map_err(|e| (false, e))?;
+    let site = address.site();
+    let numbers = look_up(site).map_err(|e| (false, e))?;
+    let (url, to) = match pretend() {
+        Some(p) => (address.0.replacen("https", "http", 1), vec![p.at]),
+        None => (address.0.clone(), numbers),
+    };
+    let agent = ureq::AgentBuilder::new()
+        .resolver(move |_: &str| Ok(to.clone()))
+        .redirects(0)
+        .try_proxy_from_env(false)
+        .timeout(left)
+        .build();
+    let request = agent.post(&url).set("Content-Type", "application/json").set("User-Agent", "skein").set(name, key);
+    let reply = match request.send_bytes(body.to_string().as_bytes()) {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+        Err(ureq::Error::Transport(t)) => {
+            let sent = !matches!(t.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed);
+            return Err((sent, format!("{site} did not answer: {}", t.kind())));
+        }
+    };
+    let (status, wait) = (reply.status(), reply.header("Retry-After").and_then(|w| w.trim().parse().ok()));
+    let mut raw = Vec::new();
+    let read = reply.into_reader().take(largest as u64 + 1).read_to_end(&mut raw);
+    read.map_err(|e| (true, format!("{site} broke off: {}", e.kind())))?;
+    if raw.len() > largest {
+        return Err((true, format!("{site} sent more than {largest} bytes")));
+    }
+    Ok((status, wait, raw))
+}
+
 // ---- the shelf ----
 
 /// Where the helpers of one thread share what they fetched, so that none asks for what another has. It
@@ -470,7 +512,7 @@ impl Shelf {
     }
 
     /// Wait for a turn. Nobody listens any more to one who gets it too late, so that one asks for nothing.
-    fn lock(&self, name: &str, until: Instant) -> Result<ExclusiveLock, String> {
+    pub(crate) fn lock(&self, name: &str, until: Instant) -> Result<ExclusiveLock, String> {
         let file = self.dir.join(format!("{name}.lock"));
         let held = ExclusiveLock::acquire(&file).map_err(|e| format!("wait for a page: {e}"))?;
         if Instant::now() >= until {
@@ -478,6 +520,17 @@ impl Shelf {
         } else {
             Ok(held)
         }
+    }
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
+    /// Whole or not at all, for all who share it.
+    pub(crate) fn keep(&self, name: &str, what: &[u8]) -> io::Result<()> {
+        let new = self.file(&format!("{name}.new"));
+        fs::write(&new, what)?;
+        fs::rename(new, self.file(name))
     }
 
     /// Keep in mind a folder outside of this one, so that it goes even if whoever made it is killed.
@@ -599,11 +652,11 @@ impl Shelf {
 }
 
 /// What holds until then, for all who share these pages.
-fn say_until(file: &Path, until: u64, what: &str) {
+pub(crate) fn say_until(file: &Path, until: u64, what: &str) {
     let _ = fs::write(file, format!("{until} {what}"));
 }
 
-fn said_until(file: &Path) -> Option<(String, u64)> {
+pub(crate) fn said_until(file: &Path) -> Option<(String, u64)> {
     let said = fs::read_to_string(file).ok()?;
     let (until, what) = said.split_once(' ')?;
     let until: u64 = until.parse().ok()?;
@@ -893,6 +946,8 @@ pub(crate) fn lay(folder: &Path, page: &Record) -> Result<(), String> {
             fs::write(folder.join(format!("{number}.txt")), format!("{text}\n"))
                 .map_err(|e| format!("keep a page: {e}"))
         }
+        Record::Search { number, text, .. } => fs::write(folder.join(format!("s{number}.txt")), format!("{text}\n"))
+            .map_err(|e| format!("keep what a search brought: {e}")),
         _ => Ok(()),
     }
 }
@@ -905,6 +960,22 @@ pub fn sources(answer: &str, records: &[Record]) -> Vec<String> {
         let before = &answer[..at];
         let digits = before.len() - before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
         let Ok(number) = before[before.len() - digits..].parse::<u64>() else { continue };
+        // What a search showed is not the page. Whoever reads the answer has to know which it was.
+        let ahead = &before[..before.len() - digits];
+        let searched = ahead.ends_with('s') && !ahead[..ahead.len() - 1].ends_with(char::is_alphanumeric);
+        if searched {
+            let by = records.iter().find_map(|r| match r {
+                Record::Search { number: n, by, asked_at, .. } if *n == number => {
+                    Some(format!("what {by} showed of pages, asked {}; no page that was opened", utc(*asked_at)))
+                }
+                _ => None,
+            });
+            let said = by.map_or(format!("s{number}.txt: it made no such search"), |b| format!("s{number}.txt is {b}"));
+            if !out.contains(&said) {
+                out.push(said);
+            }
+            continue;
+        }
         let page = records.iter().rev().find_map(|r| match r {
             Record::Page { number: n, way, read_at, text, .. } if *n == number && !text.is_empty() => {
                 Some((way, read_at, text))

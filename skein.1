@@ -473,9 +473,34 @@ Its commands are a few that search text, such as
 and
 .Ic sed .
 The answer says which address and which day each page it cites is from.
-There is no search, and only text is read, up to 4 MB.
+Only text is read, up to 4 MB.
 No script of a page is run: such a page comes back empty or, as a large folder
 on GitHub, without its end, and the helper is told.
+.Pp
+In a role with
+.Cm search ,
+a helper can also find pages by itself, so you need no address.
+It writes the queries, several times over as it learns the words of the matter,
+and they go to the company named there.
+So this is a permission of its own, and what counts is what the writer knows:
+such a helper has none of your files, and the model that sends it may only
+describe the task as long as it has seen none either.
+Once it has seen a file, the output of a command, a picture, something piped in,
+or the answer of a helper that read files, it can only pass on words of yours,
+to the letter.
+What you write in such a role can therefore go out.
+The words of the role and the names of its folders are looked for in the task,
+as above, which is no guarantee.
+.Pp
+The same search is sent once in a turn, whichever helper asks it, and one that
+failed is not repeated by Skein.
+The exact queries, who got them and what came back stay in the thread, and
+.Nm Cm show
+tells them.
+The service reports no price, so searches are counted and stand beside the cost,
+in
+.Nm Cm cost
+too; only the stop line goes by the price in its settings.
 .Pp
 When the work on a thread is stopped, or ends otherwise, so does that of its
 helpers.
@@ -509,6 +534,8 @@ the application starts without its goose.
 What the model is told, what it may read and when to stop spending.
 .It Pa ~/.config/skein/routes
 How to reach each model, the efforts and how much text it takes, and its price.
+.It Pa ~/.config/skein/search
+How to reach a search service.
 .It Pa ~/.local/state/skein/claude-extra-usage
 There once extra usage was found on.
 Nothing is sent through Claude Code until you delete it.
@@ -680,6 +707,12 @@ With
 .Li true ,
 helpers may read public pages.
 Only your own roles can say it.
+.It Cm search
+The name of a search service that helpers may use.
+Only your own roles can say it.
+It works without
+.Cm web
+too: such a helper sees a few passages of each page and opens none.
 .It Cm system_prompt
 What the model is told before your words.
 .It Cm view
@@ -710,10 +743,12 @@ When one turn ends:
 .Cm max_tool_calls ,
 40;
 .Cm max_wall_seconds ,
-600, and at most 28800, which is eight hours; and
+600, and at most 28800, which is eight hours;
 .Cm max_helper_requests ,
 100 for all helpers together, each of which also keeps to the other limits and
-has to be done before the time of its lead is up.
+has to be done before the time of its lead is up; and
+.Cm max_searches ,
+40, also for all together and in equal shares.
 The last request of a turn is for the answer, and so is the last fifth of its
 time, at most three minutes: the model is told to answer with what it has, and
 runs nothing more.
@@ -755,6 +790,33 @@ A role that reads the folder you are in, in
              "max_wall_seconds": 600}
 }
 .Ed
+.Pp
+A search service, in
+.Pa ~/.config/skein/search/parallel.json ,
+which a role names with
+.Li \(dqsearch\(dq: \(dqparallel\(dq :
+.Bd -literal -offset indent
+{
+  "service": "parallel",
+  "url": "https://eu.parallel.ai/v1/search",
+  "mode": "fast",
+  "credential_file": "/absolute/path/to/parallel.key",
+  "price_usd": "0.001",
+  "checked_on": "2026-12-26"
+}
+.Ed
+.Pp
+Parallel is the only one so far, and needs an account of yours.
+By its terms of that day this address keeps neither queries nor results, while
+.Li https://api.parallel.ai/v1/search
+may keep them and train on them.
+The modes are
+.Cm fast ,
+.Cm turbo ,
+.Cm basic
+and, not in the EU,
+.Cm advanced .
+The price is yours to look up; Skein can't check it.
 .Sh EXIT STATUS
 .Ex -std
 In particular:

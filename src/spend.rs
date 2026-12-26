@@ -21,7 +21,16 @@ pub struct Spend {
     pub unknown: u32,
     /// Calls of helpers that are still going on.
     pub under_way: u32,
+    /// Searches that were sent. No service says what one costs, so this stands beside the costs and is in none.
+    pub searches: u32,
+    /// What they come to by the price in the settings of the day. For the stop line alone.
+    searched: PicoUsd,
     largest: PicoUsd,
+}
+
+/// `1 search`, `3 searches`.
+pub fn searches(n: u32) -> String {
+    format!("{n} {}", if n == 1 { "search" } else { "searches" })
 }
 
 impl Spend {
@@ -45,6 +54,14 @@ impl Spend {
                             s.largest = s.largest.max(reported_cost_picos.unwrap_or_default());
                         }
                         BillingOutcome::VerifiedZero { .. } | BillingOutcome::NotMetered => {}
+                    }
+                }
+                Record::Intent { id, effect: Effect::Search(sent) } => {
+                    let of_it = |r: &&Record| matches!(r, Record::Receipt { id: of, .. } if of == id);
+                    let end = records.iter().find(of_it);
+                    if !matches!(end, Some(Record::Receipt { outcome: Outcome::Search(e), .. }) if !e.sent) {
+                        s.searches += 1;
+                        s.searched = s.searched.checked_add(PicoUsd::parse_decimal_str(&sent.price_usd, false)?)?;
                     }
                 }
                 Record::Intent { id, effect: Effect::Model(m) } if m.may_cost() && thread.is_open(id) => s.unknown += 1,
@@ -77,6 +94,8 @@ impl Spend {
             all.largest = all.largest.max(s.largest);
             all.unknown += s.unknown;
             all.under_way += s.under_way;
+            all.searches += s.searches;
+            all.searched = all.searched.checked_add(s.searched)?;
         }
         Ok(all)
     }
@@ -102,7 +121,7 @@ impl Spend {
         free
     }
 
-    /// Settled cost, plus the largest known cost for each unknown one. `None` if nothing is known
+    /// Settled cost, plus the largest known cost for each unknown one and what searches come to. `None` if nothing is known
     /// to estimate by. Too large to compute is an error, not `None`.
     pub fn estimate(&self) -> Result<Option<PicoUsd>, String> {
         if self.unknown > 0 && self.largest.is_zero() {
@@ -113,11 +132,16 @@ impl Spend {
             .as_picos()
             .checked_mul(i128::from(self.unknown) + i128::from(self.under_way))
             .ok_or("the estimated spending is too large to compute")?;
-        self.settled.checked_add(PicoUsd::from_picos(placeholders)?).map(Some)
+        self.settled.checked_add(PicoUsd::from_picos(placeholders)?)?.checked_add(self.searched).map(Some)
+    }
+
+    /// As it stands beside a cost.
+    pub fn searched_for(&self) -> String {
+        format!("{} at a price nobody reported", searches(self.searches))
     }
 
     pub fn is_nothing(&self) -> bool {
-        self.settled.is_zero() && self.unknown == 0 && self.under_way == 0
+        self.settled.is_zero() && self.unknown == 0 && self.under_way == 0 && self.searches == 0
     }
 
     /// Whether another request may start. `consent` is the operator's word for this run only.
@@ -132,8 +156,13 @@ impl Spend {
             )),
             Some(e) if e >= line => Err(format!(
                 "this thread's estimated spending {e} has reached the stop line {line} of its role. \
-                 Settled: {}. Unknown costs: {}",
-                self.settled, self.unknown
+                 Settled: {}. Unknown costs: {}{}",
+                self.settled,
+                self.unknown,
+                match self.searches {
+                    0 => String::new(),
+                    n => format!(". {} at the price in the settings", searches(n)),
+                }
             )),
             Some(_) => Ok(()),
         }

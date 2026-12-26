@@ -15,6 +15,7 @@ use crate::config::{
 };
 use crate::exec::View;
 use crate::models::on_plan;
+use crate::search::Service;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -44,6 +45,10 @@ struct RoleFile {
     /// Whether helpers may be sent to read public pages. Such a one sees none of his files.
     #[serde(default)]
     web: Option<bool>,
+    /// The service by which helpers may be sent to search. What they ask goes to it. Such a one sees none of
+    /// his files either.
+    #[serde(default)]
+    search: Option<String>,
     #[serde(default)]
     system_prompt: Option<String>,
     /// How hard to think, on a route whose model takes this.
@@ -103,6 +108,7 @@ pub struct Role {
     pub effort: Option<String>,
     helpers: Option<Vec<String>>,
     pub web: bool,
+    pub search: Option<String>,
     pub system_prompt: Option<String>,
     view: Option<ViewConfig>,
     limits: Option<RunLimitsConfig>,
@@ -139,7 +145,9 @@ pub fn short(path: &Path) -> String {
 
 fn load<T: DeserializeOwned>(folder: &Path, kind: &str, name: &str) -> Result<T, String> {
     check_name(kind, name)?;
-    let file = folder.join(format!("{kind}s")).join(format!("{name}.json"));
+    // There is one way to say the plural of a route, and none of a search.
+    let all = if kind == "route" { "routes" } else { kind };
+    let file = folder.join(all).join(format!("{name}.json"));
     let raw = fs::read_to_string(&file).map_err(|e| match e.kind() {
         ErrorKind::NotFound => format!("there is no {kind} {name:?}: no file {}", short(&file)),
         _ => format!("{kind} {name:?}: {}: {e}", short(&file)),
@@ -192,14 +200,22 @@ fn alike(a: &str, b: &str) -> usize {
     start + a.bytes().rev().zip(b.bytes().rev()).take(most).try_fold(0, same).unwrap_or_else(|n| n)
 }
 
-/// The key files of all routes, wherever they are. A route that cannot be read could name one, so
-/// that is an error and not left out.
-fn keys(folder: &Path) -> Result<Vec<String>, String> {
-    let folder = folder.join("routes");
+/// The key files of all routes and search services, wherever they are. One that cannot be read could name
+/// one, so that is an error and not left out.
+fn keys(config: &Path) -> Result<Vec<String>, String> {
+    let mut all = keys_in(&config.join("routes"))?;
+    let search = config.join("search");
+    if search.exists() {
+        all.extend(keys_in(&search)?);
+    }
+    Ok(all)
+}
+
+fn keys_in(folder: &Path) -> Result<Vec<String>, String> {
     let bad = |at: &Path, e: String| format!("which files hold keys cannot be told: {}: {e}", short(at));
     let mut keys = Vec::new();
-    for entry in fs::read_dir(&folder).map_err(|e| bad(&folder, e.to_string()))? {
-        let file = entry.map_err(|e| bad(&folder, e.to_string()))?.path();
+    for entry in fs::read_dir(folder).map_err(|e| bad(folder, e.to_string()))? {
+        let file = entry.map_err(|e| bad(folder, e.to_string()))?.path();
         // As the file system compares names.
         if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
             let raw = fs::read_to_string(&file).map_err(|e| bad(&file, e.to_string()))?;
@@ -339,7 +355,7 @@ pub fn open(config: &Path, name: &str, here: &Path) -> Result<Role, String> {
         let said: Value =
             settings.as_deref().map_or(Ok(Value::Null), serde_json::from_str).map_err(|e| bad(plain(&e)))?;
         let granted = |what: &str| said.get(what).is_some_and(|v| what != "view" || !v.is_null());
-        if let Some(what) = ["routes", "helpers", "web", "view", "stop"].into_iter().find(|w| granted(w)) {
+        if let Some(what) = ["routes", "helpers", "web", "search", "view", "stop"].into_iter().find(|w| granted(w)) {
             return Err(bad(format!(
                 "a project cannot say {what:?}: who sees the files, what may be changed and what may be spent stands \
                  only in your own roles. Name the one it is \"like\""
@@ -375,6 +391,7 @@ pub fn open(config: &Path, name: &str, here: &Path) -> Result<Role, String> {
             max_tool_calls: own.max_tool_calls.min(most.max_tool_calls),
             max_wall_seconds: own.max_wall_seconds.min(most.max_wall_seconds),
             max_helper_requests: own.max_helper_requests.min(most.max_helper_requests),
+            max_searches: own.max_searches.min(most.max_searches),
         });
     }
     let first = words_there.map(|w| heading(&w).1).filter(|w| !w.is_empty()).or(there.system_prompt);
@@ -400,6 +417,7 @@ fn whole(
         effort: file.effort,
         helpers: file.helpers,
         web: file.web.unwrap_or(false),
+        search: file.search,
         system_prompt,
         view: file.view.flatten(),
         limits: file.limits,
@@ -507,6 +525,12 @@ impl Role {
 /// The same of a helper that was sent to the web.
 pub const ON_THE_WEB: &str = "reads public pages and none of your files";
 
+/// The same of one that searches. `who`: the service.
+pub fn outside(opens: bool, who: &str) -> String {
+    let pages = if opens { ", reads public pages" } else { "" };
+    format!("searches with {who}{pages}, and sees none of your files")
+}
+
 /// What commands may do with files, in words.
 pub fn reach(reads: &[String], writes: &[String]) -> String {
     let read = reads.iter().filter(|r| !writes.contains(r)).cloned().collect::<Vec<_>>().join(", ");
@@ -526,6 +550,18 @@ fn load_route(folder: &Path, name: &str) -> Result<RouteConfig, String> {
         route.context_tokens = route.context_tokens.or(on_plan(&route.model).map(|m| m.2));
     }
     Ok(route)
+}
+
+/// A search service as its file has it.
+pub fn search_file(folder: &Path, name: &str) -> Result<Service, String> {
+    let mut found: Service = load(folder, "search", name)?;
+    let bad = |e: String| format!("search {name:?}: {e}");
+    if !found.name.is_empty() {
+        return Err(bad("its name is that of its file, so leave out \"name\"".into()));
+    }
+    found.check().map_err(bad)?;
+    found.name = name.to_string();
+    Ok(found)
 }
 
 /// A route as its file has it now, if that can be read.
@@ -605,6 +641,7 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
     if let Some(view) = &mut view {
         view.keys = keys(folder)?;
     }
+    let search = file.search.as_ref().map(|name| search_file(folder, name)).transpose()?;
     let origin = file.origin_of();
     let mut cfg = SkeinConfig {
         stop: file.stop,
@@ -614,13 +651,14 @@ pub fn settings(folder: &Path, role: &str, route: Option<&str>, here: &Path) -> 
         view,
         limits: file.limits,
         web: file.web && !helpers.is_empty(),
+        search: search.filter(|_| !helpers.is_empty()),
         helpers,
         helper: false,
         pages: None,
         origin,
     };
     // One role may have paid and unpaid routes. The line matters only where money is spent.
-    if !cfg.spends_money() {
+    if !cfg.spends_money() && cfg.search.is_none() {
         cfg.stop = None;
     }
     // Most of what can be wrong now is in the route.

@@ -20,6 +20,7 @@ use crate::money::{BillingOutcome, PicoUsd};
 use crate::notes;
 use crate::picture::Picture;
 use crate::plan;
+use crate::search;
 use crate::spend::Spend;
 use crate::terms::Terms;
 use crate::web::{self, Shelf};
@@ -526,8 +527,19 @@ pub fn execute(
     let mut tools: Vec<Value> = match (&view, &folder) {
         (None, _) => Vec::new(),
         (Some(v), None) => vec![v.tool_schema(limits.max_requests)],
-        (Some(v), Some(_)) => vec![v.pages_schema(limits.max_requests), web::tool_schema()],
+        (Some(v), Some(_)) => {
+            let what = match (cfg.web, &cfg.search) {
+                (_, None) => "the pages you opened, each a file N.txt",
+                (true, _) => "what you found, each page you opened a file N.txt and each search a file sN.txt",
+                (false, _) => "what you found, each search a file sN.txt",
+            };
+            vec![v.pages_schema(limits.max_requests, what)]
+        }
     };
+    if folder.is_some() {
+        tools.extend(cfg.search.as_ref().map(|s| search::tool_schema(s, cfg.web)));
+        tools.extend(cfg.web.then(web::tool_schema));
+    }
     tools.extend(helpers::tool_schema(cfg).filter(|_| place.is_some()));
     let with_tools = !tools.is_empty();
     let (max_requests, max_wall) = if with_tools {
@@ -635,6 +647,8 @@ pub fn execute(
         let mut busy = 0;
         let mut tool_calls: u32 = 0;
         let mut of_helpers: u32 = 0;
+        // Those it sent itself, or its helpers did.
+        let mut searches: u32 = 0;
         let mut before = None;
         let mut settled = Some(PicoUsd::ZERO);
         let mut last: Option<Step> = None;
@@ -785,8 +799,33 @@ pub fn execute(
                                 Ok((done, None)) => done,
                                 Ok((done, trouble)) => ToolResult { error: done.error.or(trouble), ..done },
                             }
-                        } else if let (Some(folder), Some(shelf), web::NAME) =
-                            (&folder, &shelf, call.function.name.as_str())
+                        } else if let (Some(folder), Some(shelf), Some(service), search::NAME) =
+                            (&folder, &shelf, &cfg.search, call.function.name.as_str())
+                        {
+                            let began = Instant::now();
+                            let room = search::Room {
+                                service,
+                                opens: cfg.web,
+                                shelf,
+                                left: wall,
+                                searches: limits.max_searches.saturating_sub(searches),
+                            };
+                            // It costs money whatever the model goes by.
+                            let may = |j: &Journal| {
+                                let all = thread_dir
+                                    .map_or_else(|| Spend::of(j.thread()), |d| Spend::of_all(j.thread(), d))?;
+                                all.may_go_on(&cfg.stop.clone().unwrap_or_default(), accept_unknown_cost)
+                            };
+                            let (done, found, sent) = search::run(&room, &call, &id, &mut j, may)?;
+                            took = began.elapsed();
+                            searches += u32::from(sent);
+                            if let Some(found) = found {
+                                web::lay(&folder.0, &found)?;
+                                j.append(found)?;
+                            }
+                            done
+                        } else if let (Some(folder), Some(shelf), true, web::NAME) =
+                            (&folder, &shelf, cfg.web, call.function.name.as_str())
                         {
                             let began = Instant::now();
                             let (done, page) = web::open(j.thread(), shelf, &call, &id, wall);
@@ -804,6 +843,7 @@ pub fn execute(
                                 thread: j.thread(),
                                 dir,
                                 requests: limits.max_helper_requests.saturating_sub(of_helpers),
+                                searches: limits.max_searches.saturating_sub(searches),
                                 left: wall,
                                 accept_unknown_cost,
                                 by_user: his,
@@ -811,15 +851,16 @@ pub fn execute(
                             match lead.prepare(&call.function.arguments) {
                                 Err(e) => refuse(format!("not_sent: {e}")),
                                 Ok(errands) => {
-                                    if shelf.is_none() && errands.iter().any(|e| e.web) {
+                                    if shelf.is_none() && errands.iter().any(|e| e.web || e.search) {
                                         // Until the end of this turn, so that the next ones find what these read.
                                         shelf = Some(Arc::new(Shelf::open(dir)?));
                                     }
                                     let mut run = || {
                                         let began = Instant::now();
-                                        let (done, requests) = helpers::send(&errands);
+                                        let (done, requests, sent) = helpers::send(&errands);
                                         took = began.elapsed();
                                         of_helpers += requests;
+                                        searches += sent;
                                         (done, None)
                                     };
                                     // What one changes is on record here too, as what a command does.

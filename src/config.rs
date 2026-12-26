@@ -40,7 +40,10 @@ pub struct SkeinConfig {
     /// Its helpers may be sent to read public pages.
     #[serde(skip)]
     pub web: bool,
-    /// This is such a helper: the limits of its commands, which see its pages and nothing else.
+    /// They may be sent to search with this. For a helper itself: it was.
+    #[serde(skip)]
+    pub search: Option<crate::search::Service>,
+    /// This is a helper that has none of his files: the limits of its commands, which see its pages and nothing else.
     #[serde(skip)]
     pub pages: Option<ViewConfig>,
     /// Who wrote the role, if not the operator.
@@ -160,6 +163,9 @@ pub struct RunLimitsConfig {
     /// Max requests of all helpers together in one run (default 100; 0..=500).
     #[serde(default = "default_max_helper_requests")]
     pub max_helper_requests: u32,
+    /// Max searches of all helpers together in one run (default 40; 0..=500).
+    #[serde(default = "default_max_searches")]
+    pub max_searches: u32,
 }
 
 impl Default for RunLimitsConfig {
@@ -169,6 +175,7 @@ impl Default for RunLimitsConfig {
             max_tool_calls: default_max_tool_calls(),
             max_wall_seconds: default_max_wall_seconds(),
             max_helper_requests: default_max_helper_requests(),
+            max_searches: default_max_searches(),
         }
     }
 }
@@ -187,6 +194,10 @@ fn default_max_wall_seconds() -> u64 {
 
 fn default_max_helper_requests() -> u32 {
     100
+}
+
+fn default_max_searches() -> u32 {
+    40
 }
 
 /// The only address a ChatGPT plan token may be sent to.
@@ -727,7 +738,7 @@ impl SkeinConfig {
         }
         if let Some(stop) = &self.stop {
             stop.amounts()?;
-            if !self.spends_money() {
+            if !self.spends_money() && self.search.is_none() {
                 return Err("stop is about money, and this route spends none; use limits".to_string());
             }
         }
@@ -744,6 +755,9 @@ impl SkeinConfig {
             }
             if lim.max_helper_requests > 500 {
                 return Err(format!("limits.max_helper_requests out of bounds (0..=500): {}", lim.max_helper_requests));
+            }
+            if lim.max_searches > 500 {
+                return Err(format!("limits.max_searches out of bounds (0..=500): {}", lim.max_searches));
             }
         }
 

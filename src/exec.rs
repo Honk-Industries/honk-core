@@ -189,9 +189,9 @@ impl View {
 
     /// For the one that reads the web. The name of its folder is another one each time, and none of its
     /// business.
-    pub fn pages_schema(&self, requests: u32) -> Value {
+    pub fn pages_schema(&self, requests: u32, what: &str) -> Value {
         let there = format!(
-            "in the folder of the pages you opened, each a file N.txt. Beside them there is nothing to read, nothing \
+            "in the folder of {what}. Beside them there is nothing to read, nothing \
              can be changed, commands have no network, and there are no programs but {}",
             READERS.join(", ")
         );

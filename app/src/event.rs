@@ -145,6 +145,8 @@ pub enum Ev {
         written: Option<u64>,
         tout: Option<u64>,
     },
+    /// A search was sent to a service, which says no price. What the settings say it is.
+    Searched(u64),
     /// Sent, and nothing came back. Not repeated by Skein.
     Lost(String),
     Refused {

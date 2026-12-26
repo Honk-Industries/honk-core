@@ -7,7 +7,7 @@ use skein::config::Billing;
 use skein::context::Context;
 use skein::engine::counted;
 use skein::events::{ChangedFile, Event, Reason};
-use skein::role::{reach, ON_THE_WEB};
+use skein::role::{outside, reach, ON_THE_WEB};
 use skein::spend::Spend;
 use skein::terms::{Route, Terms};
 use std::io::{IsTerminal, Write};
@@ -213,6 +213,7 @@ impl Voice {
                         n => format!(" · {} · {} · {}", line(&h.model), counted(n.into(), "request"), line(&h.cost)),
                     };
                     note(&format!("    {} {}{why}{took}", self.named(&h.name), line(&h.state)));
+                    h.searched.iter().for_each(|s| note(&format!("      searched {}", line(s))));
                 }
                 note(&format!("    {:.1} s in all", *ms as f64 / 1000.0));
             }
@@ -272,6 +273,8 @@ impl Voice {
                     note(&format!("  {}", one_line(doubt)));
                 }
             }
+            // Its words stand with the call, and how many there were at the end.
+            Event::Search { .. } => {}
             Event::Undone { .. } | Event::Shortened { kept_tokens: None } => {}
             Event::Shortened { .. } => note("  older output of commands is not sent any more, to make room"),
             Event::Renewed => note("  ChatGPT sign-in renewed"),
@@ -329,6 +332,9 @@ impl Voice {
                         out += &format!(", at a guess {e}, which bounds nothing");
                     }
                 }
+                if s.searches > 0 {
+                    out += &format!(", and {}", s.searched_for());
+                }
             }
             Some(_) => {}
         }
@@ -371,6 +377,10 @@ pub fn change(f: &ChangedFile, folder: &Path) -> String {
 }
 
 pub fn header(role: &str, terms: &Terms, name: &str) -> String {
-    let sees = if terms.web { ON_THE_WEB.into() } else { reach(&terms.reads, &terms.writes) };
+    let sees = match &terms.search {
+        Some(s) => outside(terms.web, &s.who()),
+        None if terms.web => ON_THE_WEB.into(),
+        None => reach(&terms.reads, &terms.writes),
+    };
     one_line(&format!("{role} · {} · {sees} · thread {name}", route(&terms.route)))
 }

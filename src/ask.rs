@@ -156,8 +156,8 @@ fn no_role_yet(config: &Path, role: &str, here: &Path) -> Result<(), Fail> {
 /// short is removed from an old one.
 fn plan(order: &Order) -> Result<Plan, Fail> {
     let errand = order.errand.as_ref();
-    let helper = errand.map(|e| match (e.web, e.changes) {
-        (true, _) => Helper::Web,
+    let helper = errand.map(|e| match (e.web || e.search, e.changes) {
+        (true, _) => Helper::Outside { web: e.web, search: e.search },
         (_, true) => Helper::Changes,
         (_, false) => Helper::Reads,
     });
@@ -220,7 +220,7 @@ fn plan(order: &Order) -> Result<Plan, Fail> {
     };
     // One that was sent to do a part stays what it was, whoever speaks to it.
     // A copy of one that read the web also goes on without his files.
-    let stays = |t: &&Terms| t.web || helpers::lead(&place.dir).is_some();
+    let stays = |t: &&Terms| t.outside() || helpers::lead(&place.dir).is_some();
     let helper = t.terms().filter(stays).map(Helper::of);
     let wish = Wish { helper, ..wish };
     let settled = Terms::next(t.terms(), &config, &place.role, wish, &order.folder).map_err(|e| {
@@ -454,6 +454,7 @@ fn turn(
         let limits = p.settled.cfg.limits.get_or_insert_default();
         limits.max_requests = limits.max_requests.min(e.requests);
         limits.max_wall_seconds = limits.max_wall_seconds.min(e.seconds);
+        limits.max_searches = e.searches;
         if let Some(view) = &mut p.settled.cfg.view {
             view.held = true;
         }
@@ -812,10 +813,10 @@ pub fn reply(g: &Given) -> Result<i32, Fail> {
 }
 
 /// Whoever reads the web gets the owner's words, and nothing that comes from his files or programs.
-fn words_only(web: bool, order: &Order) -> Result<(), Fail> {
-    if web && order.errand.is_none() && (order.piped.is_some() || !order.pictures.is_empty()) {
+fn words_only(outside: bool, order: &Order) -> Result<(), Fail> {
+    if outside && order.errand.is_none() && (order.piped.is_some() || !order.pictures.is_empty()) {
         return Err(
-            "this helper reads the web, so it gets no pictures and nothing from a pipe, only what you write".into()
+            "this helper reaches the web, so it gets no pictures and nothing from a pipe, only what you write".into()
         );
     }
     Ok(())
@@ -831,7 +832,7 @@ fn say_midway(order: &Order, later: bool) -> Result<Option<i32>, Fail> {
         return Ok(None);
     }
     let (t, _) = journal::read(&place.dir)?;
-    words_only(t.terms().is_some_and(|t| t.web), order)?;
+    words_only(t.terms().is_some_and(Terms::outside), order)?;
     let same =
         |s: &str, p: &Option<String>, seen: &[Picture]| s == text && *p == order.piped && *seen == *order.pictures;
     // The application may send the same twice, and it counts once.
@@ -1012,7 +1013,7 @@ fn begin(order: &Order) -> Result<i32, Fail> {
         if let Some(line) = voice.footer(Some(&settled.terms), own, began.elapsed().as_secs_f32()) {
             note(&line);
         }
-        if let (Some(s), true) = (spend, settled.cfg.spends_money()) {
+        if let (Some(s), true) = (spend, settled.cfg.spends_money() || settled.cfg.search.is_some()) {
             let (warn, _) = settled.cfg.stop.clone().unwrap_or_default().amounts()?;
             if !matches!(s.estimate(), Ok(Some(e)) if e < warn) {
                 note(&format!("this thread's spending is above {warn}, or cannot be estimated"));
@@ -1084,7 +1085,7 @@ pub fn fork(g: &Given) -> Result<i32, Fail> {
             let route = routes.first().filter(|_| !routes.contains(&old.route.name));
             // Named, as whoever chooses a role also takes how hard it thinks.
             let on = route.unwrap_or(&old.route.name);
-            let helper = old.web.then_some(Helper::Web);
+            let helper = old.outside().then(|| Helper::of(old));
             let wish = Wish { route: Some(on), here: true, helper, ..Wish::default() };
             let new = Terms::next(Some(old), &config, other, wish, folder)?;
             if let Some(view) = &new.cfg.view {

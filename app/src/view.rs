@@ -124,6 +124,10 @@ pub fn plural(n: usize, one: &str) -> String {
     format!("{} {one}{}", count(n as u64), if n == 1 { "" } else { "s" })
 }
 
+fn searches(n: u64) -> String {
+    format!("{} {}", count(n), if n == 1 { "search" } else { "searches" })
+}
+
 /// The same for one answer, in as few words as stay true. `/cost` has the rest.
 fn brief(s: &Spend) -> String {
     let mut parts = Vec::new();
@@ -135,6 +139,9 @@ fn brief(s: &Spend) -> String {
     }
     if s.plan > 0 {
         parts.push("on your plan".into());
+    }
+    if s.searches > 0 {
+        parts.push(searches(s.searches));
     }
     if parts.is_empty() {
         "no request".into()
@@ -154,6 +161,9 @@ pub fn cost(s: &Spend) -> String {
     }
     if s.plan > 0 {
         parts.push(format!("{} on your plan", plural(s.plan as usize, "request")));
+    }
+    if s.searches > 0 {
+        parts.push(format!("{}, no price reported", searches(s.searches)));
     }
     if parts.is_empty() {
         parts.push("no cost yet".into());
@@ -967,7 +977,11 @@ fn card(m: &Model, a: &Agent, name_w: usize, w: usize, most: usize) -> Vec<Row> 
         let at = name_w.max(22) + 6;
         let who = [[&mark[..], &[p(name_s, a.name.clone())]].concat(), [vec![p(S::Plain, "    ")], state].concat()];
         let spent = m.total(&a.who);
-        let spent = if spent.settled_n + spent.unknown + spent.plan == 0 { String::new() } else { cost(&spent) };
+        let spent = if spent.settled_n + spent.unknown + spent.plan + spent.searches == 0 {
+            String::new()
+        } else {
+            cost(&spent)
+        };
         return across(who, said(w - at - FACTS), vec![when, sent, spent], at, w);
     }
     let mut rows = if w < 60 {
@@ -1466,7 +1480,7 @@ pub fn standing(m: &Model, a: &Agent, w: usize, rows: usize, seam: bool) -> Vec<
     let used = a.effort_used.as_ref().map_or(String::new(), |e| format!(" · provider reports effort {e}"));
     let s = m.total(&a.who);
     // Who pays stands before it.
-    let cost = match (s.plan, s.settled_n + s.unknown) {
+    let cost = match (s.plan, s.settled_n + s.unknown + s.searches) {
         (1.., 0) => plural(s.plan as usize, "request"),
         _ => cost(&s),
     };
@@ -1739,9 +1753,19 @@ pub fn cost_page(m: &Model, a: &Agent, w: usize) -> Page {
             "none".into()
         },
     );
-    if s.settled_n + s.unknown > 0 {
+    if s.searches > 0 {
+        say(
+            "Searches",
+            format!(
+                "{}. The service reports no price; by your settings they come to about {}, which is in no other figure but the estimate",
+                searches(s.searches),
+                money(s.searched)
+            ),
+        );
+    }
+    if s.settled_n + s.unknown + s.searches > 0 {
         say("Estimate", match s.estimate() {
-            Some(e) => format!("~{}: settled, plus the largest settled cost for each unknown one. Skein compares this with the stop line; it bounds nothing", money(e)),
+            Some(e) => format!("~{}: settled, plus the largest settled cost for each unknown one and what searches come to by your settings. Skein compares this with the stop line; it bounds nothing", money(e)),
             None => "not possible: no cost has been settled yet".into(),
         });
     }

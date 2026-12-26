@@ -83,6 +83,16 @@ Each is held by the tests named with its section. What nothing holds is a goal.
 - A page is kept with its address and time. What was cut off, can't be read or seems to be made by scripts is said. Cited lines are checked for being there, not for being true.
 - Helpers of one turn share what they fetch and what failed. Trouble at one site holds nobody up for longer than 45 seconds a page.
 
+### Searching
+
+`tests/search.rs`
+
+- Searching is sending, so it is a permission of its own: his own role names the service, and each helper is sent with it or without.
+- What counts is what the writer knows, not how the words look. A lead writes a searcher's task only while it has seen no file, output, pipe, picture or answer made of these; after that it can only pass on his words, to the letter. The role's words and the folders' names it always knows, and only the look for copied words holds those back.
+- One search is one request to one address, on record before it goes. Skein never repeats it, and what one helper asked no other asks again in that turn.
+- All helpers share one count of searches. Services report no price, so searches stand beside the cost and never in it; only the stop line goes by the price in his settings.
+- An address a search brings gets a number like a link. An answer that cites a search and not a page is said to.
+
 ### Behaviour
 
 `app/tests/real.py`, `app/tests/check.py`, `tests/attended.rs`
@@ -109,7 +119,7 @@ Claude Code sends the requests and is a replaceable transport; the journal, comm
 - **The view is the permission.** The text of a command isn't judged, because that can't be done reliably. No tool does what the system can't confine and the record can't show. Permission to change files is a role; nothing asks each time, and each change can be undone.
 - **Misleading text is expected.** No marking of it is reliable, so its consequences are limited: no network for commands, no files for who reads the web. A role that writes can still produce code the owner runs later. Closing secrets by name is partial, and a command can see the arguments of other programs.
 - **Only his own roles grant anything** (`tests/role.rs`). A project's role is *like* one of his and brings words and lower limits. A thread keeps its role; more reach is a copy in another one. No model picks a role, and one without a view gets no tool.
-- **A route is chosen whole**: model, provider, tier and who pays. None falls back to another. What he chose, what is known about it and what happened are three things. A search service will be such a route too, of a kind of its own.
+- **A route is chosen whole**: model, provider, tier and who pays. None falls back to another. What he chose, what is known about it and what happened are three things. A search service is one too, of a kind of its own; another is another file like `parallel.rs`. Its results stay in their thread, as services forbid collecting them.
 - **A turn ends by itself**: after ten minutes, or up to eight hours if his role says so. Its last request is for the answer, and so is the last fifth of its time, at most three minutes.
 - **A helper is an ordinary thread** with a process of its own and begins empty. There is no scheduler: the lead waits for all it sent.
 - **The whole conversation is sent each time.** Reasoning goes back only to the model that wrote it, and not where that refuses it. Caches are asked for where they pay.
