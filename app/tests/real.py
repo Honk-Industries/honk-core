@@ -116,6 +116,12 @@ class Window(check.T):
     def close(self):
         self.tmux("kill-server")
 
+    def murder(self):
+        """The application of this window, and of no other."""
+        tty = self.tmux("display", "-p", "-t", "t", "#{pane_tty}").strip().removeprefix("/dev/")
+        subprocess.run(["pkill", "-9", "-t", tty, "skein-app"])
+        time.sleep(0.2)
+
     def flat(self):
         return " ".join(self.screen().split())
 
@@ -161,13 +167,7 @@ def many(url):
     t.close()
 
 
-def main():
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_port}/v1"
-    many(url)
-    helping(url)
-    widening(url)
+def one_thread(url):
     h = Home(url)
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
 
@@ -524,12 +524,6 @@ def main():
         t.close()
 
     acting(h)
-    choosing(f"http://127.0.0.1:{server.server_port}/v1")
-    manual(f"http://127.0.0.1:{server.server_port}/v1")
-    known(f"http://127.0.0.1:{server.server_port}/v1")
-    beginning(f"http://127.0.0.1:{server.server_port}/v1")
-    typing(f"http://127.0.0.1:{server.server_port}/v1")
-    editing(f"http://127.0.0.1:{server.server_port}/v1")
 
     # Without its other half, or with a wrong one.
     alone = tempfile.mkdtemp(prefix="skein-alone-")
@@ -1266,7 +1260,6 @@ def choosing(url):
     who, new = f"acme at {host}", "has not seen this thread and is sent all of it"
     about = f"mock · {who} · effort high · paid per request · $3.00 in, $0.30 cached, $15.00 out per million tokens, checked 2020-01-31, may be out of date"
     row = lambda name: next(a for a in json.loads(h.run("list", "-aj")[1])["threads"] if a["name"] == name)
-    kill = lambda: (subprocess.run(["pkill", "-9", "-f", BIN + "/skein-app"]), time.sleep(0.2))
     drafts = lambda: sorted(os.listdir(h.state + "/drafts")) if os.path.isdir(h.state + "/drafts") else []
 
     t = Window(h, desk=False)
@@ -1322,12 +1315,12 @@ def choosing(url):
     # The application is killed, with words in two places.
     t.type("Half a thou")
     t.close()
-    kill()
+    t.murder()
     ok("what he typed is kept for nobody else to read", len(drafts()) == 1 and os.stat(f"{h.state}/drafts/{drafts()[0]}").st_mode & 0o77 == 0, drafts())
     t = Window(h, desk=False)
     ok("the words of a thread are not those of a new one", "Half a thou" not in t.screen(), t.screen())
     t.type("A new idea")
-    kill()
+    t.murder()
     t.close()
     t = Window(h, desk=False)
     ok("a question that was not sent is there again", re.search("(?m)^% A new idea", t.screen()), t.screen())
@@ -1763,8 +1756,7 @@ def acting(h):
             t.key("C-d", wait=0.4)
             ok("leaving says that work goes on", "1 goes on without you" in t.screen() and "EXIT 0" in t.screen(), t.screen())
         elif how == "the application is killed":
-            subprocess.run(["pkill", "-9", "-f", BIN + "/skein-app"])
-            time.sleep(0.2)
+            t.murder()
         t.close()
         time.sleep(0.3)
         ok(f"{how}: nobody follows any more", not subprocess.run(["pgrep", "-f", "skein show -fj five"], capture_output=True).stdout)
@@ -1851,7 +1843,24 @@ def acting(h):
         t.close()
 
 
-if __name__ == "__main__":
-    main()
+def main(parts):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for part in parts:
+        globals()[part](f"http://127.0.0.1:{server.server_port}/v1")
     print(f"\n{len(check.failed)} failed" if check.failed else "\nall passed")
-    sys.exit(bool(check.failed))
+    return bool(check.failed)
+
+
+# What takes about as long as another stands beside it. Each has a model, homes and terminals of its own.
+PARTS = [["one_thread"], ["editing", "known", "typing"], ["choosing", "beginning", "manual", "many", "helping", "widening"]]
+
+if __name__ == "__main__":
+    if sys.argv[2:]:
+        sys.exit(main(sys.argv[2:]))
+    runs = [subprocess.Popen([sys.executable, "-B", __file__, BIN, *p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for p in PARTS]
+    ends = [(r.communicate()[0], r.returncode) for r in runs]
+    print("".join(out.replace("\nall passed\n", "") for out, _ in ends))
+    bad = sum(code != 0 for _, code in ends)
+    print(f"\n{bad} of {len(ends)} parts failed" if bad else "\nall passed")
+    sys.exit(bool(bad))

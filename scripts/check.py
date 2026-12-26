@@ -30,6 +30,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -467,21 +468,27 @@ def check_app(repo_root: Path) -> dict[str, Any]:
     # Always what stands in the tree now, and never where CARGO_TARGET_DIR points.
     env = {**os.environ, "CARGO_TARGET_DIR": str(repo_root / "target")}
     build = ["cargo", "build", "--release", "--offline", "--locked"]
-    steps = [
+    builds = [
         (build, env),
         ([*build, "-p", "skein-app", "--features", "pretend"], {**env, "CARGO_TARGET_DIR": str(repo_root / "target/pretend")}),
-        ([sys.executable, "-B", str(repo_root / "app/tests/check.py")], env),
-        ([sys.executable, "-B", str(repo_root / "app/tests/real.py")], env),
     ]
+    checks = [([sys.executable, "-B", str(repo_root / "app/tests" / name)], env) for name in ("check.py", "real.py")]
     passed, tail = 0, ""
-    for cmd, e in steps:
-        proc = subprocess.run(cmd, cwd=repo_root, env=e, capture_output=True, text=True, check=False, timeout=1800)
-        ok = len(re.findall(r"(?m)^ok ", proc.stdout))
-        passed += ok
-        is_check = cmd[0] == sys.executable
-        if proc.returncode or (is_check and (ok == 0 or not proc.stdout.rstrip().endswith("all passed"))):
-            violations.append(f"application: {' '.join(cmd[-2:])} failed (exit {proc.returncode})")
-            tail += "\n".join(l for l in (proc.stdout + proc.stderr).splitlines() if not l.startswith("ok "))[-6000:]
+
+    def run(step: tuple[list[str], dict[str, str]]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(step[0], cwd=repo_root, env=step[1], capture_output=True, text=True, check=False, timeout=1800)
+
+    # Side by side: neither needs anything of the other. The checks only once both are built.
+    for steps in (builds, checks):
+        with ThreadPoolExecutor(2) as pool:
+            done = list(pool.map(run, steps))
+        for (cmd, _), proc in zip(steps, done):
+            ok = len(re.findall(r"(?m)^ok ", proc.stdout))
+            passed += ok
+            if proc.returncode or (steps is checks and (ok == 0 or not proc.stdout.rstrip().endswith("all passed"))):
+                violations.append(f"application: {' '.join(cmd[-2:])} failed (exit {proc.returncode})")
+                tail += "\n".join(l for l in (proc.stdout + proc.stderr).splitlines() if not l.startswith("ok "))[-6000:]
+        if tail or violations:
             break
     return {"passed": not violations, "lines": lines, "limit": MAX_APP_LOC, "direct_dependencies": deps, "checks_passed": passed, "review": review, "violations": violations, "output_tail": tail}
 
