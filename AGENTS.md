@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Read [`DESIGN.md`](DESIGN.md) before you change how Skein behaves: rules, decisions, order of work.
+Read [`DESIGN.md`](DESIGN.md) before you change how Skein behaves: rules, decisions, goals.
 
 ## Commands
 
@@ -55,7 +55,7 @@ Skein is a personal Unix application. Real security boundaries and honest cost a
 - Any request to a live model, paid or on his plan. Tests use a mock.
 - Reading or using his keys and sign-ins.
 - A new dependency, or a change to a rule in `DESIGN.md`.
-- Starting the next step in the order of work.
+- Starting on a goal in `DESIGN.md`.
 - Deleting anything you didn't make, `git reset`, force-pushing, or amending what was pushed.
 - Publishing another session's work.
 - Changing other computers or system settings.
