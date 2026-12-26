@@ -333,6 +333,13 @@ impl Skein {
         Ok(())
     }
 
+    /// Follows the one on the screen again after something was done to another. One with a new name is there already.
+    fn go_on_with(&mut self, open: Option<&str>) {
+        if let Some(open) = open.filter(|o| self.get(o).is_some()) {
+            let _ = self.follow(open);
+        }
+    }
+
     /// What its helpers did and cost, as far as it is not known yet. Without that, no sum is one.
     fn read_helpers(&mut self, who: &str) -> Result<(), String> {
         let its = |a: &&Assignment| a.all.is_none() && a.name.strip_prefix(who).is_some_and(|n| n.starts_with('/'));
@@ -487,7 +494,8 @@ impl Skein {
                 }
                 Err(TryRecvError::Empty) => return true,
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                    if ["finished", "failed", "stopped"].contains(&state.as_str()) {
+                    // The end of a helper is news to who sent it.
+                    if !f.name.contains('/') && ["finished", "failed", "stopped"].contains(&state.as_str()) {
                         ended.push((f.name.clone(), state.clone()));
                     }
                     return false;
@@ -867,10 +875,12 @@ impl World for Skein {
             _ => return Ok(Did { at: now(), id: String::new(), act }),
         };
         let who = who.clone();
+        let open = self.follower.as_ref().map(|f| f.name.clone());
         let name = done.map_err(|e| {
             // Something is not as it stands on the screen. If that is why, it is said for here.
             let _ = self.look();
             let _ = self.need(&who, true);
+            self.go_on_with(open.as_deref().filter(|o| *o != who));
             let asks = matches!(act, Act::Tell { .. } | Act::Again { .. });
             self.refuses(&act).filter(|_| asks && self.fact(&who).is_some_and(|f| f.new_route.is_some())).unwrap_or(e)
         })?;
@@ -882,13 +892,10 @@ impl World for Skein {
             self.hear_helpers(Duration::from_millis(300));
         } else {
             // It is on record. If it cannot be shown just now, looking again will say why.
-            let open = self.follower.as_ref().map(|f| f.name.clone()).filter(|n| *n != name);
             let _ = self.follow(&name);
             // Where nothing else is opened by it, the one on the screen is followed as before.
             let goes = matches!(act, Act::Start { .. } | Act::Tell { .. } | Act::Again { .. } | Act::Fork { .. });
-            if let Some(open) = open.filter(|o| !goes && self.away.iter().any(|x| x.0.name == *o)) {
-                let _ = self.follow(&open);
-            }
+            self.go_on_with(open.as_deref().filter(|o| !goes && *o != name));
         }
         let act = if let Act::Start { text, with, .. } = act {
             // They were chosen for this one.

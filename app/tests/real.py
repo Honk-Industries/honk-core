@@ -775,6 +775,18 @@ def elsewhere(url):
     t.key("Enter", wait=1)
     Model.hold.set()
     ok("what he does to another thread leaves the open one followed", t.until("Two end.") and "Ctrl-N" not in t.screen(), t.screen())
+    # Also where that comes to nothing.
+    Model.hold.clear()
+    Model.replies[:] = [("Kept", " end.")]
+    t.type("Go on once more")
+    t.key("Enter")
+    t.until("Kept")
+    t.type("/undo old")
+    t.key("Enter")
+    said = t.until("no change of this thread is left to undo")
+    t.key("C-u")
+    Model.hold.set()
+    ok("and so does what fails there", said and t.until("Kept end.") and "Ctrl-N" not in t.screen(), t.screen())
     # What was news is none any more once the list has been looked at again.
     Model.hold.clear()
     Model.replies[:] = [("Third", " end."), "Later."]
@@ -815,6 +827,8 @@ def helping(url):
     }
     sent = [{"name": "finder", "task": "Find step five.", "model": "small", "effort": "low"}, {"name": "counter", "task": "Count the steps."}, {"name": "moon", "task": "Read the moon."}]
     Model.replies[:] = [{"helpers": sent}, "Step five is at `lib/a.rs:5`, and the moon cannot be read."]
+    Model.to["Wait for me."] = [("Waiting", " no more.")]
+    h.run("ask", "-d", "-n", "old", "Wait for me.")
     t = Window(h, 100, 40, desk=False)
     t.type("Where is step five, and how many are there?")
     t.key("Enter")
@@ -843,8 +857,19 @@ def helping(url):
     ok("one can be stopped alone", "Enter, or Ctrl-C again, stops" in t.flat(), t.screen())
     t.key("Enter")
     ok("and the others go on", t.until(r"counter +stopped") and "waiting for 1 helper" in t.screen(), t.screen())
+    # He looks into the one that goes on, and does something to another from there.
+    t.type("/helpers")
+    t.key("Enter", wait=0.3)
+    t.key("Enter", wait=0.4)
+    t.type("/stop old")
+    t.key("Enter", wait=0.8)
     Model.hold.set()
+    ok("a helper that is open is followed to its end, whatever he does to another", t.until("says quaggafinch"), t.screen())
+    t.key("C-u")
+    t.key("Left", "Left", wait=0.4)
     ok("the answer comes when the last one is done", t.until("the moon cannot be read"), t.screen())
+    time.sleep(0.5)
+    ok("the end of a helper he looked into is no news from elsewhere", "Ctrl-N" not in t.screen(), t.screen())
     s = t.history()
     ok("what came of each stays in the record", re.search(r"sent +3 helpers", s) and re.search(r"● finder +small-mock · 2 requests", s) and re.search(r"– counter +stopped: the user stopped it", s) and re.search(r"× moon +failed: ", s), s)
     show(t, "done")
