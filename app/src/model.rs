@@ -648,6 +648,17 @@ impl Model {
         self.agents.iter().filter(|a| a.who.strip_prefix(who).is_some_and(|r| r.starts_with('/'))).collect()
     }
 
+    /// Its helpers that failed, while it has not taken that up. Once it goes on, it has been told, and what it makes
+    /// of it stands in its answer.
+    pub fn failed_helpers(&self, a: &Agent) -> usize {
+        let failed = |x: &&&Agent| x.state == State::Failed && x.last >= a.last;
+        if a.busy() {
+            self.helpers(&a.who).iter().filter(failed).count()
+        } else {
+            0
+        }
+    }
+
     pub fn assignments(&self) -> impl Iterator<Item = &Agent> {
         self.agents.iter().filter(|a| !a.is_helper())
     }

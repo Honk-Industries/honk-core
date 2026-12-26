@@ -833,6 +833,15 @@ def helping(url):
     t.type("Where is step five, and how many are there?")
     t.key("Enter")
     ok("each helper has a row while it works", t.until(r"finder +writing +small-mock.*\n.*counter +writing +mock.*\n.*moon +failed") and "waiting for 2 helpers" in t.screen(), t.screen())
+    # Whoever only glances is told where one failed, in every form of the list, and not as a failure of the thread.
+    for w, high in ((151, 44), (80, 24), (50, 30), (60, 14), (40, 20)):
+        g = Window(h, w, high, desk=False)
+        said = g.until("What shall we do") and re.search(r"2 at work\. 1 helper failed in [\w-]+\.", g.flat())
+        g.type("/list")
+        g.key("Enter", wait=0.4)
+        ok("in a low window it stands above the list too", high > 15 or "2 working · 1 helper failed" in g.flat(), g.screen())
+        ok(f"at {w} columns, the start and the list say that a helper failed", said and "1 failed:" not in g.flat() and re.search(r"working.* 1 helper failed|3 helpers, 1 failed, 2 at work", g.flat()), g.screen())
+        g.close()
     first = t.tmux("display", "-p", "-t", "t", "#{window_width} #{window_height}").split()
     # Not so narrow that tmux wraps them: it then moves as many rows out of reach, however empty the window is.
     for w, high in ((200, 58), (130, 18), (90, 34), tuple(map(int, first))):
@@ -870,6 +879,9 @@ def helping(url):
     ok("the answer comes when the last one is done", t.until("the moon cannot be read"), t.screen())
     time.sleep(0.5)
     ok("the end of a helper he looked into is no news from elsewhere", "Ctrl-N" not in t.screen(), t.screen())
+    g = Window(h, 80, 24, desk=False)
+    ok("once the thread has gone on, the glance is quiet again", g.until("What shall we do") and "helper failed" not in g.flat(), g.screen())
+    g.close()
     s = t.history()
     ok("what came of each stays in the record", re.search(r"sent +3 helpers", s) and re.search(r"● finder +small-mock · 2 requests", s) and re.search(r"– counter +stopped: the user stopped it", s) and re.search(r"× moon +failed: ", s), s)
     show(t, "done")

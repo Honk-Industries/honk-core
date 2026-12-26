@@ -760,6 +760,10 @@ fn names(v: &[&Agent]) -> String {
     n.join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
 }
 
+fn helpers_failed(n: usize) -> String {
+    format!("{} failed", plural(n, "helper"))
+}
+
 /// The one line that says whether he can look away.
 pub fn glance(m: &Model) -> Vec<Row> {
     let hello = match hour(m.now) {
@@ -816,6 +820,13 @@ fn glance_after(m: &Model, hello: &str) -> Vec<Row> {
             n => format!("{n} at work."),
         },
     ));
+    // No failure of the thread, which may well do without. Said once it is known, and not in red.
+    let short: Vec<(&Agent, usize)> =
+        m.assignments().map(|a| (a, m.failed_helpers(a))).filter(|x| x.1 > 0 && !m.is_earlier(x.0)).collect();
+    if !short.is_empty() {
+        let leads: Vec<&Agent> = short.iter().map(|x| x.0).collect();
+        row.push(p(S::Plain, format!(" {} in {}.", helpers_failed(short.iter().map(|x| x.1).sum()), names(&leads))));
+    }
     // Work goes on elsewhere, and this page does not follow it by itself.
     if let (Some(at), true) = (m.looked, busy > 0) {
         row.push(p(S::Dim, format!(" As of {}. Ctrl-L looks again.", clock(at, m.now))));
@@ -873,7 +884,11 @@ fn above(m: &Model, h: usize) -> Vec<Row> {
         return glance(m);
     }
     let asks = m.asks().len();
+    let failed = all.iter().map(|a| m.failed_helpers(a)).sum();
     let mut row = tally(&all.into_iter().filter(|a| a.state != State::NeedsYou).collect::<Vec<_>>());
+    if failed > 0 {
+        row.push(p(S::Plain, format!(" · {}", helpers_failed(failed))));
+    }
     if asks > 0 {
         row.splice(
             0..0,
@@ -955,10 +970,13 @@ fn card(m: &Model, a: &Agent, name_w: usize, w: usize, most: usize) -> Vec<Row> 
     if news {
         state.push(p(S::YarnBold(a.yarn), " · new"));
     }
-    let sent = match (helpers.len(), helpers.iter().filter(|x| x.busy()).count()) {
-        (0, _) => String::new(),
-        (n, 0) => plural(n, "helper"),
-        (n, busy) => format!("{busy} of {} at work", plural(n, "helper")),
+    let failed = helpers.iter().filter(|x| x.state == State::Failed).count();
+    let sent = match (helpers.len(), failed, helpers.iter().filter(|x| x.busy()).count()) {
+        (0, ..) => String::new(),
+        (n, 0, 0) => plural(n, "helper"),
+        (n, 0, busy) => format!("{busy} of {} at work", plural(n, "helper")),
+        (n, failed, 0) => format!("{}, {failed} failed", plural(n, "helper")),
+        (n, failed, busy) => format!("{}, {failed} failed, {busy} at work", plural(n, "helper")),
     };
     let name_s = if a.is_new() || needs { S::YarnBold(a.yarn) } else { S::Yarn(a.yarn) };
     let mark = [p(S::Plain, "  "), if needs { p(S::Need, "?") } else { mark(a) }, p(S::Plain, " ")];
@@ -988,6 +1006,9 @@ fn card(m: &Model, a: &Agent, name_w: usize, w: usize, most: usize) -> Vec<Row> 
         return across(who, said(w - at - FACTS), vec![when, sent, spent], at, w);
     }
     let mut rows = if w < 60 {
+        if m.failed_helpers(a) > 0 {
+            state.push(p(S::Plain, format!(" · {}", helpers_failed(m.failed_helpers(a)))));
+        }
         spread([&mark[..], &[p(name_s, a.name.clone())]].concat(), state, w)
     } else {
         if !sent.is_empty() {
@@ -1002,7 +1023,7 @@ fn card(m: &Model, a: &Agent, name_w: usize, w: usize, most: usize) -> Vec<Row> 
 
 /// A thread in one row: his own words say more than its name. Its answer too, if he is at it.
 fn in_brief(m: &Model, a: &Agent, name_w: usize, w: usize, at: bool) -> Vec<Row> {
-    let asks = !m.asks_of(&a.who).is_empty();
+    let (asks, failed) = (!m.asks_of(&a.who).is_empty(), m.failed_helpers(a));
     let left = [
         p(S::Plain, "  "),
         if asks { p(S::Need, "?") } else { mark(a) },
@@ -1011,11 +1032,21 @@ fn in_brief(m: &Model, a: &Agent, name_w: usize, w: usize, at: bool) -> Vec<Row>
         p(S::Dim, pad(&a.name, name_w)),
         p(S::Plain, "  "),
     ];
-    let mut row = left.to_vec();
+    let (mut row, mut title) = (left.to_vec(), one_line(&a.title));
     if asks {
         row.push(p(S::Need, "needs you · "));
-    } else if a.state != State::Finished {
+    } else if a.state != State::Finished && (w >= 72 || failed == 0) {
         row.push(p(state_style(&a.state), format!("{} · ", a.state.word())));
+    }
+    // Where there is little room this comes first: that it is at work shows in its mark.
+    if failed > 0 {
+        row.push(p(S::Plain, helpers_failed(failed)));
+        // What he asked follows if more than a word of it fits.
+        if row_width(&row) + 20 < w {
+            row.push(p(S::Plain, " · "));
+        } else {
+            title.clear();
+        }
     }
     let time = if w < 60 { String::new() } else { clock(a.last, m.now) };
     let room = w.saturating_sub(row_width(&row) + width(&time) + 2);
@@ -1024,13 +1055,13 @@ fn in_brief(m: &Model, a: &Agent, name_w: usize, w: usize, at: bool) -> Vec<Row>
     if w >= WIDE && answered {
         // Both stand side by side, for every one of them.
         let to = name_w + 6 + 60;
-        row.push(p(S::Plain, cut(&one_line(&a.title), to.saturating_sub(row_width(&row) + 2))));
+        row.push(p(S::Plain, cut(&title, to.saturating_sub(row_width(&row) + 2))));
         row.push(p(S::Plain, " ".repeat(to.saturating_sub(row_width(&row)))));
         let room = w.saturating_sub(to + width(&time) + 2);
         row.push(p(if s == S::Need { S::Plain } else { s }, cut(&words, room)));
         return spread(row, vec![p(S::Dim, time)], w);
     }
-    row.push(p(S::Plain, cut(&one_line(&a.title), room)));
+    row.push(p(S::Plain, cut(&title, room)));
     let mut rows = spread(row, vec![p(S::Dim, time)], w);
     if at && answered {
         rows.push(vec![
@@ -3226,6 +3257,24 @@ mod tests {
         let out = out.iter().map(|l| l.to_string()).collect();
         let end = Ev::ToolEnd { id: id.clone(), end: "ok".into(), ok: true, out, cut: 0, ms: 1, used: None };
         vec![Ev::Tool { id, verb: verb.into(), arg: arg.into() }, end]
+    }
+
+    #[test]
+    fn a_failed_helper_is_said_in_a_row_of_every_width() {
+        let mut m = swarm("Yes.");
+        for a in &mut m.agents {
+            a.state = if a.is_helper() { State::Failed } else { State::Working };
+            (a.last, a.name) = (1000, if a.is_helper() { a.name.clone() } else { "a-name-of-24-letters-here".into() });
+        }
+        m.looked = Some(1000);
+        let a = m.get("t").unwrap();
+        for w in 46..200 {
+            let rows = in_brief(&m, a, 25, w, true);
+            let row: String = rows[0].iter().map(|x| x.1.as_str()).collect();
+            assert!(row.contains("1 helper failed") && !row.trim_end().ends_with('·'), "{w}: {row:?}");
+            assert!(rows.len() == 1 && row_width(&rows[0]) <= w, "{w}: {rows:?}");
+            assert!(w < 60 || row.ends_with(&clock(a.last, m.now)), "{w}: {row:?}");
+        }
     }
 
     /// A thread, and `kernel`, a helper of it that read a page.

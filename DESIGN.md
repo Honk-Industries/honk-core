@@ -98,7 +98,7 @@ Each is held by the tests named with its section. What nothing holds is a goal.
 `app/tests/real.py`, `app/tests/check.py`, `tests/attended.rs`
 
 - Closing the window stops no work, stopping is prompt, and leaving loses none of his words. What he says meanwhile is read before the next step.
-- Waiting costs nothing, and an idle screen is still. Nothing looks again and again, except a command that waits for its folder. Work he left in an open window says once, at the edge, that it has ended. The end of a helper is shown by the thread that sent it, and nowhere else.
+- Waiting costs nothing, and an idle screen is still. Nothing looks again and again, except a command that waits for its folder. Work he left in an open window says once, at the edge, that it has ended. The end of a helper is shown by the thread that sent it. Only that one failed is also said on the start screen and above the list, quietly, until that thread goes on: it may do well without. Where a thread's row has room, it keeps the count.
 - After a failure, Skein names a command that goes on from there.
 - A conversation is printed and not changed afterwards. Every other page is chosen from in one way: ↑↓, Enter, ←. A name is a link only where it is certain what it leads to.
 - The window is used as it is. Another size loses no text and no place. No panels. It works without colour and in ASCII.
