@@ -780,6 +780,13 @@ def sizes():
     before = line()
     t.type("/", wait=0.2)
     ok("and what is offered above it does not move it", "/ask" in t.screen() and line() == before, (before, line(), t.screen()))
+    t.key("C-u")
+    t.type("/help")
+    t.key("Enter", wait=0.3)
+    t.type("/", wait=0.2)
+    covered = " below" in t.screen()
+    t.key("PageDown", "PageDown", "PageDown", wait=0.2)
+    ok("and the end of what it covers can be scrolled to", covered and " above" in t.screen() and " below" not in t.screen(), t.screen())
     t.close()
     ok("prose keeps a width that can be read", max(len(l.rstrip()) for l in used[420].split("\n") if "─" not in l) <= 160, used[420])
 

@@ -2102,7 +2102,7 @@ impl App {
     fn select(&mut self, by: isize) {
         let Some(page) = self.page() else { return };
         let heads = Self::heads(&page);
-        let h = self.body_height();
+        let h = self.height_of(&page);
         let reading = matches!(self.place(), Place::Turn(..) | Place::Detail(..));
         let Some(s) = self.stack.last_mut() else { return };
         let at = heads.iter().position(|(_, t)| Some(*t) == s.sel.as_ref());
@@ -2127,7 +2127,7 @@ impl App {
 
     fn scroll(&mut self, by: isize) {
         let Some(page) = self.page() else { return };
-        let h = self.body_height();
+        let h = self.height_of(&page);
         let heads = Self::heads(&page);
         let Some(s) = self.stack.last_mut() else { return };
         s.scroll = s.scroll.saturating_add_signed(by).min(page.len().saturating_sub(h));
@@ -2157,7 +2157,7 @@ impl App {
     fn show_selected(&mut self) {
         // Being chosen can make it longer.
         let Some(page) = self.page() else { return };
-        let h = self.body_height().saturating_sub(1).max(1);
+        let h = self.height_of(&page).saturating_sub(1).max(1);
         let pin = self.pin(h);
         let Some(s) = self.stack.last_mut() else { return };
         let Some(from) = Self::heads(&page).iter().find(|(_, t)| Some(*t) == s.sel.as_ref()).map(|x| x.0) else {
@@ -2181,8 +2181,9 @@ impl App {
     /// With it, how far down the screen it stands.
     fn spot(&self) -> Option<(Result<Target, usize>, usize)> {
         let (page, s) = (self.page()?, self.stack.last()?);
-        let top = s.scroll + if s.scroll > 0 { self.pin(self.body_height()) } else { 0 };
-        let seen = top..s.scroll + self.body_height();
+        let h = self.height_of(&page);
+        let top = s.scroll + if s.scroll > 0 { self.pin(h) } else { 0 };
+        let seen = top..s.scroll + h;
         let chosen = Self::heads(&page).into_iter().find(|(i, t)| Some(*t) == s.sel.as_ref() && seen.contains(i));
         Some(match chosen {
             Some((i, t)) => (Ok(t.clone()), i - s.scroll),
@@ -2204,7 +2205,7 @@ impl App {
                 })
             }
         };
-        let down = down.min(self.body_height().saturating_sub(1));
+        let down = down.min(self.height_of(&page).saturating_sub(1));
         if let (Some(row), Some(s)) = (row, self.stack.last_mut()) {
             s.scroll = row.saturating_sub(down);
         }
@@ -2215,6 +2216,18 @@ impl App {
 
     fn body_height(&self) -> usize {
         self.term.h.saturating_sub(self.bottom().0.len()).max(1)
+    }
+
+    /// The rows that this page is shown in. In a very tall window the line would be far from what it speaks of. What is
+    /// offered above the line covers the page and moves nothing.
+    fn height_of(&self, page: &Page) -> usize {
+        let h = self.body_height();
+        if self.term.h <= TALL {
+            return h;
+        }
+        let offered = self.palette().len();
+        let near = (h + offered).min(NEAR.max(page.len() + 1)).saturating_sub(offered);
+        near.max(h.min(NEAR / 2))
     }
 
     /// Ctrl-G: the open file at its line, or what is being written, in his own editor.
@@ -2825,7 +2838,7 @@ impl App {
         let Some(page) = self.page() else { return };
         let asking = self.m.asks().first().map(|a| a.who.split('/').next().unwrap_or("").to_string());
         let desk = matches!(self.place(), Place::Desk);
-        let h = self.body_height();
+        let h = self.height_of(&page);
         let Some(s) = self.stack.last_mut() else { return };
         let heads = Self::heads(&page);
         if s.sel.is_some() && heads.iter().any(|(_, t)| Some(*t) == s.sel.as_ref()) {
@@ -2885,13 +2898,7 @@ impl App {
 
     fn paint_page(&mut self) {
         let Some(page) = self.page() else { return };
-        let mut h = self.body_height();
-        if self.term.h > TALL {
-            // The line would be far from what it speaks of. What is offered above it covers the page and moves nothing.
-            let offered = self.palette().len();
-            let near = (h + offered).min(NEAR.max(page.len() + 1)).saturating_sub(offered);
-            h = near.max(h.min(NEAR / 2));
-        }
+        let h = self.height_of(&page);
         // What stays at the top covers what is out of sight, and is not that itself.
         let pin = self.pin(h).min(page.len());
         let Some(s) = self.stack.last_mut() else { return };
