@@ -530,7 +530,7 @@ def following():
     t = T(100, 30, f"real {f}", env=f"cd {folder};")
     flat = lambda: " ".join(t.screen().split())
     r = subprocess.run([BIN, "refs", "--file", f], env={**t.env, "COLUMNS": "150"}, cwd=folder, capture_output=True, text=True)
-    said = dict(re.findall(r"(?m)^(\S+:[\d-]+)\n  (.*)$", r.stdout))
+    said = {k: " ".join(v.split()) for k, v in re.findall(r"(?m)^(\S+:[\d-]+)\n((?:  .*\n?)+)", r.stdout)}
     want = {
         "lib/a.rs:5": "now at line 8", "lib/a.rs:12": "not in this file any more", "lib/a.rs:18-24": "not in this file",
         "lib/a.rs:30": "No output here shows line 30", "lib/gone.rs:2": "not here", "lib/twin.rs:2-4": "Cannot tell",
@@ -752,9 +752,10 @@ def sizes():
         t.size(w, 24)
     ok("a draft survives resizing once", t.history().count("this draft is long") == 1, t.history()[-1200:])
     t.close()
-    for w, h in [(20, 8), (36, 12), (80, 24), (200, 60)]:
+    used = {}
+    for w, h in [(20, 8), (36, 12), (40, 12), (80, 24), (130, 18), (160, 50), (200, 60), (420, 100)]:
         t = T(w, h, "desk")
-        s = t.screen()
+        s = used[w] = t.screen()
         ok(f"{w}x{h}: says whether you are needed, and has an input line", ("need you" in s or w == 20) and re.search(r"(?m)^%", s), s)
         for page in ("/helpers heat", "/help", "/cost heat", "/show exec-limit", "/show"):
             t.type(page, wait=0.05)
@@ -764,6 +765,38 @@ def sizes():
                 ok(f"{w}x{h} {page}", False, t.screen())
             t.key("Escape", wait=0.1)
         t.close()
+    count = lambda s: sum(1 for l in s.split("\n") if l.strip())
+    ok("a larger window shows more", count(used[80]) < count(used[160]) and "I never ran the change" in used[200] and "I never ran" not in used[80], used[200])
+    ok("prose keeps a width that can be read", max(len(l.rstrip()) for l in used[420].split("\n") if "─" not in l) <= 160, used[420])
+
+
+def moving():
+    """What he is looking at stays in sight, whatever the window becomes."""
+    around = [(60, 24), (420, 100), (90, 30), (130, 18), (200, 58)]
+    t = T(200, 58, "open exec-limit")
+    t.type("/refs")
+    t.key("Enter", "Enter", wait=0.4)
+    s = t.screen()
+    ok("beside a line that was named stands what he had asked", re.search(r"(?m)^› 230 .*why does watch\(\) compute", s), s)
+    t.type("why", wait=0.1)
+    lost = []
+    for w, h in around:
+        t.size(w, h)
+        s = t.screen()
+        lost += [(w, h, s)] if not re.search(r"(?m)^. 230 ", s) or "% why" not in s else []
+    ok("a chosen line and a draft survive every size", not lost, lost[:1])
+    t.close()
+    # Without a choice: a page that is only read.
+    t = T(100, 30, "open exec-limit")
+    t.type("/show")
+    t.key("Enter", wait=0.4)
+    t.key("PageUp", "PageUp", "PageUp", wait=0.2)
+    words = " ".join(l.strip() for l in t.screen().split("\n")[:8]).split()
+    for w, h in around + [(100, 30)]:
+        t.size(w, h)
+    again = " ".join(l.strip() for l in t.screen().split("\n")[:12])
+    ok("so does the place in a text", " ".join(words[4:9]) in " ".join(again.split()), (words, t.screen()))
+    t.close()
 
 
 def looks():
@@ -938,7 +971,7 @@ if __name__ == "__main__":
     files()
     # Each has terminals of its own, and mostly waits.
     with ThreadPoolExecutor(4) as pool:
-        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, hints, still, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, helpers)]:
+        for done in [pool.submit(part) for part in (goose, reading, following, dismissing, sizes, moving, hints, still, talking, leaving, deciding, finding, refusing, hostile, typing, looks, terminal, helpers)]:
             done.result()
     real(sys.argv[1:])
     shutil.rmtree(FILES)

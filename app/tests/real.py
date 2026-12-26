@@ -167,6 +167,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}/v1"
     many(url)
     helping(url)
+    widening(url)
     h = Home(url)
     open(h.work + "/lib/a.rs", "w").write("".join(f"fn step_{n}() {{}}\n" for n in range(1, 31)))
 
@@ -618,6 +619,30 @@ def main():
     t.close()
     shutil.rmtree(alone)
     shutil.rmtree(h.dir)
+
+
+def widening(url):
+    """The window changes while an answer is being written."""
+    words = [f"w{n:03}" for n in range(400)]
+    text = "\n\n".join(" ".join(words[i:i + 40]) for i in range(0, 400, 40)) + "\n\n"
+    half = text.index("w200")
+    for a, b in [(50, 100), (100, 50), (100, 180), (200, 60)]:
+        h = Home(url)
+        Model.hold.clear()
+        Model.replies[:] = [(text[:half], text[half:])]
+        t = Window(h, a, 30, desk=False)
+        t.type("Count.")
+        t.key("Enter")
+        t.until("w199")
+        t.size(b, 30)
+        Model.hold.set()
+        t.until("● ")
+        # Joined, where the terminal itself has broken a row.
+        seen = t.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", "t")
+        wrong = [w for w in words if seen.count(w) != 1]
+        ok(f"every word of it stands there once, from {a} to {b} columns", not wrong, wrong)
+        t.close()
+        shutil.rmtree(h.dir)
 
 
 def helping(url):

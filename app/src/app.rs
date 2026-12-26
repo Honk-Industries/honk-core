@@ -12,7 +12,7 @@ use crate::picture;
 use crate::skein::UNPINNED;
 use crate::term::{Key, Term, Wake};
 use crate::text::{clean, clusters, cut, row_width, spread, width, wrap_row, Row, S};
-use crate::view::{self, Page, Target, PROSE};
+use crate::view::{self, measure, Page, Target};
 use crate::{Verb, VERBS};
 use std::collections::{HashMap, HashSet};
 
@@ -262,6 +262,7 @@ pub struct App {
     cut: (String, Editor),
     /// Entries of each conversation that are in the scrollback, and rows of the reply under way.
     printed: HashMap<String, usize>,
+    /// How much of the text, as rows are others at another width.
     streamed: usize,
     unfinished: Vec<Row>,
     last_talk: Option<String>,
@@ -403,7 +404,9 @@ impl App {
                     }
                 }
                 Wake::Resize => {
+                    let was = self.spot();
                     self.term.resized();
+                    self.back_to(was);
                     // Everything stands elsewhere now.
                     self.stands = None;
                     self.read.clear();
@@ -718,6 +721,8 @@ impl App {
             }
             let left = self.stack.pop().and_then(|s| s.place.who().map(str::to_string));
             let here = self.place().clone();
+            // The window can be another one since.
+            self.show_selected();
             // Another thread is the open one again.
             if here == Place::Desk || (here.who().is_some() && here.who() != left.as_deref()) {
                 self.has(&here);
@@ -1253,7 +1258,7 @@ impl App {
     fn unread(&self) -> bool {
         let Place::Question(w) = self.place() else { return false };
         let Some(q) = self.m.get(w).and_then(|a| a.ask.as_ref()) else { return false };
-        let end = 2 + view::ask_rows(q, self.term.w.min(PROSE)).len();
+        let end = 2 + view::ask_rows(q, measure(self.term.w)).len();
         self.read.get(&format!("{q:?}")).is_none_or(|&seen| seen < end)
     }
 
@@ -1945,9 +1950,9 @@ impl App {
     /// Rows at the top that stay when the rest scrolls, and cover what would be there.
     fn pin(&self, h: usize) -> usize {
         match self.place() {
-            Place::Desk => view::pinned(&self.m, self.term.w).min(h / 2),
+            Place::Desk => view::pinned(&self.m, self.term.w, self.term.h).min(h / 2),
             Place::Code(..) if h > 8 => {
-                2 + self.cited().map_or(0, |c| view::cite_rows(&c, self.m.now, self.term.w.min(130)).len()).min(h / 2)
+                2 + self.cited().map_or(0, |c| view::cite_rows(&c, self.m.now, self.term.w).len()).min(h / 2)
             }
             Place::Turns(_) if h > 8 => 2,
             _ => 0,
@@ -1974,6 +1979,42 @@ impl App {
             }
         } else if to > s.scroll + h {
             s.scroll = (to - h).min(from.saturating_sub(pin));
+        }
+    }
+
+    /// What he is looking at: the selected place or, if that is out of sight, how much text is above.
+    /// With it, how far down the screen it stands.
+    fn spot(&self) -> Option<(Result<Target, usize>, usize)> {
+        let (page, s) = (self.page()?, self.stack.last()?);
+        let top = s.scroll + if s.scroll > 0 { self.pin(self.body_height()) } else { 0 };
+        let seen = top..s.scroll + self.body_height();
+        let chosen = Self::heads(&page).into_iter().find(|(i, t)| Some(*t) == s.sel.as_ref() && seen.contains(i));
+        Some(match chosen {
+            Some((i, t)) => (Ok(t.clone()), i - s.scroll),
+            None => (Err(page[..top.min(page.len())].iter().map(letters).sum()), top - s.scroll),
+        })
+    }
+
+    fn back_to(&mut self, was: Option<(Result<Target, usize>, usize)>) {
+        let (Some((what, down)), Some(page)) = (was, self.page()) else { return };
+        let row = match &what {
+            Ok(t) => Self::heads(&page).into_iter().find(|(_, x)| *x == t).map(|x| x.0),
+            Err(0) => Some(0),
+            Err(n) => {
+                let mut left = *n;
+                page.iter().position(|l| {
+                    let past = left < letters(l).max(1);
+                    left = left.saturating_sub(letters(l));
+                    past
+                })
+            }
+        };
+        let down = down.min(self.body_height().saturating_sub(1));
+        if let (Some(row), Some(s)) = (row, self.stack.last_mut()) {
+            s.scroll = row.saturating_sub(down);
+        }
+        if what.is_ok() {
+            self.show_selected();
         }
     }
 
@@ -2264,7 +2305,7 @@ impl App {
             Place::Code(_, path) => Some(path.as_str()),
             _ => None,
         };
-        view::jump(&self.m, self.place().who(), file, query, self.term.w.min(110))
+        view::jump(&self.m, self.place().who(), file, query, view::breadth(self.term.w))
     }
 
     /// A file being typed: where its name begins, what there is of it, and the files it can be. It
@@ -2320,8 +2361,9 @@ impl App {
                 // Whole, however narrow it is: who is sent the thread and who pays decide.
                 let about =
                     vec![(if r.trouble.is_some() { S::Bad } else { S::Dim }, clean(&r.about).replace('\n', " "))];
-                for l in
-                    wrap_row(&about, self.term.w.saturating_sub(5).min(110)).into_iter().filter(|_| !r.about.is_empty())
+                for l in wrap_row(&about, view::breadth(self.term.w).saturating_sub(5))
+                    .into_iter()
+                    .filter(|_| !r.about.is_empty())
                 {
                     rows.push([vec![(S::Plain, "    ".to_string())], l].concat());
                 }
@@ -2407,7 +2449,11 @@ impl App {
 
     /// As wide as what stands above it.
     fn breadth(&self) -> usize {
-        self.term.w.min(if self.talks() { PROSE } else { 110 })
+        if self.talks() {
+            measure(self.term.w)
+        } else {
+            view::breadth(self.term.w)
+        }
     }
 
     /// How wide a row under the line may be.
@@ -2459,7 +2505,7 @@ impl App {
     /// How far he is on a page, or how full the context of the thread is.
     fn seam(&self) -> Row {
         let a = self.model_of().filter(|_| self.winds());
-        view::seam(a, &self.more, self.breadth())
+        view::seam(a, &self.more, if self.talks() { self.breadth() } else { self.term.w })
     }
 
     /// From the cursor to there, whichever comes first.
@@ -2500,7 +2546,7 @@ impl App {
             self.room(),
             match self.term.h {
                 20.. => 4,
-                12.. => 2,
+                14.. => 2,
                 _ => 1,
             },
         );
@@ -2686,7 +2732,7 @@ impl App {
             self.world.lacks().as_deref(),
             self.world.role().as_deref(),
             self.world.changes(),
-            if room { w.min(PROSE) - goose::WIDE - 3 } else { w },
+            if room { measure(w) - goose::WIDE - 3 } else { w },
         );
         if let Some(mut dogs) = company {
             dogs.push(Row::new());
@@ -2734,14 +2780,23 @@ impl App {
                 lines.push(Row::new());
             }
             lines.extend(view::head(&self.m, a, a.route.split(" · ").next().unwrap_or(""), w));
-            from = a.turns().last().copied().unwrap_or(0);
+            let turns = a.turns();
+            from = turns.last().copied().unwrap_or(0);
+            // As many of those before it as the window has room for.
+            let room = self.term.h.saturating_sub(14);
+            for &t in turns.iter().rev().skip(1) {
+                if view::rows_between(a, t, a.entries.len(), w).len() > room {
+                    break;
+                }
+                from = t;
+            }
             // An open question is worth more than what was said after it.
             if a.ask.is_some() {
                 from = from.min(a.entries.iter().rposition(|(_, e)| matches!(e, Entry::Ask(_))).unwrap_or(from));
             }
             if from > 0 {
                 lines.push(Row::new());
-                let n = a.turns().len() - 1;
+                let n = turns.iter().filter(|t| **t < from).count();
                 lines.push(vec![(
                     S::Dim,
                     if n > 0 {
@@ -2776,7 +2831,10 @@ impl App {
             if matches!(&a.entries[from].1, Entry::Ask(q) if a.ask.as_ref().is_some_and(|o| o.id == q.id)) {
                 asks = whole(a).map(|q| (q, lines.len()));
             }
-            let skip = if is_prose { self.streamed.min(rows.len()) } else { 0 };
+            let skip = match &a.entries[from].1 {
+                Entry::Prose(t) => had(t, self.streamed, w).min(rows.len()),
+                _ => 0,
+            };
             lines.extend(rows.into_iter().skip(skip));
             self.streamed = 0;
             self.unfinished.clear();
@@ -2792,7 +2850,7 @@ impl App {
                 }
             };
             lines.push(Row::new());
-            lines.extend(view::marked("!", S::Need, &t, w.min(PROSE)));
+            lines.extend(view::marked("!", S::Need, &t, measure(w)));
         }
         self.printed.insert(who.to_string(), from);
         let mut live: Vec<Row> = Vec::new();
@@ -2802,14 +2860,11 @@ impl App {
         if let Some(t) = &a.partial {
             // Whole lines go to the scrollback as they come; the line being written stays here.
             let whole = crate::text::settled(t);
-            if !whole.is_empty() {
-                let rows = view::written(whole, w);
-                if rows.len() > self.streamed {
-                    lines.extend(rows[self.streamed..].iter().cloned());
-                    self.streamed = rows.len();
-                }
+            if whole.len() > self.streamed {
+                lines.extend(view::written(whole, w).into_iter().skip(had(t, self.streamed, w)));
+                self.streamed = whole.len();
             }
-            let rest: Vec<Row> = view::written(t, w).into_iter().skip(self.streamed).collect();
+            let rest: Vec<Row> = view::written(t, w).into_iter().skip(had(t, self.streamed, w)).collect();
             self.unfinished = rest.clone();
             let most = (self.term.h / 2).max(2);
             let skip = rest.len().saturating_sub(most);
@@ -2867,6 +2922,16 @@ impl App {
     }
 }
 
+/// What wrapping does not change.
+fn letters(l: &view::Line) -> usize {
+    l.row.iter().flat_map(|x| x.1.chars()).filter(|c| !c.is_whitespace()).count()
+}
+
+/// How many rows the first part of an answer takes at this width.
+fn had(text: &str, part: usize, w: usize) -> usize {
+    text.get(..part).filter(|t| !t.is_empty()).map_or(0, |t| view::written(t, w).len())
+}
+
 /// The model he is naming after `/with`, as far as it is typed, and all that stands before it.
 fn naming(line: &str) -> Option<(&str, &str)> {
     let names = line.strip_prefix("/with ").filter(|n| !n.contains(char::is_whitespace))?;
@@ -2889,19 +2954,9 @@ fn whole(a: &Agent) -> Option<String> {
 }
 
 /// She stands on the left, the words on the right.
-fn beside(goose: Vec<Row>, words: Vec<Row>) -> Vec<Row> {
-    let n = goose.len().max(words.len());
-    let (mut goose, mut words) = (goose.into_iter(), words.into_iter());
-    (0..n)
-        .map(|_| {
-            let mut row = goose.next().unwrap_or_default();
-            row.truncate(goose::WIDE + 1);
-            let gap = (goose::WIDE + 3).saturating_sub(crate::text::row_width(&row));
-            row.push((S::Plain, " ".repeat(gap)));
-            row.extend(words.next().unwrap_or_default());
-            row
-        })
-        .collect()
+fn beside(mut goose: Vec<Row>, words: Vec<Row>) -> Vec<Row> {
+    goose.iter_mut().for_each(|row| row.truncate(goose::WIDE + 1));
+    view::columns(goose, words, goose::WIDE + 3)
 }
 
 /// Where in each row the words stand that he looked for, also where they go on in the next row.

@@ -79,6 +79,7 @@ All of these are held by `tests/helpers.rs`.
 - A conversation is printed, belongs to the terminal and is not changed afterwards. Every other page is chosen from in one way: ↑↓ choose, Enter opens, ← goes back. A name is a link only where it is certain what it leads to. A reference that has moved says from where. (`app/tests/real.py`, `app/tests/check.py`)
 - Skein shows sources and does not edit them: Ctrl-G opens his own editor. (`app/tests/real.py`)
 - The folder he is in comes first: its threads stand next to the line to type in, and Enter goes on only with one of them. (`app/tests/real.py`)
+- The window is used as it is. Prose keeps a width that can be read; lists have more columns where there is room, code and changes take all of it, and a higher window shows more of what was said. Another size loses no text and no place. No panels: what is wide only adds to a row. (`app/tests/check.py`, `app/tests/real.py`)
 - The application works without colour, and in ASCII. A goose that was sent away stays away. (`app/tests/check.py`)
 - Direct dependencies are on a list, and a licence that is not permissive fails the gate. (`scripts/check.py`)
 

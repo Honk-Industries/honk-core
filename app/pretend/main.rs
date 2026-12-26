@@ -251,7 +251,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             let shown = world.dir.join(format!("shown-{:016x}", fnv(&q.id)));
             if rest.len() < 2 {
                 std::fs::write(&shown, &all).map_err(|e| format!("{}: {e}", shown.display()))?;
-                show(view::ask_rows(q, w.min(view::PROSE)));
+                show(view::ask_rows(q, view::measure(w)));
                 println!("\nTo decide: skein-pretend answer {} NUMBER {seal}\nTo say something: skein-pretend answer {} \"WORDS\"", a.name, a.name);
                 return Ok(3);
             }
